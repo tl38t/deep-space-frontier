@@ -37,6 +37,10 @@ const KEY_T5 = (I.list().find(b => b.tier === 5) || {}).key;
 
 function fresh(xpResearch) {
   const st = Engine.State.defaultState(1000, Data);
+  // ⚠️ defaultState 里 rngSeed = Math.random()，两次 fresh 就是两个种子。
+  //    凡是「同一存档两条路径结果必须相等」的断言（在线/离线、分帧无关）都必须先钉种子，
+  //    否则比的是两个不同随机流，永远红（2026-11-29 踩过一次）。
+  st.rngSeed = 0x5EED1234;
   st.res.credits = 1e9; st.res.bp = 1e7;
   I.ensure(st);
   // 发明舱槽位由舰基等级给（BODY_LEVELS：Lv1=0 / Lv2=1 / Lv3=2 / Lv4=3），默认 Lv1 是 0 槽。
@@ -60,7 +64,7 @@ ok("reduce←speed Lv3", T.byId("inv_lab_reduce").requires[0].id === "inv_lab_sp
 ok("xp←matrix3且reduce3", T.byId("inv_lab_xp").requires.length === 2
   && T.byId("inv_lab_xp").requires.every(r => r.level === 3)
   && T.byId("inv_lab_xp").requires.map(r => r.id).sort().join(",") === "inv_lab_matrix,inv_lab_reduce");
-ok("invention 节点 9 个", T.all().filter(n => T.packOf(n) === "invention").length === 9);
+ok("invention 节点 12 个（支柱③ 4 + 改装件强化 5 + 芯片解码 3）", T.all().filter(n => T.packOf(n) === "invention").length === 12);
 ok("effects 条数=等级数", ["inv_lab_speed", "inv_lab_matrix", "inv_lab_reduce", "inv_lab_xp"]
   .every(id => T.byId(id).effects.length === T.maxLevelOf(T.byId(id))));
 
@@ -166,6 +170,15 @@ ok("effects 条数=等级数", ["inv_lab_speed", "inv_lab_matrix", "inv_lab_redu
   const savedRate = savedBp / (N * bp.tier);
   ok("matrix 图纸省下 ≈25%（±5pp）", Math.abs(savedRate - 0.25) <= 0.05, "savedRate=" + savedRate.toFixed(4));
   ok("matrix 不影响星币", st.res.credits === c0.credits - N * 2000, "spent=" + (c0.credits - st.res.credits));
+  // 掷骰可复现性：同一 (key, 循环序号) 恒同值；序号变化必须真的改变结果（防哈希退化成常数）。
+  const stR = fresh(); stR.tech.levels.inv_lab_matrix = 5;
+  const s0a = I.rollFreeMatrix(stR, 0, KEY_T1), s0b = I.rollFreeMatrix(stR, 0, KEY_T1);
+  ok("免耗掷骰同序号可复现", s0a === s0b);
+  const seq = [];
+  for (let i = 0; i < 40; i++) seq.push(I.rollFreeMatrix(stR, i, KEY_T1) ? 1 : 0);
+  const ones = seq.reduce((a, b) => a + b, 0);
+  ok("免耗分布跟随 25%（40 次 6~16 次）", ones >= 6 && ones <= 16, "ones=" + ones);
+  ok("免耗序列非全同（序号真的参与种子）", new Set(seq).size === 2, seq.join(""));
 }
 
 // ---------- 6. 研究加速：同样时长内批数 ×1.25 ----------

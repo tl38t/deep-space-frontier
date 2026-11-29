@@ -120,6 +120,9 @@
     const Booster = (typeof window !== "undefined" && window.NSK && window.NSK.Engine && window.NSK.Engine.Booster) || null;
     const bEff = (Booster && Booster.getEffectState) ? Booster.getEffectState(state) : null;
     if (bEff) period *= bEff.archaeologySpeedMultiplier;
+    // 植入体解析速度乘区（1 代 archaeology.js:137 `cycle = ... / implantSpeed`，账号级）
+    const ImpM = (typeof window !== "undefined" && window.NSK && window.NSK.Engine && window.NSK.Engine.Implants) || null;
+    if (ImpM) { const sp = ImpM.bonuses(state).archaeology.speed; if (sp > 0) period /= sp; }
     if (Logistics) period /= Math.max(ARCH_HOP_FLOOR, Logistics.jobEfficiency(state, nodeId));
     return period;
   }
@@ -205,15 +208,34 @@
     return 1 + Math.floor(Math.log(x / 1000 + 1) / Math.log(1.1));
   }
   function skillBonus(skills, key) { return 1 + levelOf(skills[key]) * 0.02; }
+
+  // ---- 技能取级统一口（2026-11-29，潜能芯片）----
+  // 1 代技能是**账号级**（state.skills[key].lvl），潜能芯片「+5 级 / 10 分钟」直接改那一份；
+  // 本作技能挂在成员身上，用户拍板「芯片 = 全团生效」，因此所有**效果类**读级必须走
+  // skillLvOf(state, m, key) = 成员自身等级 + 全团芯片临时等级。
+  // ⚠️ 新代码禁止再写 levelOf(m.skills[key]) 取效果等级 —— 否则芯片会「界面 +5、引擎不加」。
+  function skillBuffLv(state, key, nowMs) {
+    const E = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine : null;
+    const C = E && E.Chips;
+    return (C && C.buffLevelsOf) ? C.buffLevelsOf(state, key, nowMs) : 0;
+  }
+  // nowMs 可选：tick 管线一律不传（走真实时间）；探针/预览可注入以验证到期行为。
+  function skillLvOf(state, m, key, nowMs) {
+    const xp = (m && m.skills && typeof m.skills[key] === "number") ? m.skills[key] : 0;
+    return levelOf(xp) + skillBuffLv(state, key, nowMs);
+  }
+  function skillBonusOf(state, m, key, nowMs) { return 1 + skillLvOf(state, m, key, nowMs) * 0.02; }
   // 防御技能的三围容量加成（2026-11-27 定案 A：从「减伤」改为「三围容量」）。
   // 1 代真值：shieldOperation/armorReinforcement/hullEngineering 各 lv×0.03 作用于对应一层
   //   （selectors.js:2532 / 2544 / 2555）；本作三合一为单个 defense 键，故同一系数作用三层。
   // ⚠️ 系数 0.02 是**提议值待标定**：1 代单技能真值 0.03，但本作一个技能吃三层收益，
   //    取 0.02 是「每层略弱于 1 代、但不用分练三个技能」的折中；调平衡只改这一个常量。
   const DEFENSE_CAP_PER_LEVEL = 0.02;
-  function defenseCapBonus(m) {
+  function defenseCapBonus(m, state) {
     if (!m || !m.skills) return 0;
-    return levelOf(m.skills.defense || 0) * DEFENSE_CAP_PER_LEVEL;
+    // state 可选：老调用方（无 state）退化为「只算成员自身等级」，行为与旧版逐值一致。
+    const lv = state ? skillLvOf(state, m, "defense") : levelOf(m.skills.defense || 0);
+    return lv * DEFENSE_CAP_PER_LEVEL;
   }
   // ⚠️ 已删 combatBonus()（三技能 skillBonus 的算术平均）：无调用方，且与 1 代不符。
   //    1 代是每门武器按自己的 skillKey 取技能（命中 +lv×4、伤害 ×(1+lv×0.02)），
@@ -412,8 +434,7 @@
     const Combat = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Combat : null;
     const baseFuel = Combat && Combat.fittedFuelCost ? Combat.fittedFuelCost(m, state) : 0;
     const eff = fuelEfficiencyMult(state, m);
-    const capXp = (m && m.skills && typeof m.skills.capacitor === "number") ? m.skills.capacitor : 0;
-    const capLv = levelOf(capXp);   // xp=0 → levelOf=1（Lv1 电容即有 2% 折扣，对回 1 代）
+    const capLv = skillLvOf(state, m, "capacitor");   // xp=0 → Lv1（Lv1 电容即有 2% 折扣，对回 1 代）
     const capMult = 1 / (1 + capLv * 0.02);   // 1 代 selectors.js:2671：电容管理降燃料消耗 2%/级，战斗+考古通用
     return baseFuel * eff * capMult;
   }
@@ -428,6 +449,8 @@
     // ⚠️ 2026-11-01：原本这里还算过一个 masteryYield（combat 节点 +8% 赏金/级），
     //    但从未被使用 → 已删。该节点目前**未接线**，属待决策项，不是已完成功能。
     const M = _Mastery();
+    // 植入体（账号级被动）：本 tick 的掉落与里程碑都走它
+    const ImplantsRef = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Implants : null;
 
     // 舰基自动修复（§14）：受损成员回港后排队修复，每 tick 推进
     const Repair = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Repair : null;
@@ -504,6 +527,15 @@
         if (r.drops) {
           for (const k in r.drops) {
             state.res[k] = (state.res[k] || 0) + r.drops[k];
+          }
+        }
+        // 潜能芯片（1 代 combat.js:1179-1187，精英 3% / 首领 20%）：Combat 已把 kills 折成期望整数，
+        // 这里只入账；「自动解码协议」开启时当场解码 —— 只解新掉落，不动存量（1 代同口径）。
+        if (r.chipDrop > 0) {
+          state.res.chip_unknown = (state.res.chip_unknown || 0) + r.chipDrop;
+          const Cc = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Chips : null;
+          if (Cc && Cc.isAutoEnabled && Cc.isAutoEnabled(state)) {
+            for (let ci = 0; ci < r.chipDrop; ci++) Cc.decodeOne(state);
           }
         }
         // ★ 2026-11-27 P2 货柜（S2）：按本 tick 击坠的 kind 逐档掷（1 代掉率原值，
@@ -672,7 +704,13 @@
         const bEff = Bm ? Bm.getEffectState(state) : null;
         const bSpeed = bEff ? (isGas ? bEff.gasSpeedMultiplier : bEff.miningSpeedMultiplier) : 1;
         const bDouble = bEff ? (isGas ? bEff.doubleGasChance : bEff.doubleMineralChance) : 0;
-        const y = BASE_MINE * skillBonus(m.skills, mineKey) * abv * dt * ym * effLogi * fitEff * shipEff * bSpeed * (1 + bDouble);
+        // 植入体（2026-11-29，1 代 collect / doubleOutput 两类）：
+        //   collect 采矿·采气增效 +3% → 独立乘区；
+        //   doubleOutput 双生 4% 概率产出×2 → 与增强剂同口径按期望并入 ×(1+chance)。
+        const ImpM = (window.NSK && window.NSK.Engine && window.NSK.Engine.Implants) ? window.NSK.Engine.Implants : null;
+        const impCollect = ImpM ? ImpM.collectMult(state, mineKey) : 1;
+        const impDouble = ImpM ? ImpM.doubleChanceOf(state, mineKey) : 0;
+        const y = BASE_MINE * skillBonusOf(state, m, mineKey) * abv * dt * ym * effLogi * fitEff * shipEff * bSpeed * (1 + bDouble + impDouble) * impCollect;
         state.res[ore] = (state.res[ore] || 0) + y;
         m.skills[mineKey] = (m.skills[mineKey] || 0) + miningXpRate(node, isGas) * dt * passionMult(m, mineKey) * xpMultOf(state, m, mineKey);
 
@@ -700,6 +738,31 @@
               state.richCounter = (state.richCounter || 0) + 1;
               const rng = deriveRng(state, 0x518C, state.richCounter);
               if (rng() < richChance) state.res[bonusRes] = (state.res[bonusRes] || 0) + 1;
+            }
+          }
+        }
+        // 植入体掉落（2026-11-29，1 代 implants.js:438-445）：
+        //   p = (baseTime / REF) / DROP_INV（基准区 ≈ 1.09e-6，满装单枚 ~24~31h）。
+        //   与伴生矿同口径：名义周期累加器 —— 在线逐周期确定性掷骰、离线按期望 O(1) 一次发清。
+        //   已拥有的脑插不再进池（1 代重复脑插转提取剂，本作提取剂延后 → 直接不掷，避免白给）。
+        const IMPL = (window.NSK && window.NSK.Engine && window.NSK.Engine.Implants) ? window.NSK.Engine.Implants : null;
+        if (IMPL && IMPL.missingOfSource && IMPL.missingOfSource(state, isGas ? "gas" : "mining").length > 0) {
+          const act = isGas ? "gas" : "mining";
+          const IMP_T = isGas ? 22.5 : 15;
+          const impP = IMPL.miningDropChance(IMP_T, act);
+          const accI = (a.impProgress || 0) + dt / IMP_T;
+          const nI = Math.floor(accI);
+          a.impProgress = accI - nI;
+          if (nI > 0 && impP > 0) {
+            state.impCounter = (state.impCounter || 0) + 1;
+            if (nI >= 2) {
+              // 离线大步：n×p 的期望拆成整数部分 + 小数部分一次掷骰（与逐次掷骰同均值）
+              const exp = nI * impP;
+              let k = Math.floor(exp);
+              if (deriveRng(state, 0x494D, state.impCounter)() < (exp - k)) k += 1;
+              for (let i = 0; i < k; i++) IMPL.rollDrop(state, act, 1, () => 0);
+            } else {
+              IMPL.rollDrop(state, act, impP, deriveRng(state, 0x494D, state.impCounter));
             }
           }
         }
@@ -752,6 +815,13 @@
                 m.skills.archaeology = (m.skills.archaeology || 0)
                   + archXpForBand(band) * passionMult(m, "archaeology") * xpMultOf(state, m, "archaeology")
                   * (Arch && Arch.archExpMult ? Arch.archExpMult(state) : 1);
+                // 植入体·考古成功掉落（2026-11-29，1 代 `archaeology:success` 事件监听 4 枚）：
+                // 每个成功周期掷一次，确定性种子（archCounter 派生），在线逐周期 / 离线逐周期同核。
+                if (ImplantsRef && ImplantsRef.missingOfSource && ImplantsRef.missingOfSource(state, "archaeology").length > 0) {
+                  state.archImpCounter = (state.archImpCounter || 0) + 1;
+                  ImplantsRef.rollDrop(state, "archaeology", ImplantsRef.DROP_ARCH_PER_SUCCESS,
+                    deriveRng(state, 0x4152, state.archImpCounter));
+                }
               }
               pushReport(state, "考古 · " + Data.Archaeology.profileById(focus).name, res.lines);
               // ★ 1 代考古干扰锁站（archaeology.js:310-317 / tick.js:602-603）：失败但舰未毁 ⇒ 锁站
@@ -854,6 +924,20 @@
     // 防御技能容量刷新（放在经验发放之后：本 tick 涨的 defense 等级立刻体现在上限上）
     refreshHpCaps(state);
 
+    // 植入体里程碑（2026-11-29）：任一成员任一技能到 L100 自动激活对应脑插。
+    // 幂等（已拥有直接跳过），放在经验发放之后才能「本 tick 刚满级就立刻生效」。
+    // 代价：每 tick 遍历 成员×4技能 的整数比较，量级 = 几十次，可忽略。
+    if (ImplantsRef && ImplantsRef.reconcile) {
+      const newly = ImplantsRef.reconcile(state);
+      if (newly && newly.length) {
+        for (const iid of newly) {
+          const d = (window.NSK && window.NSK.Data && window.NSK.Data.Implants) ? window.NSK.Data.Implants : null;
+          const def = d ? d.byId(iid) : null;
+          events.push({ type: "implant", id: iid, name: def ? def.name : iid, desc: def ? def.desc : "" });
+        }
+      }
+    }
+
     state.lastSeen = now;
     return { dt: dt, produced: produced, events: events };
   }
@@ -932,7 +1016,7 @@
   }
 
   return {
-    settle, moveBase, levelOf, skillBonus, xpForLevel, XP_RATE, BASE_MINE, LV_THRESHOLD, MAX_OFFLINE_SECONDS,
+    settle, moveBase, levelOf, skillBonus, skillLvOf, skillBonusOf, skillBuffLv, xpForLevel, XP_RATE, BASE_MINE, LV_THRESHOLD, MAX_OFFLINE_SECONDS,
     defenseCapBonus, DEFENSE_CAP_PER_LEVEL,
     passionMult, xpMultOf, enqueuePending, MAX_PENDING_EVENTS, grantBatchXp, recipeBatchXp, BATCH_XP_RATIO,
     MINING_XP_RATE, GAS_XP_RATE, miningXpRate,

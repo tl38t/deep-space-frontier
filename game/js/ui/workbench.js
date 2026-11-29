@@ -162,7 +162,7 @@
   function recipeTable() {
     const R = Data().Recipes;
     if (isStudy()) return [];                 // 效率研究页不消费 Recipes 表，走 studyCards()
-    if (isRigTab()) return [];                // 改装件强化页不消费配方表，走 rigEnhancePanel()
+    if (isRigTab() || isDecodeTab()) return [];   // 改装件强化 / 芯片解码页不消费配方表，各走自己的面板
     if (cur.type === "smelt") return R.SMELT;
     if (cur.type === "invent") return R.INVENT;
     if (cur.type === "booster") return (window.BOOSTER_RECIPES || []);
@@ -655,6 +655,80 @@
   // ---------- 发明舱 · 改装件强化（1 代 invention.js:470-899 原式）----------
   function RE() { return (window.NSK.Engine && window.NSK.Engine.RigEnhance) ? window.NSK.Engine.RigEnhance : null; }
   function isRigTab() { return !!cur && cur.type === "invent" && cur.tab === "rig"; }
+  function isDecodeTab() { return !!cur && cur.type === "invent" && cur.tab === "decode"; }
+
+  // ---- 芯片解码页（1 代 systems/invention.js:1238-1310 + UI 三块：解码 / 使用 / 自动开关）----
+  function CH() { const E = Engine(); return (E && E.Chips) ? E.Chips : null; }
+  function skillCn(k) { return (CTX && CTX.skillCn) ? CTX.skillCn(k) : k; }
+  function fmtLeft(sec) {
+    const s2 = Math.max(0, Math.ceil(sec));
+    return Math.floor(s2 / 60) + ":" + ("0" + (s2 % 60)).slice(-2);
+  }
+  function chipDecodePanel() {
+    const C = CH(), st = state();
+    if (!C) return '<div class="wb-empty">芯片系统未就绪。</div>';
+    C.ensure(st);
+    const have = C.resOf(st, C.SOURCE);
+    const cap = C.bulkCap(st);
+    const autoUnlocked = C.isAutoUnlocked(st);
+    const autoOn = C.isAutoEnabled(st);
+    const now = Date.now();
+
+    // 生效中的 buff
+    const live = [];
+    for (const k of C.skillKeys()) {
+      const lv = C.buffLevelsOf(st, k, now);
+      if (lv > 0) live.push(skillCn(k) + " +" + lv + "（剩 " + fmtLeft(C.buffRemainingSec(st, k, now)) + "）");
+    }
+    if (C.statBuffActive(st, "planet", now)) live.push("行星采集 ×1.10");
+    if (C.statBuffActive(st, "targeting", now)) live.push("全武器命中 +10");
+
+    // 技能芯片行
+    const rows = C.skillKeys().map(k => {
+      const n = C.resOf(st, C.SKILL_PREFIX + k);
+      const on = C.buffLevelsOf(st, k, now) > 0;
+      return '<div class="cd-row"><span class="cd-name">' + CTX.esc(skillCn(k)) + '</span>'
+        + '<span class="cd-n">×' + n + '</span>'
+        + '<button class="wb-add' + (n > 0 ? "" : " off") + '" data-act="workbench:decode:use:' + k + '"'
+        + (n > 0 ? "" : " disabled") + '>使用' + (on ? "（刷新）" : "") + '</button></div>';
+    }).join("");
+
+    const misc = [
+      { id: C.BUFF_PLANET, kind: "planet", name: "行星工业（采集 ×1.10 / 10min）" },
+      { id: C.BUFF_TARGET, kind: "targeting", name: "索敌（命中 +10 / 10min）" },
+    ].map(x => {
+      const n = C.resOf(st, x.id);
+      return '<div class="cd-row"><span class="cd-name">' + CTX.esc(x.name) + '</span>'
+        + '<span class="cd-n">×' + n + '</span>'
+        + '<button class="wb-add' + (n > 0 ? "" : " off") + '" data-act="workbench:decode:statuse:' + x.kind + '"'
+        + (n > 0 ? "" : " disabled") + '>使用</button></div>';
+    }).join("");
+
+    return '<div class="iv-decode">'
+      + '<div class="wb-sec">芯片解码<span class="iv-catcount">已解码 ' + st.chips.decodes + ' 次</span></div>'
+      + '<div class="cd-top"><span>未知的潜能芯片 <b>' + have + '</b></span>'
+      + '<button class="wb-add' + (have > 0 ? "" : " off") + '" data-act="workbench:decode:go"' + (have > 0 ? "" : " disabled") + '>解码 1 片</button>'
+      + '<button class="wb-add' + (have > 0 && cap > 1 ? "" : " off") + '" data-act="workbench:decode:all"'
+      + (have > 0 && cap > 1 ? "" : " disabled") + '>全部解码（上限 ' + cap + '）</button></div>'
+      + (autoUnlocked
+        ? '<div class="cd-auto">自动解码协议 <button class="wb-add' + (autoOn ? "" : " off") + '" data-act="workbench:decode:auto">'
+          + (autoOn ? "已开启" : "已关闭") + '</button><em>只解新掉落，不动存量</em></div>'
+        : '<div class="cd-auto off"><em>自动解码协议需研究「发明树 → 自动解码协议」</em></div>')
+      + '<div class="wb-sec">生效中</div>'
+      + (live.length ? '<div class="cd-live">' + live.map(CTX.esc).join(" · ") + '</div>'
+                     : '<div class="cd-live dim">无</div>')
+      + '<div class="wb-sec">技能模块（全团 +5 级 / 10 分钟）</div>'
+      + '<div class="cd-list">' + rows + '</div>'
+      + '<div class="wb-sec">其余芯片</div>'
+      + '<div class="cd-list">' + misc + '</div>'
+      + '<div class="wb-sec">改装件强化用芯片</div>'
+      + '<div class="cd-list">'
+      + '<div class="cd-row"><span class="cd-name">强化催化芯片（成功率 +10%，成功才消耗）</span>'
+      + '<span class="cd-n">×' + C.resOf(st, C.CATALYST) + '</span></div>'
+      + '<div class="cd-row"><span class="cd-name">高级词条芯片（必中 + 指定系列 + 卓越）</span>'
+      + '<span class="cd-n">×' + C.affixTotal(st) + '</span></div>'
+      + '</div></div>';
+  }
   function pctText(v) { return (Math.round((Number(v) || 0) * 1000) / 10) + "%"; }
 
   // 库存里的改装件（state.equipment 是 id→数量计数表），按档位降序、同档按名排序
@@ -1161,6 +1235,7 @@
         + '<span class="wb-tab' + (cur.tab === "study" ? " on" : "") + '" data-act="workbench:tab:study">效率研究</span>'
         + '<span class="wb-tab' + (cur.tab === "synth" ? " on" : "") + '" data-act="workbench:tab:synth">图纸合成</span>'
         + '<span class="wb-tab' + (cur.tab === "rig" ? " on" : "") + '" data-act="workbench:tab:rig">改装件强化</span>'
+        + '<span class="wb-tab' + (cur.tab === "decode" ? " on" : "") + '" data-act="workbench:tab:decode">芯片解码</span>'
         + '</div>';
     } else if (cur.type === "equip") {
       tabs = '<div class="wb-tabs">'
@@ -1227,6 +1302,8 @@
       + '<div class="wb-queue">' + queueRows() + '</div>';
     const rightHtml = tabs + (isRigTab()
       ? '<div class="wb-rig-wrap">' + rigEnhancePanel() + '</div>'
+      : isDecodeTab()
+      ? '<div class="wb-rig-wrap">' + chipDecodePanel() + '</div>'
       : (catBar
       + studyHead
       + '<div class="wb-sec">' + (isStudy() ? "选择蓝图" : "选择配方")
@@ -1578,6 +1655,37 @@
     else if (sub === "count") { cur.count = clampN(cur.count + (parseInt(p[2], 10) || 0)); light = "count"; }
     else if (sub === "chip") { cur.count = clampN(parseInt(p[2], 10) || 1); light = "count"; }
     else if (sub === "tab") { cur.tab = p[2]; cur.recipeId = null; cur.studyQuery = ""; cur.studyTier = 0; }
+    // 芯片解码页：解码 / 全部解码 / 自动开关 / 使用技能芯片 / 使用行星·索敌芯片
+    else if (sub === "decode") {
+      const C = CH(), st = state();
+      if (!C || !st) return;
+      const cmd = p[2];
+      const prizeCn = (z) => (z && z.prizeId) ? ((Data().Resources.meta(z.prizeId) || {}).name || z.prizeId) : "?";
+      if (cmd === "go") {
+        const r = C.decodeOne(st);
+        if (!r.ok) { CTX.toast("没有可解码的未知芯片"); return; }
+        CTX.toast("解码：" + prizeCn(r.prize) + (r.second ? " ＋ " + prizeCn(r.second) : ""));
+      } else if (cmd === "all") {
+        const r = C.decodeAll(st);
+        if (!r.ok) { CTX.toast("没有可解码的未知芯片"); return; }
+        CTX.toast("批量解码 " + r.times + " 次（消耗 " + r.chips + " 片）");
+      } else if (cmd === "auto") {
+        const on = C.setAutoEnabled(st, !C.isAutoEnabled(st));
+        CTX.toast("自动解码协议：" + (on ? "已开启" : "已关闭"));
+      } else if (cmd === "use") {
+        const k = p[3];
+        const r = C.useSkillChip(st, k);
+        if (!r.ok) { CTX.toast("没有该技能芯片"); return; }
+        CTX.toast(skillCn(k) + " 全团 +" + r.levels + " 级，持续 10 分钟" + (r.refreshed ? "（已刷新）" : ""));
+      } else if (cmd === "statuse") {
+        const kind = p[3];
+        const r = C.useStatChip(st, kind);
+        if (!r.ok) { CTX.toast("没有该芯片"); return; }
+        CTX.toast(kind === "planet" ? "行星采集装置产出 ×1.10，持续 10 分钟" : "全武器命中 +10，持续 10 分钟");
+      }
+      render();
+      return;
+    }
     // 改装件强化：选件 / 选焦点 / 执行 / 待定落地（1 代「改装件强化」面板动作）
     else if (sub === "rig") {
       const R = RE(), st = state();

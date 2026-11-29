@@ -96,10 +96,13 @@
     return 1 + Math.floor(Math.log(x / 1000 + 1) / Math.log(1.1));
   }
   function crewLevel(state, key) {
+    // 全团最高等级；潜能芯片是「全团 +5 级」，故最高值同样 +5（2026-11-29）。
+    const C = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Chips : null;
+    const buff = (C && C.buffLevelsOf) ? C.buffLevelsOf(state, key) : 0;
     let lv = 1;
     for (const m of ((state && state.members) || [])) {
       if (!m || m.destroyed) continue;
-      const L = levelOfXp((m.skills && m.skills[key]) || 0);
+      const L = levelOfXp((m.skills && m.skills[key]) || 0) + buff;
       if (L > lv) lv = L;
     }
     return lv;
@@ -246,6 +249,31 @@
   }
 
   // ---- 准入校验（不修改任何状态）—— 1 代 :630-671 ----
+  // ---- 潜能芯片（2026-11-29）：强化催化芯片 / 高级词条芯片 ----
+  // 1 代 systems/invention.js:674-720 原式：
+  //   · 催化 +10%（min(1.0)），**成功才消耗**，且与词条芯片互斥（词条是必中，催化无意义）；
+  //   · 词条芯片：必中 + 用玩家自选系列 + 品质恒卓越 + **抵扣校准基体**（仍扣星币与 bp），消耗 1 张。
+  function _Chips() {
+    const w = _W();
+    return (w && w.NSK && w.NSK.Engine) ? (w.NSK.Engine.Chips || null) : null;
+  }
+  function chipPlan(state, o) {
+    const C = _Chips();
+    const op = o || {};
+    const catAvail = !!(C && C.resOf && C.resOf(state, C.CATALYST) > 0);
+    const useCatalyst = !!op.useCatalyst && catAvail;
+    const series = String(op.affixChipSeries || "");
+    const affixAvail = !!(C && series && C.affixStock && C.affixStock(state, series) > 0);
+    const useAffixChip = !!op.useAffixChip && affixAvail;
+    return {
+      useCatalyst: useCatalyst,
+      useAffixChip: useAffixChip,
+      affixSeries: series,
+      // 词条芯片路径下催化无意义（必中），1 代即如此
+      effectiveUseCatalyst: useCatalyst && !useAffixChip,
+    };
+  }
+
   function check(state, opts) {
     const target = findTarget(state, opts);
     if (target.kind === "none") return { ok: false, reason: target.reason };
@@ -269,8 +297,11 @@
     const bp = Number((state && state.res && state.res.bp) || 0);
     if (isk < cost.isk) return { ok: false, reason: "NO_ISK", need: cost.isk, cost: cost };
     if (bp < cost.matrix) return { ok: false, reason: "NO_MATRIX", need: cost.matrix, cost: cost };
+    // 词条芯片顶替校准基体（1 代 rigEnhanceCost：calibrationQty = useAffixChip ? 0 : 1）
+    const plan = chipPlan(state, opts);
+    const needCalib = plan.useAffixChip ? 0 : cost.calibQty;
     const calibHave = calibrationQtyOf(state, cost.calibId);
-    if (calibHave < cost.calibQty) return { ok: false, reason: "NO_CALIBRATION", need: cost.calibQty, cost: cost };
+    if (calibHave < needCalib) return { ok: false, reason: "NO_CALIBRATION", need: needCalib, cost: cost };
 
     return {
       ok: true, target: target, itemId: itemId, tier: tier,
@@ -290,13 +321,15 @@
       return { ok: false, reason: c.reason, gate: c.gate, haveLevel: c.haveLevel, need: c.need, cost: c.cost, success: false, affixes: [] };
     }
     const target = c.target, itemId = c.itemId, tier = c.tier, existing = c.existing, cost = c.cost;
+    const plan = chipPlan(state, o);
 
     // ① 扣费（先于掷骰）
     state.res.credits = Math.max(0, Number(state.res.credits || 0) - cost.isk);
     state.res.bp = Math.max(0, Number(state.res.bp || 0) - cost.matrix);
     // 催化增效（inv_rig_catalyst）：每级 3% 概率不消耗校准基体；星币与 bp 照扣。
     let draw = (typeof o.rng === "function") ? o.rng : Math.random;
-    let calibQty = cost.calibQty;
+    // 词条芯片顶替校准基体 ⇒ 本次不消耗、也不掷「催化增效」的免耗骰（保持 rng 序列与路径一一对应）
+    let calibQty = plan.useAffixChip ? 0 : cost.calibQty;
     const freeLv = researchLevel(state, "inv_rig_catalyst");
     if (calibQty > 0 && freeLv > 0) {
       if (draw() < 0.03 * freeLv) calibQty = 0;
@@ -310,13 +343,24 @@
     }
 
     // ② 掷骰（成功率 / 焦点 / 系列 / 品质共用同一 rng，保证注入时可复现）
+    //    催化芯片：+10%，上限 1.0（1 代 enhanceRig 原式）；词条芯片：必中，不掷成功率骰。
     const roll = draw();
-    const success = roll < c.chance;
+    const effChance = plan.effectiveUseCatalyst ? Math.min(1.0, c.chance + 0.10) : c.chance;
+    const success = plan.useAffixChip ? true : (roll < effChance);
 
     // ②.5 统计（成败都算一次尝试）
     const inv = _inv(state);
     inv.attempts += 1;
     if (success) inv.success += 1;
+    // 芯片消耗：催化「成功才扣」；词条芯片在判定前先行消耗（1 代同：先 spend 再掷骰，必中故等价）
+    const C = _Chips();
+    let catalystUsed = false, affixChipUsed = false;
+    if (success && plan.effectiveUseCatalyst && C && C.resTake) {
+      catalystUsed = C.resTake(state, C.CATALYST, 1);
+    }
+    if (plan.useAffixChip && C && C.takeAffixChip) {
+      affixChipUsed = C.takeAffixChip(state, plan.affixSeries);
+    }
 
     // ③ 失败零产出（资源已扣，目标件原样保留）
     if (!success) {
@@ -327,16 +371,23 @@
     const pool = rigAffixSeries();
     const seriesDef = pool.length ? pool : [{ series: "", label: "", bonusKey: "", category: "" }];
     let picked = null;
-    if (isFocusValid(o.focus)) {
-      if (draw() < c.focusChance) picked = o.focus;
+    let valueIdx = 0;
+    if (plan.useAffixChip) {
+      // 词条芯片：系列 = 玩家自选、品质恒卓越（valueIdx=2），**不消耗任何随机**（1 代同口径）
+      picked = plan.affixSeries;
+      valueIdx = 2;
+    } else {
+      if (isFocusValid(o.focus)) {
+        if (draw() < c.focusChance) picked = o.focus;
+      }
+      if (!picked) {
+        const idx = Math.floor(draw() * seriesDef.length);
+        picked = seriesDef[Math.max(0, Math.min(seriesDef.length - 1, idx))].series;
+      }
+      const qw = qualityWeights(state);
+      const qRoll = draw();
+      valueIdx = qRoll < qw.common ? 0 : (qRoll < qw.common + qw.fine ? 1 : 2);
     }
-    if (!picked) {
-      const idx = Math.floor(draw() * seriesDef.length);
-      picked = seriesDef[Math.max(0, Math.min(seriesDef.length - 1, idx))].series;
-    }
-    const qw = qualityWeights(state);
-    const qRoll = draw();
-    const valueIdx = qRoll < qw.common ? 0 : (qRoll < qw.common + qw.fine ? 1 : 2);
     const def = seriesDef.find(item => item.series === picked) || seriesDef[0];
 
     // 词条强度：以「载体系列自己的 T5 基础值」归一
@@ -365,12 +416,14 @@
       itemId: itemId, tier: tier, affix: affix,
       chance: c.chance, cost: cost,
       roll: roll,
+      catalystUsed: catalystUsed, affixChipUsed: affixChipUsed,
     };
 
     return {
       ok: true, success: true, pending: true, affixes: existing.concat([affix]), affix: affix,
       itemId: itemId, uid: null, cost: cost, roll: roll,
-      catalystSaved: cost.calibQty > 0 && calibQty === 0,
+      chance: effChance, catalystSaved: cost.calibQty > 0 && calibQty === 0,
+      catalystUsed: catalystUsed, affixChipUsed: affixChipUsed,
     };
   }
 

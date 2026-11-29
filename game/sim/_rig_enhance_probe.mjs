@@ -34,7 +34,7 @@ for (const id of ["inv_root", "inv_rig_quality", "inv_rig_theory", "inv_rig_focu
                  "inv_lab_speed", "inv_lab_matrix", "inv_lab_reduce", "inv_lab_xp"]) {
   ok("节点存在 " + id, !!T.byId(id));
 }
-ok("invention 节点 9 个", T.all().filter(n => T.packOf(n) === "invention").length === 9);
+ok("invention 节点 12 个（三支柱齐备）", T.all().filter(n => T.packOf(n) === "invention").length === 12);
 ok("主树 25 节点未动", T.all().filter(n => T.packOf(n) === "main").length === 25);
 ok("invention 覆盖 era 0~4", [...new Set(T.all().filter(n => T.packOf(n) === "invention").map(n => n.era))].sort().join(",") === "0,1,2,3,4");
 // 区内列号：发明按 era、主树按 cat

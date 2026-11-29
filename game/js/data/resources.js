@@ -144,11 +144,16 @@
     "tactic:t5": { id: "tactic:t5", name: "深层适应性样本", icon: "🧬", cat: "tactic", desc: "高频战斗掉落材料（T5），高阶增强剂配方消耗。" },
   };
 
-  // 泰坦材料（④ 泰坦子系统，2026-11-10 新接入）：虫洞原矿 → 精炼合金 → 9 部件 → 3 子总成 → 泰坦。
-  // 虫洞采集闭环产星骸钛晶/相位铱核；其余为制造中间产物。cat:"titan" 独立类目，不进 HUD 常驻条。
+  // 泰坦材料（④ 泰坦子系统，2026-11-10 新接入）：原矿 → 精炼合金 → 9 部件 → 3 子总成 → 泰坦。
+  // 原矿来源（2026-11-29 改）：1 代是「虫洞采集」，本作虫洞延后 → 改由终局死亡空间 8/10、10/10
+  //   清场固定产出（engine/deathspace.js TITAN_ORE_DROP）；其余为制造中间产物。
+  //   cat:"titan" 独立类目，不进 HUD 常驻条。
   const TITAN = {
-    star_corpse_titanium: { id: "star_corpse_titanium", name: "星骸钛晶", icon: "💎", img: "assets/icons/titan-materials/starward_titanium.webp", cat: "titan", from: "wormhole", desc: "虫洞采集产出的泰坦原生矿晶，泰坦合金冶炼的唯一来源。" },
-    phase_iridium_core:   { id: "phase_iridium_core",   name: "相位铱核", icon: "🔮", img: "assets/icons/titan-materials/starward_titanium.webp", cat: "titan", from: "wormhole", desc: "虫洞采集产出的相位铱核，泰坦能量合金冶炼来源。" },
+    // ⚠️ 原 `from:"wormhole"` 已删（2026-11-29）：wormhole 不是资源键，仓库详情卡会把它当
+    //    「提炼自」上游渲染成裸英文 "wormhole"；且虫洞延后期间这会变成零产出死链。
+    //    来源改写进 desc，产出改由终局死亡空间 8/10、10/10 清场（deathspace.js TITAN_ORE_DROP）。
+    star_corpse_titanium: { id: "star_corpse_titanium", name: "星骸钛晶", icon: "💎", img: "assets/icons/titan-materials/starward_titanium.webp", cat: "titan", desc: "泰坦原生矿晶，泰坦结构合金的唯一来源。终局死亡空间（8/10 军事复合体等、10/10 先驱深渊回响）清场固定产出。" },
+    phase_iridium_core:   { id: "phase_iridium_core",   name: "相位铱核", icon: "🔮", img: "assets/icons/titan-materials/starward_titanium.webp", cat: "titan", desc: "相位铱核，泰坦相能合金的来源。终局死亡空间（8/10 军事复合体等、10/10 先驱深渊回响）清场固定产出。" },
     titan_struct_alloy:   { id: "titan_struct_alloy",   name: "泰坦结构合金", icon: "🟦", img: "assets/icons/ship-components/base_hull.webp", cat: "titan", desc: "由星骸钛晶冶炼的泰坦结构合金，制造舰体类部件。" },
     titan_phase_alloy:    { id: "titan_phase_alloy",    name: "泰坦相能合金", icon: "🟪", img: "assets/icons/ship-components/base_hull.webp", cat: "titan", desc: "由相位铱核冶炼的泰坦相能合金，制造武器/核心类部件。" },
     titan_composite_plate: { id: "titan_composite_plate", name: "泰坦复合板", icon: "🟫", img: "assets/icons/ship-components/base_hull.webp", cat: "titan", desc: "由两种原生矿复合冶炼的泰坦复合板，高强结构件。" },
@@ -207,7 +212,32 @@
     ds_tk_precursor_10: { id: "ds_tk_precursor_10", name: "先驱深渊回响通行密钥", icon: "🔑", cat: "special", desc: "进入先驱10/10深渊回响的通行密钥。先驱副本入口暂未开放，密钥数据先落库。" },
   };
 
-  const ALL = Object.assign({}, TOP, ORE, GAS, MINERAL, COMPONENT, BLUEPRINT, AMMO, PLANET, MOON_ORE, TACTIC, TITAN, CARGO, DS_TICKET);
+  // 潜能芯片（2026-11-29，1 代 resources.js:321-350 + systems/invention.js 奖池）
+  //   源芯片 chip_unknown = 1 代「未知的潜能芯片」，精英 3% / 首领 20% 掉落；
+  //   解码奖池 15 项：9 技能模块 + 行星工业 / 索敌两条独立 buff + 强化催化芯片 + 高级词条芯片。
+  //   ⚠️ 词条芯片是**单件**（系列记账在 state.chips.affix，由 Engine.Chips 管），
+  //      与 1 代后期「13 个系列各成一件」的拆分不同 —— 本作资源键必须静态登记进 ALL，
+  //      而系列名来自 Equipment 数据（加载顺序晚于本文件），拆 13 件会把显示名硬编码成副本。
+  const CHIP = {
+    chip_unknown: { id: "chip_unknown", name: "未知的潜能芯片", icon: "🧩", cat: "special", desc: "据点精英 3% / 首领 20% 掉落。在发明舱「芯片解码」里解出技能模块、催化芯片或词条芯片。" },
+    chip_sk_mining: { id: "chip_sk_mining", name: "潜能芯片 · 采矿", icon: "⛏", cat: "special", desc: "使用后全团「采矿」技能 +5 级，持续 10 分钟（重复使用只刷新时长）。" },
+    chip_sk_gas: { id: "chip_sk_gas", name: "潜能芯片 · 采气", icon: "💨", cat: "special", desc: "使用后全团「采气」技能 +5 级，持续 10 分钟。" },
+    chip_sk_archaeology: { id: "chip_sk_archaeology", name: "潜能芯片 · 考古", icon: "🏺", cat: "special", desc: "使用后全团「考古」技能 +5 级，持续 10 分钟。" },
+    chip_sk_refine: { id: "chip_sk_refine", name: "潜能芯片 · 冶炼", icon: "🔥", cat: "special", desc: "使用后全团「冶炼」技能 +5 级，持续 10 分钟。" },
+    chip_sk_manufacture: { id: "chip_sk_manufacture", name: "潜能芯片 · 制造", icon: "⚙", cat: "special", desc: "使用后全团「制造」技能 +5 级，持续 10 分钟（对应 1 代舰船/装备/增效剂工程三条合并）。" },
+    chip_sk_combatLaser: { id: "chip_sk_combatLaser", name: "潜能芯片 · 激光", icon: "🔆", cat: "special", desc: "使用后全团「激光」技能 +5 级，持续 10 分钟。" },
+    chip_sk_combatTurret: { id: "chip_sk_combatTurret", name: "潜能芯片 · 炮台", icon: "🔫", cat: "special", desc: "使用后全团「炮台」技能 +5 级，持续 10 分钟。" },
+    chip_sk_missile: { id: "chip_sk_missile", name: "潜能芯片 · 导弹", icon: "🚀", cat: "special", desc: "使用后全团「导弹」技能 +5 级，持续 10 分钟。" },
+    chip_sk_defense: { id: "chip_sk_defense", name: "潜能芯片 · 防御", icon: "🛡", cat: "special", desc: "使用后全团「防御」技能 +5 级，持续 10 分钟（对应 1 代防御/护盾/装甲/舰体四条合并）。" },
+    chip_sk_piloting: { id: "chip_sk_piloting", name: "潜能芯片 · 驾驶", icon: "🧭", cat: "special", desc: "使用后全团「驾驶」技能 +5 级，持续 10 分钟。" },
+    chip_sk_capacitor: { id: "chip_sk_capacitor", name: "潜能芯片 · 电容管理", icon: "🔋", cat: "special", desc: "使用后全团「电容管理」技能 +5 级，持续 10 分钟。" },
+    chip_buff_planet: { id: "chip_buff_planet", name: "潜能芯片 · 行星工业", icon: "🪐", cat: "special", desc: "本作行星工业不是技能（采集装置产出不吃成员技能），故改为：使用后行星采集装置产出 ×1.10，持续 10 分钟。" },
+    chip_buff_targeting: { id: "chip_buff_targeting", name: "潜能芯片 · 索敌", icon: "🎯", cat: "special", desc: "本作无索敌技能，故改为：使用后全武器命中 +10 点，持续 10 分钟。" },
+    chip_cat: { id: "chip_cat", name: "强化催化芯片", icon: "⚗", cat: "special", desc: "改装件强化时勾选使用：本次成功率 +10%（上限 90%）；**成功才消耗**，失败不扣。" },
+    chip_affix: { id: "chip_affix", name: "高级词条芯片", icon: "💎", cat: "special", desc: "改装件强化时勾选使用：本次词条必为芯片对应的系列、品质必为「卓越」；成功才消耗。" },
+  };
+
+  const ALL = Object.assign({}, TOP, ORE, GAS, MINERAL, COMPONENT, BLUEPRINT, AMMO, PLANET, MOON_ORE, TACTIC, TITAN, CARGO, DS_TICKET, CHIP);
 
   // 增强剂瓶身（booster:<id>）与战术材料（tactic:*）的显示名回退：
   // 增强剂数据由 js/lib/eveidle/data/boosters.js 运行时全局加载（window.BOOSTER_ITEMS），
@@ -273,6 +303,23 @@
       ammo_laser: 300, ammo_missile: 300, ammo_cannon: 300,
       planet_lava: 0, planet_gas: 0, planet_ice: 0, planet_plasma: 0, planet_bio: 0, planet_mag: 0,
       ga_moon: 0, pt_moon: 0, hf_moon: 0, os_moon: 0, pm_moon: 0, rb_moon: 0,
+      // 潜能芯片（2026-11-29）：解码产物，新档全 0。
+      // ⚠️ 必须与 Resources.CHIP 的键集合同步 —— 漏一个就会让 state.res[key] 是 undefined
+      //    （算式里 NaN、UI 显示 undefined），探针 _chip_probe 有专项断言守这条。
+      chip_unknown: 0, chip_cat: 0, chip_affix: 0,
+      chip_sk_mining: 0, chip_sk_gas: 0, chip_sk_archaeology: 0, chip_sk_refine: 0,
+      chip_sk_manufacture: 0, chip_sk_combatLaser: 0, chip_sk_combatTurret: 0, chip_sk_missile: 0,
+      chip_sk_defense: 0, chip_sk_piloting: 0, chip_sk_capacitor: 0,
+      chip_buff_planet: 0, chip_buff_targeting: 0,
+      // 泰坦材料（2026-11-29）：18 键全 0。此前漏在本表外 → 新档 state.res[键] 是 undefined，
+      //   冶炼/强化成本检查读到 undefined（NaN 风险），且仓库面板显示空白。
+      //   ⚠️ 与 Resources.TITAN 的键集合同步，_titan_probe 有双向守护断言。
+      star_corpse_titanium: 0, phase_iridium_core: 0,
+      titan_struct_alloy: 0, titan_phase_alloy: 0, titan_composite_plate: 0,
+      titan_hull_plate: 0, titan_hull_frame: 0, titan_hull_reinforcement: 0,
+      titan_weapon_barrel: 0, titan_weapon_core: 0, titan_weapon_mount: 0,
+      titan_core_reactor: 0, titan_core_computer: 0, titan_core_shield: 0,
+      titan_hull_assembly: 0, titan_weapon_assembly: 0, titan_core_assembly: 0,
     };
   }
 
@@ -292,5 +339,5 @@
     "planet_lava", "planet_gas", "planet_ice", "planet_plasma", "planet_bio", "planet_mag",
     "ga_moon", "pt_moon", "hf_moon", "os_moon", "pm_moon", "rb_moon"];
 
-  return { TOP, ORE, GAS, MINERAL, MOON_ORE, COMPONENT, BLUEPRINT, AMMO, PLANET, TACTIC, TITAN, CARGO, ALL, HUD_ORDER, startingResources, meta };
+  return { TOP, ORE, GAS, MINERAL, MOON_ORE, COMPONENT, BLUEPRINT, AMMO, PLANET, TACTIC, TITAN, CARGO, CHIP, ALL, HUD_ORDER, startingResources, meta };
 });

@@ -126,6 +126,15 @@
       }
     } catch (e) { /* 发明状态迁移失败不阻断读档 */ }
 
+    // 植入体（2026-11-29，1 代 state.implants）：旧档补空对象。
+    // **不升 STATE_VERSION**（沿用 ensure*() 既有模式）；脏值一律清空而非猜测修复。
+    try {
+      const IM = (typeof window !== "undefined" && window.NSK && window.NSK.Engine)
+        ? window.NSK.Engine.Implants : null;
+      if (IM && IM.ensure) IM.ensure(s);
+      else if (!s.implants || typeof s.implants !== "object" || Array.isArray(s.implants)) s.implants = {};
+    } catch (e) { /* 植入体状态迁移失败不阻断读档 */ }
+
     // 泰坦门禁状态（④ 泰坦子系统，2026-11-10）：旧档补 legion.formed / starMapDone
     if (!s.legion || typeof s.legion !== "object") s.legion = { formed: false };
     if (typeof s.legion.formed !== "boolean") s.legion.formed = false;

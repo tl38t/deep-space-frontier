@@ -33,6 +33,46 @@
   function _E() {
     return (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine : null;
   }
+  // 植入体掉落（2026-11-29，1 代固定 5% / 仅 6/10 三处）。确定性种子：
+  // rngSeed ^ siteId 哈希 ^ 已清本数 —— 在线逐本与离线折叠走同一序列，不出现「挂机回来白给/白不给」。
+  function _impDrop(state, siteId, books) {
+    const E = _E();
+    const IM = E ? E.Implants : null;
+    if (!IM) return null;
+    const seed = ((Number(state && state.rngSeed) || 0) ^ _hashStr(String(siteId))
+      ^ Math.imul((Number(state.dsClears && state.dsClears[siteId]) || 0) + 1, 0x9E3779B1)) >>> 0;
+    const rng = (window.NSK && window.NSK.Core && window.NSK.Core.makeRng) ? window.NSK.Core.makeRng(seed) : null;
+    if (!rng) return null;
+    return books > 1 ? IM.dropDeathspaceMany(state, siteId, books, rng) : IM.dropDeathspace(state, siteId, rng);
+  }
+  function _hashStr(s) {
+    let h = 0x811c9dc5 >>> 0;
+    for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
+    return h >>> 0;
+  }
+
+  // 泰坦原矿产出（2026-11-29 补死链）：1 代是「虫洞采集」，本作虫洞按用户指令延后，
+  // 而 star_corpse_titanium / phase_iridium_core 原本零产出、被 3 条冶炼配方 + tier≥5 舰船强化消耗
+  // ⇒ 泰坦整链（合金→9 部件→3 总成→泰坦舰）玩家永远走不通。改由终局死亡空间清场固定产出：
+  //   8/10 三处 → 40 / 30；10/10 先驱 → 80 / 60。
+  // ⚠️ 数值为**提议值待标定**。算式（由 _titan_probe 用真实配方递归展开校验）：
+  //   1 艘泰坦 = 165 结构合金 + 195 相能合金 + 84 复合板
+  //   ⇒ 星骸 165×3+84 = 579、相位 195×3+84 = 669（recipes.js:43-45,93-105 + ships.js:81）。
+  //   当前参数下主刷 8/10 约 15 / 23 次清场、主刷 10/10 约 8 / 12 次。
+  // ⚠️ 10/10 先驱站点（precursor_ded_10_10，band 0）当前 UI 判定为「暂未开放」，
+  //    该档掉落等底层深渊星带开放后自动生效，不是死代码，别删。
+  const TITAN_ORE_DROP = {
+    8: { star_corpse_titanium: 40, phase_iridium_core: 30 },
+    10: { star_corpse_titanium: 80, phase_iridium_core: 60 },
+  };
+  function titanOreOf(site, books) {
+    const t = TITAN_ORE_DROP[site && site.dedTier];
+    if (!t) return null;
+    const n = Math.max(1, Number(books) || 1);
+    const out = {};
+    for (const k in t) out[k] = t[k] * n;
+    return out;
+  }
   function _siteById(id) {
     const D = _D();
     return (D && D.DeathSpace && D.DeathSpace.byId) ? D.DeathSpace.byId(id) : null;
@@ -362,6 +402,12 @@
         state.stats.deathspace.clears++;
         state.stats.deathspace.waves += site.waves.length;
       }
+      // 植入体·舰构精通（1 代固定 5% / 仅 6/10 三处，清 1 本掷 1 次）
+      const got = _impDrop(state, site.id, 1);
+      if (got) acc.implants = (acc.implants || []).concat([got]);
+      // 泰坦原矿（8/10、10/10 清场固定产出，每本一份）
+      const to = titanOreOf(site, 1);
+      if (to) for (const k in to) acc.drops[k] = (acc.drops[k] || 0) + to[k];
     };
 
     if (dt <= 0) return acc;
@@ -445,9 +491,19 @@
     const dr = foldSiteDrops(state, site, k, Math.random);
     acc.drops[site.coreMaterial] = dr.core;
     acc.drops[site.protocolMaterial] = dr.proto;
+    // 泰坦原矿：折叠 k 本 = 每本一份 × k（确定性，不掷骰 —— 与逐本路径逐值相等）
+    {
+      const toK = titanOreOf(site, k);
+      if (toK) for (const tk in toK) acc.drops[tk] = (acc.drops[tk] || 0) + toK[tk];
+    }
     // 探针掉落：折叠整本一次算（写 state.archaeology.probes），账本单独记供 UI 显示。
     const pdr = foldProbeDrops(state, site, k, Math.random);
     for (const pid in pdr) acc.probeDrops[pid] = (acc.probeDrops[pid] || 0) + pdr[pid];
+    // 植入体·舰构精通：折叠 k 本只掷 1 次，概率 1-(1-0.05)^k（与逐本独立同分布，O(1)）
+    {
+      const gotImp = _impDrop(state, site.id, k);
+      if (gotImp) acc.implants = (acc.implants || []).concat([gotImp]);
+    }
     // 逐敌状态作废（折叠跨过 k 本，下一本按新编队满血重建）
     if (state.combatEnemies) delete state.combatEnemies[dk];
     run.wave = 1;
@@ -472,5 +528,7 @@
     binomial: binomial,
     expectedBook: expectedBook,
     siteForNode: _siteForNode,
+    titanOreOf: titanOreOf,
+    TITAN_ORE_DROP: TITAN_ORE_DROP,
   };
 });

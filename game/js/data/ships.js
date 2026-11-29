@@ -398,22 +398,25 @@
   //   2026-11-27 防御技能对回 1 代口径：1 代 shieldOperation/armorReinforcement/hullEngineering
   //   三个技能各管一层容量（selectors.js:2532/2544/2555，均 ×(1+lv×0.03)），本作三合一为 defense，
   //   故同一系数作用于三层。此前 defense 被接进 combat 的 dmgRedRaw（减伤），1 代技能从不产生减伤，已废除。
-  function maxHp(shipId, enhLvl, capBonus, rigCap) {
+  // impCap：植入体三围乘区（1 代 `getImplantBonuses().hpCap[layer]`，priority 55 独立乘区，连乘）
+  function maxHp(shipId, enhLvl, capBonus, rigCap, impCap) {
     const s = SHIPS[shipId];
     if (!s) return { shield: 100, armor: 100, structure: 100 };
     // 舰船级 HP 容量加成（1 代 shield/armor/structureCapacity，全局生效 = 舰船本体属性，与 1 代一致）
     const b = s.bonuses || {};
     const c = (typeof capBonus === "number" && isFinite(capBonus)) ? capBonus : 0;
     const rc = rigCap || {};
+    const ic = impCap || {};
+    const ip = (layer) => (typeof ic[layer] === "number" && isFinite(ic[layer])) ? ic[layer] : 1;
     const enh = (enhLvl && enhLvl > 0)
       ? (function () { const SE = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.ShipEnhancement : null; return SE ? SE.getBonuses(shipId, enhLvl).hpMultiplier : 1; })()
       : 1;
     return {
       // 三乘区连乘：1 代 selectors.js:2532/2544/2555 + combat-modifiers.js:31
       //   （priority 10 船体、20 技能、50 rig），逐条 `value *= amount`，不复利合并。
-      shield: s.hp.shield * (1 + (b.shieldCapacity || 0)) * (1 + c) * (1 + (rc.shieldCapacityPercent || 0)) * enh,
-      armor: s.hp.armor * (1 + (b.armorCapacity || 0)) * (1 + c) * (1 + (rc.armorCapacityPercent || 0)) * enh,
-      structure: s.hp.structure * (1 + (b.structureCapacity || 0)) * (1 + c) * (1 + (rc.structureCapacityPercent || 0)) * enh,
+      shield: s.hp.shield * (1 + (b.shieldCapacity || 0)) * (1 + c) * (1 + (rc.shieldCapacityPercent || 0)) * ip("shield") * enh,
+      armor: s.hp.armor * (1 + (b.armorCapacity || 0)) * (1 + c) * (1 + (rc.armorCapacityPercent || 0)) * ip("armor") * enh,
+      structure: s.hp.structure * (1 + (b.structureCapacity || 0)) * (1 + c) * (1 + (rc.structureCapacityPercent || 0)) * ip("structure") * enh,
     };
   }
   // 成员级三围上限：maxHp + 防御技能容量 + rig 谐振容量。
@@ -422,7 +425,8 @@
   function maxHpOf(m, state) {
     if (!m) return maxHp(m, 0, 0);
     const eng = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine : null;
-    const bonus = (eng && eng.Settle && eng.Settle.defenseCapBonus) ? eng.Settle.defenseCapBonus(m) : 0;
+    // 传 state 让「潜能芯片 · 防御」的全团 +5 级也进三围上限（无 state 时退化为旧行为）
+    const bonus = (eng && eng.Settle && eng.Settle.defenseCapBonus) ? eng.Settle.defenseCapBonus(m, state) : 0;
     let rigCap = null;
     if (state && m.fitted && Array.isArray(m.fitted.rig) && m.fitted.rig.length && eng && eng.RigResonance) {
       const mods = eng.RigResonance.modifiersOf(state, m);
@@ -432,7 +436,12 @@
         structureCapacityPercent: mods.structureCapacityPercent || 0,
       };
     }
-    return maxHp(m.shipId, m.enhancementLevel, bonus, rigCap);
+    return maxHp(m.shipId, m.enhancementLevel, bonus, rigCap, (function () {
+      // 植入体三围乘区（1 代 getImplantBonuses().hpCap，账号级全船生效）
+      const I = (eng && eng.Implants) ? eng.Implants : null;
+      if (!I || !state) return null;
+      return { shield: I.hpCapMult(state, "shield"), armor: I.hpCapMult(state, "armor"), structure: I.hpCapMult(state, "structure") };
+    })());
   }
   function upgradeCost(lv) {
     // lv = 当前等级，返回升到下一级的代价

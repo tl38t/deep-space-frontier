@@ -259,7 +259,12 @@
     }
     if (req.skill) {
       const mink = req.min == null ? 1 : req.min;
-      const lv = member && member.skills ? levelOf(member.skills[req.skill]) : 0;
+      // 潜能芯片的全团 +5 级也算「当前等级」（state 在本函数作用域内，见下方 req.res 分支）
+      const _E = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine : null;
+      const _S = _E ? _E.Settle : null;
+      const lv = (member && member.skills)
+        ? ((state && _S && _S.skillLvOf) ? _S.skillLvOf(state, member, req.skill) : levelOf(member.skills[req.skill]))
+        : 0;
       if (lv < mink) return { ok: false, err: "需要技能等级 " + mink + "（当前 " + lv + "）" };
     }
     if (req.res) {

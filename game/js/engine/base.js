@@ -577,10 +577,12 @@
     return null;
   }
 
-  function memberSkillLv(m, key) {
+  // state 可选：传了就走 Settle.skillLvOf（含潜能芯片的全团 +5 级），不传退化为成员自身等级。
+  function memberSkillLv(m, key, state) {
     const E = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine : null;
     const S = E && E.Settle;
     if (!S || !S.levelOf || !m || !m.skills || !key) return 1;
+    if (state && S.skillLvOf) return S.skillLvOf(state, m, key);
     return S.levelOf(m.skills[key] || 0);
   }
 
@@ -598,7 +600,7 @@
   function stationSpeedMult(state, queueType) {
     const w = stationWorker(state, queueType);
     if (!w) return UNMANNED_PENALTY;
-    return 1 / (1 + memberSkillLv(w.member, w.skill) * 0.02);
+    return 1 / (1 + memberSkillLv(w.member, w.skill, state) * 0.02);
   }
 
   return {

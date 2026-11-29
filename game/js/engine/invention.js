@@ -125,9 +125,12 @@
     return out;
   }
 
-  // 逐批确定性掷骰：种子 = rngSeed ^ 该批起始毫秒 ^ 语义盐，纯整数哈希 → [0,1)。
-  // 与 production.js 的「双倍产出」同口径（那里用 Core.makeRng，这里一个数够用，不建流）。
-  // 在线 / 离线同一 startedAt ⇒ 同一结果，绝不出现「挂机回来图纸白扣」的争议。
+  // 逐循环确定性掷骰：种子 = rngSeed ^ 图纸键哈希 ^ (循环序号+1) ^ 语义盐 → 纯整数哈希 [0,1)。
+  // ⚠️ 2026-11-29 修正：最初拿「该批起始毫秒」当盐，结果在线逐帧推进与离线跳帧推进的批边界不同
+  //    → 同一存档两种路径算出不同的免耗次数（探针当场抓到 bp 差 1）。改按**循环序号**后，
+  //    「某张图纸的第 n 个循环免不免耗」成为存档内的确定事实：分帧无关、在线离线无关、重开无关。
+  //    代价是失去 1 代那种「逐次独立随机」的手感 —— 但本作 tick 管线禁用 Math.random，
+  //    确定性优先；且该节点本身是本作扩展（1 代无免耗机制），不受「照搬 1 代」约束。
   function hash01(seed) {
     let x = seed >>> 0;
     x ^= x >>> 16; x = Math.imul(x, 0x7feb352d) >>> 0;
@@ -135,17 +138,30 @@
     x ^= x >>> 16;
     return (x >>> 0) / 4294967296;
   }
-  function rollFreeMatrix(state, stampMs) {
+  function strHash(s) {
+    let h = 0x811c9dc5 >>> 0;
+    const t = String(s || "");
+    for (let i = 0; i < t.length; i++) { h ^= t.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
+    return h >>> 0;
+  }
+  // 该图纸已完成的循环总数 = 下一个要跑的循环序号（ME/TE 共用一条序列，与 1 代共用池一致）。
+  function cycleIndexOf(state, key) {
+    const e = entry(state, key, false);
+    if (!e) return 0;
+    return (Number(e.meCount) || 0) + (Number(e.teCount) || 0);
+  }
+  function rollFreeMatrix(state, cycleIndex, key) {
     const p = matrixFreeChance(state);
     if (!(p > 0)) return false;
-    const seed = (((Number(state && state.rngSeed) || 0) ^ Math.imul((Number(stampMs) || 0) | 0, 0x85EBCA77)) ^ 0x4D4154) >>> 0;
+    const idx = Math.max(0, Number(cycleIndex) || 0);
+    const seed = (((Number(state && state.rngSeed) || 0) ^ strHash(key) ^ Math.imul(idx + 1, 0x85EBCA77)) ^ 0x4D4154) >>> 0;
     return hash01(seed) < p;
   }
-  // 队列续批入口：按「该批起始时刻」重算一份费用（图纸可能免耗）。
-  function nextCycleCost(state, key, stampMs) {
+  // 队列续批入口：按该图纸的「下一循环序号」重算一份费用（可能免耗图纸）。
+  function nextCycleCost(state, key) {
     const bp = blueprintByKey(key);
     if (!bp) return null;
-    return cycleCostFor(state, bp, rollFreeMatrix(state, stampMs));
+    return cycleCostFor(state, bp, rollFreeMatrix(state, cycleIndexOf(state, key), key));
   }
   function xpForBlueprintIn(state, bp) {
     if (!bp) return 0;
@@ -344,9 +360,9 @@
     const d = dir === "te" ? "te" : "me";
     const paid = !!(opts && opts.paid);
     if (!paid) {
-      // 独立调用（探针 / 非队列路径）：减免扩容照叠；「矩阵循环」的免耗只走队列逐批路径
-      // ——那里有批次时间戳可派生成确定性种子，独立调用没有，按必耗处理（宁严不松）。
-      const cost = cycleCostFor(state, bp, false);
+      // 独立调用（探针 / 非队列路径）：减免扩容照叠；免耗按「该图纸的下一循环序号」掷骰 ——
+      // 与队列续批**同一个函数、同一个序号**，保证两条路径对同一循环给出同一份费用。
+      const cost = cycleCostFor(state, bp, rollFreeMatrix(state, cycleIndexOf(state, key), key));
       const res = state.res || (state.res = {});
       for (const k in cost) {
         if (!Object.prototype.hasOwnProperty.call(cost, k)) continue;
@@ -372,7 +388,7 @@
     // 支柱③（蓝图效率）运行时访问器
     LAB_SPEED_PER_LV, LAB_FREE_PER_LV, LAB_CREDIT_PER_LV, LAB_XP_MULT,
     labSpeedMult, matrixFreeChance, creditCutPerCycle, creditPerCycle,
-    cycleSecondsFor, cycleCostFor, rollFreeMatrix, nextCycleCost, xpForBlueprintIn,
+    cycleSecondsFor, cycleCostFor, rollFreeMatrix, nextCycleCost, cycleIndexOf, xpForBlueprintIn,
     ensure, entry, countOf, milestoneLevel, reductionFor, nextMilestone,
     meReduction, teReduction, meReductionForRecipe, teReductionForRecipe,
     applyMeReduction, applyMeReductionLegacy,

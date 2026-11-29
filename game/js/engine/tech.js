@@ -163,7 +163,7 @@
     if (!state || !B || !B.stationedOfType) return 1;
     const w = B.stationedOfType(state, "invent");
     if (!w) return B.UNMANNED_PENALTY || 1.4;
-    return 1 / (1 + (B.memberSkillLv ? B.memberSkillLv(w, "research") : 1) * 0.02);
+    return 1 / (1 + (B.memberSkillLv ? B.memberSkillLv(w, "research", state) : 1) * 0.02);
   }
 
   function start(state, id, now) {

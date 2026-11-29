@@ -2359,3 +2359,40 @@ img.res-img { width: 1.15em; height: 1.15em; object-fit: contain; vertical-align
 /* 舱段库引导（2026-11-25：建造入口移到总装船坞工作台，右栏只保留一行指引） */
 .mod-stock .bs-build-hint{margin-top:8px;padding:6px 7px;border-top:1px solid rgba(66,110,139,.3);font-size:9px;line-height:1.5;color:var(--dim)}
 .mod-stock .bs-build-hint b{color:var(--cyan)}
+
+/* ===== 发明舱 · 芯片解码页（2026-11-29）===== */
+.iv-decode { padding: 2px 0 6px; }
+.cd-top { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 10px; margin-bottom: 8px;
+  background: linear-gradient(180deg, var(--card-a), var(--card-b)); border: 1px solid var(--line); border-radius: 5px; }
+.cd-top > span { color: var(--dim); font-size: 13px; }
+.cd-top > span b { color: var(--acc); font-family: var(--font-tech); font-size: 16px; margin-left: 4px; }
+.cd-top .wb-add { margin-left: auto; }
+.cd-top .wb-add + .wb-add { margin-left: 0; }
+.cd-auto { display: flex; align-items: center; gap: 8px; padding: 6px 10px; margin-bottom: 8px;
+  border: 1px dashed var(--line); border-radius: 5px; font-size: 13px; color: var(--dim); }
+.cd-auto em { font-style: normal; font-size: 12px; opacity: .75; }
+.cd-auto.off { opacity: .6; }
+.cd-live { padding: 6px 10px; margin-bottom: 8px; border-left: 2px solid var(--good); background: rgba(98,213,175,.08);
+  font-size: 13px; color: var(--fg); }
+.cd-live.dim { border-left-color: var(--line); background: none; color: var(--dim); }
+.cd-list { display: flex; flex-direction: column; gap: 4px; }
+.cd-row { display: flex; align-items: center; gap: 8px; padding: 5px 10px;
+  background: linear-gradient(180deg, var(--card-a), var(--card-b)); border: 1px solid var(--line); border-radius: 5px; }
+.cd-name { flex: 1; font-size: 13px; color: var(--fg); }
+.cd-n { font-family: var(--font-tech); font-size: 13px; color: var(--dim); min-width: 42px; text-align: right; }
+.cd-row .wb-add { padding: 2px 10px; font-size: 12px; }
+
+/* 植入体面板（2026-11-29）：账号级永久被动，已激活高亮 */
+.imp-sec { margin: 10px 0 6px; font-size: 12px; color: var(--dim); letter-spacing: .04em; }
+.imp-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 8px; }
+.imp-card { display: flex; align-items: flex-start; gap: 8px; padding: 8px 10px;
+  background: linear-gradient(180deg, var(--card-a), var(--card-b));
+  border: 1px solid var(--line); border-radius: 6px; opacity: .62; }
+.imp-card.on { opacity: 1; border-color: rgba(98,213,175,.55); box-shadow: 0 0 0 1px rgba(98,213,175,.18) inset; }
+.imp-ico { font-size: 20px; line-height: 1.1; flex: 0 0 auto; }
+.imp-body { flex: 1; min-width: 0; }
+.imp-name { font-size: 13px; color: var(--fg); margin-bottom: 2px; }
+.imp-desc { font-size: 12px; color: var(--acc); margin-bottom: 3px; }
+.imp-get { font-size: 11px; color: var(--dim); line-height: 1.35; }
+.imp-st { flex: 0 0 auto; font-size: 11px; color: var(--dim); padding-top: 2px; }
+.imp-card.on .imp-st { color: var(--good); }

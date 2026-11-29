@@ -181,8 +181,7 @@
     if (!B || !B.stationedOfType || !S || !state) return { hitAdd: 0, dmgMult: 1 };
     const m = B.stationedOfType(state, "command");
     if (!m) return { hitAdd: 0, dmgMult: 1 };
-    const sk = m.skills || {};
-    const lv = (S.levelOf(sk.combatLaser || 0) + S.levelOf(sk.combatTurret || 0) + S.levelOf(sk.missile || 0)) / 3;
+    const lv = (S.skillLvOf(state, m, "combatLaser") + S.skillLvOf(state, m, "combatTurret") + S.skillLvOf(state, m, "missile")) / 3;
     return { hitAdd: lv * 2, dmgMult: 1 + lv * 0.01 };
   }
 
@@ -206,6 +205,14 @@
     const shipPrefT2 = !!(AS && m && AS.prefOf(state, m.id));
     const Th = (state && typeof window !== "undefined" && window.NSK && window.NSK.Engine && window.NSK.Engine.Tech) ? window.NSK.Engine.Tech : null;
     const techHit = (Th && Th.hitBonus) ? Th.hitBonus(state) : 0;   // 科技树·精准瞄准（加性，独立于指挥塔）
+    // 潜能芯片·索敌（2026-11-29）：本作无索敌技能，1 代该芯片 +5 级改为「全武器命中 +10 点」10 分钟，
+    // 与科技树 hitBonus 同一加性位（1 代 targeting 也是加性进命中）。
+    const ChipsC = (state && typeof window !== "undefined" && window.NSK && window.NSK.Engine && window.NSK.Engine.Chips) ? window.NSK.Engine.Chips : null;
+    const chipHit = (ChipsC && ChipsC.hitAdd) ? ChipsC.hitAdd(state) : 0;
+    // 植入体（2026-11-29）：1 代 getImplantBonuses 是**账号级一次性聚合**，这里每船取一次。
+    //   weaponDamage → 乘进该型武器伤害；repair → 乘进维修池。均为独立乘区连乘。
+    const ImpC = (state && typeof window !== "undefined" && window.NSK && window.NSK.Engine && window.NSK.Engine.Implants) ? window.NSK.Engine.Implants : null;
+    const impB = (ImpC && ImpC.bonuses) ? ImpC.bonuses(state) : null;
     const out = {
       weapons: [], dpsByType: { laser: 0, missile: 0, cannon: 0 },
       ammoRate: { laser: 0, missile: 0, cannon: 0 },
@@ -236,17 +243,19 @@
         out.fuelPerVolley += (c.fuelCost || 0);   // 1 代每齐射燃料 = Σ参战装备 combat.fuelCost（武器+维修+损伤控制）
         if (c.kind === "weapon") {
           const skKey = SKILL_OF_WEAPON[c.weaponType];
-          const lv = (Settle && m.skills && skKey) ? Settle.levelOf(m.skills[skKey]) : 1;
+          const lv = (Settle && Settle.skillLvOf && skKey) ? Settle.skillLvOf(state, m, skKey) : 1;
           // T2 弹药是否可用：该船开关开 + 该型 T2 栈有货（逐型判定，段首快照）
           const useT2 = shipPrefT2 && !!(AS && AS.getSelectedHasT2(state, c.weaponType));
           const ammoProps = (useT2 && AS) ? AS.getAmmoTierProps("T2") : null;
           const ammoHit = ammoProps ? ammoProps.hitMult : 1;
           const ammoDmg = ammoProps ? ammoProps.dmgMult : 1;
-          const ht = ((c.baseHit || 100) + lv * 4 + hitAdd + techHit + (shipB.hitBonus || 0)) * ammoHit;  // 1 代命中加值 × T2 hitMult（combat.js:1783）
+          const ht = ((c.baseHit || 100) + lv * 4 + hitAdd + techHit + chipHit + (shipB.hitBonus || 0)) * ammoHit;  // 1 代命中加值 × T2 hitMult（combat.js:1783）
           const hitChance = hitCoeff(ht, evasion);                  // 1 代命中公式 hit^1.4/(hit^1.4+dodge^1.4)
           // 增强剂武器伤害乘区（忠实 1 代 combat.js:1788-1792：按主武器 weaponType 查 weaponDamageMultiplier 表）
           const wbm = (eff && eff.weaponDamageMultiplier && eff.weaponDamageMultiplier[c.weaponType]) ? eff.weaponDamageMultiplier[c.weaponType] : 1;
-          const dmg = (c.baseDamage || 0) * (1 + lv * 0.02) * dmgMult * wbm * (1 + (shipB[c.weaponType + "Damage"] || 0)) * enhDmg * ammoDmg; // 1 代伤害乘区 × 指挥塔 × 增强剂 × 舰船武器伤害加成 × 强化 × T2 dmgMult
+          // 植入体武器伤害乘区（1 代 getImplantBonuses().weaponDamage[type]，账号级独立乘区连乘）
+          const impW = impB ? (impB.weaponDamage[c.weaponType] || 1) : 1;
+          const dmg = (c.baseDamage || 0) * (1 + lv * 0.02) * dmgMult * wbm * impW * (1 + (shipB[c.weaponType + "Damage"] || 0)) * enhDmg * ammoDmg; // 1 代伤害乘区 × 指挥塔 × 增强剂 × 植入体 × 舰船武器伤害加成 × 强化 × T2 dmgMult
           out.weapons.push({ type: c.weaponType, dmg: dmg, hitChance: hitChance, ammoCost: c.ammoCost || 0, tier: useT2 ? "T2" : "T1", mid: m.id });
           // 每轮 → 每秒：一轮占 ROUND_SEC 秒，故「每秒」量一律再除一次 ROUND_SEC。
           out.dpsByType[c.weaponType] = (out.dpsByType[c.weaponType] || 0) + dmg * hitChance / ROUND_SEC;
@@ -261,6 +270,8 @@
     }
     // 舰船级维修加成（1 代 structureRepair/armorRepair，与装备维修平行乘区）
     out.repair *= (1 + (shipB.structureRepair || 0) + (shipB.armorRepair || 0));
+    // 植入体维修量乘区（1 代 repair 脑插 ×1.10，独立乘区）
+    if (impB && impB.repair && impB.repair !== 1) out.repair *= impB.repair;
     out.emergencyRepair = out.repair > 0 ? (shipB.structureEmergencyRepair || 0) : 0;
     if (Arch && Arch.fittedBonuses) {
       const b = Arch.fittedBonuses(m, state);
@@ -286,7 +297,7 @@
         const key = SKILL_OF_WEAPON[c.weaponType];
         if (!key) continue;
         return { key: key, weaponType: c.weaponType,
-                 level: (Settle && m.skills) ? Settle.levelOf(m.skills[key]) : 1 };
+                 level: (Settle && Settle.skillLvOf) ? Settle.skillLvOf(state, m, key) : 1 };
       }
     }
     return null;
@@ -319,8 +330,8 @@
     if (!state || !state.members || !S) return lv;
     for (const m of state.members) {
       if (!m || m.destroyed || !m.skills) continue;
-      const x = m.skills.capacitor;
-      if (typeof x === "number") { const l = S.levelOf(x); if (l > lv) lv = l; }  // xp=0 → levelOf=1（Lv1 电容即有 2% 折扣）
+      const l = S.skillLvOf(state, m, "capacitor");   // xp=0 → Lv1（Lv1 电容即有 2% 折扣）
+      if (l > lv) lv = l;
     }
     return lv;
   }
@@ -411,7 +422,7 @@
     for (const m of members) {
       const shp = (Data.Ships && Data.Ships.shipById) ? Data.Ships.shipById(m.shipId) : null;
       const shipDodge = (shp && typeof shp.dodge === "number") ? shp.dodge : 20;
-      const pilotLv = Settle.levelOf((m.skills || {}).piloting || 0);   // 驾驶：每级 +1 闪避
+      const pilotLv = Settle.skillLvOf(state, m, "piloting");   // 驾驶：每级 +1 闪避（含潜能芯片 +5）
       dodgeSum += shipDodge + pilotLv;
       const tier = (shp && Number(shp.classTier)) || 1;
       if (tier > maxTier) maxTier = tier;
@@ -1895,6 +1906,26 @@
     const ammoTier2Total = {};   // 按 type 的 T2 分摊量（settle 写回实例栈用）
     const dropsTotal = {};
     let lastFight = null;
+    // 潜能芯片（1 代 combat.js:1179-1187）：每只精英 3% / 首领 20%。
+    // 2 代战斗是闭式（折叠段给出浮点期望、逐波段给出整数），故直接按 acc.kills 取期望，
+    // 小数部分用「节点确定性种子」掷一次（在线/离线同种子同结果，O(1) 不随离线时长变化）。
+    function chipDropOf(st, nid, kills) {
+      const C = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Chips : null;
+      if (!C || !kills) return 0;
+      const lam = C.chipsFromKills(kills.elite, kills.boss);
+      if (!(lam > 0)) return 0;
+      let h = 0;
+      const key = String(nid || "");
+      for (let i = 0; i < key.length; i++) h = (Math.imul(h, 31) + key.charCodeAt(i)) >>> 0;
+      const seed = (((st && st.rngSeed) || 0) ^ h ^ 0x43484950) >>> 0;   // "CHIP"
+      let x = seed >>> 0;
+      x ^= x >>> 16; x = Math.imul(x, 0x7feb352d) >>> 0;
+      x ^= x >>> 15; x = Math.imul(x, 0x846ca68b) >>> 0;
+      x ^= x >>> 16;
+      const u = (x >>> 0) / 4294967296;
+      const whole = Math.floor(lam);
+      return whole + ((lam - whole) > u ? 1 : 0);
+    }
 
     function absorb(r, share) {
       if (!r) return;
@@ -2139,6 +2170,7 @@
       isBossWave: curC === "boss",
       killed: acc.killed,
       kills: acc.kills,          // ★ P2 货柜：按 kind 的击坠数（折叠段为浮点期望）
+      chipDrop: chipDropOf(state, nodeId, acc.kills),   // 潜能芯片掉落（1 代 精英 3% / 首领 20%，按期望 O(1)）
       enemiesLeft: enemiesAliveCount(ensF.list),
     };
   }

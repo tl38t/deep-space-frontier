@@ -43,7 +43,7 @@
     const B = E ? E.Base : null;
     const w = (state && B && B.stationedOfType) ? B.stationedOfType(state, "dock") : null;
     if (!w) return base;
-    const lv = B.memberSkillLv ? B.memberSkillLv(w, "manufacture") : 1;
+    const lv = B.memberSkillLv ? B.memberSkillLv(w, "manufacture", state) : 1;
     return base / (1 + lv * 0.02);
   }
 

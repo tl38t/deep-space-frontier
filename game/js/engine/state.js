@@ -57,6 +57,7 @@
       legionName: "深空星疆军团",
       legion: { formed: false },   // ④ 泰坦子系统门禁：需成立军团（军团系统设置 formed=true）
       res: Data.Resources.startingResources(),
+      implants: {},   // 植入体（2026-11-29，1 代 state.implants）：{ [id]: true }，拥有即永久生效
       equipment: {},            // 已制造的舰船装备库存：equipId -> 数量（§14 舰船装配，总装船坞制造）
       // 装备实例层（2026-11-28）：成员 fitted 存实例 uid，实例本体在这里。
       // 独立于 equipment 计数库存——后者被 UI Object.entries 遍历，塞实例键会产生幽灵条目。

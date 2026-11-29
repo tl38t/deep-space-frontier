@@ -73,10 +73,25 @@
     const body = findBody(state, site.nodeId, bodyId);
     const L = _Logi();
     const rich = (body && L && L.planetRichness) ? L.planetRichness(body) : 1;
-    return SITE_RATE * levelMult(site.level) * rich;
+    // 潜能芯片·行星工业（2026-11-29）：本作行星工业不是技能，该芯片改为「采集装置产出 ×1.10 / 10 分钟」。
+    const E = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine : null;
+    const C = E ? E.Chips : null;
+    const chipMult = (C && C.planetMult) ? C.planetMult(state) : 1;
+    // 植入体·行星加速（1 代 planetSpeed ×1.05）：独立乘区，与芯片同为「产出侧」。
+    const ImpM = E ? E.Implants : null;
+    const impPlanet = (ImpM && ImpM.bonuses) ? (ImpM.bonuses(state).planetSpeed || 1) : 1;
+    return SITE_RATE * levelMult(site.level) * rich * chipMult * impPlanet;
   }
   function capOf(rate) { return rate * BUFFER_HOURS * 3600; }
-  function capOfSite(state, bodyId) { return capOf(rateOf(state, bodyId)); }
+  function capOfSite(state, bodyId) {
+    // 植入体·行星扩展（1 代 planetSlot +1）：本作没有「行星槽位数」，语义映射为
+    // 「采集装置缓冲容量 +1 小时」—— 与本作唯一的行星容量概念（capOf 的 BUFFER_HOURS）对齐。
+    const cap = capOf(rateOf(state, bodyId));
+    const E = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine : null;
+    const ImpM = E ? E.Implants : null;
+    const extra = (ImpM && ImpM.bonuses) ? (ImpM.bonuses(state).planetSlot || 0) : 0;
+    return cap + extra * SITE_RATE * 3600;
+  }
 
   // ================================================================
   // 维护费 / 到期 / 续期（★ 2026-11-27 S5）

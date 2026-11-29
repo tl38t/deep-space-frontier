@@ -169,12 +169,30 @@
         const tier = (g.tier === "T2" || (typeof g.id === "string" && g.id.indexOf("ammo:T2") === 0)) ? "T2" : "T1";
         g.name = (AS && AS.ammoDisplayName) ? AS.ammoDisplayName(g.weaponType, tier) : (g.name || "弹药");
         g.note = (tier === "T2") ? "高级弹药：伤害与命中 ×1.10（可独立装载）" : "基础弹药（战斗直接消耗）";
+      } else if (g.implant === true && g.implantId) {
+        // 植入体首发（2026-11-29）：1 代 data/cargo.js:613 `{ implant:true, implantId }`，
+        // 由调用方写入 state.implants。现已接上，抽到即永久生效、不入库存。
+        const IM = (typeof window !== "undefined" && window.NSK && window.NSK.Engine)
+          ? window.NSK.Engine.Implants : null;
+        const r = (IM && IM.grant) ? IM.grant(state, g.implantId) : { ok: false };
+        g.resKey = null;
+        g.converted = true;
+        if (r && r.ok) {
+          g.name = g.name || "神经植入体";
+          g.note = "植入体已激活：永久生效，不占装备槽";
+        } else {
+          // grant 失败/重复：退回 1 代同口径（重复脑插最终折 IMPLANT_REP 功勋）
+          if (state && state.res) state.res.rep = (Number(state.res.rep) || 0) + IMPLANT_REP;
+          g.resKey = "rep"; g.qty = IMPLANT_REP;
+          g.name = "脑插·折算功勋";
+          g.note = "已拥有该植入体，按 " + IMPLANT_REP + " 功勋折算";
+        }
       } else if (typeof g.id === "string" && g.id.indexOf("implantdup:") === 0) {
         if (state && state.res) state.res.rep = (Number(state.res.rep) || 0) + IMPLANT_REP;
         g.resKey = "rep";
         g.qty = IMPLANT_REP;
         g.name = "脑插·折算功勋";
-        g.note = "本作暂无脑插系统，按 " + IMPLANT_REP + " 功勋折算";
+        g.note = "已拥有该植入体，按 " + IMPLANT_REP + " 功勋折算";
         g.converted = true;
       } else if (g.loot) {
         g.note = "具名战利品，已入库（" + (g.kind === "isk" ? "可出售换星币" : "可兑换功勋") + "）";

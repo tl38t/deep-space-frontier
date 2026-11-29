@@ -2186,12 +2186,18 @@
     const run = state.dsRuns && state.dsRuns[nodeId];
     const fullLp = (site.waveLp || 1) * site.waves.length + (site.clearLpBonus || 0);
     const rarities = [site.coreMaterial, site.protocolMaterial].filter(Boolean);
+    // 泰坦原矿固定产出（2026-11-29，仅 8/10、10/10）：让玩家在进本前就看到能拿什么
+    const toDrop = (DS.TITAN_ORE_DROP && site.dedTier) ? DS.TITAN_ORE_DROP[site.dedTier] : null;
+    const toLine = toDrop
+      ? Object.keys(toDrop).map(k => resName(k) + " ×" + toDrop[k]).join(" · ") + "（每本清场固定）"
+      : null;
 
     html += '<div class="ds-card">'
       + '<div class="ds-card-title">' + esc(site.name) + '<span class="ds-tier">' + esc(site.dedTier ? site.dedTier + "/10" : "") + '</span></div>'
       + '<div class="ds-card-sub">' + site.maxWave + ' 层 · 每层 ' + (site.waveLp || 1) + ' 功勋 · 全通共 ' + fullLp + ' 功勋</div>'
       + '<div class="ds-card-sub">钥匙 <b>' + esc(site.ticketName || site.ticket) + '</b> ×' + have + '（保留 ' + reserve + '）</div>'
-      + '<div class="ds-card-sub">稀有掉落：' + (rarities.length ? esc(rarities.map(k => resName(k)).join("、")) : "—") + '</div>';
+      + '<div class="ds-card-sub">稀有掉落：' + (rarities.length ? esc(rarities.map(k => resName(k)).join("、")) : "—") + '</div>'
+      + (toLine ? '<div class="ds-card-sub">泰坦材料：' + esc(toLine) + '</div>' : '');
     if (run) {
       html += '<div class="ds-running">解析中 · 第 ' + run.wave + ' / ' + site.maxWave + ' 层'
         + '<span class="dim">（自动续本，每本回血）</span></div>'
@@ -2606,7 +2612,52 @@
       "</div>";
 
     html += '<div class="research-detail" id="nsk-tech-detail">' + techDetailHtml() + "</div>";
+    html += implantPanelHtml();
     return html;
+  }
+
+  // 植入体面板（2026-11-29，1 代 state.implants）：账号级永久被动，拥有即生效、不占装备槽。
+  // 数据来自 1 代 IMPLANT_DB（经 Data.Implants 薄包装），效果聚合由 Engine.Implants.bonuses 统一提供。
+  function implantPanelHtml() {
+    const IM = Engine.Implants, ID = Data.Implants;
+    if (!IM || !ID) return "";
+    IM.ensure(state);
+    const owned = state.implants || {};
+    const list = ID.all();
+    const have = list.filter(i => owned[i.id]);
+    const bySkill = ID.skillKeys().map(k => ID.bySkill(k)).filter(Boolean);
+    // 「如何获得」：技能成就 → 哪门技能 L100；其余显示来源名
+    const SKILL_CN = { mining: "采矿", refine: "冶炼", gas: "采气", manufacture: "制造", missile: "导弹", defense: "防御" };
+    function howTo(i) {
+      if (i.sourceSkill) return "任一成员【" + (SKILL_CN[i.sourceSkill] || i.sourceSkill) + "】达到 Lv.100 自动激活";
+      if (i.source === "archaeology") return "考古成功时小概率获得";
+      if (i.source === "mining") return "采矿过程中小概率获得";
+      if (i.source === "gas") return "采气过程中小概率获得";
+      if (i.source === "manufacture") return "制造（舰船 / 装备 / 增强剂）过程中小概率获得";
+      if (i.source === "cargo") return "开启货柜（T3 / T4）获得";
+      if (i.source === "deathspace") return "死亡空间 6/10 清场时小概率获得";
+      if (i.source === "wormholeShop") return "虫洞印记商店（虫洞系统尚未开放）";
+      return i.sourceName || "—";
+    }
+    function card(i) {
+      const on = !!owned[i.id];
+      return '<div class="imp-card' + (on ? " on" : "") + '">'
+        + '<div class="imp-ico">' + esc(i.icon || "🧠") + "</div>"
+        + '<div class="imp-body"><div class="imp-name">' + esc(i.name) + "</div>"
+        + '<div class="imp-desc">' + esc(i.desc) + "</div>"
+        + '<div class="imp-get">' + esc(howTo(i)) + "</div></div>"
+        + '<div class="imp-st">' + (on ? "已激活" : "未获得") + "</div></div>";
+    }
+    let h = '<div class="panel"><div class="row"><b>植入体</b>'
+      + '<span class="tag' + (have.length ? " good" : "") + '">' + have.length + " / " + list.length + " 已激活</span>"
+      + '<span class="dim">账号级永久被动：拥有即生效、不占装备槽、可叠加</span></div>';
+    h += '<div class="imp-sec">技能成就（' + bySkill.length + ' 枚 · 里程碑自动激活）</div>';
+    h += '<div class="imp-grid">' + bySkill.map(card).join("") + "</div>";
+    const rest = list.filter(i => !i.sourceSkill && i.source !== "wormholeShop");
+    h += '<div class="imp-sec">掉落获得（' + rest.length + ' 枚）</div>';
+    h += '<div class="imp-grid">' + rest.map(card).join("") + "</div>";
+    h += "</div>";
+    return h;
   }
 
   function factionMissionCard(f, q) {
@@ -4835,14 +4886,26 @@
     const FitOrbit = NSK.UI && NSK.UI.FitOrbit;
     if (FitOrbit && FitOrbit.init) FitOrbit.init({ getState: () => state, toast: toast, onChanged: () => renderView() });
     const Workbench = NSK.UI && NSK.UI.Workbench;
-    if (Workbench && Workbench.init) Workbench.init({ getState: () => state, renderView: renderView, toast: toast, resIcon: resIcon, resName: resName, esc: esc, fmt: fmt });
+    if (Workbench && Workbench.init) Workbench.init({ getState: () => state, renderView: renderView, toast: toast, resIcon: resIcon, resName: resName, esc: esc, fmt: fmt, skillCn: (k) => SKILL_CN[k] || k });
     const BaseInfo = NSK.UI && NSK.UI.BaseInfo;
     if (BaseInfo && BaseInfo.init) BaseInfo.init({ getState: () => state, renderView: renderView, toast: toast, detailHtml: moduleDetailHtml });
     initBoosterPicker(); // 增强剂装载选择器弹窗
     // 4Hz：结算 + HUD；1Hz：视图
     setInterval(() => {
       if (Engine.Recruit) Engine.Recruit.refreshDue(state, Data, Date.now()); // 招募中心 4h 自然刷新（免费、清零手动次数）
-      Engine.Settle.settle(state, Date.now());
+      const sres = Engine.Settle.settle(state, Date.now());
+      // 植入体激活提示（2026-11-29）：里程碑达成时 settle 会带一条 event。
+      // 只在真正「这一刻刚获得」时弹，不补弹历史（reconcile 幂等，已拥有的不会重复进事件）。
+      if (sres && sres.events && sres.events.length) {
+        for (let i = 0; i < sres.events.length; i++) {
+          const ev = sres.events[i];
+          if (ev && ev.type === "implant") {
+            toast("🧠 植入体激活：" + ev.name + "（" + ev.desc + "）");
+            // 若此刻正停在科技页，立刻重绘让新卡片变亮
+            if (tab === "tech") renderView();
+          }
+        }
+      }
       renderHUD();
     }, 250);
     setInterval(() => { renderView(); }, 1000);

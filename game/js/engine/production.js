@@ -216,8 +216,9 @@
     if (q.length >= plan.invent) return { ok: false, err: "发明舱槽位已满（需升级舰基）" };
     const d = dir === "te" ? "te" : "me";
     const startedAt = Date.now();
-    // 第 1 批按入队时刻掷免耗；后续批由 processQueue 按各自批次起始时刻重掷。
-    const cost = I.cycleCostFor(state, bp, I.rollFreeMatrix(state, startedAt));
+    // 第 1 批按「该图纸的第 0 循环」掷免耗；后续批由 processQueue 按已完成循环数重掷。
+    // ⚠️ 种子是循环序号不是时刻：否则在线逐帧 / 离线跳帧的批边界不同 → 免耗次数分叉。
+    const cost = I.cycleCostFor(state, bp, I.rollFreeMatrix(state, I.cycleIndexOf(state, key), key));
     repeat = repeat || 1;
     if (!canAfford(state.res, cost)) return { ok: false, err: "星币或改装图纸不足" };
     spend(state.res, cost);   // 入队即扣第 1 循环；后续续批由 processQueue 的既有逻辑扣
@@ -267,6 +268,9 @@
     const Tech = (typeof window !== "undefined" && window.NSK && window.NSK.Engine && window.NSK.Engine.Tech) ? window.NSK.Engine.Tech : null;
     const smeltYieldMult = (Tech && Tech.smeltYieldMult) ? Tech.smeltYieldMult(state) : 1;   // 科技树·精炼工艺（仅 smelt 产出）
     const techManu = (Tech && Tech.manuSpeedFactor) ? Tech.manuSpeedFactor(state) : 1;       // 科技树·柔性产线（仅 manufacture 耗时）
+    // 植入体（2026-11-29）：账号级一次性聚合，循环外取一次（22 条遍历，别放进逐批路径）。
+    const ImpM = (typeof window !== "undefined" && window.NSK && window.NSK.Engine && window.NSK.Engine.Implants) ? window.NSK.Engine.Implants : null;
+    const impB = ImpM ? ImpM.bonuses(state) : null;
     // 冶炼速度（Phase 2）：外接精炼泵是「any」槽外接设备，作用于舰基冶炼队列。
     // 取全军团装配之和（封顶 50%）——泵是基地设施，不随成员出勤失效，故不走单成员判定。
     let smeltFit = 0;
@@ -299,11 +303,16 @@
       const m = (_invMod && _invMod.labSpeedMult) ? _invMod.labSpeedMult(state) : 1;
       return 1 / (m > 0 ? m : 1);
     };
-    const effDur = (it) => it.dur / (pm * boosterSpeedFor(state, queueType, it)) * mm / (1 + smeltFit) * sf * labFit(it) * ((queueType === "manufacture" || queueType === "equip") ? techManu : 1); // 棕化(pm<1)拉长；增强剂(逐队列项乘区)缩短；精通(mm<1)缩短；精炼泵缩短；驻舱技能缩短/无人拉长；研究加速缩短；科技树·柔性产线(manufacture)缩短
+    // 植入体·舰船制造精通（1 代 shipMfgEff ×1.06）：舰船是单件产出，只能缩耗时 —— 效率越高耗时越短。
+    const impShipFit = (impB && impB.shipMfgEff > 0) ? (1 / impB.shipMfgEff) : 1;
+    const effDur = (it) => it.dur / (pm * boosterSpeedFor(state, queueType, it)) * mm / (1 + smeltFit) * sf * labFit(it) * ((queueType === "manufacture" || queueType === "equip") ? techManu : 1) * ((queueType === "manufacture" && it && it.outType === "ship") ? impShipFit : 1); // 棕化(pm<1)拉长；增强剂(逐队列项乘区)缩短；精通(mm<1)缩短；精炼泵缩短；驻舱技能缩短/无人拉长；研究加速缩短；科技树·柔性产线(manufacture)缩短；植入体·舰船制造精通缩短
     // 增强剂双倍产出（冶炼/增幅剂）：取双倍概率；逐批确定性掷骰（派生 rng，避免在线/离线分歧）。
     const eff = (Booster && Booster.getEffectState) ? Booster.getEffectState(state) : null;
-    const dblChance = (queueType === "smelt") ? (eff ? eff.doubleSmeltChance : 0)
-      : (queueType === "booster") ? (eff ? eff.doubleBoosterChance : 0) : 0;
+    // 植入体双生（冶炼 3% / 增强剂 3% 概率产出×2）：与增强剂同池相加，再统一掷一次骰。
+    const impDbl = impB ? (queueType === "smelt" ? (impB.doubleChance.smelt || 0)
+      : queueType === "booster" ? (impB.doubleChance.booster || 0) : 0) : 0;
+    const dblChance = ((queueType === "smelt") ? (eff ? eff.doubleSmeltChance : 0)
+      : (queueType === "booster") ? (eff ? eff.doubleBoosterChance : 0) : 0) + impDbl;
     const q = state.base.industry[queueType + "Queue"] || (state.base.industry[queueType + "Queue"] = []);
     const log = [];
     let guard = 0;
@@ -329,7 +338,10 @@
           const rng = Core.makeRng(seed);
           if (rng() < dblChance) outQty = it.qty * 2;
         }
-        if (queueType === "smelt") outQty = outQty * smeltYieldMult;   // 科技树·精炼工艺（在双倍之后叠加，连乘）
+        if (queueType === "smelt") outQty = outQty * smeltYieldMult * (impB ? impB.refiningEff : 1);   // 科技树·精炼工艺（在双倍之后叠加，连乘）× 植入体·冶炼增效
+        // 植入体·增强剂增效（1 代 boosterEff ×1.06，独立乘区，作用于增强剂产出量）。
+        // 舰船那枚（shipMfgEff）走耗时侧见 effDur —— 舰船是单件产出，乘数量无意义。
+        if (impB && queueType === "booster" && impB.boosterEff !== 1) outQty = outQty * impB.boosterEff;
         const isStudy = it.outType === "study";
         if (isStudy) {
           // 研究循环：不产出资源、不进产出日志（1 代研究不计工业产出，故也不给精通点）。
@@ -379,11 +391,12 @@
         if (it.done >= it.repeat) { keep = false; break; }
         // 续下一批：推进 startedAt（按等效耗时），重新校验原料（用队列项快照 it.in，避免依赖配方表）
         it.startedAt += d * 1000;
-        // 研究循环例外（2026-11-29）：每批费用按「本批起始时刻」重算 —— 减免扩容已叠，
-        // 「矩阵循环」按确定性种子逐批掷免耗。别的产线仍用入队快照，不受中途改表影响。
+        // 研究循环例外（2026-11-29）：每批费用按「该图纸的下一循环序号」重算 —— 减免扩容已叠，
+        // 「矩阵循环」按确定性种子逐循环掷免耗（settleCycle 已把刚完成的这一循环计入 count，
+        // 所以此刻 cycleIndexOf 读到的正是下一循环的序号）。别的产线仍用入队快照。
         let nextIn = it.in;
         if (it.outType === "study" && _invMod && _invMod.nextCycleCost) {
-          const c = _invMod.nextCycleCost(state, it.studyKey, it.startedAt);
+          const c = _invMod.nextCycleCost(state, it.studyKey);
           if (c) nextIn = c;
         }
         if (!nextIn || !canAfford(state.res, nextIn)) { keep = false; break; }
@@ -640,7 +653,10 @@
     const bm = (B && B.getEffectState) ? B.getEffectState(state).shipSpeedMultiplier : 1; // 造船复用舰船工程增强剂
     const M = _Mastery();
     const mm = (M && M.industryTimeMult) ? M.industryTimeMult(state) : 1;
-    const effDur = (it) => it.dur / (pm * bm) * mm;
+    // 植入体·舰船制造精通（1 代 shipMfgEff ×1.06）：造船队列全部是舰船，直接缩耗时。
+    const ImpM2 = (typeof window !== "undefined" && window.NSK && window.NSK.Engine && window.NSK.Engine.Implants) ? window.NSK.Engine.Implants : null;
+    const impShip = ImpM2 ? ImpM2.bonuses(state).shipMfgEff : 1;
+    const effDur = (it) => it.dur / (pm * bm) * mm / (impShip > 0 ? impShip : 1);
     const q = state.base.industry.buildQueue || (state.base.industry.buildQueue = []);
     const log = [];
     let guard = 0;

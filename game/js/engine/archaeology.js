@@ -31,8 +31,11 @@
   const ShipEnh = (typeof window !== "undefined" && window.NSK.Engine) ? window.NSK.Engine.ShipEnhancement : null;
 
   // 考古评分：等级 + 热忱加成（major +0.6 / minor +0.2 等效等级）
-  function skillScore(m) {
-    const lvl = Settle ? Settle.levelOf(m.skills.archaeology || 0) : Math.floor((m.skills.archaeology || 0) / 1000);
+  // state 可选：传了就把「潜能芯片 · 考古」的全团 +5 级算进去。
+  function skillScore(m, state) {
+    const lvl = (Settle && state && Settle.skillLvOf)
+      ? Settle.skillLvOf(state, m, "archaeology")
+      : (Settle ? Settle.levelOf(m.skills.archaeology || 0) : Math.floor((m.skills.archaeology || 0) / 1000));
     const p = m && m.passion && m.passion.archaeology;
     const bonus = p === "major" ? 0.6 : p === "minor" ? 0.2 : 0;
     return lvl + bonus;
@@ -78,7 +81,7 @@
   // 扫描强度（成功率分子）：技能 + 舰船扫描×强化倍率 + 装配扫描
   // s = state（装备实例化后 fitted 解析需要）；preFit 传入时跳过装配聚合。
   function scanStrength(m, preFit, s) {
-    const score = skillScore(m);
+    const score = skillScore(m, s);
     let shipScan = 0, shipMul = 1;
     if (m && m.shipId) {
       const shipCfg = Data && Data.Ships ? Data.Ships.shipById(m.shipId) : null;
@@ -91,7 +94,10 @@
     const fit = preFit || fittedBonuses(m, s);
     // 1 代 archaeology.js:73-80：rig 的 archaeologyScanPercent 乘在扫描强度总量上（非绝对值加）
     const base = score + shipScan * shipMul + (fit.archaeologyScan || 0);
-    return base * (1 + Math.max(0, fit.archaeologyScanPercent || 0));
+    // 植入体扫描强度乘区（1 代 archaeology.js:79 `implantScan`，账号级）
+    const IMP = _Imp();
+    const impScan = (IMP && s) ? (IMP.bonuses(s).archaeology.scan || 1) : 1;
+    return base * (1 + Math.max(0, fit.archaeologyScanPercent || 0)) * impScan;
   }
 
   // 周期缩短总减免（1 代 archaeology.js:110-134）：
@@ -126,9 +132,9 @@
   }
 
   // 对成员三防船体施加比例伤害（shield→armor→structure 顺序）。返回是否阵亡。
-  function applyHullDamage(m, frac) {
+  function applyHullDamage(m, frac, state) {
     // 用含防御技能容量的上限算总血池：frac 是「满血的比例」，取错上限会让实际扣血比例失真。
-    const maxHp = Data.Ships.maxHpOf(m);
+    const maxHp = Data.Ships.maxHpOf(m, state);
     const total = maxHp.shield + maxHp.armor + maxHp.structure;
     let dmg = Math.max(0, frac) * total;
     const order = ["shield", "armor", "structure"];
@@ -154,6 +160,8 @@
   //   所有掉落走确定性 RNG（state.archCounter 派生），在线逐 tick / 离线一次同核
   // ================================================================
   function _AC() { return (Data && Data.ArchaeologyContent) ? Data.ArchaeologyContent : null; }
+  // 植入体聚合（账号级被动，2026-11-29）。惰性取，Umd 注册顺序无关。
+  function _Imp() { return (window.NSK && window.NSK.Engine) ? window.NSK.Engine.Implants : null; }
   function _Cargo() { return (window.NSK && window.NSK.Engine) ? window.NSK.Engine.Cargo : null; }
   function ensureArch(state) {
     if (!state.archaeology || typeof state.archaeology !== "object") state.archaeology = {};
@@ -309,7 +317,10 @@
       ? window.NSK.Engine.Booster : null;
     const bEff = (booster && booster.getEffectState) ? booster.getEffectState(state) : null;
     const rareShift = (bEff && Number(bEff.rareShiftMultiplier)) ? bEff.rareShiftMultiplier : 1;
-    const rate = Math.min(0.99, loc.rareRate * decoderMul * rareShift);
+    // 植入体独特文物掉率乘区（1 代 archaeology.js:484 `implantUnique`，账号级）
+    const IMP = _Imp();
+    const impUnique = (IMP && state) ? (IMP.bonuses(state).archaeology.unique || 1) : 1;
+    const rate = Math.min(0.99, loc.rareRate * decoderMul * rareShift * impUnique);
     if (!(rng() < rate)) return null;
     const rw = loc.rareWeights || {};
     const cats = [
@@ -502,7 +513,7 @@
         // ★ S4 backlash 科技（1 代 research.js:172）：与稳定器/舰船减免平行乘区，只乘一次
         const frac = profile.hullDamageFrac(band) * (1 - stabRed) * (1 - shipFdr) * (1 - backlashReduction(state));
         hullDamage.frac = frac;
-        destroyed = applyHullDamage(m, frac);
+        destroyed = applyHullDamage(m, frac, state);
         if (destroyed) {
           lines.push(m.name + " 在「" + body.name + "」的「" + profile.name + "」遇险，舰体结构崩解，成员阵亡。");
         } else {
