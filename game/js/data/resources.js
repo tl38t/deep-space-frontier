@@ -237,7 +237,69 @@
     chip_affix: { id: "chip_affix", name: "高级词条芯片", icon: "💎", cat: "special", desc: "改装件强化时勾选使用：本次词条必为芯片对应的系列、品质必为「卓越」；成功才消耗。" },
   };
 
-  const ALL = Object.assign({}, TOP, ORE, GAS, MINERAL, COMPONENT, BLUEPRINT, AMMO, PLANET, MOON_ORE, TACTIC, TITAN, CARGO, DS_TICKET, CHIP);
+  // ================================================================
+  // 死亡空间校准核心 / 改良协议（15 副本 × 2 = 30 键）
+  //   ⚠️ 根因修复（2026-11-29）：data/deathspace.js 原本把中文显示名直接当 state.res 键
+  //      （如 "劫团X型校准核心"），既违反「内部键全 ASCII」铁律，又会被 store.js:396
+  //      的「不在 Resources.ALL 即删除」读档清洗抹掉 —— 副本刷到的核心一存盘就消失。
+  //   这里统一登记 ASCII 键；中文名仍留在 data/deathspace.js 作为文案来源。
+  //   掉落/消费统一走 dsMatKey(faction, tier, kind)，禁止再写中文键。
+  // ================================================================
+  const DS_MAT = {};
+  (function () {
+    const FACTION = { angel: "劫团", blood: "赤誓", sansha: "静默" };
+    const TIER = {
+      2: { core: "试制校准核心", proto: "试制协议" },
+      3: { core: "强化校准核心", proto: "强化协议" },
+      4: { core: "精锐校准核心", proto: "精锐协议" },
+      6: { core: "A型校准核心", proto: "改良协议" },
+      8: { core: "X型校准核心", proto: "X型改良协议" },
+    };
+    for (const fid in FACTION) for (const t in TIER) {
+      const ck = "ds_core_" + fid + "_" + t;
+      const pk = "ds_proto_" + fid + "_" + t;
+      DS_MAT[ck] = { id: ck, name: FACTION[fid] + TIER[t].core, icon: "🔷", cat: "special", desc: "死亡空间掉落的校准核心，改进型装备的必需材料。" };
+      DS_MAT[pk] = { id: pk, name: FACTION[fid] + TIER[t].proto, icon: "📜", cat: "special", desc: "死亡空间掉落的改良协议，改进型装备的必需材料。" };
+    }
+  })();
+  function dsMatKey(faction, tier, kind) {
+    return "ds_" + (kind === "proto" ? "proto" : "core") + "_" + String(faction || "") + "_" + String(tier || "");
+  }
+
+  // ================================================================
+  // 势力加密数据 / 深层舰船数据（2026-11-29，A4 闭环）
+  //   1 代：加密数据喂舰船 materialCost（低10/中20/高30），深层数据喂旗舰+泰坦组件。
+  //   本作：12 艘同名舰船加 materialCost，精英/BOSS 按 band 掉落（见 engine/combat.js）。
+  //   ⚠️ 内部键全 ASCII；中文显示名沿用本作势力译名（劫团/赤誓/静默），禁写 1 代裸名。
+  //   档位映射：band2 边境→低阶 / band3 低安→中阶 / band4 深空→高阶；
+  //             band5 0.0 深层→深层舰船数据（按势力三选一）。
+  // ================================================================
+  const ENC = {};
+  (function () {
+    const F = { angel: "劫团", blood: "赤誓", sansha: "静默" };
+    const TIER = { low: "低阶", mid: "中阶", high: "高阶" };
+    for (const fid in F) for (const t in TIER) {
+      const k = "enc_" + fid + "_" + t;
+      ENC[k] = { id: k, name: F[fid] + TIER[t] + "加密数据", icon: "🔐", cat: "special",
+        desc: "据点精英/BOSS 掉落。舰船总装时作为稀有材料消耗。" };
+    }
+    // 深层舰船数据：1 代按势力谱系映射（angel→天穹 / blood→重垒 / sansha→裂界）
+    const DEEP = { firmament: "天穹", bastion: "重垒", rift: "裂界" };
+    for (const d in DEEP) {
+      const k = "deep_data_" + d;
+      ENC[k] = { id: k, name: DEEP[d] + "深层舰船数据", icon: "🛰", cat: "special",
+        desc: "0.0 深域精英/BOSS 掉落。旗舰与泰坦组件总装的必需材料。" };
+    }
+  })();
+  function encKey(faction, tier) {
+    const f = (faction === "angel" || faction === "blood" || faction === "sansha") ? faction : "sansha";
+    return "enc_" + f + "_" + ((tier === "low" || tier === "mid" || tier === "high") ? tier : "low");
+  }
+  function deepDataKey(faction) {
+    return "deep_data_" + (faction === "angel" ? "firmament" : faction === "blood" ? "bastion" : "rift");
+  }
+
+  const ALL = Object.assign({}, TOP, ORE, GAS, MINERAL, COMPONENT, BLUEPRINT, AMMO, PLANET, MOON_ORE, TACTIC, TITAN, CARGO, DS_TICKET, CHIP, DS_MAT, ENC);
 
   // 增强剂瓶身（booster:<id>）与战术材料（tactic:*）的显示名回退：
   // 增强剂数据由 js/lib/eveidle/data/boosters.js 运行时全局加载（window.BOOSTER_ITEMS），
@@ -320,6 +382,12 @@
       titan_weapon_barrel: 0, titan_weapon_core: 0, titan_weapon_mount: 0,
       titan_core_reactor: 0, titan_core_computer: 0, titan_core_shield: 0,
       titan_hull_assembly: 0, titan_weapon_assembly: 0, titan_core_assembly: 0,
+      // 势力加密数据 / 深层舰船数据（2026-11-29）：12 键全 0，与 Resources.ENC 同步。
+      //   ⚠️ startingResources 是硬编码列表，不会随 ALL 自动补键 —— 漏一个就 undefined。
+      enc_angel_low: 0, enc_blood_low: 0, enc_sansha_low: 0,
+      enc_angel_mid: 0, enc_blood_mid: 0, enc_sansha_mid: 0,
+      enc_angel_high: 0, enc_blood_high: 0, enc_sansha_high: 0,
+      deep_data_firmament: 0, deep_data_bastion: 0, deep_data_rift: 0,
     };
   }
 
@@ -339,5 +407,5 @@
     "planet_lava", "planet_gas", "planet_ice", "planet_plasma", "planet_bio", "planet_mag",
     "ga_moon", "pt_moon", "hf_moon", "os_moon", "pm_moon", "rb_moon"];
 
-  return { TOP, ORE, GAS, MINERAL, MOON_ORE, COMPONENT, BLUEPRINT, AMMO, PLANET, TACTIC, TITAN, CARGO, CHIP, ALL, HUD_ORDER, startingResources, meta };
+  return { TOP, ORE, GAS, MINERAL, MOON_ORE, COMPONENT, BLUEPRINT, AMMO, PLANET, TACTIC, TITAN, CARGO, CHIP, DS_MAT, dsMatKey, ENC, encKey, deepDataKey, ALL, HUD_ORDER, startingResources, meta };
 });

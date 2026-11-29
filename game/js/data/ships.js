@@ -76,7 +76,8 @@
       orca: { id:"orca", name:"山海级", classTier:3, bodyLevelReq:2, cost:{"capital_integrated_hull":10,"capital_power_core":8,"capital_functional_system":10}, buildTime:320, xp:500, slots:13, dodge:8, hp:{shield:2200,armor:1100,structure:750}, archaeologyScanStrength:0, fuelEfficiency:0.80, bonuses:{miningLaserEfficiency:1.8,gasLaserEfficiency:1.8,smeltingSpeed:0.30} },
       // ===== 泰坦（④ 泰坦子系统，2026-11-10）：Lv4 深空要塞门禁；cost=3 子总成（3×3×3 总装第三阶）=====
       // 门禁：requiresTech=titan_command（8 研究节点顶点）+ 需成立军团 + 需完成星图主线（buildShip 内校验）。
-      // 末日武器仅占位（combat 引擎接线待 ③ 强化系统落地后接，非本专项范围）。
+      // 自带主武器/核心（P5，2026-11-29）：真值在 data/titans.js，由 scanFit 按 1 代期望口径
+      // 折算进 dpsByType；换装只改下面两个 id，不改战斗引擎。
       titan: { id:"titan", name:"渊灭级泰坦", classTier:5, bodyLevelReq:4,
         cost:{ titan_hull_assembly:1, titan_weapon_assembly:1, titan_core_assembly:1 },
         buildTime:3600, xp:5000, slots:60, dodge:1,
@@ -84,7 +85,8 @@
         archaeologyScanStrength:0, fuelEfficiency:0.5,
         bonuses:{ shieldCapacity:0.5, laserDamage:0.5, missileDamage:0.5, cannonDamage:0.5, hitBonus:50, structureRepair:5, armorRepair:2, structureEmergencyRepair:3 },
         requiresTech:"titan_command", requiresAlliance:true, requiresStarMap:true,
-        doomsday:{ name:"末日武器·湮灭脉冲", note:"占位槽，combat 引擎接线待 ③ 强化系统落地后接（非本专项范围）" } },
+        titanWeapon:"titan_weapon_dawn_spear", titanCore:"titan_core_command_matrix",
+        doomsday:{ name:"末日武器·湮灭脉冲", note:"核心打击已由 data/titans.js + scanFit 接线（每 2 轮均摊的期望 DPS）。" } },
     };
 
   // 舰船装配槽位布局（2026-10-31 舰船装配系统）：把原有扁平 slots 拆成 high/mid/low/rig 四槽，总数与 slots 对齐。
@@ -449,7 +451,39 @@
     return COST[lv] || null;
   }
 
+  // ================================================================
+  // 舰船稀有材料（2026-11-29·A4）—— 1 代 ships.js:103-130 逐值照搬
+  //   1 代 materialCost 与 componentCost 平行；本作 SHIPS[].cost 即 componentCost，
+  //   另立本表避免改 SHIPS[].cost 键结构（探针依赖它）。
+  //   驱逐 镓10/铂8/数据10 · 巡洋 铪15/锇12/数据20 · 战列 钷20/铷16/数据30 · 旗舰 深层数据60
+  //   引擎/UI 统一走 shipBuildCost() 合并两表，禁止各自拼接。
+  // ================================================================
+  const SHIP_MATERIAL_COST = {
+    gale:         { ga_moon: 10, pt_moon: 8, enc_angel_low: 10 },
+    bloodthorn:   { ga_moon: 10, pt_moon: 8, enc_blood_low: 10 },
+    umbra:        { ga_moon: 10, pt_moon: 8, enc_sansha_low: 10 },
+    thunder:      { hf_moon: 15, os_moon: 12, enc_angel_mid: 20 },
+    crimson:      { hf_moon: 15, os_moon: 12, enc_blood_mid: 20 },
+    nether:       { hf_moon: 15, os_moon: 12, enc_sansha_mid: 20 },
+    dawnbreaker:  { pm_moon: 20, rb_moon: 16, enc_angel_high: 30 },
+    crimson_bastion: { pm_moon: 20, rb_moon: 16, enc_blood_high: 30 },
+    spectre_frame:   { pm_moon: 20, rb_moon: 16, enc_sansha_high: 30 },
+    starcrown:       { deep_data_firmament: 60 },
+    eternal_fortress:{ deep_data_bastion: 60 },
+    arbiter:         { deep_data_rift: 60 },
+  };
+  function shipMaterialCost(shipId) { return SHIP_MATERIAL_COST[shipId] || null; }
+  function shipBuildCost(shipId) {
+    const s = SHIPS[shipId];
+    if (!s) return null;
+    const out = Object.assign({}, s.cost || {});
+    const mc = SHIP_MATERIAL_COST[shipId];
+    if (mc) for (const k in mc) out[k] = (out[k] || 0) + mc[k];
+    return out;
+  }
+
   return { SHIPS, BODY_LEVELS, bodyLevelPlan, canBuildAt, shipsAtLevel, shipById, maxHp, maxHpOf, upgradeCost, ENERGY_OUTPUT,
+    SHIP_MATERIAL_COST, shipMaterialCost, shipBuildCost,
     SHIP_BLUEPRINT_DEFS, shipBlueprintDef, shipNeedsBlueprint,
     SLOT_LAYOUT, slotLayout, totalSlots,
     BASE_MODULES, BASE_HULLS, baseHullById, baseModuleByType, baseHullSlots, createInitialBase,

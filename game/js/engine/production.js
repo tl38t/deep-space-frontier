@@ -435,7 +435,10 @@
     const plan = Ship.bodyLevelPlan(state.base.bodyLevel);
     if (manufactureUsed(state) >= plan.manufacture) return { ok: false, err: "总装船坞槽位已满（需升级舰基）" };
     // 精密配给剂舰船材料折扣（与 1 代 getShipBuildingQuote kind:"assembly" 同口径）
-    const shipCost = (Booster && Booster.discountedCost) ? Booster.discountedCost(state, ship.cost, "ship") : ship.cost;
+    // ★ A4（2026-11-29）：1 代 materialCost（加密数据/深层数据）与 componentCost 同走 assembly 报价折扣，
+    //   本作 shipBuildCost() 合并两表后整份过折扣，口径一致；无稀有材料的舰船结果不变。
+    const baseCost = (Ship.shipBuildCost) ? Ship.shipBuildCost(shipId) : ship.cost;
+    const shipCost = (Booster && Booster.discountedCost) ? Booster.discountedCost(state, baseCost, "ship") : baseCost;
     if (!canAfford(state.res, shipCost)) return { ok: false, err: "材料不足" };
     spend(state.res, shipCost);
     const durationMult = Base && Base.queueDurationMultiplier ? Base.queueDurationMultiplier(state, "manufacture") : 1;
@@ -541,6 +544,17 @@
         }
       }
     }
+    // 装备输入门禁（10/10 Θ 型签名装，1 代 inputEquipment 原式）：先于资源扣费校验。
+    // 本作制造成品走 state.equipment[itemId] 计数池（processQueue:353），故这里扣同一池。
+    const inEq = Eq.inputEquipment;
+    if (inEq && inEq.itemId) {
+      const need = Math.max(1, Math.floor(Number(inEq.quantity) || 1));
+      const have = Number((state.equipment || {})[inEq.itemId]) || 0;
+      if (have < need) {
+        const src = Data.Equipment.byId ? Data.Equipment.byId(inEq.itemId) : null;
+        return { ok: false, err: "缺少前置装备「" + ((src && src.name) || inEq.itemId) + "」×" + need + "（持有 " + have + "）" };
+      }
+    }
     const gate = equipGateLevel(Eq.level);
     if (state.base.bodyLevel < gate) return { ok: false, err: "核心等级不足（需 Lv." + (gate + 1) + "）" };
     const plan = Data.Ships.bodyLevelPlan(state.base.bodyLevel);
@@ -560,9 +574,14 @@
       }
     }
     spendWithArt(state, eqCost);
+    if (inEq && inEq.itemId) {
+      const need = Math.max(1, Math.floor(Number(inEq.quantity) || 1));
+      state.equipment[inEq.itemId] = (state.equipment[inEq.itemId] || 0) - need;
+      if (state.equipment[inEq.itemId] <= 0) delete state.equipment[inEq.itemId];
+    }
     const durationMult = Base && Base.queueDurationMultiplier ? Base.queueDurationMultiplier(state, "equip") : 1;
     const q = state.base.industry.equipQueue || (state.base.industry.equipQueue = []);
-    q.push({ recipeId: equipId, outType: "equipment", out: equipId, qty: 1, in: eqCost, dur: Eq.time * durationMult, startedAt: Date.now(), repeat: repeat || 1, done: 0 });
+    q.push({ recipeId: equipId, outType: "equipment", out: equipId, qty: 1, in: eqCost, inEquip: inEq ? Object.assign({}, inEq) : null, dur: Eq.time * durationMult, startedAt: Date.now(), repeat: repeat || 1, done: 0 });
     return { ok: true, equip: Eq };
   }
 

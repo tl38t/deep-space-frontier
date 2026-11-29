@@ -315,8 +315,10 @@
       return (B && B.discountedCost) ? B.discountedCost(st, eq.cost || {}, "equip") : (eq.cost || {});
     }
     if (cur.type === "manufacture" && cur.tab === "ship") {
-      const s = Data().Ships.shipById(recipeId);
-      return s ? (s.cost || {}) : null;
+      const S = Data().Ships;
+      const s = S.shipById(recipeId);
+      // ★ A4：与 Production.buildShip 同口径，含 materialCost（加密数据/深层数据）
+      return s ? ((S.shipBuildCost ? S.shipBuildCost(recipeId) : s.cost) || {}) : null;
     }
     if (isModule()) {
       const d = Data().Ships;
@@ -383,7 +385,9 @@
       const lvOk = !!(s && Sd.canBuildAt(s.id, st.base.bodyLevel));
       gateOk = lvOk && bpOk;
       gateText = !lvOk ? "需核心 Lv" + (s ? s.bodyLevelReq + 1 : "?") : (!bpOk ? "需蓝图（势力商店）" : "");
-      can = gateOk && Prod().canAfford(st.res, s ? s.cost : {});
+      // ★ A4：与 Production.buildShip 同口径，含 materialCost
+      const fullCost = (Sd.shipBuildCost ? Sd.shipBuildCost(id) : (s && s.cost)) || {};
+      can = gateOk && Prod().canAfford(st.res, fullCost);
     } else if (isModule()) {
       const S = Data().Ships;
       const def = S.baseModuleByType(id);
@@ -1135,7 +1139,9 @@
     const E = EData();
     if (!E) return '<div class="wb-empty">装备数据未就绪。</div>';
     const durMult = Base().queueDurationMultiplier(st, "equip");
-    const R = E.bySlot(equipCat());
+    // 1 代 droppableOnly（10/10 签名装标准型）只掉不造，从制造卡池剔除；
+    // Θ 改进型带 inputEquipment，照常可造。
+    const R = E.bySlot(equipCat()).filter(function (eq) { return !eq.droppableOnly; });
     if (!R.length) return '<div class="wb-empty">该分类暂无可制造装备。</div>';
     return R.map(function (eq) {
       const tier = Math.min(5, Math.floor((eq.level - 1) / 20) + 1);

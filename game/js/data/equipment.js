@@ -187,6 +187,160 @@
   };
 
   // ================================================================
+  // 死亡空间 10/10 先驱签名装 —— 1 代 equipment.js:283-459 逐值派生
+  //   标准 6 件：10/10 boss 每次击杀掷 1 次 2%，中了从这 6 件里取 1 件（1 代生效口径；
+  //     `rollDeathspaceSignatureDrops` 那个"逐件 2%"版本在 1 代零调用，是死代码）。
+  //   Θ 型 6 件：1 件标准装 + 资源制造，只造不掉（1 代 inputEquipment）。
+  //   ⚠ 1 代 capacitorRecharge/shipTypes 在本作无消费方，按「禁死字段」不落库。
+  //   ⚠ 1 代 special:锻星合金/熔虚晶体 → 本作 titan_struct_alloy/titan_phase_alloy（同位置产物）。
+  // ================================================================
+  const DS_T10_SIG = Object.freeze({
+    level: 110, time: 240, xp: 200,
+    effect: 1.30, supEffect: 1.65,
+    mult: 4.0, supMult: 3.0,
+    damageMult: 1.2,
+    routes: Object.freeze([
+      { base: "t1_capital_laser",              suffix: "laser",     role: "weapon", name: "先驱·噬光棱镜" },
+      { base: "t1_capital_missile_array",      suffix: "missile",   role: "weapon", name: "先驱·亡魂蜂群" },
+      { base: "t1_capital_cannon",             suffix: "cannon",    role: "weapon", name: "先驱·墓界重锤" },
+      { base: "t1_capital_shield_array",       suffix: "shield",    role: "repair", name: "先驱·回响穹壁" },
+      { base: "t1_capital_armor_array",        suffix: "armor",     role: "repair", name: "先驱·不朽亡骸" },
+      { base: "t1_capital_structure_array",    suffix: "structure", role: "repair", name: "先驱·永寂骨架" },
+    ])
+  });
+
+  // 1 代 getDeathspaceXWeaponEffect（equipment.js:357-366）逐值照搬；
+  // 8/10 三势力与 10/10 先驱共用这一张表，故在此定义并导出给战斗层。
+  function getDeathspaceXWeaponEffect(faction, variant, baseItemId) {
+    const sup = variant === "supervisor";
+    if (faction === "angel") return { kind: "dot", rate: sup ? 0.008 : 0.005, rounds: 3, label: "灼蚀" };
+    if (faction === "blood") return { kind: "lifesteal", rate: sup ? 0.008 : 0.005, target: "armor", label: "装甲回流" };
+    if (faction === "sansha") return { kind: "vulnerability", rate: sup ? 0.035 : 0.025, rounds: 2, label: "伤害加深" };
+    if (baseItemId === "t1_capital_cannon") return { kind: "vulnerability", rate: sup ? 0.035 : 0.025, rounds: 2, label: "伤害加深" };
+    if (baseItemId === "t1_capital_missile_array") return { kind: "lifesteal", rate: sup ? 0.008 : 0.005, target: "armor", label: "装甲回流" };
+    if (baseItemId === "t1_capital_laser") return { kind: "dot", rate: sup ? 0.008 : 0.005, rounds: 3, label: "灼蚀" };
+    return null;
+  }
+
+  function _scaleDsCost(cost, mult) {
+    const out = {};
+    for (const k in cost) if (Object.prototype.hasOwnProperty.call(cost, k)) {
+      out[k] = Math.max(1, Math.ceil((Number(cost[k]) || 0) * mult));
+    }
+    return out;
+  }
+
+  const SIGNATURE_DROP_IDS = [];
+  for (const r of DS_T10_SIG.routes) {
+    const base = EQUIPMENT[r.base];
+    if (!base || !base.combat) continue;
+    const stdId = "ded_precursor_10_" + r.role + "_" + r.suffix;
+    const stdCombat = Object.assign({}, base.combat);
+    if (stdCombat.kind === "weapon") stdCombat.baseDamage = Math.round(stdCombat.baseDamage * DS_T10_SIG.effect);
+    else stdCombat.amount = Math.round(stdCombat.amount * DS_T10_SIG.effect);
+    const x = getDeathspaceXWeaponEffect("precursor", "standard", r.base);
+    if (x) stdCombat.xEffect = x;
+
+    EQUIPMENT[stdId] = {
+      id: stdId, name: r.name, slot: base.slot, level: DS_T10_SIG.level,
+      time: DS_T10_SIG.time, xp: DS_T10_SIG.xp,
+      cost: _scaleDsCost(base.cost, DS_T10_SIG.mult),
+      combat: stdCombat, faction: "precursor", cat: base.cat,
+      signature: true, droppableOnly: true,
+      sourceDeathspaceId: "precursor_ded_10_10", deathspaceVariant: "standard",
+    };
+    SIGNATURE_DROP_IDS.push(stdId);
+
+    const supId = stdId + "_supervisor";
+    const supCombat = Object.assign({}, base.combat);
+    if (supCombat.kind === "weapon") supCombat.baseDamage = Math.round(supCombat.baseDamage * DS_T10_SIG.supEffect);
+    else supCombat.amount = Math.round(supCombat.amount * DS_T10_SIG.supEffect);
+    const supX = getDeathspaceXWeaponEffect("precursor", "supervisor", r.base);
+    if (supX) supCombat.xEffect = supX;
+    const supCost = _scaleDsCost(base.cost, DS_T10_SIG.supMult);
+    supCost.titan_struct_alloy = 25;
+    supCost.titan_phase_alloy = 25;
+
+    EQUIPMENT[supId] = {
+      id: supId, name: r.name + "·Θ", slot: base.slot, level: DS_T10_SIG.level + 5,
+      time: Math.round(DS_T10_SIG.time * 1.4), xp: Math.round(DS_T10_SIG.xp * 1.5),
+      cost: supCost, combat: supCombat, faction: "precursor", cat: base.cat,
+      signature: true, inputEquipment: { itemId: stdId, quantity: 1 },
+      sourceDeathspaceId: "precursor_ded_10_10", deathspaceVariant: "supervisor",
+    };
+    // 1 代 T10 主战斗值统一再 ×1.2（两阶段各自 Math.round）
+    const fin = EQUIPMENT[stdId].combat;
+    if (fin.kind === "weapon") fin.baseDamage = Math.round(fin.baseDamage * DS_T10_SIG.damageMult);
+    else fin.amount = Math.round(fin.amount * DS_T10_SIG.damageMult);
+    const finSup = EQUIPMENT[supId].combat;
+    if (finSup.kind === "weapon") finSup.baseDamage = Math.round(finSup.baseDamage * DS_T10_SIG.damageMult);
+    else finSup.amount = Math.round(finSup.amount * DS_T10_SIG.damageMult);
+  }
+
+  // ================================================================
+  // 死亡空间 8/10 X 型装备 —— 1 代 tier8 逐值（equipment.js:287,446-459）
+  //   每势力 1 武器底子 + 1 维修底子，各出标准型 + Θ 型 = 12 件。
+  //   xEffect 只挂武器；三种效果对应 1 代 getDeathspaceXWeaponEffect 的势力分支。
+  //   ⚠ 1 代标准型 droppableOnly、改进型 requiresBlueprint:true，但本作没有
+  //     「死亡空间掉装备蓝图」通道 → 两档都设 requiresBlueprint:false 且可造，
+  //     否则这 12 件是永不可得的死数据。成本仍照搬 1 代（核心/协议材料由 8/10 清场产出）。
+  // ================================================================
+  const DS_X8 = Object.freeze({
+    level: 95, time: 180, xp: 140,
+    effect: 1.20, supEffect: 1.50,
+    mult: 3.0, supMult: 2.25, core: 14,
+    routes: Object.freeze([
+      { faction: "angel",  base: "t1_capital_laser",            suffix: "laser",     role: "weapon", name: "劫团X型旗舰级聚焦激光炮" },
+      { faction: "blood",  base: "t1_capital_missile_array",    suffix: "missile",   role: "weapon", name: "赤誓X型旗舰级巡航导弹阵列" },
+      { faction: "sansha", base: "t1_capital_cannon",           suffix: "cannon",    role: "weapon", name: "静默X型旗舰级攻城射弹炮" },
+      { faction: "angel",  base: "t1_capital_shield_array",     suffix: "shield",    role: "repair", name: "劫团X型旗舰级护盾回充阵列" },
+      { faction: "blood",  base: "t1_capital_armor_array",      suffix: "armor",     role: "repair", name: "赤誓X型旗舰级装甲维修阵列" },
+      { faction: "sansha", base: "t1_capital_structure_array",  suffix: "structure", role: "repair", name: "静默X型旗舰级结构修复阵列" },
+    ])
+  });
+
+  for (const r of DS_X8.routes) {
+    const base = EQUIPMENT[r.base];
+    if (!base || !base.combat) continue;
+    const coreKey = "ds_core_" + r.faction + "_8";
+    const protoKey = "ds_proto_" + r.faction + "_8";
+    const stdId = "ded_" + r.faction + "_8_" + r.role + "_" + r.suffix;
+    const stdCombat = Object.assign({}, base.combat);
+    if (stdCombat.kind === "weapon") stdCombat.baseDamage = Math.round(stdCombat.baseDamage * DS_X8.effect);
+    else stdCombat.amount = Math.round(stdCombat.amount * DS_X8.effect);
+    const x = getDeathspaceXWeaponEffect(r.faction, "standard", r.base);
+    if (x) stdCombat.xEffect = x;
+    const stdCost = _scaleDsCost(base.cost, DS_X8.mult);
+    stdCost[coreKey] = DS_X8.core;
+
+    EQUIPMENT[stdId] = {
+      id: stdId, name: r.name, slot: base.slot, level: DS_X8.level,
+      time: DS_X8.time, xp: DS_X8.xp, cost: stdCost,
+      combat: stdCombat, faction: r.faction, cat: base.cat,
+      deathspaceTier: 8, deathspaceVariant: "standard",
+      sourceDeathspaceId: r.faction + "_ded_8_10",
+    };
+
+    const supId = stdId + "_supervisor";
+    const supCombat = Object.assign({}, base.combat);
+    if (supCombat.kind === "weapon") supCombat.baseDamage = Math.round(supCombat.baseDamage * DS_X8.supEffect);
+    else supCombat.amount = Math.round(supCombat.amount * DS_X8.supEffect);
+    const supX = getDeathspaceXWeaponEffect(r.faction, "supervisor", r.base);
+    if (supX) supCombat.xEffect = supX;
+    const supCost = _scaleDsCost(base.cost, DS_X8.supMult);
+    supCost[coreKey] = Math.max(1, Math.ceil(DS_X8.core / 2));
+    supCost[protoKey] = 1;
+    EQUIPMENT[supId] = {
+      id: supId, name: r.name + "·Θ", slot: base.slot, level: DS_X8.level + 5,
+      time: Math.round(DS_X8.time * 1.4), xp: Math.round(DS_X8.xp * 1.5), cost: supCost,
+      combat: supCombat, faction: r.faction, cat: base.cat,
+      deathspaceTier: 8, deathspaceVariant: "supervisor",
+      inputEquipment: { itemId: stdId, quantity: 1 },
+      sourceDeathspaceId: r.faction + "_ded_8_10",
+    };
+  }
+
+  // ================================================================
   // 改装件（rig）13 系 × 5 档 = 65 件 —— 1 代 equipment.js:184-269 逐值照搬
   //   同 stackGroup 可重复装配，受谐振惩罚（见 engine/rig-resonance.js）；
   //   校准基体走 "art:art_*_calib" 前缀（production.js artKeyOf 桥接 archaeology.artifacts）。
@@ -327,6 +481,7 @@
   };
 
   return { EQUIPMENT, byId, all, bySlot, byCategory, BONUS_LABELS,
+           SIGNATURE_DROP_IDS, getDeathspaceXWeaponEffect,
            bpKey, hasBlueprint, BP_GRANT_ALL, grantAllBlueprints,
            FREE_BLUEPRINT_KEYS, SHOP_PRICE_STEPS, shopPrice };
 });

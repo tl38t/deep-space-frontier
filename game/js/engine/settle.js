@@ -503,6 +503,11 @@
           b.waves += dr.waves || 0;
           b.rep += dr.rep || 0;
           if (dr.dsClears) b.dsClears = (b.dsClears || 0) + dr.dsClears;
+          // 签名装掉落实物由 DS.advance 直接写 state.equipment；这里只留战报计数。
+          if (dr.signatureDrops) for (const sid in dr.signatureDrops) {
+            b.signatureDrops = b.signatureDrops || {};
+            b.signatureDrops[sid] = (b.signatureDrops[sid] || 0) + dr.signatureDrops[sid];
+          }
           if (dr.waves > 0) b.lastTs = now;
           b.simmed = !!dr.simmed;
           const dsSite = (window.NSK && window.NSK.Data && window.NSK.Data.DeathSpace)
@@ -523,7 +528,8 @@
         // 弹药扣除（按弹种+档位分摊到实例栈；某弹种打空该型武器哑火，全部打空则整队撤退）
         writeAmmoUsage(state, r.ammoUsed, r.ammoTier2);
         // 战术材料掉落（band N → tactic:tN）：这是 tactic 唯一获取途径，喂给对应 tier 增强剂配方。
-        // 直接累加进 state.res（tactic:t1..t5 已在 Resources.ALL 注册，读档安全）。
+        // 势力加密数据/深层数据（A4）也在 Combat.advance 的 drops 里一并返回，同一处入账；
+        // 直接累加进 state.res（tactic:t1..t5、enc_*、deep_data_* 均已在 Resources.ALL 注册，读档安全）。
         if (r.drops) {
           for (const k in r.drops) {
             state.res[k] = (state.res[k] || 0) + r.drops[k];

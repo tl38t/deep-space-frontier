@@ -216,7 +216,7 @@
     const out = {
       weapons: [], dpsByType: { laser: 0, missile: 0, cannon: 0 },
       ammoRate: { laser: 0, missile: 0, cannon: 0 },
-      repair: 0, dmgRed: 0, fuelPerVolley: 0,
+      repair: 0, dmgRed: 0, fuelPerVolley: 0, xRepair: 0,
     };
     const fit = m && m.fitted;
     if (!fit) return out;
@@ -255,10 +255,30 @@
           const wbm = (eff && eff.weaponDamageMultiplier && eff.weaponDamageMultiplier[c.weaponType]) ? eff.weaponDamageMultiplier[c.weaponType] : 1;
           // 植入体武器伤害乘区（1 代 getImplantBonuses().weaponDamage[type]，账号级独立乘区连乘）
           const impW = impB ? (impB.weaponDamage[c.weaponType] || 1) : 1;
-          const dmg = (c.baseDamage || 0) * (1 + lv * 0.02) * dmgMult * wbm * impW * (1 + (shipB[c.weaponType + "Damage"] || 0)) * enhDmg * ammoDmg; // 1 代伤害乘区 × 指挥塔 × 增强剂 × 植入体 × 舰船武器伤害加成 × 强化 × T2 dmgMult
+          let dmg = (c.baseDamage || 0) * (1 + lv * 0.02) * dmgMult * wbm * impW * (1 + (shipB[c.weaponType + "Damage"] || 0)) * enhDmg * ammoDmg; // 1 代伤害乘区 × 指挥塔 × 增强剂 × 植入体 × 舰船武器伤害加成 × 强化 × T2 dmgMult
+          // 死亡空间 X 型武器小技能（1 代 systems/combat.js:955-995）在本作 O(1) 闭式下的口径：
+          //   1 代是逐轮状态机（dot 每轮首 tick / vuln 2 轮 / lifesteal 即时回甲），离线侧也逐轮仿真，
+          //   与本作「O(1) 纯闭式、绝不逐秒回放」铁律冲突。这里按 1 代**持续开火稳定态**折算：
+          //     vulnerability → 常驻 1+rate 受伤乘区（1 代每轮重挂，稳定态等价）；
+          //     dot            → 每轮一次 round(baseDamage×rate)，直接并入每轮 dmg；
+          //     lifesteal      → 每轮 dealtTotal×rate 回甲，折成 /ROUND_SEC 的独立修理 DPS，
+          //                      刻意不参与下方舰船/植入体维修乘区（1 代是独立效果）。
+          //   与 1 代离线 r=0.5 期望口径同性质；首/末轮边界差按期望消掉。
+          if (c.xEffect) {
+            const xf = c.xEffect;
+            const rate = Math.max(0, Number(xf.rate) || 0);
+            if (xf.kind === "vulnerability") dmg *= (1 + rate);
+            else if (xf.kind === "lifesteal") out.xRepair += dmg * rate / ROUND_SEC;
+          }
           out.weapons.push({ type: c.weaponType, dmg: dmg, hitChance: hitChance, ammoCost: c.ammoCost || 0, tier: useT2 ? "T2" : "T1", mid: m.id });
           // 每轮 → 每秒：一轮占 ROUND_SEC 秒，故「每秒」量一律再除一次 ROUND_SEC。
           out.dpsByType[c.weaponType] = (out.dpsByType[c.weaponType] || 0) + dmg * hitChance / ROUND_SEC;
+          // dot（灼蚀）：1 代轮首 tick 固定伤害，不掷命中、不吃克制，按层顺延。
+          // 故只进 dpsByType、不进 out.weapons —— 保持「必中」语义，否则会被 hitChance 二次打折。
+          if (c.xEffect && c.xEffect.kind === "dot") {
+            const dot = Math.max(1, Math.round((Number(c.baseDamage) || 0) * Math.max(0, Number(c.xEffect.rate) || 0)));
+            out.dpsByType[c.weaponType] += dot / ROUND_SEC;
+          }
           out.ammoRate[c.weaponType] = (out.ammoRate[c.weaponType] || 0) + (c.ammoCost || 0) / ROUND_SEC;
         } else if (c.kind === "repair") {
           // 增强剂维修乘区：1 代 repairMultiplier 分 shield/armor/structure 三层；本作维修为单一池（不分层），
@@ -268,10 +288,73 @@
         }
       }
     }
+    // ================================================================
+    // ★ 泰坦专属齐射 P5（1 代 combat.js:1663-1752 / offline-combat.js:1091）
+    //   1 代是离散逐轮齐射（主命中 + sweep/layerPierce/retrigger + 每 2 轮核心），
+    //   本作 O(1) 铁律不允许逐轮回放 ⇒ 按 1 代离线期望口径折算成连续 DPS：
+    //     暴击 = 1+chance×(mult−1)；retriggerSweep 伤害预乘 chance；核心 ÷everyRounds 均摊。
+    //   所有折算都进同一条 dpsByType/fuelPerVolley/ammoRate 管线，在线与离线天然同源。
+    // ================================================================
+    {
+      const D0 = _Data();
+      const TIT = (typeof window !== "undefined" && window.NSK && window.NSK.Data) ? window.NSK.Data.Titans : null;
+      const shipDef = (D0 && D0.Ships && D0.Ships.shipById && m && m.shipId) ? D0.Ships.shipById(m.shipId) : null;
+      if (TIT && shipDef && (shipDef.id === "titan" || shipDef.classTier >= 5)) {
+        const w = TIT.weaponById(shipDef.titanWeapon || TIT.DEFAULT_WEAPON);
+        const core = TIT.coreById(shipDef.titanCore || TIT.DEFAULT_CORE);
+        if (w) {
+          const auraDmg = (core && core.squadDamageBonus) ? 1 + core.squadDamageBonus : 1;
+          const auraHit = (core && core.squadHitBonus) ? core.squadHitBonus : 0;
+          const skT = SKILL_OF_WEAPON[w.weaponType];
+          const lvT = (Settle && Settle.skillLvOf && skT) ? Settle.skillLvOf(state, m, skT) : 1;
+          const htT = (w.baseHit || 100) + lvT * 4 + hitAdd + techHit + chipHit + (shipB.hitBonus || 0) + auraHit;
+          const hitT = hitCoeff(htT, evasion);
+          const critT = TIT.critExpected(w);
+          const rd = TIT.getTitanWeaponRoundDamage(w, { round: 1 });
+          const wbT = (eff && eff.weaponDamageMultiplier && eff.weaponDamageMultiplier[w.weaponType]) ? eff.weaponDamageMultiplier[w.weaponType] : 1;
+          const impT = impB ? (impB.weaponDamage[w.weaponType] || 1) : 1;
+          const base = rd.mainDamage * (1 + lvT * 0.02) * dmgMult * wbT * impT
+            * (1 + (shipB[w.weaponType + "Damage"] || 0)) * enhDmg * auraDmg * critT;
+          out.dpsByType[w.weaponType] = (out.dpsByType[w.weaponType] || 0) + base * hitT / ROUND_SEC;
+          out.weapons.push({ type: w.weaponType, dmg: base, hitChance: hitT, ammoCost: w.ammoCost || 0, tier: "T1", mid: m.id, titan: true });
+
+          // 附带打击：1 代 sweep / layerPierce / retriggerSweep 全部按期望并入同型 DPS。
+          // retrigger 的 chance 预缩放与 1 代离线 TITAN_ZERO_RNG 口径一致。
+          let extraDmg = 0;
+          for (const ex of TIT.getTitanExtraAttacks(w, { round: 1 })) {
+            let d0 = ex.damage * auraDmg * dmgMult * wbT * impT * enhDmg;
+            if (w.crit && w.crit.appliesToSweep) d0 *= critT;
+            if (ex.kind === "retriggerSweep") d0 *= Math.max(0, Number(ex.chance) || 0);
+            extraDmg += d0;
+          }
+          out.dpsByType[w.weaponType] += extraDmg / ROUND_SEC;
+
+          // 核心打击：everyRounds 触发一次 → 伤害均摊到每轮（群体部分按 1 个额外目标计）。
+          if (core && core.everyRounds) {
+            let coreDmg = 0;
+            for (const c0 of TIT.getTitanCoreStrikes(core, w, { round: core.everyRounds })) {
+              coreDmg += c0.damage * auraDmg * dmgMult * wbT * impT * enhDmg;
+              if (c0.othersDamage) coreDmg += c0.othersDamage * auraDmg;
+            }
+            out.dpsByType[w.weaponType] += coreDmg / core.everyRounds / ROUND_SEC;
+          }
+
+          // 资源：主武器每轮燃料 + 核心持续燃料；弹药按秒（perTrigger 核心按 everyRounds 均摊）。
+          const coreFuelPct = (core && core.consumption && core.consumption.fuelPctOfVolley) || 0;
+          out.fuelPerVolley += (w.fuelCost || 0) + Math.round((w.fuelCost || 0) * coreFuelPct);
+          out.ammoRate[w.weaponType] = (out.ammoRate[w.weaponType] || 0) + (w.ammoCost || 0) / ROUND_SEC;
+          if (core && core.consumption && core.consumption.mode === "perTrigger") {
+            out.ammoRate[w.weaponType] += (core.consumption.ammoPerTrigger || 0) / (core.everyRounds || 2) / ROUND_SEC;
+          }
+        }
+      }
+    }
+
     // 舰船级维修加成（1 代 structureRepair/armorRepair，与装备维修平行乘区）
     out.repair *= (1 + (shipB.structureRepair || 0) + (shipB.armorRepair || 0));
     // 植入体维修量乘区（1 代 repair 脑插 ×1.10，独立乘区）
     if (impB && impB.repair && impB.repair !== 1) out.repair *= impB.repair;
+    out.repair += out.xRepair;   // X 型「装甲回流」独立修理流，不进上面任何维修乘区
     out.emergencyRepair = out.repair > 0 ? (shipB.structureEmergencyRepair || 0) : 0;
     if (Arch && Arch.fittedBonuses) {
       const b = Arch.fittedBonuses(m, state);
@@ -1858,6 +1941,44 @@
   //   · 非焦点 → 逐波闭式；处于「轮首」且 dt 很大时用期望折叠整轮
   //   返回值字段与旧版完全一致（settle.js 依赖），另外多带 wave / clears / compId。
   // ------------------------------------------------------------------
+  // ★ A4（2026-11-29）势力加密数据 / 深层舰船数据掉落 —— 1 代 combat.js:700-710 等价映射
+  //   1 代：仅 elite/boss 掉，加密数据 elite 0.5% / boss 3.5%；深层数据 elite 5% / boss 100%。
+  //   档位随战区安等：band1 高安禁用 / band2 边境低阶 / band3 低安中阶 / band4 深空高阶 /
+  //                    band5 0.0 深层 → 深层舰船数据（按势力三选一）。
+  //   本作闭式：按 kills 算期望 λ，整数部分直发、小数部分用「节点确定性种子」掷一次
+  //   （在线/离线同序列，O(1) 不随离线时长变化）。
+  //   ⚠️ 死亡空间走 advanceCore 不经本函数（1 代 deathspace ? null 明确禁用）。
+  function encryptedDataDropOf(st, nid, bnd, fac, kills) {
+    let R = (typeof window !== "undefined" && window.NSK && window.NSK.Data) ? window.NSK.Data.Resources : null;
+    if (!R && typeof require === "function") {
+      try { R = require("../data/resources.js"); } catch (e) { R = null; }
+    }
+    if (!R || !kills) return null;
+    const band = Number(bnd) || 0;
+    const tier = band === 2 ? "low" : band === 3 ? "mid" : band === 4 ? "high" : null;
+    const deep = band >= 5;
+    if (!tier && !deep) return null;             // band0/1：1 代 encryptedDataDisabled
+    const eliteChance = deep ? 0.05 : 0.005;
+    const bossChance = deep ? 1.0 : 0.035;
+    const lam = (kills.elite || 0) * eliteChance + (kills.boss || 0) * bossChance;
+    if (!(lam > 0)) return null;
+    const key = deep
+      ? (R.deepDataKey ? R.deepDataKey(fac) : "deep_data_rift")
+      : (R.encKey ? R.encKey(fac, tier) : "enc_sansha_low");
+    let h = 0;
+    const k = String(nid || "");
+    for (let i = 0; i < k.length; i++) h = (Math.imul(h, 31) + k.charCodeAt(i)) >>> 0;
+    const seed = (((st && st.rngSeed) || 0) ^ h ^ 0x454E4344) >>> 0;   // "ENCD"
+    let x = seed >>> 0;
+    x ^= x >>> 16; x = Math.imul(x, 0x7feb352d) >>> 0;
+    x ^= x >>> 15; x = Math.imul(x, 0x846ca68b) >>> 0;
+    x ^= x >>> 16;
+    const u = (x >>> 0) / 4294967296;
+    const whole = Math.floor(lam);
+    const qty = whole + ((lam - whole) > u ? 1 : 0);
+    return qty > 0 ? { key: key, qty: qty } : null;
+  }
+
   function advance(state, nodeId, dtSec, waveHp, focus) {
     const dt = Math.max(0, dtSec || 0);
     const band = _waveBand(state, nodeId);
@@ -1926,6 +2047,9 @@
       const whole = Math.floor(lam);
       return whole + ((lam - whole) > u ? 1 : 0);
     }
+
+    // A4 加密数据掉落函数已提升为模块级纯函数（本文件 advance 之前定义并导出），
+    // 便于探针端到端验证 band 映射与在线/离线同源；本处只消费其结果。
 
     function absorb(r, share) {
       if (!r) return;
@@ -2120,6 +2244,11 @@
     const remainF = enemiesRemainTotal(ensF.list);
     const progress = Pf.fleetHp > 0 ? Math.max(0, Math.min(1, (Pf.fleetHp - remainF) / Pf.fleetHp)) : 1;
 
+    // ★ A4：势力加密数据 / 深层数据掉落（按本轮累计击坠期望，节点种子定点）。
+    //   与 chipDrop 同位置、同口径；死亡空间不走本函数（advanceCore 直调）故天然禁用。
+    const encDrop = encryptedDataDropOf(state, nodeId, band, P0.faction, acc.kills);
+    if (encDrop) dropsTotal[encDrop.key] = (dropsTotal[encDrop.key] || 0) + encDrop.qty;
+
     const ammoOut = {};
     const ammoTier2Out = {};
     for (const k in ammoTotal) {
@@ -2240,6 +2369,7 @@
     SKILL_OF_WEAPON, weaponSkillOf,
     hitCoeff, counterMult, layerAt, layerDps, fullWaveSec,
     prepareNode, advance, advanceCore, fleetSnapshot, fireSegments, simulateVolley, drainHp, fittedFuelCost, scanFit,
+    encryptedDataDropOf,
     // ★ 2026-11-27 P0 波次系统
     MAX_WAVE, WAVE_GUARD, ensureWavePlan, advanceWavePointer, planForWave, waveSecFrom, remainingWaveSec, expectedRound, effIncomingOf,
     // ★ 2026-11-27 P1a 逐敌实例（D1 = 路线 B）

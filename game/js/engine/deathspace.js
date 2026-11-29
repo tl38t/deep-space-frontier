@@ -50,6 +50,14 @@
     for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
     return h >>> 0;
   }
+  // 校准核心/改良协议的**真键**：site.coreMaterial 只是中文显示名，绝不能当 state.res 键
+  // （会被 store.js 的 ALL 白名单清洗删掉）。键由 faction+dedTier 派生，与 Resources.DS_MAT 对齐。
+  function _dsMatKey(site, kind) {
+    const D = _D();
+    const R = D && D.Resources;
+    if (!R || typeof R.dsMatKey !== "function" || !site) return null;
+    return R.dsMatKey(site.faction, site.dedTier, kind);
+  }
 
   // 泰坦原矿产出（2026-11-29 补死链）：1 代是「虫洞采集」，本作虫洞按用户指令延后，
   // 而 star_corpse_titanium / phase_iridium_core 原本零产出、被 3 条冶炼配方 + tier≥5 舰船强化消耗
@@ -73,6 +81,39 @@
     for (const k in t) out[k] = t[k] * n;
     return out;
   }
+  // ================================================================
+  // 签名装掉落（1 代 systems/combat.js:1147-1157 的实际生效分支）
+  //   ⚠ 1 代 `rollDeathspaceSignatureDrops`（:826）是「逐件 2%」的死代码，全仓零调用；
+  //     真正跑的是 resolveCombatEnemyDefeat 里「每次 boss 击杀掷 1 次 2%，中了 6 选 1」。
+  //     这里照搬生效口径，不照搬死代码。
+  //   本作库存 = id→数量计数池（1 代是 instances[]），故发进 state.equipment；
+  //   fitEquipment 从该池扣 1 建实例，Θ 型 inputEquipment 也扣同一池，语义等价。
+  //   确定性种子与 _impDrop 同构：rngSeed ^ siteHash ^ 第几本（1-based），
+  //   在线逐本与离线折叠 k 本走同一序列，不会「挂机回来白给 / 白不给」。
+  // ================================================================
+  const SIG_DROP_CHANCE = 0.02;
+  function dropSignature(state, site, fromClear, count) {
+    if (!site || site.dedTier !== 10) return null;
+    const D = _D();
+    const ids = (D && D.Equipment && D.Equipment.SIGNATURE_DROP_IDS) || null;
+    if (!ids || !ids.length || !(count > 0)) return null;
+    const CORE = (typeof window !== "undefined" && window.NSK) ? window.NSK.Core : null;
+    if (!CORE || typeof CORE.makeRng !== "function") return null;
+    const out = {};
+    const pool = state.equipment || (state.equipment = {});
+    for (let i = 0; i < count; i++) {
+      const idx = Math.max(1, (Number(fromClear) || 1) + i);
+      const seed = ((Number(state && state.rngSeed) || 0) ^ _hashStr(String(site.id))
+        ^ Math.imul(idx, 0x9E3779B1)) >>> 0;
+      const rng = CORE.makeRng(seed);
+      if (rng() >= SIG_DROP_CHANCE) continue;
+      const id = ids[Math.floor(rng() * ids.length) % ids.length];
+      pool[id] = (pool[id] || 0) + 1;
+      out[id] = (out[id] || 0) + 1;
+    }
+    return Object.keys(out).length ? out : null;
+  }
+
   function _siteById(id) {
     const D = _D();
     return (D && D.DeathSpace && D.DeathSpace.byId) ? D.DeathSpace.byId(id) : null;
@@ -215,9 +256,11 @@
     }
     core = Math.round(core * m);
     proto = Math.round(proto * m);
-    if (core > 0 && site.coreMaterial) state.res[site.coreMaterial] = (state.res[site.coreMaterial] || 0) + core;
-    if (proto > 0 && site.protocolMaterial) state.res[site.protocolMaterial] = (state.res[site.protocolMaterial] || 0) + proto;
-    return { core: core, proto: proto };
+    const ck = core > 0 ? _dsMatKey(site, "core") : null;
+    const pk = proto > 0 ? _dsMatKey(site, "proto") : null;
+    if (ck) state.res[ck] = (state.res[ck] || 0) + core;
+    if (pk) state.res[pk] = (state.res[pk] || 0) + proto;
+    return { core: core, proto: proto, coreKey: ck, protoKey: pk };
   }
 
   // 折叠路径掉落：期望件数 × 二项抽样，保真实分布。
@@ -231,9 +274,11 @@
     protoExp *= booksFolded;
     const core = binomial(coreExp, 0.25, roll);
     const proto = binomial(protoExp, site.protocolChance || 0.02, roll);
-    if (core > 0 && site.coreMaterial) state.res[site.coreMaterial] = (state.res[site.coreMaterial] || 0) + core;
-    if (proto > 0 && site.protocolMaterial) state.res[site.protocolMaterial] = (state.res[site.protocolMaterial] || 0) + proto;
-    return { core: core, proto: proto };
+    const ck = core > 0 ? _dsMatKey(site, "core") : null;
+    const pk = proto > 0 ? _dsMatKey(site, "proto") : null;
+    if (ck) state.res[ck] = (state.res[ck] || 0) + core;
+    if (pk) state.res[pk] = (state.res[pk] || 0) + proto;
+    return { core: core, proto: proto, coreKey: ck, protoKey: pk };
   }
 
   // ===== 探针掉落（2026-11-27 P6）=====
@@ -341,7 +386,7 @@
     const run = state.dsRuns[nodeId];
     const EMPTY = {
       waves: 0, credits: 0, rep: 0, damage: 0, fightSec: 0, fuelUsed: 0,
-      ammoUsed: null, drops: null, probeDrops: null, kills: { normal: 0, elite: 0, boss: 0 },
+      ammoUsed: null, drops: null, probeDrops: null, signatureDrops: null, kills: { normal: 0, elite: 0, boss: 0 },
       wiped: false, allDry: false, simmed: false,
       dsClears: 0, dsTickets: 0, dsSpent: 0, siteId: run ? run.siteId : null,
       // 战斗技能经验账本（settle 的 grantCombatSkillXp 消费）：
@@ -366,7 +411,7 @@
 
     const acc = {
       waves: 0, credits: 0, rep: 0, damage: 0, fightSec: 0, fuelUsed: 0,
-      ammoUsed: {}, drops: {}, probeDrops: {}, kills: { normal: 0, elite: 0, boss: 0 },
+      ammoUsed: {}, drops: {}, probeDrops: {}, signatureDrops: {}, kills: { normal: 0, elite: 0, boss: 0 },
       wiped: false, allDry: false, simmed: false,
       dsClears: 0, dsTickets: 0, dsSpent: 0, siteId: site.id,
       // 与 Combat.advance 同形：参战成员技能键 + 每齐射燃料 + 安等（供 settle 统一发战斗经验）
@@ -408,6 +453,9 @@
       // 泰坦原矿（8/10、10/10 清场固定产出，每本一份）
       const to = titanOreOf(site, 1);
       if (to) for (const k in to) acc.drops[k] = (acc.drops[k] || 0) + to[k];
+      // 签名装（10/10 boss 每次击杀一次 2%，6 选 1）
+      const sig = dropSignature(state, site, state.dsClears[site.id], 1);
+      if (sig) for (const sid in sig) acc.signatureDrops[sid] = (acc.signatureDrops[sid] || 0) + sig[sid];
     };
 
     if (dt <= 0) return acc;
@@ -489,12 +537,18 @@
     }
     // 二项抽样掉落（保真实分布）
     const dr = foldSiteDrops(state, site, k, Math.random);
-    acc.drops[site.coreMaterial] = dr.core;
-    acc.drops[site.protocolMaterial] = dr.proto;
+    if (dr.coreKey) acc.drops[dr.coreKey] = dr.core;
+    if (dr.protoKey) acc.drops[dr.protoKey] = dr.proto;
     // 泰坦原矿：折叠 k 本 = 每本一份 × k（确定性，不掷骰 —— 与逐本路径逐值相等）
     {
       const toK = titanOreOf(site, k);
       if (toK) for (const tk in toK) acc.drops[tk] = (acc.drops[tk] || 0) + toK[tk];
+    }
+    // 签名装：折叠 k 本 = k 次独立 2%（逐本同种子序列，不做 1-(1-p)^k 近似，
+    // 因为 6 选 1 的具体 id 也是账本内容，必须逐次掷才能与在线逐本逐值相等）。
+    {
+      const sigK = dropSignature(state, site, state.dsClears[site.id] - k + 1, k);
+      if (sigK) for (const sid in sigK) acc.signatureDrops[sid] = (acc.signatureDrops[sid] || 0) + sigK[sid];
     }
     // 探针掉落：折叠整本一次算（写 state.archaeology.probes），账本单独记供 UI 显示。
     const pdr = foldProbeDrops(state, site, k, Math.random);
