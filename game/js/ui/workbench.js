@@ -119,6 +119,8 @@
       studyQuery: "",          // 蓝图名 / key 搜索
       studyDir: "me",          // me | te
       recipeId: null, count: 1, overlay: null, enhMember: null,   // enhMember: 强化子页签预选成员 id
+      rigTarget: null,         // 改装件强化页：选中的 itemId
+      rigFocus: null,          // 改装件强化页：焦点系列（null = 不指定，全池随机）
       detailBuilder: typeof detailBuilder === "function" ? detailBuilder : null,
     };
     ensureOverlay();
@@ -160,6 +162,7 @@
   function recipeTable() {
     const R = Data().Recipes;
     if (isStudy()) return [];                 // 效率研究页不消费 Recipes 表，走 studyCards()
+    if (isRigTab()) return [];                // 改装件强化页不消费配方表，走 rigEnhancePanel()
     if (cur.type === "smelt") return R.SMELT;
     if (cur.type === "invent") return R.INVENT;
     if (cur.type === "booster") return (window.BOOSTER_RECIPES || []);
@@ -291,7 +294,7 @@
     if (!recipeId) return null;
     if (isStudy()) {
       const M = I(), b = M && M.blueprintByKey(recipeId);
-      return b ? b.costCycle : null;   // 每循环 2000×tier 星币 + tier 张改装图纸
+      return b ? studyCostOf(b) : null;   // 每循环（2000×tier − 减免扩容）星币 + tier 张改装图纸
     }
     const st = state();
     if (cur.type === "booster") {
@@ -370,7 +373,7 @@
       const M = I(), bp = M && M.blueprintByKey(id);
       gateOk = !!(bp && M.isUnlocked(st, bp));
       gateText = gateOk ? "" : "科研 Lv" + (bp ? bp.gate : "?") + " 解锁";
-      can = gateOk && Prod().canAfford(st.res, bp.costCycle);
+      can = gateOk && Prod().canAfford(st.res, studyCostOf(bp));
     } else if (cur.type === "manufacture" && cur.tab === "ship") {
       const s = Data().Ships.shipById(id);
       // 蓝图门禁（2026-11-28 势力商店）：与 Production.buildShip 同口径，表外舰船放行。
@@ -649,6 +652,149 @@
     renderRecipeDetail();
   }
 
+  // ---------- 发明舱 · 改装件强化（1 代 invention.js:470-899 原式）----------
+  function RE() { return (window.NSK.Engine && window.NSK.Engine.RigEnhance) ? window.NSK.Engine.RigEnhance : null; }
+  function isRigTab() { return !!cur && cur.type === "invent" && cur.tab === "rig"; }
+  function pctText(v) { return (Math.round((Number(v) || 0) * 1000) / 10) + "%"; }
+
+  // 库存里的改装件（state.equipment 是 id→数量计数表），按档位降序、同档按名排序
+  function rigInventory() {
+    const st = state();
+    if (!st) return [];
+    const E = EData();
+    const R = RE();
+    const out = [];
+    for (const id in (st.equipment || {})) {
+      const n = Number(st.equipment[id]) || 0;
+      if (n <= 0) continue;
+      const def = (E && E.byId) ? E.byId(id) : null;
+      if (!def || def.slot !== "rig") continue;
+      out.push({ id: id, n: n, def: def, tier: R ? R.rigTierOf(id) : 0 });
+    }
+    out.sort(function (a, b) {
+      return (b.tier - a.tier) || String(a.def.name).localeCompare(String(b.def.name));
+    });
+    return out;
+  }
+
+  // 校准基体文物显示名（本作校准基体是考古文物，不是普通资源）
+  function calibNameOf(artId) {
+    const w = window.NSK;
+    const AC = w && w.Data && w.Data.ArchaeologyContent;
+    const a = (AC && AC.artifactById) ? AC.artifactById(artId) : null;
+    return (a && a.name) || artId;
+  }
+
+  // 准入失败原因 → 面板文案（1 代 reason 常量原样映射）
+  function rigReasonCn(c) {
+    const M = {
+      PENDING_EXISTS: "先处置待定词条",
+      NOT_RIG: "不是改装件",
+      NOT_OWNED: "库存里没有这件",
+      INSTANCE_INSTALLED: "该实例已装配",
+      LEVEL_GATE: "制造等级不足（需 Lv" + (c.haveLevel != null ? "，" + c.gate : (c.gate || "")) + "）",
+      NO_ISK: "星币不足",
+      NO_MATRIX: "改装图纸不足",
+      NO_CALIBRATION: "校准基体不足",
+      NO_TARGET: "未选择目标",
+    };
+    return M[c.reason] || c.reason || "";
+  }
+
+  function rigEnhancePanel() {
+    const R = RE(), st = state();
+    if (!R || !st) return '<div class="wb-note">改装件强化模块未加载。</div>';
+    const stt = R.stats(st);
+    const pend = R.pendingOf(st);
+
+    let h = '<div class="rg-stats">'
+      + '<span>尝试 <b>' + stt.attempts + '</b></span>'
+      + '<span>成功 <b>' + stt.success + '</b></span>'
+      + '<span>成功率 <b>' + (stt.attempts ? pctText(stt.success / stt.attempts) : "—") + '</b></span>'
+      + '<span class="dim">校准基体 ＝ 考古「校准基体」文物</span>'
+      + '</div>';
+
+    // 两段式 pending：必须先处置，才能开下一次尝试
+    if (pend) {
+      const a = pend.affix || {};
+      const affixes = (pend.targetKind === "instance") ? 2 : 0;  // 实例才有既有词条可覆盖
+      h += '<div class="rg-pending">'
+        + '<div class="rg-pending-top"><b>强化成功 · 待定词条</b>'
+        + '<span class="dim">' + CTX.esc(String(pend.itemId)) + ' · T' + (pend.tier || 1) + '</span></div>'
+        + '<div class="rg-affix-line"><b>' + CTX.esc(a.label || a.series || "") + '</b>'
+        + '<span class="rg-q">' + CTX.esc(a.quality || "") + '</span>'
+        + '<span class="rg-v">+' + pctText(a.value) + '</span></div>'
+        + '<div class="dim">落地会扣 1 件库存并生成带词条的实例；放弃不损件，但已扣资源不退。</div>'
+        + '<div class="rg-btns">'
+        + '<button class="wb-add" data-act="workbench:rig:place:append">放入空槽</button>'
+        + (affixes >= 1 ? '<button class="wb-add" data-act="workbench:rig:place:0">覆盖词条 1</button>' : "")
+        + (affixes >= 2 ? '<button class="wb-add" data-act="workbench:rig:place:1">覆盖词条 2</button>' : "")
+        + '<button class="wb-add off" data-act="workbench:rig:place:discard">放弃</button>'
+        + '</div></div>';
+      return h;
+    }
+
+    const inv = rigInventory();
+    h += '<div class="wb-sec">选择改装件'
+      + (inv.length ? '<span class="wb-catcount">共 ' + inv.length + ' 种</span>' : '') + '</div>';
+    if (!inv.length) {
+      h += '<div class="wb-note">库存里没有改装件。到「制造车间 · 装备制造」造一件，或从货柜开箱获得。</div>';
+      return h;
+    }
+    h += '<div class="rg-list">' + inv.map(function (it) {
+      const cls = (it.id === cur.rigTarget) ? " sel" : "";
+      return '<div class="rg-item' + cls + '" data-act="workbench:rig:sel:' + it.id + '">'
+        + '<b>' + CTX.esc(it.def.name) + '</b>'
+        + '<span class="rg-tier">T' + it.tier + '</span>'
+        + '<span class="dim">×' + it.n + '</span>'
+        + '</div>';
+    }).join("") + '</div>';
+
+    const sel = cur.rigTarget ? inv.find(function (x) { return x.id === cur.rigTarget; }) : null;
+    if (!sel) {
+      h += '<div class="wb-rd-hint">点上方一件改装件 → 显示成功率、成本与焦点选项</div>';
+      return h;
+    }
+
+    const cost = R.costOf(sel.tier);
+    const chance = R.successChance(st, sel.tier);
+    const fchance = R.focusChance(st);
+    const qw = R.qualityWeights(st);
+    const A = (st.archaeology && st.archaeology.artifacts) || {};
+    const calibHave = Number(A[cost.calibId] || 0);
+    const isk = Number(st.res.credits || 0);
+    const bp = Number(st.res.bp || 0);
+    const chk = R.check(st, { itemId: sel.id });
+
+    h += '<div class="wb-sec">本次强化</div>'
+      + '<div class="rg-quote">'
+      + '<span>成功率 <b>' + pctText(chance) + '</b></span>'
+      + '<span>焦点命中 <b>' + pctText(fchance) + '</b></span>'
+      + '<span>品质 普/优/卓 <b>' + pctText(qw.common) + ' / ' + pctText(qw.fine) + ' / ' + pctText(qw.superb) + '</b></span>'
+      + '</div>'
+      + '<div class="rg-cost">'
+      + '<span class="' + (isk >= cost.isk ? "" : "lack") + '">星币 ' + CTX.fmt(cost.isk) + '</span>'
+      + '<span class="' + (bp >= cost.matrix ? "" : "lack") + '">改装图纸 ×' + cost.matrix + '</span>'
+      + '<span class="' + (calibHave >= cost.calibQty ? "" : "lack") + '">' + CTX.esc(calibNameOf(cost.calibId)) + ' ' + calibHave + '/' + cost.calibQty + '</span>'
+      + '</div>';
+
+    const series = R.rigAffixSeries();
+    h += '<div class="wb-sec">焦点系列（可选 · 只提高指定系列命中率，不影响成功率）</div>'
+      + '<div class="rg-focus">'
+      + '<span class="wb-chip' + (!cur.rigFocus ? ' sel' : '') + '" data-act="workbench:rig:focus:">不指定</span>'
+      + series.map(function (s) {
+        return '<span class="wb-chip' + (cur.rigFocus === s.series ? ' sel' : '') + '" data-act="workbench:rig:focus:' + s.series + '">'
+          + CTX.esc(s.label) + '</span>';
+      }).join("")
+      + '</div>'
+      + '<button class="wb-add' + (chk.ok ? "" : " off") + '" data-act="workbench:rig:go"' + (chk.ok ? "" : " disabled") + '>'
+      + '强化 · ' + CTX.esc(sel.def.name) + (chk.ok ? "" : "（" + CTX.esc(rigReasonCn(chk)) + "）")
+      + '</button>'
+      + '<div class="wb-note">成功后词条进入「待定」，由你决定放入或覆盖；失败不损件，但星币 / 图纸 / 校准基体照扣（1 代原式）。'
+      + '研究「强化工艺论」「焦点锁定」「品质精炼」「催化增效」可提高对应数值。</div>';
+    return h;
+  }
+
   // ---------- 发明舱 · 效率研究（66 张蓝图，由真实配方派生） ----------
   // 桌面用原生 title hover；手机端按跨项目方案 C 用 ⓘ 提供点按等价物。
   // ⚠️ esc() 不转义双引号，属性内文本一律走 attrEsc（并把换行编成 &#10;，供 #nsk-pop 的 pre-line 渲染）。
@@ -662,6 +808,23 @@
       return true;
     });
   }
+  // 发明树·蓝图效率（支柱③）的运行时读数：UI 与入队/结算必须同口径，否则「可产批数 / 每循环费用」会骗人。
+  // 免耗（矩阵循环）是逐批掷骰，展示与可产批数一律按「必耗」算 —— 宁保守不虚高。
+  function studyCostOf(b) {
+    const M = I(), st = state();
+    if (!b) return null;
+    return (M && M.cycleCostFor) ? M.cycleCostFor(st, b, false) : b.costCycle;
+  }
+  function studySecOf(b) {
+    const M = I(), st = state();
+    if (!b) return 0;
+    return (M && M.cycleSecondsFor) ? M.cycleSecondsFor(st, b) : b.cycle;
+  }
+  function studyXpOf(b) {
+    const M = I(), st = state();
+    if (!b) return 0;
+    return (M && M.xpForBlueprintIn) ? M.xpForBlueprintIn(st, b) : b.xp;
+  }
   function studyTierList() {
     const all = studyList(), d = {};
     for (const b of all) d[b.tier] = (d[b.tier] || 0) + 1;
@@ -672,13 +835,14 @@
   function studyInfo(b) {
     const M = I(), st = state();
     const me = M.countOf(st, b.key, "me"), te = M.countOf(st, b.key, "te");
+    const cost = studyCostOf(b);
     return [
       b.name + " · T" + b.tier,
       "制造需求等级 E " + b.E + " · 科研 Lv" + b.gate + " 解锁",
-      "每循环 " + b.cycle + "s · 星币 " + b.costCycle.credits + " + 改装图纸 " + b.costCycle.bp,
+      "每循环 " + studySecOf(b).toFixed(1) + "s · 星币 " + cost.credits + " + 改装图纸 " + cost.bp,
       "ME " + me + "/" + (M.nextMilestone(me) || "满档") + " → " + Math.round(M.meReduction(st, b.key) * 100) + "%",
       "TE " + te + "/" + (M.nextMilestone(te) || "满档") + " → " + Math.round(M.teReduction(st, b.key) * 100) + "%",
-      "研究经验 " + b.xp + " / 循环",
+      "研究经验 " + studyXpOf(b) + " / 循环",
     ].join("\n");
   }
   function studyCards() {
@@ -697,7 +861,7 @@
         + '<span class="hover-info-btn" data-info="' + info + '">ⓘ</span>'
         + '<div class="iv-bp-top"><span class="iv-bp-name">' + CTX.esc(b.name) + '</span>'
         + '<span class="iv-tier t' + b.tier + '">T' + b.tier + '</span></div>'
-        + '<div class="iv-bp-sub">E ' + b.E + ' · ' + b.cycle + 's / 循环</div>'
+        + '<div class="iv-bp-sub">E ' + b.E + ' · ' + studySecOf(b).toFixed(1) + 's / 循环</div>'
         + '<div class="iv-bars">'
         + '<div class="iv-bar-row"><span>ME ' + me + (meN ? "/" + meN : " 满档") + '</span>'
         + '<div class="iv-bar"><i style="width:' + pct(me, meN) + '%"></i></div></div>'
@@ -719,14 +883,20 @@
     if (!b) return '<div class="wb-empty">选择一张蓝图查看研究详情。</div>';
     const me = M.countOf(st, b.key, "me"), te = M.countOf(st, b.key, "te");
     const meN = M.nextMilestone(me), teN = M.nextMilestone(te);
+    const cost = studyCostOf(b);
+    const labLv = M.labSpeedMult ? M.labSpeedMult(st) : 1;
+    const freeP = M.matrixFreeChance ? M.matrixFreeChance(st) : 0;
     return '<div class="iv-detail"><h3>' + CTX.esc(b.name) + '</h3>'
       + '<div class="iv-sub">T' + b.tier + ' · E ' + b.E + ' · 科研 Lv' + M.researchLevel(st)
       + ' / 需 Lv' + b.gate + '</div>'
       + '<div class="iv-grid">'
-      + '<div class="iv-cell"><em>研究周期</em><b>' + b.cycle + ' s</b></div>'
-      + '<div class="iv-cell"><em>研究经验</em><b>' + b.xp + ' xp</b></div>'
-      + '<div class="iv-cell"><em>星币 / 循环</em><b>' + CTX.fmt(b.costCycle.credits) + '</b></div>'
-      + '<div class="iv-cell"><em>改装图纸 / 循环</em><b>' + b.costCycle.bp + '</b></div>'
+      + '<div class="iv-cell"><em>研究周期</em><b>' + studySecOf(b).toFixed(1) + ' s</b>'
+      + (labLv > 1 ? '<em>研究加速 ×' + labLv.toFixed(2) + '</em>' : '') + '</div>'
+      + '<div class="iv-cell"><em>研究经验</em><b>' + studyXpOf(b) + ' xp</b></div>'
+      + '<div class="iv-cell"><em>星币 / 循环</em><b>' + CTX.fmt(cost.credits) + '</b>'
+      + (M.creditCutPerCycle && M.creditCutPerCycle(st) > 0 ? '<em>减免 −' + CTX.fmt(M.creditCutPerCycle(st)) + '</em>' : '') + '</div>'
+      + '<div class="iv-cell"><em>改装图纸 / 循环</em><b>' + cost.bp + '</b>'
+      + (freeP > 0 ? '<em>' + Math.round(freeP * 100) + '% 几率免耗</em>' : '') + '</div>'
       + '<div class="iv-cell"><em>ME 减免</em><b>' + Math.round(M.meReduction(st, b.key) * 100) + '%</b>'
       + '<em>累计 ' + me + ' 次' + (meN ? ' · 距下一档 ' + (meN - me) + ' 次' : ' · 已满档') + '</em></div>'
       + '<div class="iv-cell"><em>TE 减免</em><b>' + Math.round(M.teReduction(st, b.key) * 100) + '%</b>'
@@ -986,10 +1156,11 @@
         + '<span class="wb-tab' + (cur.tab === "enhance" ? " on" : "") + '" data-act="workbench:tab:enhance">强化舰船</span>'
         + '</div>';
     } else if (cur.type === "invent") {
-      // 双子页签：效率研究（66 张蓝图）/ 图纸合成（原 inv_bp 单配方）
+      // 三个页签：效率研究（蓝图 ME/TE）/ 图纸合成（inv_bp）/ 改装件强化（1 代「发明改装件强化词条」）
       tabs = '<div class="wb-tabs">'
         + '<span class="wb-tab' + (cur.tab === "study" ? " on" : "") + '" data-act="workbench:tab:study">效率研究</span>'
         + '<span class="wb-tab' + (cur.tab === "synth" ? " on" : "") + '" data-act="workbench:tab:synth">图纸合成</span>'
+        + '<span class="wb-tab' + (cur.tab === "rig" ? " on" : "") + '" data-act="workbench:tab:rig">改装件强化</span>'
         + '</div>';
     } else if (cur.type === "equip") {
       tabs = '<div class="wb-tabs">'
@@ -1054,8 +1225,9 @@
     const leftHtml = detail
       + '<div class="wb-sec wb-queue-sec">队列 · ' + hs.used + ' / ' + hs.total + (full ? ' <span class="wb-full">已满</span>' : '') + '</div>'
       + '<div class="wb-queue">' + queueRows() + '</div>';
-    const rightHtml = tabs
-      + catBar
+    const rightHtml = tabs + (isRigTab()
+      ? '<div class="wb-rig-wrap">' + rigEnhancePanel() + '</div>'
+      : (catBar
       + studyHead
       + '<div class="wb-sec">' + (isStudy() ? "选择蓝图" : "选择配方")
       + (isStudy() ? '<span class="iv-catcount">共 ' + studyList().length + ' 张 · 当前 ' + studyVisible().length + ' 张</span>'
@@ -1085,7 +1257,7 @@
       + '<button class="wb-add' + (canAdd ? "" : " off") + '" data-act="workbench:add"' + (canAdd ? "" : " disabled") + '>'
       + (isStudy() ? "加入研究队列" : "加入队列") + ' · ' + CTX.esc(selName) + '</button>')
         : "")
-      + (isDismantle ? '<div class="wb-note">按精炼工艺科技的回收率无损返还装备制造成本材料（合金 / 气体 / 行星料）。回收率 = 科技树·精炼工艺，默认 100%，点了相关科技按倍率返还。</div>' : hint);
+      + (isDismantle ? '<div class="wb-note">按精炼工艺科技的回收率无损返还装备制造成本材料（合金 / 气体 / 行星料）。回收率 = 科技树·精炼工艺，默认 100%，点了相关科技按倍率返还。</div>' : hint)));
     return '<div class="wb-panel">'
       + '<div class="wb-head"><div><b>' + CTX.esc(hs.name) + '</b><span class="wb-sub">槽位 ' + hs.used + ' / ' + hs.total + ' · 耗时 −' + hs.speedPct + '%</span></div>'
       + '<span class="wb-close" data-act="workbench:close">×</span></div>'
@@ -1311,7 +1483,7 @@
       let can;
       if (isStudy()) {
         const M = I(), bp = M && M.blueprintByKey(id);
-        can = !!(bp && M.isUnlocked(st, bp) && Prod().canAfford(st.res, bp.costCycle));
+        can = !!(bp && M.isUnlocked(st, bp) && Prod().canAfford(st.res, studyCostOf(bp)));
       } else if (cur.type === "manufacture" && cur.tab === "ship") {
         const s = Data().Ships.shipById(id);
         const Sd = Data().Ships;
@@ -1406,6 +1578,48 @@
     else if (sub === "count") { cur.count = clampN(cur.count + (parseInt(p[2], 10) || 0)); light = "count"; }
     else if (sub === "chip") { cur.count = clampN(parseInt(p[2], 10) || 1); light = "count"; }
     else if (sub === "tab") { cur.tab = p[2]; cur.recipeId = null; cur.studyQuery = ""; cur.studyTier = 0; }
+    // 改装件强化：选件 / 选焦点 / 执行 / 待定落地（1 代「改装件强化」面板动作）
+    else if (sub === "rig") {
+      const R = RE(), st = state();
+      const cmd = p[2];
+      if (cmd === "sel") {
+        cur.rigTarget = p.slice(3).join(":");
+        render();
+        return;
+      }
+      if (cmd === "focus") {
+        cur.rigFocus = p.slice(3).join(":") || null;
+        render();
+        return;
+      }
+      if (cmd === "go") {
+        if (!R || !st) return;
+        if (!cur.rigTarget) { CTX.toast("请先选择一件改装件"); return; }
+        const r = R.enhance(st, { itemId: cur.rigTarget, focus: cur.rigFocus || null });
+        if (!r.ok) { CTX.toast("无法强化：" + rigReasonCn(r)); return; }
+        if (r.success) {
+          CTX.toast("强化成功 · " + (r.affix ? (r.affix.label + " " + r.affix.quality) : "") + "，请选择落地方式");
+        } else {
+          CTX.toast("强化失败 —— 资源已扣，装备本身无损");
+        }
+        CTX.renderView();
+        render();
+        return;
+      }
+      if (cmd === "place") {
+        if (!R || !st) return;
+        const raw = p[3];
+        const slot = (raw === "append" || raw === "discard") ? raw : parseInt(raw, 10);
+        const r = R.place(st, slot);
+        if (!r.ok) { CTX.toast("无法落地：" + rigReasonCn(r)); return; }
+        if (r.discarded) CTX.toast("已放弃待定词条（装备无损）");
+        else CTX.toast("词条已写入实例，到「舰队 · 装配」装上即可生效");
+        CTX.renderView();
+        render();
+        return;
+      }
+      return;
+    }
     else if (sub === "enhsel") { cur.enhMember = p.slice(2).join(":"); render(); return; }
     // 切分类（反应实验室 / 制造车间共用）：清空已选配方，避免「加入队列」仍指向看不见的另一分类配方
     else if (sub === "cat") {

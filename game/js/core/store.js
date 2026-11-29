@@ -346,6 +346,30 @@
       }
     } catch (e) { /* 势力迁移失败不阻断读档 */ }
 
+    // 弹药实例栈迁移（2026-11-28）：旧档 res.ammo_* 三计数 → state.ammo[] T1 实例栈。
+    // 必须在下方「资源键清洗」之前做——后者会把非 number 键清掉，但 ammo_* 仍注册在 R.ALL，
+    // 故顺序上先迁移再清洗更安全。migrateFromRes 内部幂等（ammoBootstrapped 标志），不升 STATE_VERSION。
+    try {
+      const AS = (typeof window !== "undefined" && window.NSK && window.NSK.Core)
+        ? window.NSK.Core.AmmoStacks : null;
+      if (AS && AS.migrateFromRes) AS.migrateFromRes(s);
+    } catch (e) { /* 弹药迁移失败不阻断读档 */ }
+    // 每船「优先高级弹药」开关表：旧档补空（缺省 true，见 ammoPrefOf）
+    if (!s.ammoPrefs || typeof s.ammoPrefs !== "object" || Array.isArray(s.ammoPrefs)) s.ammoPrefs = {};
+    if (typeof s.ammoSeq !== "number" || !isFinite(s.ammoSeq) || s.ammoSeq < 0) s.ammoSeq = 0;
+
+    // 发明系统状态（2026-11-29）：旧档无 state.invention → 幂等补空壳。
+    // 目前只有改装件强化用到 rigEnhance；缺字段时 RigEnhance._inv 也会补，这里提前补好统一口径。
+    if (!s.invention || typeof s.invention !== "object" || Array.isArray(s.invention)) s.invention = {};
+    if (!s.invention.rigEnhance || typeof s.invention.rigEnhance !== "object" || Array.isArray(s.invention.rigEnhance)) {
+      s.invention.rigEnhance = { attempts: 0, success: 0, pending: null };
+    } else {
+      const re = s.invention.rigEnhance;
+      if (typeof re.attempts !== "number" || !isFinite(re.attempts) || re.attempts < 0) re.attempts = 0;
+      if (typeof re.success !== "number" || !isFinite(re.success) || re.success < 0) re.success = 0;
+      if (re.pending !== null && (typeof re.pending !== "object" || Array.isArray(re.pending))) re.pending = null;
+    }
+
     // 资源键清洗（2026-10-31）：历史 bug（配方 in 曾是字符串，production.canAfford/spend 用
     // for...in 遍历 → 拿到字符下标 "0".."7"）曾往 state.res 写入 NaN 键并随存档落盘。
     // 这里按资源注册表白名单清掉非法键，并给新资源（弹药）补默认值，旧档可直接进新战斗系统。

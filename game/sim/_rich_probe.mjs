@@ -5,7 +5,7 @@ import vm from "vm";
 import path from "path";
 const ROOT = path.resolve("D:/深空星疆：商业与战争/game");
 const files = [
-  "js/core/rng.js", "js/core/codec.js", "js/core/storage.js", "js/core/equip-instances.js", "js/core/store.js",
+  "js/core/rng.js", "js/core/codec.js", "js/core/storage.js", "js/core/equip-instances.js", "js/core/ammo-stacks.js", "js/core/store.js",
   "js/core/save-envelope.js", "js/core/cloud-save-contract.js", "js/core/cloud-providers.js",
   "js/core/cloud-save-service.js", "js/core/persistence.js",
   "js/data/resources.js", "js/data/starmap.js", "js/data/archaeology.js", "js/data/archaeology-content.js",
@@ -58,13 +58,14 @@ function mineFixture() {
 
 // 3. 在线小 dt：不掷骰（未满一周期），richProgress 累加生效
 {
-  const { st, m } = mineFixture();
-  const before = st.res.fe_ore || 0;
+  const { st, m, ore } = mineFixture();
+  // 主矿进 st.res[ore]（夹具选的节点最高富集矿，本例 ni_ore）；fe_ore 是伴生矿奖励键，未满周期不掷骰故不动。
+  const before = st.res[ore] || 0;
   const cnt0 = st.richCounter;
   Engine.Settle.settle(st, st.lastSeen + 14000);  // dt=14s < T=15s
   ok("在线:未满周期不掷骰", st.richCounter === cnt0, "cnt=" + st.richCounter);
   ok("在线:进度累加=14/15", Math.abs(m.assignment.richProgress - 14 / 15) < 1e-6, "p=" + m.assignment.richProgress);
-  ok("在线:主矿仍连续产出", (st.res.fe_ore || 0) > before, "ore=" + (st.res.fe_ore || 0).toFixed(3));
+  ok("在线:主矿仍连续产出", (st.res[ore] || 0) > before, ore + " " + (st.res[ore] || 0).toFixed(3));
 }
 
 // 4. 在线攒满一周期：掷一次骰（counter+1），余数保留

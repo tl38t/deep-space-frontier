@@ -255,6 +255,8 @@
   }
 
   // ---------- 候选面板 ----------
+  // 候选 = 库存计数件（state.equipment[id]=n） + **游离实例**（改装件强化的产物，带词条）。
+  // 游离实例来自 EquipInstances，不在计数库存里，所以必须单独并入，否则强化完的件看不见。
   function candidates(type) {
     const Data = D();
     const st = state();
@@ -266,6 +268,16 @@
       const eq = Data.Equipment.byId(k);
       if (!eq || eq.slot !== type) continue;
       out.push({ itemId: k, eq: eq, count: count, name: eq.name });
+    }
+    const RE = ns().Engine && ns().Engine.RigEnhance;
+    if (RE && RE.looseInstances) {
+      for (const it of RE.looseInstances(st)) {
+        if (!it.def || it.def.slot !== type) continue;
+        out.push({
+          itemId: it.itemId, uid: it.uid, eq: it.def, count: 1,
+          name: it.def.name, affixes: it.affixes || [],
+        });
+      }
     }
     // 数值降序：先让玩家看到「更强的」；同值按名字，保证顺序稳定不跳动
     out.sort((a, b) => {
@@ -291,7 +303,7 @@
   }
 
   function optionCardHtml(item, slot) {
-    const fitted = slot.equipmentId === item.itemId;
+    const fitted = !item.uid && slot.equipmentId === item.itemId;
     const delta = statDelta(item.eq, slot.equipment);
     const parts = [];
     const s = statSummary(item.eq);
@@ -302,10 +314,16 @@
     }
     const t = tierText(item.eq);
     if (t) parts.push(t);
-    return '<button class="fo-opt duo' + (fitted ? " is-fitted" : "") + '" data-equip="' + esc(item.itemId) + '">'
+    // 强化词条（游离实例才有）：直接写在卡片二三行，玩家才知道这件是强化过的
+    const affixTxt = (item.affixes && item.affixes.length)
+      ? item.affixes.map(a => esc(a.label || a.series || "") + " " + esc(a.quality || "") + " +" + (Math.round((Number(a.value) || 0) * 1000) / 10) + "%").join(" · ")
+      : "";
+    if (affixTxt) parts.push('<span class="fo-affix">' + affixTxt + "</span>");
+    const act = item.uid ? ' data-fit-uid="' + esc(item.uid) + '"' : ' data-equip="' + esc(item.itemId) + '"';
+    return '<button class="fo-opt duo' + (fitted ? " is-fitted" : "") + '"' + act + '>'
       + '<span class="fo-row1"><span class="fo-ic">' + equipGlyph(item.eq) + "</span>"
       + '<span class="fo-nm">' + esc(item.name) + "</span>"
-      + '<span class="fo-badge' + (fitted ? " fitted" : "") + '">' + (fitted ? "已装" : "未装") + "</span>"
+      + '<span class="fo-badge' + (fitted ? " fitted" : "") + '">' + (fitted ? "已装" : (item.uid ? "强化" : "未装")) + "</span>"
       + (item.count > 1 ? '<span class="fo-count">×' + item.count + "</span>" : "")
       + "</span>"
       + '<span class="fo-row2">' + parts.join(' <span class="fo-sep">·</span> ') + "</span>"
@@ -399,7 +417,8 @@
     return d.orbitSlots.find(s => s.index === selectedIndex) || null;
   }
 
-  function doFit(itemId) {
+  // ref = 库存 itemId（计数件）或 实例 uid（改装件强化的游离实例，带词条）
+  function doFit(ref, isUid) {
     const st = state();
     const d = buildDisplay(st, openMemberId);
     if (!st || !d) return;
@@ -416,7 +435,9 @@
       const r0 = P.unfitEquipment(st, openMemberId, slot.type, replaced);
       if (!r0.ok) { toast(r0.err); return; }
     }
-    const res = P.fitEquipment(st, openMemberId, slot.type, itemId);
+    const res = isUid
+      ? (P.fitInstance ? P.fitInstance(st, openMemberId, slot.type, ref) : { ok: false, err: "装配模块不支持实例" })
+      : P.fitEquipment(st, openMemberId, slot.type, ref);
     if (!res.ok) {
       // 回滚：replaced 是 fitted 里的 uid，须还原成 itemId 才能重新 fitEquipment（后者按 itemId 查库存/建实例）
       if (replaced) {
@@ -429,7 +450,7 @@
       return;
     }
     // 1 代原式：rig 卸下/替换即销毁，不返库存（生产引擎 unfitEquipment 已实现）
-    toast("已装配 " + (res.equip ? res.equip.name : itemId)
+    toast("已装配 " + (res.equip ? res.equip.name : ref)
       + (replaced ? (slot.type === "rig" ? "（替换的改装件已销毁）" : "（替换旧件已退回仓库）") : ""));
     refresh();
     if (deps.onChanged) deps.onChanged();
@@ -538,8 +559,10 @@
       options.addEventListener("click", function (ev) {
         const unfit = ev.target.closest("[data-unfit]");
         if (unfit) { ev.stopPropagation(); doUnfit(); return; }
+        const pickUid = ev.target.closest("[data-fit-uid]");
+        if (pickUid) { ev.stopPropagation(); doFit(pickUid.getAttribute("data-fit-uid"), true); return; }
         const pick = ev.target.closest("[data-equip]");
-        if (pick) { ev.stopPropagation(); doFit(pick.getAttribute("data-equip")); }
+        if (pick) { ev.stopPropagation(); doFit(pick.getAttribute("data-equip"), false); }
       });
     }
     document.addEventListener("keydown", function (ev) {

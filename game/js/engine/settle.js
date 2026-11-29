@@ -28,6 +28,36 @@
 
   const Core = (typeof window !== "undefined" ? window.NSK.Core : null);
   const Data = (typeof window !== "undefined" ? window.NSK.Data : null);
+
+  // 弹药实例栈写回（2026-11-28）：把战斗账本 ammoUsed 按 ammoTier2 分摊扣 T2/T1 栈。
+  //   · 实例栈缺失（旧档/探针夹具无 apt）时退回纯 res 镜像扣减，行为与改造前一致。
+  //   · T2 分摊量 from Combat.advance.ammoTier2（段首按每船开关快照的比例）。
+  //   · 扣完 syncMirror 回写 res.ammo_*，UI chip 与探针读点无需改。
+  function writeAmmoUsage(state, ammoUsed, ammoTier2) {
+    if (!state || !ammoUsed) return;
+    const AS = (typeof window !== "undefined" && window.NSK && window.NSK.Core)
+      ? window.NSK.Core.AmmoStacks : null;
+    const canStack = AS && Array.isArray(state.ammo);
+    for (const k in ammoUsed) {
+      let used = Math.max(0, Number(ammoUsed[k]) || 0);
+      if (used <= 0) continue;
+      if (canStack) {
+        let ty = null;
+        for (const t of AS.TYPES) if (AS.RES_OF[t] === k) { ty = t; break; }
+        if (ty) {
+          const t2 = Math.max(0, Math.min(used, Number(ammoTier2 && ammoTier2[k]) || 0));
+          const t1 = used - t2;
+          // onlyTier 精确分摊：t2 只扣 T2 栈、t1 只扣 T1 栈（不互相降级，保持账本口径）
+          if (t2 > 0) AS.applyDelta(state, ty, t2, { onlyTier: "T2" });
+          if (t1 > 0) AS.applyDelta(state, ty, t1, { onlyTier: "T1" });
+          state.res[k] = Math.max(0, (Number(state.res[k]) || 0) - used);
+          continue;
+        }
+      }
+      state.res[k] = Math.max(0, (Number(state.res[k]) || 0) - used);
+    }
+    if (canStack) AS.syncMirror(state);
+  }
   const Dispatch = (typeof window !== "undefined" ? window.NSK.Engine.Dispatch : null);
   const Production = (typeof window !== "undefined" ? window.NSK.Engine.Production : null);
   const Faction = (typeof window !== "undefined" ? window.NSK.Engine.Faction : null);
@@ -441,7 +471,7 @@
         if (dsRun) {
           const dr = DS.advance(state, nid, dt, state.combatFocus === nid);
           if (dr.rep) state.res.rep += dr.rep;
-          if (dr.ammoUsed) for (const k in dr.ammoUsed) state.res[k] = Math.max(0, (state.res[k] || 0) - dr.ammoUsed[k]);
+          writeAmmoUsage(state, dr.ammoUsed, dr.ammoTier2);
           if (dr.drops) for (const k in dr.drops) if (dr.drops[k] > 0) state.res[k] = (state.res[k] || 0) + dr.drops[k];
           let dsLayers = null;
           if (dr.damage > 0) dsLayers = applyCombatDamage(state, nid, dr.damage).layers;
@@ -467,12 +497,8 @@
         const r = Combat.advance(state, nid, dt, legacyHp, focus);
         if (state.combatWaveHp && state.combatWaveHp[nid] !== undefined) delete state.combatWaveHp[nid];
         if (r.credits || r.rep) { state.res.credits += r.credits; state.res.rep += r.rep; }
-        // 弹药扣除（按弹种；某弹种打空该型武器哑火，全部打空则整队撤退）
-        if (r.ammoUsed) {
-          for (const k in r.ammoUsed) {
-            state.res[k] = Math.max(0, (state.res[k] || 0) - r.ammoUsed[k]);
-          }
-        }
+        // 弹药扣除（按弹种+档位分摊到实例栈；某弹种打空该型武器哑火，全部打空则整队撤退）
+        writeAmmoUsage(state, r.ammoUsed, r.ammoTier2);
         // 战术材料掉落（band N → tactic:tN）：这是 tactic 唯一获取途径，喂给对应 tier 增强剂配方。
         // 直接累加进 state.res（tactic:t1..t5 已在 Resources.ALL 注册，读档安全）。
         if (r.drops) {
@@ -880,13 +906,15 @@
         const r = BR ? BR.find(x => x.id === it.recipeId) : null; rxp = r ? r.xp : null;
       } else if (queueType === "invent") {
         // 发明舱两路（2026-11-08 定稿）：
-        //  ① 蓝图效率研究 → 1 代 xpForBlueprint = ceil(0.4×1.1^E)，逐循环定值；
+        //  ① 蓝图效率研究 → 1 代 xpForBlueprint = ceil(0.4×1.1^E)，逐循环定值
+        //     （发明树「研习精进」inv_lab_xp 再 ×1.25 向上取整）；
         //  ② inv_bp 图纸合成 → 配方显式 xp:12（原占位回退 0.6×40×0.5 转正，手感不变）。
         const I = (typeof window !== "undefined" && window.NSK && window.NSK.Engine)
           ? window.NSK.Engine.Invention : null;
         if (it && it.outType === "study") {
           const bp = I && I.blueprintByKey(it.studyKey);
-          rxp = bp ? I.xpForBlueprint(bp) : null;
+          // 研习精进（inv_lab_xp）：每循环经验 ×1.25、向上取整（1 代 settleOneCycle:431-432 原式）。
+          rxp = bp ? (I.xpForBlueprintIn ? I.xpForBlueprintIn(state, bp) : I.xpForBlueprint(bp)) : null;
         } else {
           const r = (Data.Recipes && Data.Recipes.INVENT)
             ? Data.Recipes.INVENT.find(x => x.id === (it && it.recipeId)) : null;

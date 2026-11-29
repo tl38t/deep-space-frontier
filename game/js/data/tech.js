@@ -43,7 +43,20 @@
   // 编制基础容量：未研究任何科技时，一个据点只能派 1 人
   const BASE_SQUAD_CAP = 1;
 
-  // 科技树的列（1 代用「时代 era」分列，本作用「分类」分列，其余布局/连线算法完全同构）。
+  // ----------------------------------------------------------------
+  // 多树分区（2026-11-29）：照 1 代 contentPack 的「同画布分区」做法 ——
+  // 1 代把主研究树 / 军团 / 深空开拓 / 发明各排成独立 Y 区，每区带区域标题、
+  // 区内再分列、跨区不画连线（shell-render.js:3560-3579）。
+  // 本作沿用同一结构：主研究树（main）+ 发明树（invention）。
+  // 以后再加分支（例如军团 / 星图线）时，只需往 PACKS 里加一项 + 给出该区的列定义，
+  // 不要往主树里硬塞分类列 —— 这正是 1 代避免混乱的做法。
+  // ----------------------------------------------------------------
+  const PACKS = [
+    { key: "main", label: "主研究树", code: "MAIN", color: "#0d1c24", desc: "战斗 / 工业 / 后勤 / 泰坦 —— 舰队与基地的通用成长线" },
+    { key: "invention", label: "发明树", code: "INVENTION", color: "#2a1f38", desc: "改装件强化 / 蓝图效率（芯片解码待实装）—— 发明舱的支柱" },
+  ];
+
+  // 主研究树的列（1 代用「时代 era」分列，本作用「分类」分列，其余布局/连线算法完全同构）。
   // 列顺序 = 屏幕从左到右；color 是列头条的底色（1 代也是每列一个色块）。
   const COLS = [
     { cat: "combat", label: "战斗", code: "COMBAT", color: "#4a2430" },
@@ -51,6 +64,15 @@
     { cat: "logistics", label: "后勤", code: "LOGISTICS", color: "#1f3d4a" },
     // ④ 泰坦子系统（2026-11-10）：泰坦专属研究支线，解锁泰坦制造链各级门禁
     { cat: "titan", label: "泰坦", code: "TITAN", color: "#3a2a4a" },
+  ];
+
+  // 发明树的列（照 1 代：分支区内部仍按时代 era 分层，era 0 在左、era 4 在右）
+  const INV_COLS = [
+    { era: 0, label: "基础", code: "ERA I", color: "#2a1f38" },
+    { era: 1, label: "应用", code: "ERA II", color: "#332644" },
+    { era: 2, label: "工程", code: "ERA III", color: "#3b2c50" },
+    { era: 3, label: "尖端", code: "ERA IV", color: "#43325c" },
+    { era: 4, label: "集成", code: "ERA V", color: "#4b3868" },
   ];
 
   const NODES = [
@@ -360,24 +382,181 @@
       effects: ["解锁泰坦整舰制造许可（需同时成立军团、完成星图主线）"],
       desc: "合成泰坦指挥核心，集齐权限后开放渊灭级泰坦的整舰组装。仍须军团成立且星图主线贯通。",
     },
+
+    // ================================================================
+    //  发明树（pack: "invention"，2026-11-29）
+    //  1 代原式：js/data/research.js 的 category:"invention" + contentPack:"invention"，
+    //  12 节点 / era 0~4 / 独立成区。本作已接其中两支柱共 9 个节点：
+    //   · 支柱②「改装件强化」5 个：根 + 品质精炼 + 强化工艺论 + 焦点锁定 + 催化增效
+    //   · 支柱③「蓝图效率」4 个：研究加速 + 矩阵循环 + 减免扩容 + 研习精进
+    //  支柱①「潜能芯片解码」（inv_dec_double / bulk / auto）暂不建节点 ——
+    //  芯片解码系统本身（④ 潜能芯片）尚未实装，先建节点等于产出无消费方的死节点。
+    //
+    //  ⚠️ cost / sec / xp 全部是**提议值待标定**，按本作现有量级对齐
+    //     （入门 6k~12k / 30~45min → 中期 18k~36k / 1h → 后期 60k / 2h）。
+    //  ⚠️ 效果数值逐字照搬 1 代：成功率 +2%/级（满 +10%）、焦点 +2%/级（满 +10%）、
+    //     卓越概率 +10pp（单级）、催化 3%/级免耗校准基体（满 15%）；
+    //     研究加速 +5%/级（满 25%）、矩阵循环 5%/级免耗（满 25%）、
+    //     减免扩容 −400 星币/级（满 −1200）、研习精进 经验 ×1.25（单级）。
+    // ================================================================
+    {
+      id: "inv_root",
+      name: "发明学基础",
+      pack: "invention", cat: "invention", era: 0,
+      maxLevel: 1,
+      requires: [],
+      cost: { credits: 8000 },
+      sec: 30 * 60,
+      xp: 40,
+      bonus: null,
+      effects: ["解锁发明研究分支（改装件强化）"],
+      desc: "建立蓝图发明的理论框架，解锁发明树：改装件强化词条的工艺基础。",
+    },
+    {
+      id: "inv_rig_quality",
+      name: "品质精炼",
+      pack: "invention", cat: "invention", era: 1,
+      maxLevel: 1,
+      requires: [{ id: "inv_root", level: 1 }],
+      cost: { credits: 15000 },
+      sec: 45 * 60,
+      xp: 50,
+      bonus: null,
+      effects: ["卓越品质概率 +10%"],
+      desc: "精炼改装件强化工艺，使产出「卓越」品质的概率 +10%（从普通品质平移过来，优良不变）。",
+    },
+    {
+      id: "inv_rig_theory",
+      name: "强化工艺论",
+      pack: "invention", cat: "invention", era: 2,
+      maxLevel: 5,
+      requires: [{ id: "inv_rig_quality", level: 1 }],
+      cost: { credits: 30000 },
+      sec: 60 * 60,
+      xp: 60,
+      bonus: null,
+      effects: ["强化成功率 +2%", "强化成功率 +4%", "强化成功率 +6%", "强化成功率 +8%", "强化成功率 +10%"],
+      desc: "每级提升改装件强化基础成功率 +2%（满 5 级 +10%）。",
+    },
+    {
+      id: "inv_rig_focus",
+      name: "焦点锁定",
+      pack: "invention", cat: "invention", era: 3,
+      maxLevel: 5,
+      requires: [{ id: "inv_rig_theory", level: 3 }],
+      cost: { credits: 45000 },
+      sec: 60 * 60,
+      xp: 60,
+      bonus: null,
+      effects: ["焦点命中 +2%", "焦点命中 +4%", "焦点命中 +6%", "焦点命中 +8%", "焦点命中 +10%"],
+      desc: "每级提升改装件强化焦点命中率 +2%（满 5 级 +10%），更易命中玩家指定的词条系列。",
+    },
+    {
+      id: "inv_rig_catalyst",
+      name: "催化增效",
+      pack: "invention", cat: "invention", era: 4,
+      maxLevel: 5,
+      requires: [{ id: "inv_rig_focus", level: 3 }],
+      cost: { credits: 60000 },
+      sec: 2 * 3600,
+      xp: 120,
+      bonus: null,
+      effects: ["3% 几率免耗校准基体", "6% 几率免耗校准基体", "9% 几率免耗校准基体", "12% 几率免耗校准基体", "15% 几率免耗校准基体"],
+      desc: "每级强化有 3% 概率不消耗「校准基体」（满 5 级 15%）；星币与解析矩阵仍照常扣除。",
+    },
+
+    // —— 支柱③：蓝图效率研究（ME / TE）——
+    // 1 代真值：research.js:715-745；消费方 = 1 代 systems/invention.js
+    //   labSpeedParts()（研究加速）/ payOneCycle()（矩阵循环·减免扩容）/ settleOneCycle()（研习精进）。
+    // 本作对应：Engine.Invention 的 labSpeedMult / creditPerCycle / matrixFreeChance / xpForBlueprintIn。
+    {
+      id: "inv_lab_speed",
+      name: "研究加速",
+      pack: "invention", cat: "invention", era: 1,
+      maxLevel: 5,
+      requires: [{ id: "inv_root", level: 1 }],
+      cost: { credits: 18000 },
+      sec: 45 * 60,
+      xp: 50,
+      bonus: null,
+      effects: ["实验室速度 +5%", "实验室速度 +10%", "实验室速度 +15%", "实验室速度 +20%", "实验室速度 +25%"],
+      desc: "每级提升蓝图实验室速度 +5%（满 5 级 +25%），单循环耗时按 ÷(1+加成) 下降；对已入队未跑完的循环同样即时生效。",
+    },
+    {
+      id: "inv_lab_matrix",
+      name: "矩阵循环",
+      pack: "invention", cat: "invention", era: 2,
+      maxLevel: 5,
+      requires: [{ id: "inv_lab_speed", level: 3 }],
+      cost: { credits: 32000 },
+      sec: 60 * 60,
+      xp: 60,
+      bonus: null,
+      effects: ["5% 几率免耗改装图纸", "10% 几率免耗改装图纸", "15% 几率免耗改装图纸", "20% 几率免耗改装图纸", "25% 几率免耗改装图纸"],
+      desc: "每级蓝图循环有 5% 概率不消耗「改装图纸」（满 5 级 25%）；星币照常扣除，循环数照常累计。逐批确定性掷骰，在线 / 离线结果一致。",
+    },
+    {
+      id: "inv_lab_reduce",
+      name: "减免扩容",
+      pack: "invention", cat: "invention", era: 2,
+      maxLevel: 3,
+      requires: [{ id: "inv_lab_speed", level: 3 }],
+      cost: { credits: 24000 },
+      sec: 60 * 60,
+      xp: 60,
+      bonus: null,
+      effects: ["星币 / 循环 −400", "星币 / 循环 −800", "星币 / 循环 −1200"],
+      desc: "每级降低蓝图循环消耗的星币 −400（满 3 级 −1200，下限 0）。门槛判定按减免后的金额计。",
+    },
+    {
+      id: "inv_lab_xp",
+      name: "研习精进",
+      pack: "invention", cat: "invention", era: 3,
+      maxLevel: 1,
+      requires: [{ id: "inv_lab_matrix", level: 3 }, { id: "inv_lab_reduce", level: 3 }],
+      cost: { credits: 70000 },
+      sec: 2.5 * 3600,
+      xp: 120,
+      bonus: null,
+      effects: ["蓝图循环经验 ×1.25"],
+      desc: "每个蓝图循环获得的科研经验 ×1.25（向上取整）；科研等级随之上升，反哺蓝图解锁门槛与改装件强化的成功率、焦点命中（跨支柱协同）。",
+    },
   ];
 
-  const CAT_CN = { combat: "战斗", industry: "工业", exploration: "探索", logistics: "后勤", foundation: "基础" };
+  const CAT_CN = {
+    combat: "战斗", industry: "工业", exploration: "探索", logistics: "后勤", foundation: "基础",
+    titan: "泰坦", invention: "发明",
+  };
 
   function byId(id) { return NODES.find(n => n.id === id) || null; }
   function all() { return NODES.slice(); }
   function byCat(cat) { return NODES.filter(n => n.cat === cat); }
   function maxLevelOf(node) { return (node && node.maxLevel > 0) ? node.maxLevel : 1; }
   function isSingle(node) { return maxLevelOf(node) === 1; }
-  // 列内列号（找不到分类 → -1，UI 会把它丢进最后一列避免节点凭空消失）
+  // 分区键（节点没写 pack → 主研究树；1 代也是 contentPack 缺省即主树）
+  function packOf(node) { return (node && node.pack) || "main"; }
+  // 某分区的列定义（主树按 cat，发明树按 era）
+  function colsOf(pack) { return pack === "invention" ? INV_COLS : COLS; }
+  // 区内列号：main 按分类 cat、invention 按时代 era（照 1 代分支区内部按 era 分层）。
+  // 找不到 → 该区最后一列，避免节点凭空消失。
   function colOf(node) {
+    const pack = packOf(node);
+    const cols = colsOf(pack);
+    if (pack === "invention") {
+      const i = INV_COLS.findIndex(c => c.era === (Number(node && node.era) || 0));
+      return i < 0 ? cols.length - 1 : i;
+    }
     const i = COLS.findIndex(c => c.cat === (node && node.cat));
-    return i < 0 ? COLS.length - 1 : i;
+    return i < 0 ? cols.length - 1 : i;
   }
   // 前置是否全满足（lv 由调用方给出 getLevel(id) 函数，避免数据层依赖 state）
   function prereqOk(node, getLevel) {
     return (node.requires || []).every(r => (getLevel(r.id) || 0) >= (r.level || 1));
   }
 
-  return { NODES, BASE_SQUAD_CAP, COLS, CAT_CN, byId, all, byCat, maxLevelOf, isSingle, colOf, prereqOk };
+  return {
+    NODES, BASE_SQUAD_CAP, COLS, CAT_CN,
+    PACKS, INV_COLS, packOf, colsOf,
+    byId, all, byCat, maxLevelOf, isSingle, colOf, prereqOk,
+  };
 });

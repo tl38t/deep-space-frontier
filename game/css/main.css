@@ -1410,6 +1410,34 @@ img.res-img { width: 1.15em; height: 1.15em; object-fit: contain; vertical-align
 .wb-add:hover { background: var(--btn-primary-hover); border-color: var(--btn-primary-hover); }
 .wb-add.off { opacity: .5; cursor: not-allowed; }
 .wb-note { font-size: 11px; color: var(--dim); margin-top: 8px; line-height: 1.5; }
+
+/* 发明舱 · 改装件强化（1 代 invention.js「改装件强化」面板；2026-11-29）
+   结构：统计条 → 待定词条卡（两段式）→ 改装件列表 → 报价 → 焦点系列 → 强化按钮 */
+.wb-rig-wrap { padding: 2px 0 4px; }
+.rg-stats { display: flex; flex-wrap: wrap; gap: 14px; font-size: 12px; color: var(--dim);
+  padding: 9px 11px; border: 1px solid var(--btn-border); border-radius: 8px; background: rgba(255,255,255,.02); }
+.rg-stats b { color: #dbe9f5; font-weight: 700; }
+.rg-list { display: flex; flex-direction: column; gap: 6px; max-height: 260px; overflow-y: auto; }
+.rg-item { display: flex; align-items: center; gap: 8px; padding: 8px 10px;
+  border: 1px solid var(--btn-border); border-radius: var(--btn-radius); font-size: 12px; cursor: pointer; }
+.rg-item:hover { border-color: var(--btn-hover-border); }
+.rg-item.sel { border-color: var(--acc); background: rgba(79,196,211,.10); }
+.rg-item b { flex: 1; font-size: 12px; color: #dbe9f5; font-weight: 600; }
+.rg-tier { font-family: var(--font-tech); font-size: 10px; letter-spacing: 1px; color: #8fb7c6; }
+.rg-quote { display: flex; flex-wrap: wrap; gap: 14px; font-size: 12px; color: var(--dim); margin-bottom: 6px; }
+.rg-quote b { color: #cfe6f2; }
+.rg-cost { display: flex; flex-wrap: wrap; gap: 12px; font-size: 12px; color: #a9bcc9; }
+.rg-cost .lack { color: #f09595; }
+.rg-focus { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 4px; }
+.wb-chip.sel { border-color: var(--acc); color: #d9faff; background: rgba(79,196,211,.16); }
+.rg-pending { border: 1px solid rgba(79,196,211,.45); border-radius: 8px; padding: 10px 12px;
+  background: rgba(79,196,211,.07); margin-bottom: 10px; }
+.rg-pending-top { display: flex; align-items: center; justify-content: space-between; font-size: 12px; margin-bottom: 6px; }
+.rg-affix-line { display: flex; align-items: center; gap: 10px; font-size: 13px; margin-bottom: 6px; }
+.rg-q { font-size: 11px; padding: 1px 7px; border-radius: 10px; border: 1px solid var(--btn-border); color: #b7d4e0; }
+.rg-v { color: #6fe0b0; font-weight: 700; font-family: var(--font-tech); }
+.rg-btns { display: flex; flex-wrap: wrap; gap: 8px; }
+.rg-btns .wb-add { width: auto; flex: 1 1 110px; margin-top: 0; padding: 7px 10px; font-size: 12px; }
 .wb-queue { display: flex; flex-direction: column; gap: 6px; }
 .wb-job { padding: 8px 10px; border: 1px solid rgba(40,70,85,.6); border-radius: 8px; background: rgba(12,26,36,.7); }
 .wb-job-top { display: flex; justify-content: space-between; font-size: 12px; color: #dceaf0; }
@@ -1658,6 +1686,8 @@ img.res-img { width: 1.15em; height: 1.15em; object-fit: contain; vertical-align
   color: #7fe3b0; border: 1px solid rgba(72,180,130,.5); background: rgba(40,110,80,.2); }
 .fo-badge.fitted { color: #7d99a5; border-color: rgba(110,140,160,.4); background: rgba(50,70,85,.25); }
 .fo-count { flex: 0 0 auto; color: #e3c98a; font-size: 10px; font-weight: 600; }
+/* 装配候选里的强化词条（游离实例才有）：让玩家一眼看出这件是强化过的 */
+.fo-affix { color: #6fe0b0; font-weight: 600; }
 .fo-row2 { margin-top: 3px; padding-left: 28px; font-size: 10.5px; color: #8aa3b0; line-height: 1.35; }
 .fo-sep { color: #5b7684; margin: 0 2px; }
 .fo-up { color: #7fe3a8; }
@@ -1911,6 +1941,10 @@ img.res-img { width: 1.15em; height: 1.15em; object-fit: contain; vertical-align
 .battle-cleared { font-size: 10px; color: var(--dim); margin-top: 3px; }
 .battle-foot { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-top: 10px; padding-top: 8px; border-top: 1px solid rgba(120,160,200,.16); font-size: 12px; flex-wrap: wrap; }
 .battle-ammo { display: flex; gap: 8px; flex-wrap: wrap; margin: -2px 0 10px; }
+/* 每船「优先高级弹药」开关（2026-11-28）：复用 .wh-toggle 胶囊，行内紧贴血条下方 */
+.battle-ammo-pref { display: flex; gap: 6px; align-items: center; margin-top: 5px; font-size: 10px; flex-wrap: wrap; }
+.battle-ammo-pref .wh-toggle { padding: 2px 8px; font-size: 10px; }
+.battle-ammo-pref .dim { font-size: 10px; }
 /* P1b 索敌模式：一行小按钮，手机端自动换行 */
 .battle-target { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin: -2px 0 10px; font-size: 11px; }
 .battle-target .dim { font-size: 11px; }
@@ -1953,6 +1987,18 @@ img.res-img { width: 1.15em; height: 1.15em; object-fit: contain; vertical-align
 .rt-edges { position: absolute; top: 0; left: 0; pointer-events: none; z-index: 1; }
 .rt-edge { fill: none; stroke: #3a5666; stroke-width: 2; }
 .rt-edge--met { stroke: var(--acc); stroke-width: 2.4; }
+
+/* 多棵科技树的分区标题条（2026-11-29）：主研究树 / 发明树各占一段，避免不同系统的节点混在一列。
+   照 1 代 shell-render.js 的 rt-invention-head —— 同一画布纵向分区，区头只是分隔标识、不可点。 */
+.rt-pack-head { position: absolute; z-index: 3; display: flex; align-items: center; gap: 10px;
+  height: 28px; padding: 0 12px; box-sizing: border-box;
+  border-left: 4px solid var(--acc); border-radius: 6px;
+  background: linear-gradient(90deg, rgba(255,255,255,.055), rgba(255,255,255,.012));
+  border-top: 1px solid rgba(255,255,255,.07); border-right: 1px solid rgba(255,255,255,.07);
+  border-bottom: 1px solid rgba(255,255,255,.07); }
+.rt-pack-head b { font-size: 15px; letter-spacing: 1px; color: #eaf2fb; text-shadow: 0 1px 2px rgba(0,0,0,.55); }
+.rt-pack-code { font-family: var(--font-tech); font-size: 9px; font-weight: 600; letter-spacing: 2px; opacity: .5; }
+.rt-pack-desc { margin-left: auto; font-size: 11px; color: #6d8493; letter-spacing: .5px; }
 
 .rt-era-band { position: absolute; top: 0; z-index: 0; border-left: 1px dashed rgba(90,150,165,.16); }
 .rt-era-head { position: absolute; z-index: 2; text-align: center;

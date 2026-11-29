@@ -83,6 +83,11 @@
     { id: "mk_ammo_laser",   in: { mx_alloy: 2 }, out: "ammo_laser",   qty: 200, dur: 15, xp: 8, cat: "ammo" },
     { id: "mk_ammo_missile", in: { ni_alloy: 2 }, out: "ammo_missile", qty: 200, dur: 15, xp: 8, cat: "ammo" },
     { id: "mk_ammo_cannon",  in: { fe_alloy: 2 }, out: "ammo_cannon",  qty: 200, dur: 15, xp: 8, cat: "ammo" },
+    // T2 高级弹药（2026-11-28，1 代 ammunition.js:10-12 对应）：tier 走实例栈，不吃 ×1.2 折算。
+    // 1 代成本用镓/铂（本作无对应资源），此处映射本作高阶合金 zr/px，配比/耗时为提议值待标定。
+    { id: "mk_ammo_laser_t2",   in: { mx_alloy: 6, zr_alloy: 2 }, out: "ammo_laser",   qty: 100, dur: 45, xp: 24, cat: "ammo", tier: "T2", weapon: "laser" },
+    { id: "mk_ammo_missile_t2", in: { ni_alloy: 6, px_alloy: 2 }, out: "ammo_missile", qty: 100, dur: 45, xp: 24, cat: "ammo", tier: "T2", weapon: "missile" },
+    { id: "mk_ammo_cannon_t2",  in: { fe_alloy: 6, zr_alloy: 2 }, out: "ammo_cannon",  qty: 100, dur: 45, xp: 24, cat: "ammo", tier: "T2", weapon: "cannon" },
     // ===== 泰坦部件（④ 泰坦子系统，2026-11-10）：9 部件 + 3 子总成。tags: titan / asm / requiresTech =====
     // 9 部件：in=泰坦合金，requiresTech="titan_materials"（由科技树节点解锁制造许可）
     { id: "mk_titan_hull_plate", name:"泰坦舰体装甲板", titan:true, requiresTech:"titan_materials", in:{ titan_struct_alloy:20 }, out:"titan_hull_plate", qty:1, dur:600, xp:300 },

@@ -839,12 +839,21 @@
     for (const m of fighters) {
       const max = Data.Ships.maxHpOf(m);
       const ship = Data.Ships.shipById(m.shipId);
+      // 每船「优先高级弹药」开关（2026-11-28）：开=T2 优先（伤害/命中×1.10），关=只用 T1。
+      // 1 代 loaded 是栈级开关，本作按用户拍板下沉到每船；缺省 true=照搬 1 代全局优先高级。
+      const AS = window.NSK && window.NSK.Core ? window.NSK.Core.AmmoStacks : null;
+      const pref = AS ? AS.prefOf(state, m.id) : true;
+      const hasT2 = AS ? (Engine.Combat.AMMO_TYPES.some(t => AS.getSelectedHasT2(state, t))) : false;
+      const t2note = pref ? (hasT2 ? "T2 优先 · 伤害/命中 +10%" : "T2 优先 · 暂无高级弹") : "仅用 T1";
       html += '<div class="battle-unit">'
         + '<div class="battle-unit-head"><b>' + esc((ship && ship.name) || "舰船") + '</b>'
         + '<span class="dim">' + esc(m.name) + '</span></div>'
         + bhpRow("盾", "shield", m.hp.shield, max.shield)
         + bhpRow("甲", "armor", m.hp.armor, max.armor)
         + bhpRow("构", "structure", m.hp.structure, max.structure)
+        + '<div class="battle-ammo-pref"><span class="wh-toggle' + (pref ? ' on' : '') + '"'
+        + ' data-act="ammoPref:' + esc(m.id) + '" title="' + esc(t2note) + '">高级弹</span>'
+        + '<i class="dim">' + esc(t2note) + '</i></div>'
         + '</div>';
     }
     html += '</div>';
@@ -2284,7 +2293,8 @@
   // 只有两处不同：① 列 = 分类（1 代 = 时代 era）；② 没有科研工时货币与队列 ——
   // 顶部只保留「进行中」一条，状态集合去掉 queued（本作单线：一个项目研究完才能开下一个）。
   // ⚠️ 别把「方块里的三行」改成卡片：1 代的方块就是 name / 状态行 / 效果行 + 等级 pip 四层。
-  const RT = { COL_X0: 20, COL_W: 252, BOX_W: 198, BOX_H: 80, TOP: 92, ROW_H: 112, PAD_B: 30 };
+  const RT = { COL_X0: 20, COL_W: 252, BOX_W: 198, BOX_H: 80, TOP: 92, ROW_H: 112, PAD_B: 30,
+               PACK_GAP: 34, PACK_HEAD_H: 34 };   // PACK_* = 分区（多棵科技树）之间的间距与区标题条高度
   const RT_EDGE_COLOR = { met: "#4fc4d3", unmet: "#2b4350" };
   let techDetailId = null;   // 详情弹窗当前打开的科技 id（null = 关闭）
 
@@ -2300,34 +2310,77 @@
     return p(d.getHours()) + ":" + p(d.getMinutes());
   }
 
-  // 只读模型：把 state 算成 { cols, nodes(带 x/y), edges, width, height }，不写 state
+  // 只读模型：把 state 算成 { regions, nodes(带 x/y), edges, width, height }，不写 state
+  // 多棵科技树（2026-11-29）：照 1 代 shell-render.js 的「同画布分区」——
+  // 每个 PACK 独占一段 Y 区，区头带标题，区内再按列排，**跨区不画连线**（1 代 :3576-3587）。
+  // 主树区起点 = 0，节点 y 从 RT.TOP(92) 起算，与改造前完全一致（零回归）。
   function techTreeModel() {
     const T = Data.Tech;
-    const cols = (T && T.COLS) ? T.COLS : [{ cat: "combat", label: "战斗", code: "COMBAT", color: "#4a2430" }];
+    const packs = (T && T.PACKS) ? T.PACKS : [{ key: "main", label: "主研究树", code: "MAIN", color: "#0d1c24" }];
     const views = Engine.Tech.list(state, Date.now());
-    const rowCursor = {};
+
+    // 先按分区归组（缺省 main），保持 PACKS 顺序
+    const byPack = {};
+    for (const p of packs) byPack[p.key] = [];
+    for (const v of views) {
+      const pk = (T && T.packOf) ? T.packOf(v.node) : "main";
+      if (!byPack[pk]) byPack[pk] = [];
+      byPack[pk].push(v);
+    }
+
     const nodes = [];
     const byId = {};
-    for (const v of views) {
-      const ci = T && T.colOf ? T.colOf(v.node) : 0;
-      const row = rowCursor[ci] || 0;
-      rowCursor[ci] = row + 1;
-      v.col = ci;
-      v.row = row;
-      v.x = RT.COL_X0 + ci * RT.COL_W + (RT.COL_W - RT.BOX_W) / 2;
-      v.y = RT.TOP + row * RT.ROW_H;
-      nodes.push(v);
-      byId[v.id] = v;
+    const regions = [];
+    let cursorY = 0;
+    let lastBottom = 0;
+    let maxCols = 1;
+
+    for (const p of packs) {
+      const list = byPack[p.key] || [];
+      const cols = (T && T.colsOf) ? T.colsOf(p.key) : ((T && T.COLS) ? T.COLS : []);
+      const regionTop = cursorY;
+      const bodyTop = regionTop + RT.TOP;      // RT.TOP 已含「区标题条 + 列头条」的高度
+      const rowCursor = {};
+
+      for (const v of list) {
+        const ci = (T && T.colOf) ? T.colOf(v.node) : 0;
+        const row = rowCursor[ci] || 0;
+        rowCursor[ci] = row + 1;
+        v.col = ci;
+        v.row = row;
+        v.pack = p.key;
+        v.x = RT.COL_X0 + ci * RT.COL_W + (RT.COL_W - RT.BOX_W) / 2;
+        v.y = bodyTop + row * RT.ROW_H;
+        nodes.push(v);
+        byId[v.id] = v;
+      }
+
+      let maxRows = 0;
+      for (const ci in rowCursor) if (rowCursor[ci] > maxRows) maxRows = rowCursor[ci];
+      const regionH = RT.TOP + Math.max(1, maxRows) * RT.ROW_H + RT.PAD_B;
+
+      regions.push({
+        key: p.key, label: p.label, code: p.code, color: p.color, desc: p.desc || "",
+        cols: cols,
+        top: regionTop, headH: RT.PACK_HEAD_H, nodeTop: bodyTop,
+        height: regionH, count: list.length,
+      });
+
+      if (cols.length > maxCols) maxCols = cols.length;
+      lastBottom = regionTop + regionH;
+      cursorY = lastBottom + RT.PACK_GAP;
     }
 
     // 连线：跨列用 1 代的贝塞尔（从方块右中到方块左中）；
     // 同列用竖直短线 —— 我们的列内是竖排链，套 1 代的横向贝塞尔会绕到画布外面去，
     // 看起来像「线从图外飞进来」。1 代没有这个问题是因为它跨列才是常规前置。
+    // ⚠️ 跨区（主树 ↔ 发明树）一律不画边，与 1 代同一口径；前置关系在详情面板里以文字呈现。
     const edges = [];
     for (const v of nodes) {
       for (const req of (v.node.requires || [])) {
         const from = byId[req.id];
         if (!from) continue;
+        if ((from.pack || "main") !== (v.pack || "main")) continue;   // 跨区跳过
         const need = req.level || 1;
         const edgeState = from.level >= need ? "met" : "unmet";
         if (from.col === v.col) {
@@ -2352,14 +2405,13 @@
       }
     }
 
-    let maxRows = 1;
-    for (const ci in rowCursor) if (rowCursor[ci] > maxRows) maxRows = rowCursor[ci];
     return {
-      cols: cols,
+      packs: packs,
+      regions: regions,
       nodes: nodes,
       edges: edges,
-      width: RT.COL_X0 * 2 + cols.length * RT.COL_W,
-      height: RT.TOP + maxRows * RT.ROW_H + RT.PAD_B,
+      width: RT.COL_X0 * 2 + maxCols * RT.COL_W,
+      height: lastBottom + RT.PAD_B,
     };
   }
 
@@ -2499,19 +2551,30 @@
     }
     html += '<div class="dim" style="margin-top:6px">研究按真实时间推进，离线期间同样计入；一次只能研究一项。</div></div>';
 
-    // 科技树画布（横向分列 + 列内竖排 + 正交区域 + 贝塞尔连线；窄屏横向滚动）
-    const bands = model.cols.map((c, i) =>
-      '<div class="rt-era-band" style="left:' + (RT.COL_X0 + i * RT.COL_W) + "px;width:" + (RT.COL_W - 8) + "px;height:" + model.height + 'px;"></div>'
-    ).join("");
-    const heads = model.cols.map((c, i) => {
-      const cnt = model.nodes.filter(n => n.col === i).length;
-      return '<div class="rt-era-head" style="left:' + (RT.COL_X0 + i * RT.COL_W) + "px;top:8px;width:" + (RT.COL_W - 8) + "px;background:" + c.color + ';">' +
-        esc(c.label) + '<span class="rt-era-code">' + esc(c.code + " · " + cnt) + "</span></div>";
-    }).join("");
-    const empties = model.cols.map((c, i) => {
-      if (model.nodes.some(n => n.col === i)) return "";
-      return '<div class="rt-empty" style="left:' + (RT.COL_X0 + i * RT.COL_W + 16) + "px;top:" + (RT.TOP + 6) + "px;width:" + (RT.COL_W - 32) + 'px;">后续版本开放</div>';
-    }).join("");
+    // 科技树画布（多棵科技树纵向分区；区内横向分列 + 列内竖排 + 贝塞尔连线；窄屏横向滚动）
+    // 每区 = 区标题条 → 列头条 → 节点。区标题条是「多棵树」的视觉边界（照 1 代 rt-invention-head）。
+    let packHeads = "";
+    let bands = "";
+    let heads = "";
+    let empties = "";
+    for (const reg of model.regions) {
+      packHeads += '<div class="rt-pack-head" style="left:' + RT.COL_X0 + "px;top:" + reg.top + "px;width:" + (model.width - RT.COL_X0 * 2) + "px;border-left-color:" + reg.color + ';">' +
+        "<b>" + esc(reg.label) + "</b>" +
+        '<span class="rt-pack-code">' + esc(reg.code + " · " + reg.count + " 节点") + "</span>" +
+        (reg.desc ? '<span class="rt-pack-desc">' + esc(reg.desc) + "</span>" : "") +
+        "</div>";
+      for (let i = 0; i < reg.cols.length; i += 1) {
+        const c = reg.cols[i];
+        const x = RT.COL_X0 + i * RT.COL_W;
+        bands += '<div class="rt-era-band" style="left:' + x + "px;top:" + reg.top + "px;width:" + (RT.COL_W - 8) + "px;height:" + reg.height + "px;" + '"></div>';
+        const cnt = model.nodes.filter(n => n.pack === reg.key && n.col === i).length;
+        heads += '<div class="rt-era-head" style="left:' + x + "px;top:" + (reg.top + RT.PACK_HEAD_H) + "px;width:" + (RT.COL_W - 8) + "px;background:" + c.color + ';">' +
+          esc(c.label) + '<span class="rt-era-code">' + esc(c.code + " · " + cnt) + "</span></div>";
+        if (!model.nodes.some(n => n.pack === reg.key && n.col === i)) {
+          empties += '<div class="rt-empty" style="left:' + (x + 16) + "px;top:" + (reg.nodeTop + 6) + "px;width:" + (RT.COL_W - 32) + 'px;">后续版本开放</div>';
+        }
+      }
+    }
     const defs = '<defs>' + ["met", "unmet"].map(s =>
       '<marker id="rt-arw-' + s + '" markerWidth="9" markerHeight="9" refX="6" refY="4.5" orient="auto">' +
         '<path d="M0,0 L9,4.5 L0,9 Z" fill="' + RT_EDGE_COLOR[s] + '"></path>' +
@@ -2529,7 +2592,7 @@
       '<svg class="rt-edges" width="' + model.width + '" height="' + model.height + '" viewBox="0 0 ' + model.width + " " + model.height + '" aria-hidden="true">' +
         defs + paths +
       "</svg>" +
-      heads + empties +
+      packHeads + heads + empties +
       model.nodes.map(rtNodeHtml).join("") +
       "</div></div>";
 
@@ -3927,6 +3990,15 @@
       if (!r.ok) toast(r.reason === "locked"
         ? "需队内配有一艘战列舰（旗舰档）才能设置索敌"
         : "无效的索敌模式");
+      renderView();
+    }
+    else if (cmd === "ammoPref") {
+      // 每船优先高级弹药开关（2026-11-28）：a = memberId
+      const AS = window.NSK && window.NSK.Core ? window.NSK.Core.AmmoStacks : null;
+      if (!AS || !a) { toast("弹药模块未加载"); return; }
+      const cur = AS.prefOf(state, a);
+      AS.setPref(state, a, !cur);
+      toast(!cur ? "高级弹优先：本船 T2 弹伤害/命中 +10%" : "本船改为仅用 T1 弹药");
       renderView();
     }
     else if (cmd === "salvage") {

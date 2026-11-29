@@ -15,6 +15,9 @@
 //     floor(qty×(1−r)) 在 1~7 的小数量成本上令前四级里程碑贴平；本作改为
 //     「总额确定性分摊」。不得扩大适用范围。
 //   · TE 只缩短该蓝图对应配方的**制造**耗时（/(1−teR)），不缩短研究自身耗时。
+//   · 发明树「支柱③ 蓝图效率」四个节点（研究加速 / 矩阵循环 / 减免扩容 / 研习精进）
+//     已于 2026-11-29 接入本文件：cycleSecondsFor / cycleCostFor / nextCycleCost /
+//     xpForBlueprintIn。静态的 cycleSecondsOf / cycleCostOf 保留给探针比对 1 代公式。
 //
 // 硬性约束：内部键全 ASCII；无 Math.random；无 localStorage 直调；UMD 挂命名子键。
 // ================================================================
@@ -76,6 +79,79 @@
     return out;
   }
 
+  // ================================================================
+  //  发明树 · 支柱③ 蓝图效率（2026-11-29）
+  //  1 代消费方逐条对应：
+  //    inv_lab_speed  → systems/invention.js:97-149 labSpeedParts() / cycleSeconds()
+  //    inv_lab_matrix → :399-407 payOneCycle() 里 5%×级 免耗「解析矩阵」
+  //    inv_lab_reduce → :386-400 payOneCycle()/canPayOneCycle() 里 −400×级 星币
+  //    inv_lab_xp     → :431-432 settleOneCycle() 里 ceil(xp×1.25)
+  //  与支柱② 同一取级口径：全树唯一 levelOf → NSK.Engine.Tech.levelOf(state, id)。
+  // ================================================================
+  const LAB_SPEED_PER_LV = 0.05;    // 1 代 +5%/级（满 5 级 +25%）
+  const LAB_FREE_PER_LV = 0.05;     // 1 代 5%/级 免耗（满 25%）
+  const LAB_CREDIT_PER_LV = 400;    // 1 代 −400 星币/级（满 −1200）
+  const LAB_XP_MULT = 1.25;         // 1 代 ×1.25（单级）
+
+  function _Tech() {
+    const w = W();
+    return (w && w.NSK && w.NSK.Engine) ? (w.NSK.Engine.Tech || null) : null;
+  }
+  function techLv(state, id) {
+    const T = _Tech();
+    if (!T || !T.levelOf) return 0;
+    return Math.max(0, Number(T.levelOf(state, id)) || 0);
+  }
+  // 实验室速度乘区（1 代 labSpeedParts 只接 技能/后勤/科研/脑插/增强剂/军团/广告/研究加速；
+  // 本作后五项不存在或另有乘区，故这里只体现研究加速节点自身）。
+  function labSpeedMult(state) { return 1 + LAB_SPEED_PER_LV * techLv(state, "inv_lab_speed"); }
+  function matrixFreeChance(state) { return LAB_FREE_PER_LV * techLv(state, "inv_lab_matrix"); }
+  function creditCutPerCycle(state) { return LAB_CREDIT_PER_LV * techLv(state, "inv_lab_reduce"); }
+  function creditPerCycle(state, bp) {
+    const base = ISK_PER_TIER * (bp ? bp.tier : 1);
+    return Math.max(0, base - creditCutPerCycle(state));
+  }
+  // 单循环秒数 = 30×档 ÷ 实验室速度（1 代 systems/invention.js:145-149 原式）。
+  // 区别于 cycleSecondsOf（纯静态、探针比对 1 代公式用）——运行时一律走这个。
+  function cycleSecondsFor(state, bp) {
+    if (!bp) return BASE_SECONDS;
+    return Math.max(0.001, cycleSecondsOf(bp) / labSpeedMult(state));
+  }
+  // 单循环费用：减免扩容已叠；freeMatrix 由调用方掷骰决定（见 rollFreeMatrix）。
+  function cycleCostFor(state, bp, freeMatrix) {
+    const out = {};
+    out[CREDIT_KEY] = creditPerCycle(state, bp);
+    out[CORE_KEY] = freeMatrix ? 0 : CORE_PER_TIER * (bp ? bp.tier : 1);
+    return out;
+  }
+
+  // 逐批确定性掷骰：种子 = rngSeed ^ 该批起始毫秒 ^ 语义盐，纯整数哈希 → [0,1)。
+  // 与 production.js 的「双倍产出」同口径（那里用 Core.makeRng，这里一个数够用，不建流）。
+  // 在线 / 离线同一 startedAt ⇒ 同一结果，绝不出现「挂机回来图纸白扣」的争议。
+  function hash01(seed) {
+    let x = seed >>> 0;
+    x ^= x >>> 16; x = Math.imul(x, 0x7feb352d) >>> 0;
+    x ^= x >>> 15; x = Math.imul(x, 0x846ca68b) >>> 0;
+    x ^= x >>> 16;
+    return (x >>> 0) / 4294967296;
+  }
+  function rollFreeMatrix(state, stampMs) {
+    const p = matrixFreeChance(state);
+    if (!(p > 0)) return false;
+    const seed = (((Number(state && state.rngSeed) || 0) ^ Math.imul((Number(stampMs) || 0) | 0, 0x85EBCA77)) ^ 0x4D4154) >>> 0;
+    return hash01(seed) < p;
+  }
+  // 队列续批入口：按「该批起始时刻」重算一份费用（图纸可能免耗）。
+  function nextCycleCost(state, key, stampMs) {
+    const bp = blueprintByKey(key);
+    if (!bp) return null;
+    return cycleCostFor(state, bp, rollFreeMatrix(state, stampMs));
+  }
+  function xpForBlueprintIn(state, bp) {
+    if (!bp) return 0;
+    return techLv(state, "inv_lab_xp") >= 1 ? Math.ceil(bp.xp * LAB_XP_MULT) : bp.xp;
+  }
+
   // ---- 66 张蓝图：由真实表派生，缓存一次 ----
   let _list = null;
   let _byKey = null;
@@ -92,9 +168,11 @@
     }
     for (const c of componentRecipes()) {
       if (c.cat !== "ammo") continue;
+      // 2026-11-28：T2 弹药配方与 T1 同 out 键，key 必须带 tier 后缀，否则 byKey() 后者覆盖前者。
+      const suffix = c.tier === "T2" ? ":" + c.tier : "";
       out.push({
-        key: "ammo:" + String(c.out), recipeId: String(c.id), outKey: String(c.out),
-        name: resName(String(c.out)), cat: "ammo", E: 1, cost: c.in || {},
+        key: "ammo:" + String(c.out) + suffix, recipeId: String(c.id), outKey: String(c.out),
+        name: resName(String(c.out)) + (suffix ? " · 高级" : ""), cat: "ammo", E: 1, cost: c.in || {},
       });
     }
     for (const b of out) {
@@ -119,7 +197,11 @@
     if (!recipeId) return null;
     const id = String(recipeId);
     if (queueType === "booster") return "booster:" + id.replace(/^booster:/, "");
-    if (queueType === "manufacture" && /^mk_ammo_/.test(id)) return "ammo:" + id.slice(3);
+    // T2 配方 key 带 :T2 后缀（与 buildList 一致），T1 保持旧 key 兼容旧存档 ME/TE 进度。
+    if (queueType === "manufacture" && /^mk_ammo_/.test(id)) {
+      const r = componentRecipes().find(c => c.id === id);
+      return "ammo:" + id.slice(3) + (r && r.tier === "T2" ? ":T2" : "");
+    }
     return null;
   }
 
@@ -262,7 +344,9 @@
     const d = dir === "te" ? "te" : "me";
     const paid = !!(opts && opts.paid);
     if (!paid) {
-      const cost = bp.costCycle;
+      // 独立调用（探针 / 非队列路径）：减免扩容照叠；「矩阵循环」的免耗只走队列逐批路径
+      // ——那里有批次时间戳可派生成确定性种子，独立调用没有，按必耗处理（宁严不松）。
+      const cost = cycleCostFor(state, bp, false);
       const res = state.res || (state.res = {});
       for (const k in cost) {
         if (!Object.prototype.hasOwnProperty.call(cost, k)) continue;
@@ -285,6 +369,10 @@
     CREDIT_KEY, CORE_KEY, SCHEMA_VERSION,
     list, blueprintByKey, byKey, resetCache, keyForRecipe,
     tierOf, xpOf, cycleSecondsOf, cycleCostOf,
+    // 支柱③（蓝图效率）运行时访问器
+    LAB_SPEED_PER_LV, LAB_FREE_PER_LV, LAB_CREDIT_PER_LV, LAB_XP_MULT,
+    labSpeedMult, matrixFreeChance, creditCutPerCycle, creditPerCycle,
+    cycleSecondsFor, cycleCostFor, rollFreeMatrix, nextCycleCost, xpForBlueprintIn,
     ensure, entry, countOf, milestoneLevel, reductionFor, nextMilestone,
     meReduction, teReduction, meReductionForRecipe, teReductionForRecipe,
     applyMeReduction, applyMeReductionLegacy,

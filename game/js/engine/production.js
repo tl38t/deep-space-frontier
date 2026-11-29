@@ -163,7 +163,9 @@
     spend(state.res, inCost);
     const durationMult = Base && Base.queueDurationMultiplier ? Base.queueDurationMultiplier(state, queueType) : 1;
     q.push({
-      recipeId: recipeId, dur: r.dur * durationMult, out: r.out, qty: r.qty, outType: "res",
+      recipeId: recipeId, dur: r.dur * durationMult, out: r.out, qty: r.qty,
+      // T2 弹药走实例栈（2026-11-28）：配方带 tier 时不再写 res 计数镜像。
+      outType: r.tier ? "ammoStack" : "res", tier: r.tier || null, weapon: r.weapon || null,
       in: inCost,
       startedAt: Date.now(), repeat: repeat, done: 0,
     });
@@ -200,6 +202,9 @@
   // 队列项 outType:"study"；扣费口径与 1 代等价（每循环 2000×tier 星币 + tier 张改装图纸），
   // 差异仅在**扣费时机**：1 代每完成 1 循环才扣，本作通用队列入队扣第 1 批、之后每批续扣。
   // 设计稿已接受（改通用队列会影响其余 5 条产线，风险远大于收益）。
+  // 2026-11-29：接发明树「支柱③ 蓝图效率」——入队费用走 cycleCostFor（含减免扩容 +
+  //   矩阵循环免耗掷骰），耗时基线仍烘 static cycleSecondsOf，实验室速度在 effDur 里
+  //   运行时叠（这样研究途中点完「研究加速」立刻变快，与 1 代 cycleSeconds 同语义）。
   function enqueueStudy(state, key, dir, repeat) {
     const I = _Invention();
     if (!I) return { ok: false, err: "蓝图研究系统未就绪" };
@@ -210,7 +215,9 @@
     const q = state.base.industry.inventQueue || (state.base.industry.inventQueue = []);
     if (q.length >= plan.invent) return { ok: false, err: "发明舱槽位已满（需升级舰基）" };
     const d = dir === "te" ? "te" : "me";
-    const cost = I.cycleCostOf(bp);
+    const startedAt = Date.now();
+    // 第 1 批按入队时刻掷免耗；后续批由 processQueue 按各自批次起始时刻重掷。
+    const cost = I.cycleCostFor(state, bp, I.rollFreeMatrix(state, startedAt));
     repeat = repeat || 1;
     if (!canAfford(state.res, cost)) return { ok: false, err: "星币或改装图纸不足" };
     spend(state.res, cost);   // 入队即扣第 1 循环；后续续批由 processQueue 的既有逻辑扣
@@ -220,7 +227,7 @@
       studyKey: key, studyDir: d,
       dur: I.cycleSecondsOf(bp) * durationMult,
       out: "study", qty: 0, outType: "study",
-      in: cost, startedAt: Date.now(), repeat: repeat, done: 0,
+      in: cost, startedAt: startedAt, repeat: repeat, done: 0,
     });
     return { ok: true };
   }
@@ -283,7 +290,16 @@
     // 布局乘区（物理结构不变），而驻舱的人随时会被撤走 —— 撤走就该立刻变慢，所以放这里。
     // 无人驻舱时 sf = 1.4（UNMANNED_PENALTY），不会被布局那一层的 clamp(0.65~1) 钳掉。
     const sf = (Base && Base.stationSpeedMult) ? Base.stationSpeedMult(state, queueType) : 1;
-    const effDur = (it) => it.dur / (pm * boosterSpeedFor(state, queueType, it)) * mm / (1 + smeltFit) * sf * ((queueType === "manufacture" || queueType === "equip") ? techManu : 1); // 棕化(pm<1)拉长；增强剂(逐队列项乘区)缩短；精通(mm<1)缩短；精炼泵缩短；驻舱技能缩短/无人拉长；科技树·柔性产线(manufacture)缩短
+    // 发明树·研究加速（支柱③，2026-11-29）：实验室速度 ×(1+5%×级) ⇒ 单循环耗时 ÷ 该乘区。
+    // 与驻舱技能同理**运行时算**：研究途中点完节点立刻变快（1 代 cycleSeconds 也是每 tick 重算）。
+    // 只作用于发明队列的 study 项，别的产线一律 ×1。
+    const _invMod = _Invention();
+    const labFit = (it) => {
+      if (queueType !== "invent" || !it || it.outType !== "study") return 1;
+      const m = (_invMod && _invMod.labSpeedMult) ? _invMod.labSpeedMult(state) : 1;
+      return 1 / (m > 0 ? m : 1);
+    };
+    const effDur = (it) => it.dur / (pm * boosterSpeedFor(state, queueType, it)) * mm / (1 + smeltFit) * sf * labFit(it) * ((queueType === "manufacture" || queueType === "equip") ? techManu : 1); // 棕化(pm<1)拉长；增强剂(逐队列项乘区)缩短；精通(mm<1)缩短；精炼泵缩短；驻舱技能缩短/无人拉长；研究加速缩短；科技树·柔性产线(manufacture)缩短
     // 增强剂双倍产出（冶炼/增幅剂）：取双倍概率；逐批确定性掷骰（派生 rng，避免在线/离线分歧）。
     const eff = (Booster && Booster.getEffectState) ? Booster.getEffectState(state) : null;
     const dblChance = (queueType === "smelt") ? (eff ? eff.doubleSmeltChance : 0)
@@ -336,6 +352,14 @@
           if (Base && Base.setFuel) Base.setFuel(state, before + outQty);
           else gain(state.res, it.out, outQty);   // Node 探针无 Base 时的兜底
           log.push({ out: it.out, qty: Math.max(0, ((state.base && state.base.fuel) || 0) - before), outType: "fuel" });
+        } else if (it.outType === "ammoStack") {
+          // T2 弹药实例栈（2026-11-28）：1 代 manufacturing.js:334 addAmmo({type,tier,qty})。
+          const AS = (typeof window !== "undefined" && window.NSK && window.NSK.Core)
+            ? window.NSK.Core.AmmoStacks : null;
+          const ty = it.weapon || (it.out === "ammo_missile" ? "missile" : it.out === "ammo_cannon" ? "cannon" : "laser");
+          if (AS && AS.add) { AS.add(state, { type: ty, tier: it.tier || "T1", qty: outQty }); AS.syncMirror(state); }
+          else gain(state.res, it.out, outQty);   // 模块缺失兜底
+          log.push({ out: it.out, qty: outQty, outType: "ammoStack", tier: it.tier });
         } else {
           gain(state.res, it.out, outQty);
           log.push({ out: it.out, qty: outQty });
@@ -355,8 +379,16 @@
         if (it.done >= it.repeat) { keep = false; break; }
         // 续下一批：推进 startedAt（按等效耗时），重新校验原料（用队列项快照 it.in，避免依赖配方表）
         it.startedAt += d * 1000;
-        if (!it.in || !canAfford(state.res, it.in)) { keep = false; break; }
-        spend(state.res, it.in);
+        // 研究循环例外（2026-11-29）：每批费用按「本批起始时刻」重算 —— 减免扩容已叠，
+        // 「矩阵循环」按确定性种子逐批掷免耗。别的产线仍用入队快照，不受中途改表影响。
+        let nextIn = it.in;
+        if (it.outType === "study" && _invMod && _invMod.nextCycleCost) {
+          const c = _invMod.nextCycleCost(state, it.studyKey, it.startedAt);
+          if (c) nextIn = c;
+        }
+        if (!nextIn || !canAfford(state.res, nextIn)) { keep = false; break; }
+        spend(state.res, nextIn);
+        it.in = nextIn;   // 快照跟着走：取消/展示读到的都是真实扣过的那一份
         guard += 1;
       }
       if (keep) alive.push(it);
@@ -772,6 +804,38 @@
     m.fitted[slot] = cur.concat(uid);
     return { ok: true, equip: Eq, uid: uid };
   }
+  // 装配**已有的游离实例**（改装件强化的产物）：不扣库存、不改词条，直接装进 fitted。
+  // 存在的理由：本作库存是「id→数量」计数表，强化后的词条只能挂在实例上（EquipInstances），
+  // 而 fitEquipment 只会从计数库存新建空词条实例。所以强化产物需要这条装配通道，
+  // 等价于 1 代把 equipment.instances[] 里 installedOn=null 的实例装上去。
+  function fitInstance(state, memberId, slot, uid) {
+    if (FIT_SLOTS.indexOf(slot) < 0) return { ok: false, err: "槽位类型非法" };
+    const EI = _EI();
+    if (!EI) return { ok: false, err: "实例模块未加载" };
+    const inst = EI.resolve(state, uid);
+    if (!inst || !inst.uid) return { ok: false, err: "实例不存在" };
+    const Eq = EqOf(state, inst.itemId);
+    if (!Eq) return { ok: false, err: "装备不存在" };
+    if (Eq.slot !== slot) return { ok: false, err: "装备槽位不匹配（需 " + (SLOT_CN[Eq.slot] || Eq.slot) + "）" };
+    const m = (state.members || []).find(x => x.id === memberId);
+    if (!m) return { ok: false, err: "成员不存在" };
+    const layout = (Data.Ships && Data.Ships.slotLayout) ? Data.Ships.slotLayout(m.shipId) : {};
+    const cap = layout[slot] || 0;
+    if (cap <= 0) return { ok: false, err: "该舰无「" + (SLOT_CN[slot] || slot) + "」槽位" };
+    const cur = (m.fitted && m.fitted[slot]) || [];
+    if (cur.length >= cap) return { ok: false, err: "该槽位已满（" + cap + "）" };
+    // 已装配在别处则拒绝（同一实例不能同时装两处）
+    for (const mm of (state.members || [])) {
+      const f = mm && mm.fitted;
+      if (!f) continue;
+      for (const sl in f) {
+        if (Array.isArray(f[sl]) && f[sl].indexOf(inst.uid) >= 0) return { ok: false, err: "该实例已装配在别处" };
+      }
+    }
+    m.fitted[slot] = cur.concat(inst.uid);
+    if (!m.fitted) m.fitted = {};
+    return { ok: true, equip: Eq, uid: inst.uid };
+  }
   function unfitEquipment(state, memberId, slot, ref) {
     if (FIT_SLOTS.indexOf(slot) < 0) return { ok: false, err: "槽位类型非法" };
     const m = (state.members || []).find(x => x.id === memberId);
@@ -833,5 +897,5 @@
     });
   }
 
-  return { enqueue, enqueueFuel, enqueueStudy, boosterSpeedFor, processAll, processQueue, processBuildQueue, processModuleQueue, processEnhanceQueue, buildShip, enqueueModule, enhanceShip, buildEquipment, probeCostOf, buildProbe, equipGateLevel, fitEquipment, unfitEquipment, buildStatus, manufactureUsed, queueStatus, canAfford, canAffordWithArt, spend, spendWithArt, gain, dismantleEquipment, dismantlePreview, recoverRate };
+  return { enqueue, enqueueFuel, enqueueStudy, boosterSpeedFor, processAll, processQueue, processBuildQueue, processModuleQueue, processEnhanceQueue, buildShip, enqueueModule, enhanceShip, buildEquipment, probeCostOf, buildProbe, equipGateLevel, fitEquipment, fitInstance, unfitEquipment, buildStatus, manufactureUsed, queueStatus, canAfford, canAffordWithArt, spend, spendWithArt, gain, dismantleEquipment, dismantlePreview, recoverRate };
 });

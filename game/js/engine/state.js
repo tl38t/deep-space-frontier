@@ -62,6 +62,17 @@
       // 独立于 equipment 计数库存——后者被 UI Object.entries 遍历，塞实例键会产生幽灵条目。
       equipInstances: {},       // uid(eq_<N>) -> { itemId, affixes:[] }
       nextEquipUid: 1,          // 实例 uid 分配器（确定性递增）
+      // 弹药实例栈（2026-11-28）：1 代 state.ammo[] 原式。res.ammo_* 退为缓存镜像。
+      // 新档直接建三型 T1 栈（各 300，同 resources.js 起始镜像），不依赖 normalize；
+      // 旧档 migrateFromRes 从 res 三计数补栈（store.js normalize 幂等迁移）。
+      ammo: [
+        { id: "am1", type: "laser",   tier: "T1", name: "激光晶体弹药", props: { dmgMult: 1, hitMult: 1 }, qty: 300, loaded: true },
+        { id: "am2", type: "missile", tier: "T1", name: "导弹",         props: { dmgMult: 1, hitMult: 1 }, qty: 300, loaded: true },
+        { id: "am3", type: "cannon",  tier: "T1", name: "炮台弹药",     props: { dmgMult: 1, hitMult: 1 }, qty: 300, loaded: true }
+      ],
+      ammoSeq: 3,               // 实例 id 分配器（am<N>），已用 am1~am3
+      ammoBootstrapped: true,   // 新档已建栈，旧档迁移标志
+      ammoPrefs: {},            // memberId -> bool（每船「优先高级弹药」，默认 true=照搬1代）
       base: Object.assign(baseIdentity, {
         nodeId: map.startId,
         fuel: 100,
@@ -75,6 +86,12 @@
       // 科技树研究（单线队列）：levels 已完成节点 / active 正在研究的 {id,startedAt,endsAt}
       // prog：取消研究后保留的半截进度（0~1），研究完成即清除
       tech: { levels: {}, prog: {}, active: null },
+      // 发明系统状态（2026-11-29）：1 代 state.invention.rigEnhance 原式（invention.js:594-600）。
+      // 目前只有改装件强化用到 attempts / success / pending；将来接潜能芯片解码、
+      // 蓝图效率研究时同在此对象下扩字段，不要再另开顶层键。
+      invention: {
+        rigEnhance: { attempts: 0, success: 0, pending: null },
+      },
       combatWaveHp: {},         // 剿匪进度：nodeId → 已打进当前编队的伤害（见 combat.js advance）
       // ★ 2026-11-27 P0 波次系统（1 代 maxWave=20：一轮 19 普通波 + 第 20 波 boss，打穿后 wave=1 重开，永不停）
       combatWave: {},           // nodeId → 1..20（当前第几波，循环值）

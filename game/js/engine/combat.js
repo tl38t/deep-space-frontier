@@ -199,6 +199,11 @@
     const eff = (Bm && Bm.getEffectState) ? Bm.getEffectState(state) : null;
     const hitAdd = (cmd && cmd.hitAdd) || 0;      // 指挥塔给全队的命中加成
     const dmgMult = (cmd && cmd.dmgMult) || 1;    // 指挥塔给全队的伤害乘区
+    // ★ T2 弹药乘区（1 代 combat.js:1783/1792 原式：hit×hitMult、damage×dmgMult）。
+    //   按「每船开关 + 该型 T2 栈有货」逐武器判定（在下方武器循环内取），段首快照、闭式段内不变。
+    //   AS.prefOf(m.id) 默认 true=照搬 1 代全局优先高级；关闭则只用 T1、不吃乘区。
+    const AS = (state && window.NSK && window.NSK.Core) ? window.NSK.Core.AmmoStacks : null;
+    const shipPrefT2 = !!(AS && m && AS.prefOf(state, m.id));
     const Th = (state && typeof window !== "undefined" && window.NSK && window.NSK.Engine && window.NSK.Engine.Tech) ? window.NSK.Engine.Tech : null;
     const techHit = (Th && Th.hitBonus) ? Th.hitBonus(state) : 0;   // 科技树·精准瞄准（加性，独立于指挥塔）
     const out = {
@@ -232,12 +237,17 @@
         if (c.kind === "weapon") {
           const skKey = SKILL_OF_WEAPON[c.weaponType];
           const lv = (Settle && m.skills && skKey) ? Settle.levelOf(m.skills[skKey]) : 1;
-          const ht = (c.baseHit || 100) + lv * 4 + hitAdd + techHit + (shipB.hitBonus || 0);           // 1 代命中加值（selectors.js:2575）+ 指挥塔 + 科技树 + 舰船 hitBonus
+          // T2 弹药是否可用：该船开关开 + 该型 T2 栈有货（逐型判定，段首快照）
+          const useT2 = shipPrefT2 && !!(AS && AS.getSelectedHasT2(state, c.weaponType));
+          const ammoProps = (useT2 && AS) ? AS.getAmmoTierProps("T2") : null;
+          const ammoHit = ammoProps ? ammoProps.hitMult : 1;
+          const ammoDmg = ammoProps ? ammoProps.dmgMult : 1;
+          const ht = ((c.baseHit || 100) + lv * 4 + hitAdd + techHit + (shipB.hitBonus || 0)) * ammoHit;  // 1 代命中加值 × T2 hitMult（combat.js:1783）
           const hitChance = hitCoeff(ht, evasion);                  // 1 代命中公式 hit^1.4/(hit^1.4+dodge^1.4)
           // 增强剂武器伤害乘区（忠实 1 代 combat.js:1788-1792：按主武器 weaponType 查 weaponDamageMultiplier 表）
           const wbm = (eff && eff.weaponDamageMultiplier && eff.weaponDamageMultiplier[c.weaponType]) ? eff.weaponDamageMultiplier[c.weaponType] : 1;
-          const dmg = (c.baseDamage || 0) * (1 + lv * 0.02) * dmgMult * wbm * (1 + (shipB[c.weaponType + "Damage"] || 0)) * enhDmg; // 1 代伤害乘区 × 指挥塔 × 增强剂 × 舰船武器伤害加成 × 强化伤害倍率
-          out.weapons.push({ type: c.weaponType, dmg: dmg, hitChance: hitChance, ammoCost: c.ammoCost || 0 });
+          const dmg = (c.baseDamage || 0) * (1 + lv * 0.02) * dmgMult * wbm * (1 + (shipB[c.weaponType + "Damage"] || 0)) * enhDmg * ammoDmg; // 1 代伤害乘区 × 指挥塔 × 增强剂 × 舰船武器伤害加成 × 强化 × T2 dmgMult
+          out.weapons.push({ type: c.weaponType, dmg: dmg, hitChance: hitChance, ammoCost: c.ammoCost || 0, tier: useT2 ? "T2" : "T1", mid: m.id });
           // 每轮 → 每秒：一轮占 ROUND_SEC 秒，故「每秒」量一律再除一次 ROUND_SEC。
           out.dpsByType[c.weaponType] = (out.dpsByType[c.weaponType] || 0) + dmg * hitChance / ROUND_SEC;
           out.ammoRate[c.weaponType] = (out.ammoRate[c.weaponType] || 0) + (c.ammoCost || 0) / ROUND_SEC;
@@ -346,6 +356,10 @@
     let dpsByType = { laser: 0, missile: 0, cannon: 0 };
     let ammoRate = { laser: 0, missile: 0, cannon: 0 };
     let weapons = [];
+    // T2 弹耗占比（每型 0 或 1）：由 scanFit 的武器 tier 标记聚合，段首快照。
+    // settle 写回时按此比例把 ammoUsed 分摊到 T2/T1 实例栈，战斗内部单池逻辑零改动。
+    const ammoTier2Rate = { laser: 0, missile: 0, cannon: 0 };
+    const ammoAllRate = { laser: 0, missile: 0, cannon: 0 };
     let repairRaw = 0, dmgRedRaw = 0, modCreditSum = 0, fuelPerVolley = 0, emergencyRepairSum = 0;
     // 指挥塔全局加成只算一次（驻塔者不参战，是远程指挥）
     const cmdBuff = stationCommandBuff(state);
@@ -364,7 +378,11 @@
         dpsByType[t] += f.dpsByType[t] || 0;
         ammoRate[t] += f.ammoRate[t] || 0;
       }
-      for (const w of f.weapons) weapons.push(w);
+      for (const w of f.weapons) {
+        weapons.push(w);
+        ammoAllRate[w.type] = (ammoAllRate[w.type] || 0) + (w.ammoCost || 0);
+        if (w.tier === "T2") ammoTier2Rate[w.type] = (ammoTier2Rate[w.type] || 0) + (w.ammoCost || 0);
+      }
       // 战斗经验归属（按舰归驾驶成员）：记录该成员装配了哪些武器技能键（去重）
       const keys = [];
       for (const w of f.weapons) { const k = SKILL_OF_WEAPON[w.type]; if (k && keys.indexOf(k) < 0) keys.push(k); }
@@ -450,6 +468,12 @@
       fleetHpSum: fleet.hpSum,   // 三防总量（layerAt 判定当前层用）
       dpsByType: dpsByType,
       ammoRate: ammoRate,
+      // T2 弹耗占比（每型 0~1）：段首按每船开关快照，供 settle 把 ammoUsed 分摊到两栈。
+      ammoTier2Share: {
+        laser:   ammoAllRate.laser   > 0 ? ammoTier2Rate.laser   / ammoAllRate.laser   : 0,
+        missile: ammoAllRate.missile > 0 ? ammoTier2Rate.missile / ammoAllRate.missile : 0,
+        cannon:  ammoAllRate.cannon  > 0 ? ammoTier2Rate.cannon  / ammoAllRate.cannon  : 0,
+      },
       weapons: weapons,
       fuelPerVolley: fuelPerVolley,
       repairPerSec: repairPerSec,
@@ -1868,10 +1892,11 @@
       kills: { normal: 0, elite: 0, boss: 0 },
     };
     const ammoTotal = {};
+    const ammoTier2Total = {};   // 按 type 的 T2 分摊量（settle 写回实例栈用）
     const dropsTotal = {};
     let lastFight = null;
 
-    function absorb(r) {
+    function absorb(r, share) {
       if (!r) return;
       acc.waves += r.waves || 0;
       acc.credits += r.credits || 0;
@@ -1887,6 +1912,12 @@
       if (r.ammoUsed) {
         for (const k in r.ammoUsed) {
           ammoTotal[k] = (ammoTotal[k] || 0) + r.ammoUsed[k];
+          // T2 分摊：按本段 P 的 tier 占比（段首快照）；type 由 res 键反查
+          let share2 = 0;
+          if (share) {
+            for (const ty of AMMO_TYPES) if (AMMO_OF[ty] === k) { share2 = share[ty] || 0; break; }
+          }
+          ammoTier2Total[k] = (ammoTier2Total[k] || 0) + r.ammoUsed[k] * share2;
           resView[k] = Math.max(0, (resView[k] || 0) - r.ammoUsed[k]);   // 下一段看到的是扣后余量
         }
       }
@@ -2003,7 +2034,7 @@
         if (segSec <= 1e-9) break;
 
         const r = advanceCore(state, nodeId, segSec, wHp, focus, curComp, resView, hpLeft);
-        absorb(r);
+        absorb(r, P.ammoTier2Share);
         wHp = r.waveHp || 0;
         remaining -= (r.fightSec || 0);
         hpLeft = Math.max(0, hpLeft - (r.damage || 0));
@@ -2059,11 +2090,15 @@
     const progress = Pf.fleetHp > 0 ? Math.max(0, Math.min(1, (Pf.fleetHp - remainF) / Pf.fleetHp)) : 1;
 
     const ammoOut = {};
+    const ammoTier2Out = {};
     for (const k in ammoTotal) {
       if (!(ammoTotal[k] > 0)) continue;
       const have = Math.max(0, (state.res && state.res[k]) || 0);
       const v = Math.min(ammoTotal[k], have);
       if (v > 0) ammoOut[k] = v;
+      // T2 分摊量按同比例封顶，不得超过总消耗
+      const t2 = Math.max(0, Math.min(v, ammoTier2Total[k] || 0));
+      if (t2 > 0) ammoTier2Out[k] = t2;
     }
 
     return {
@@ -2078,6 +2113,7 @@
       allDry: acc.allDry,
       noWeapon: (lastFight && lastFight.noWeapon) || false,
       ammoUsed: Object.keys(ammoOut).length ? ammoOut : null,
+      ammoTier2: Object.keys(ammoTier2Out).length ? ammoTier2Out : null,  // 实例栈写回分摊
       simmed: acc.simmed,
       hits: acc.hits,
       misses: acc.misses,

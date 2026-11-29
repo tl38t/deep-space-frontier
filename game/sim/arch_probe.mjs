@@ -6,7 +6,7 @@ import path from "path";
 
 const ROOT = path.resolve("D:/深空星疆：商业与战争/game");
 const files = [
-  "js/core/rng.js", "js/core/codec.js", "js/core/storage.js", "js/core/equip-instances.js", "js/core/store.js",
+  "js/core/rng.js", "js/core/codec.js", "js/core/storage.js", "js/core/equip-instances.js", "js/core/ammo-stacks.js", "js/core/store.js",
   "js/core/save-envelope.js", "js/core/cloud-save-contract.js",
   "js/core/cloud-providers.js", "js/core/cloud-save-service.js", "js/core/persistence.js",
   "js/data/resources.js", "js/data/starmap.js", "js/data/archaeology.js",
@@ -30,6 +30,18 @@ sandbox.window = sandbox;
 
 // 战斗只发生在具名据点（node.raid）：取星图里第一个据点做测试落点
 function raidIdOf(st) { const n = st.starMap.nodes.find(function (x) { return !!x.raid; }); return n ? n.id : null; }
+// 弹药夹具（2026-11-28 实例栈）：把 res 镜像 + 实例栈同步设到 qty，避免同档双真值不一致。
+// 探针大量用 1e9 表示「弹药充足」，实例栈上线后必须同时改栈，否则 settle 的 syncMirror 会覆写回 300。
+function setAmmoFor(st, type, qty) {
+  const AS = window.NSK && window.NSK.Core ? window.NSK.Core.AmmoStacks : null;
+  const k = AS ? AS.RES_OF[type] : ("ammo_" + type);
+  if (st.res) st.res[k] = qty;
+  if (AS && Array.isArray(st.ammo)) {
+    st.ammo = st.ammo.filter(s => !(s.type === type && s.tier === "T1"));
+    if (qty > 0) AS.add(st, { type: type, tier: "T1", qty: qty });
+    AS.syncMirror(st);
+  }
+}
 // 直接解锁编制科技（跳过研究时长）：测试只关心「容量门禁」本身，不测等待
 function unlockSquad(st, cap) {
   Engine.Tech.ensure(st);
@@ -1438,7 +1450,7 @@ ok("词条修正O(1):多倍率词条不增加结算耗时", traitRatio < 3, "无
   mmH.skills.combatLaser = 20000; mmH.skills.combatTurret = 20000; mmH.skills.command = 20000;
   Engine.Dispatch.assign(sHalf, mmH.id, "combat", { nodeId: raidIdOf(sHalf) });
   armAll(sHalf, "t1_small_laser");
-  sHalf.res.ammo_laser = 1e9;
+  setAmmoFor(sHalf, "laser", 1e9);
   mmH.hp = { shield: 1e9, armor: 1e9, structure: 1e9 };
   const PH = C.prepareNode(sHalf, raidIdOf(sHalf));
   const halfSec = PH.waveSec * 0.4;   // 用含克制的真实一波时长，否则跨层估算会偏
@@ -1452,7 +1464,7 @@ ok("词条修正O(1):多倍率词条不增加结算耗时", traitRatio < 3, "无
     Engine.Dispatch.assign(st, mm.id, "combat", { nodeId: raidIdOf(st) });
     mm.fitted = { high: ["t1_small_laser"], mid: [], low: [], rig: [] };
     mm.hp = { shield: 1e9, armor: 1e9, structure: 1e9 };
-    st.res.ammo_laser = 1e9;
+    setAmmoFor(st, "laser", 1e9);
     const PP = C.prepareNode(st, raidIdOf(st));
     return C.advance(st, raidIdOf(st), PP.waveSec * 1.05, 0, false);
   })();
@@ -1498,7 +1510,7 @@ ok("词条修正O(1):多倍率词条不增加结算耗时", traitRatio < 3, "无
     Engine.Dispatch.assign(sbS, mm.id, "combat", { nodeId: raidIdOf(sbS) });
   }
   armAll(sbS, "t1_small_laser");
-  sbS.res.ammo_laser = 1e9;
+  setAmmoFor(sbS, "laser", 1e9);
   const mS = sbS.members[0];
   // ⚠ 波次系统后单个据点的敌人池有限（≈6~7 波、约 60s 开火），3600s 内全员满血根本死不掉
   //   （实测 struct 还剩 63.6）。要验「被打穿撤离」，就把 1 号成员的血量压到一触即溃，
@@ -1727,7 +1739,7 @@ ok("词条修正O(1):多倍率词条不增加结算耗时", traitRatio < 3, "无
   // 31d) 断弹即撤退：弹药清零 → allDry
   const sC = mkBase(n1);
   fit(sC, ["t1_small_laser"]);
-  sC.res.ammo_laser = 0;
+  setAmmoFor(sC, "laser", 0);
   const rC = C.advance(sC, n1, 60, 0, false);
   ok("弹药:某弹种清零 → 该型武器哑火（allDry 判定）", rC.allDry === true,
     "allDry=" + rC.allDry + " fightSec=" + rC.fightSec.toFixed(1));
@@ -1765,7 +1777,7 @@ ok("词条修正O(1):多倍率词条不增加结算耗时", traitRatio < 3, "无
   }
   const sF = mkBase(n1);
   fit(sF, ["t1_small_laser", "t1_light_missile_launcher"]);
-  sF.res.ammo_laser = 1e9; sF.res.ammo_missile = 1e9;
+  setAmmoFor(sF, "laser", 1e9); setAmmoFor(sF, "missile", 1e9);
   for (const mm of sF.members) mm.hp = { shield: 1e9, armor: 1e9, structure: 1e9 };
   const sG = JSON.parse(JSON.stringify(sF));
   const TICKS = 240;
@@ -1788,7 +1800,7 @@ ok("词条修正O(1):多倍率词条不增加结算耗时", traitRatio < 3, "无
   // 31g) 焦点仿真成本恒定（每 tick 少量掷骰，不随时长增长）
   const sH = mkBase(n1);
   fit(sH, ["t1_small_laser", "t1_light_missile_launcher", "t1_small_cannon"]);
-  sH.res.ammo_laser = 1e9; sH.res.ammo_missile = 1e9; sH.res.ammo_cannon = 1e9;
+  setAmmoFor(sH, "laser", 1e9); setAmmoFor(sH, "missile", 1e9); setAmmoFor(sH, "cannon", 1e9);
   // 预算推导：焦点路径每 tick 最多掷 2 轮（SIM_MAX_ROUNDS），成本与 dt 无关；
   //   实测 ≈0.13ms/次，占 1s tick 的 0.013%，阈值取 1ms/次 = 7 倍余量。
   const tSim = Date.now();
@@ -1806,7 +1818,7 @@ ok("词条修正O(1):多倍率词条不增加结算耗时", traitRatio < 3, "无
   mI.skills.combatLaser = 20000; mI.skills.combatTurret = 20000; mI.skills.command = 20000;
   mI.fitted = { high: ["t1_small_laser"], mid: [], low: [], rig: [] };
   Engine.Dispatch.assign(sI, mI.id, "combat", { nodeId: sI.base.nodeId });
-  sI.res.ammo_laser = 0;
+  setAmmoFor(sI, "laser", 0);
   Engine.Settle.settle(sI, now + 1000);
   ok("弹药:断弹后 settle 令小队撤退返港", mI.assignment === null,
     "assign=" + JSON.stringify(mI.assignment) + " status=" + mI.status);

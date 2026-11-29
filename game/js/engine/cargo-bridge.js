@@ -62,7 +62,8 @@
   };
 
   const AMMO_KEY = { laser: "ammo_laser", missile: "ammo_missile", cannon: "ammo_cannon" };
-  const T2_AMMO_RATIO = 1.2;        // 1 代 T2 弹 ≈1.1×1.1=1.21 战力 → 折算成 T1 弹药数量
+  // 2026-11-28：T2 弹药不再折算成 ×1.2 数量，改为真发 T2 实例栈（1 代原式）。
+  // 1 代 T2 的 dmgMult/hitMult 独立乘区在战斗引擎里生效（×1.1），不再压扁成数量。
   const IMPLANT_REP = 200;          // 脑插折算功勋（提议值待标定）
   // 1 代 ISK → 本作 credits 换算比：与 data/planets.js 同一锚点
   // （1 代最低档行星部署费 138000 ISK ↔ 本作统一部署费 3000 credits ⇒ ÷46）
@@ -126,12 +127,20 @@
   // ================================================================
   function installHostStubs() {
     window.addAmmo = function (state, opts) {
-      if (!state || !state.res || !opts) return;
-      const k = AMMO_KEY[opts.type];
-      if (!k) return;
-      let q = Math.max(1, Math.round(Number(opts.qty) || 1));
-      if (opts.tier === "T2") q = Math.max(1, Math.round(q * T2_AMMO_RATIO));
-      state.res[k] = (Number(state.res[k]) || 0) + q;
+      if (!state || !opts || !AMMO_KEY[opts.type]) return;
+      const AS = (typeof window !== "undefined" && window.NSK && window.NSK.Core)
+        ? window.NSK.Core.AmmoStacks : null;
+      const tier = opts.tier === "T2" ? "T2" : "T1";
+      if (AS && AS.add) {
+        // 1 代原式：tier/props/name 原样传入；addAmmo 自动并入同型同档堆，T1/T2 严格分离。
+        AS.add(state, { type: opts.type, tier: tier, props: opts.props, qty: opts.qty, name: opts.name });
+        AS.syncMirror(state);
+      } else {
+        // 兜底：实例模块未加载（不应发生）时退回计数镜像，保持旧行为
+        const k = AMMO_KEY[opts.type];
+        let q = Math.max(1, Math.round(Number(opts.qty) || 1));
+        state.res[k] = (Number(state.res[k]) || 0) + q;
+      }
     };
     if (!window.IMPLANT_DB) window.IMPLANT_DB = {};
     // 恒「已拥有」→ cargo 走重复分支（不写 state.implants，不产生死物品）
@@ -154,8 +163,12 @@
       if (g.ammo) {
         const k = AMMO_KEY[g.weaponType];
         g.resKey = k || null;
-        g.name = k ? resNameOf(k) : (g.name || "弹药");
-        g.note = "折算为本作弹药资源（战斗直接消耗）";
+        // 2026-11-28：T2 不再折算，展示档位专属名（1 代 ammoDisplayName）
+        const AS = (typeof window !== "undefined" && window.NSK && window.NSK.Core)
+          ? window.NSK.Core.AmmoStacks : null;
+        const tier = (g.tier === "T2" || (typeof g.id === "string" && g.id.indexOf("ammo:T2") === 0)) ? "T2" : "T1";
+        g.name = (AS && AS.ammoDisplayName) ? AS.ammoDisplayName(g.weaponType, tier) : (g.name || "弹药");
+        g.note = (tier === "T2") ? "高级弹药：伤害与命中 ×1.10（可独立装载）" : "基础弹药（战斗直接消耗）";
       } else if (typeof g.id === "string" && g.id.indexOf("implantdup:") === 0) {
         if (state && state.res) state.res.rep = (Number(state.res.rep) || 0) + IMPLANT_REP;
         g.resKey = "rep";
@@ -297,7 +310,7 @@
 
   NSK.Engine.Cargo = {
     // 数据
-    ID_MAP, AMMO_KEY, T2_AMMO_RATIO, IMPLANT_REP,
+    ID_MAP, AMMO_KEY, IMPLANT_REP,
     sizes, dropChance, itemIdOf,
     // 运行时
     installResourceBridge, installHostStubs,

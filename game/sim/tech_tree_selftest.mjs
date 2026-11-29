@@ -6,7 +6,7 @@ import path from "path";
 
 const ROOT = path.resolve("D:/深空星疆：商业与战争/game");
 const files = [
-  "js/core/rng.js", "js/core/codec.js", "js/core/equip-instances.js", "js/core/store.js", "js/engine/rig-resonance.js",
+  "js/core/rng.js", "js/core/codec.js", "js/core/equip-instances.js", "js/core/ammo-stacks.js", "js/core/store.js", "js/engine/rig-resonance.js",
   "js/core/save-envelope.js", "js/core/cloud-save-contract.js",
   "js/core/cloud-providers.js", "js/core/cloud-save-service.js", "js/core/persistence.js",
   "js/data/resources.js", "js/data/starmap.js", "js/data/ships.js", "js/data/recipes.js",
@@ -52,8 +52,16 @@ console.log("[① 数据完整性]");
   const cols = Data.Tech.COLS;
   ok("分类列非空且 cat 名唯一（现 " + cols.length + " 列：" + cols.map(c => c.cat).join("/") + "）",
     cols.length > 0 && new Set(cols.map(c => c.cat)).size === cols.length);
-  const badCol = all.filter(n => { const c = Data.Tech.colOf(n); return !(c >= 0 && c < cols.length); });
-  ok("所有节点都能归到合法列（0.." + (cols.length - 1) + "）", badCol.length === 0,
+  // 2026-11-29 修：发明树并入后，节点归属两个分区（main 按 COLS / invention 按 INV_COLS），
+  //   旧断言拿主树 4 列去校验全部节点，会把发明区 era4 的 inv_rig_catalyst 判成越界。
+  //   正确口径：按节点所属 pack 取该区的列定义再校验。
+  const badCol = all.filter(n => {
+    const pk = Data.Tech.packOf ? Data.Tech.packOf(n) : "main";
+    const pcols = Data.Tech.colsOf ? Data.Tech.colsOf(pk) : cols;
+    const c = Data.Tech.colOf(n);
+    return !(c >= 0 && c < pcols.length);
+  });
+  ok("所有节点都能归到所属分区的合法列", badCol.length === 0,
     badCol.map(n => n.id).join(","));
   const expectBonus = { combat_aim: "hitAdd", bounty_1: "bountyMult", smelt_1: "smeltYield", manu_1: "manuSpeed", hop_1: "hopReduce", fuel_1: "fuelEff" };
   for (const id in expectBonus) {
