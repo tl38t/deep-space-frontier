@@ -593,5 +593,20 @@
   "orphan_void/v2_eye": [
     "orphan_void/orphan_void_v2_eye.webp",
     "orphan_void/orphan_void_v2_eye_2.webp"
+  ],
+  "orphan_void/v2_limb": [
+    "orphan_void/orphan_void_v2_limb.webp",
+    "orphan_void/orphan_void_v2_limb_2.webp"
+  ],
+  "orphan_void/v3_eye": [
+    "orphan_void/orphan_void_v3_eye.webp",
+    "orphan_void/orphan_void_v3_eye_2.webp"
+  ],
+  "orphan_void/v3_limb": [
+    "orphan_void/orphan_void_v3_limb.webp",
+    "orphan_void/orphan_void_v3_limb_2.webp"
+  ],
+  "orphan_void/v4_eye": [
+    "orphan_void/orphan_void_v4_eye.webp"
   ]
 }
