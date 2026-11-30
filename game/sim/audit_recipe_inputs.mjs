@@ -18,7 +18,7 @@ const files = [
   "js/core/save-envelope.js", "js/core/cloud-save-contract.js",
   "js/core/cloud-providers.js", "js/core/cloud-save-service.js", "js/core/persistence.js",
   "js/data/resources.js", "js/data/starmap.js", "js/data/archaeology.js", "js/data/ships.js", "js/data/recipes.js", "js/data/equipment.js",
-  "js/data/pirates.js", "js/data/raids.js", "js/data/tech.js",
+  "js/data/pirates.js", "js/data/raids.js", "js/data/tech.js", "js/data/deathspace.js",
   "js/data/factions.js", "js/data/names.js", "js/lib/eveidle/data/boosters.js",
   "js/engine/state.js", "js/engine/recruit.js", "js/engine/dispatch.js", "js/engine/base.js", "js/engine/npc.js",
   "js/engine/booster.js", "js/engine/mastery.js", "js/engine/tech.js",
@@ -86,10 +86,12 @@ console.log("[info] 行星采集装置映射产出键:", [...planetProduced].joi
 // gas 分类键（气云产出，视为可获取）
 const gasKeys = new Set(Object.keys(R.GAS || {}));
 
-// tactic：战斗中是否有掉落源？探针无 grep，但已知 engine 未实现 tactic 掉落（仅 credits/bp/rep）。
-// 此处以「是否存在任何 engine 函数引用 tactic 作为产出」为准——用 Booster 重映射是消耗端，不算源。
+// tactic 战斗掉落（2026-11-08 实装，2026-11-29 校正本探针）：
+// Combat.advance 按 band 返回 drops["tactic:t"+band]，settle 写回 state.res；
+// 闭环实证见 sim/verify_tactic_drop.mjs（4/0 全绿）。此处用「引擎是否导出 advance 且
+// 资源注册表有 tactic 键」作动态判定，不再硬编码 false。
 const tacticKeys = new Set(Object.keys(R.TACTIC || {}));
-const tacticHasSource = false; // 经全仓 grep 确认 combat/sites/settle 均无 tactic 产出；本作未实现掉落
+const tacticHasSource = typeof Engine.Combat.advance === "function" && tacticKeys.size > 0;
 
 // ---------- 3. 收集各配方系统的资源键 ----------
 const usedIn = {};   // key -> [systems]
@@ -138,6 +140,21 @@ const rawReachable = new Set();
 for (const k of rawFromMap) rawReachable.add(k);
 for (const k of gasKeys) rawReachable.add(k);
 if (planetMapValid) for (const k of planetProduced) rawReachable.add(k);
+// tactic:t1..t5：战斗掉落（Combat.advance → settle 写回），已实装 → 计入可获取集
+if (tacticHasSource) for (const k of tacticKeys) rawReachable.add(k);
+// 死亡空间校准核心/改良协议（2026-11-29 A2 接线）：数据层 site.coreMaterial 是中文显示名，
+// 真键走 Resources.dsMatKey(faction, dedTier, kind)。8/10 清场掉落 → 计入可获取集。
+const dsMatKeys = new Set();
+if (R.dsMatKey && Data.DeathSpace && Data.DeathSpace.SITES) {
+  for (const site of Data.DeathSpace.SITES) {
+    if (!site.faction || !site.dedTier) continue;
+    for (const kind of ["core", "proto"]) {
+      const k = R.dsMatKey(site.faction, site.dedTier, kind);
+      if (k) dsMatKeys.add(k);
+    }
+  }
+}
+for (const k of dsMatKeys) rawReachable.add(k);
 
 // 配方产出闭包：反复把「所有输入都已可获取」的配方输出加入可获取集
 let changed = true, guard = 0;
@@ -167,8 +184,7 @@ while (changed && guard++ < 50) {
 //    战斗掉落 tactic 尚未实现；泰坦材料的第一道原料（拆解/先驱遗迹）也还没接。
 //    单列 WARN 跟踪，不计入验收失败。
 const isArtifactKey = k => k.indexOf("art:") === 0;
-const FORESEE = new Set(["tactic:t1", "tactic:t2", "tactic:t3", "tactic:t4", "tactic:t5",
-  "star_corpse_titanium", "phase_iridium_core"]);
+const FORESEE = new Set(["star_corpse_titanium", "phase_iridium_core"]);
 const isForeseeKey = k => FORESEE.has(k) || k.indexOf("titan_") === 0;
 
 const allInKeys = Object.keys(usedIn).sort();
@@ -187,7 +203,7 @@ ok("② 已实装链路的配方原料键均可获取（开采/掉落/行星/可
    noSource.length ? ("无源: "+noSource.join(",")) : "全部可获取");
 if (foreseeNoSource.length) {
   note("③ 前瞻内容原料暂无来源（未实装，不计失败）: " + foreseeNoSource.join(","),
-    "（泰坦链需拆解/先驱遗迹；tactic 需战斗掉落；共 " + foreseeNoSource.length + " 键）");
+    "（泰坦链需拆解/先驱遗迹；共 " + foreseeNoSource.length + " 键）");
 }
 
 // 分类明细

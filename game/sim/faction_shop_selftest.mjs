@@ -134,8 +134,10 @@ console.log("[门禁翻转]");
   const r0 = Prod.buildShip(st, hull.id);
   ok("无舰船蓝图时 buildShip 被蓝图拦下", r0.ok === false && /蓝图/.test(r0.err), r0.err);
   // 材料充足后仍必须被蓝图拦（证明不是「材料不足」冒充）
-  const shipDef = Ship.shipById(hull.id);
-  for (const k in shipDef.cost) st.res[k] = 1e9;
+  // 2026-11-29 A4：造船成本 = ship.cost + SHIP_MATERIAL_COST（加密数据/深层数据），
+  // 引擎走 shipBuildCost() 合并，夹具必须按同一口径给料，否则会误报「材料不足」。
+  const shipCost = Ship.shipBuildCost ? Ship.shipBuildCost(hull.id) : Ship.shipById(hull.id).cost;
+  for (const k in shipCost) st.res[k] = 1e9;
   const r1 = Prod.buildShip(st, hull.id);
   ok("材料充足但缺蓝图仍被拒", r1.ok === false && /蓝图/.test(r1.err), r1.err);
   ok("购买蓝图", FS.buy(st, "ship", hull.id).ok === true);

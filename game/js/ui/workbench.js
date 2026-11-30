@@ -93,6 +93,8 @@
     open(slotId);
     cur.tab = "enhance";
     cur.enhMember = memberId || null;
+    cur.enhMode = "ship";   // 成员面板按钮固定落在「舰船」段，装备段用页内切换进入
+    cur.enhRef = null;
     cur.recipeId = null;
     render();
   }
@@ -119,6 +121,7 @@
       studyQuery: "",          // 蓝图名 / key 搜索
       studyDir: "me",          // me | te
       recipeId: null, count: 1, overlay: null, enhMember: null,   // enhMember: 强化子页签预选成员 id
+      enhMode: "ship", enhRef: null,   // 强化页签内切换：ship=舰船 / equip=装备；enhRef=选中装备实例 uid
       rigTarget: null,         // 改装件强化页：选中的 itemId
       rigFocus: null,          // 改装件强化页：焦点系列（null = 不指定，全池随机）
       detailBuilder: typeof detailBuilder === "function" ? detailBuilder : null,
@@ -237,6 +240,12 @@
       const m = (state() && state().members) ? state().members.find(x => x.id === j.memberId) : null;
       const s = Data().Ships.shipById(j.shipId);
       list.push({ qk: "enhanceQueue", i: i, it: j, out: (m ? m.name : "?") + " 的" + (s ? s.name : "?") + " 强化 Lv" + j.fromLevel + "→" + j.toLevel });
+    });
+    (ind.equipEnhanceQueue || []).forEach((j, i) => {
+      const m = (state() && state().members) ? state().members.find(x => x.id === j.memberId) : null;
+      const EI = (window.NSK && window.NSK.Core) ? window.NSK.Core.EquipInstances : null;
+      const def = EI ? EI.defOf(j.itemId) : null;
+      list.push({ qk: "equipEnhanceQueue", i: i, it: j, out: (m ? m.name : "?") + " 的" + (def ? def.name : j.itemId) + " 强化 Lv" + j.fromLevel + "→" + j.toLevel });
     });
     return list;
   }
@@ -1005,12 +1014,79 @@
     }).join("");
   }
 
+  // ---- 强化页签内「装备」段：列选中成员已装装备实例 + 游离实例 ----
+  function equipEnhanceDetail(st, m) {
+    const EI = (window.NSK && window.NSK.Core) ? window.NSK.Core.EquipInstances : null;
+    const EE = (window.NSK && window.NSK.Engine) ? window.NSK.Engine.EquipmentEnhance : null;
+    if (!EI || !EE) return '<div class="wb-note">装备强化模块未加载。</div>';
+    const refs = [], seen = Object.create(null);
+    for (const slot of EI.SLOTS) {
+      for (const ref of ((m.fitted && m.fitted[slot]) || [])) {
+        if (!EI.looksLikeUid(ref) || seen[ref]) continue;
+        seen[ref] = 1; refs.push(ref);
+      }
+    }
+    for (const e of EI.looseInstances(st)) {
+      if (seen[e.uid]) continue;
+      seen[e.uid] = 1; refs.push(e.uid);
+    }
+    let h = '<div class="wb-sec">选择装备（已装 + 游离实例）</div><div class="wb-enh-members">';
+    if (!refs.length) h += '<div class="wb-empty">没有可强化的装备实例。先在「舰队 · 装配」装一件装备。</div>';
+    for (const ref of refs) {
+      const inst = st.equipInstances[ref];
+      if (!inst) continue;
+      const def = EI.defOf(inst.itemId);
+      const lv = EI.levelOf(st, ref);
+      h += '<button class="wb-recipe' + (cur.enhRef === ref ? ' sel' : '') + '" data-act="workbench:enhref:' + ref + '">'
+        + '<div class="wb-r1">' + CTX.esc(def ? def.name : inst.itemId)
+        + ' <span class="dim">Lv' + lv + ' · ×' + EE.effectMultiplier(lv).toFixed(3) + '</span></div>'
+        + '<div class="wb-r2">' + CTX.esc(def && def.slot ? def.slot : '') + ' · 点击选择</div></button>';
+    }
+    h += '</div>';
+    const chosen = (cur.enhRef && st.equipInstances[cur.enhRef]) ? cur.enhRef : null;
+    if (!chosen) return h + '<div class="wb-note">选择一件装备查看强化成本与成功率。</div>';
+    const curL = EI.levelOf(st, chosen);
+    const prev = EE.preview(st, m, st.equipInstances[chosen].itemId, curL);
+    if (!prev) return h + '<div class="wb-note">该装备不存在定义。</div>';
+    const cost = prev.cost || {};
+    h += '<div class="wb-enh-detail">';
+    h += '<div class="wb-sec">强化 ' + CTX.esc(prev.name) + '：Lv' + curL + ' → Lv' + (curL + 1) + '</div>';
+    const costHtml = Object.keys(cost.res || {}).map(k => CTX.resIcon(k) + CTX.resName(k) + ' ×' + cost.res[k]).join(' ')
+      + (cost.donor ? ' · 同型号 +0 装备 ×1' : '');
+    h += '<div class="wb-r2">成功率 <b>' + (prev.chance * 100).toFixed(1) + '%</b>（manufacture Lv'
+      + EE.memberSkillLevel(m, 'manufacture') + '，需求 ' + ((EE.defOf(st.equipInstances[chosen].itemId) || {}).level || 1) + '）</div>';
+    h += '<div class="wb-r2">单次成本：' + (costHtml || '无') + '</div>';
+    h += '<div class="wb-r2">效果倍率 ×' + prev.multiplier.toFixed(3) + ' → ×' + prev.previewMultiplier.toFixed(3) + '</div>';
+    h += '<div class="wb-note">失败照扣（精炼矿与里程碑同型号件），等级不变；成功给 manufacture 经验。强化过的装备卸下后保留等级，转为游离实例。</div>';
+    h += '<div class="wb-sec">连续强化次数（每次独立掷骰）</div>';
+    h += '<div class="wb-stepper">'
+      + '<button class="wb-step" data-act="workbench:count:-1">−</button>'
+      + '<div class="wb-count">' + CTX.fmt(cur.count) + '</div>'
+      + '<button class="wb-step" data-act="workbench:count:1">+</button>'
+      + '<span class="wb-chips">'
+      + '<span class="wb-chip" data-act="workbench:chip:1">×1</span>'
+      + '<span class="wb-chip" data-act="workbench:chip:5">×5</span>'
+      + '<span class="wb-chip" data-act="workbench:chip:20">×20</span>'
+      + '</span></div>';
+    const donorOk = !cost.donor || ((st.equipment[cost.donor] || 0) >= 1);
+    const canAdd = Prod().canAfford(st.res, cost.res || {}) && donorOk;
+    h += '<button class="wb-add' + (canAdd ? '' : ' off') + '" data-act="workbench:add"' + (canAdd ? '' : ' disabled') + '>'
+      + '强化 ' + CTX.fmt(cur.count) + ' 次 · ' + CTX.esc(prev.name) + '</button>';
+    h += '</div>';
+    return h;
+  }
+
   // ---- 强化子页签：选成员 → 显示下一级成本/成功率/自动×N → 强化 ----
   function enhanceCards() {
     const st = state();
     const members = st.members || [];
     if (!members.length) return '<div class="wb-empty">名册为空，先到「招募」征募成员。</div>';
-    let h = '<div class="wb-sec">选择成员（在港待命方可强化）</div>';
+    const eqMode = cur.enhMode === "equip";
+    let h = '<div class="wb-tabs wb-enh-mode">'
+      + '<span class="wb-tab' + (eqMode ? '' : ' on') + '" data-act="workbench:enhmode:ship">强化舰船</span>'
+      + '<span class="wb-tab' + (eqMode ? ' on' : '') + '" data-act="workbench:enhmode:equip">强化装备</span>'
+      + '</div>';
+    h += '<div class="wb-sec">选择成员（在港待命方可强化）</div>';
     h += '<div class="wb-enh-members">';
     for (const m of members) {
       const ship = Data().Ships.shipById(m.shipId);
@@ -1025,7 +1101,9 @@
     }
     h += '</div>';
     const m = members.find(x => x.id === cur.enhMember);
-    if (m) {
+    if (m && eqMode) {
+      h += equipEnhanceDetail(st, m);
+    } else if (m) {
       const ES = (window.NSK && window.NSK.Engine) ? window.NSK.Engine.ShipEnhancement : null;
       const ship = Data().Ships.shipById(m.shipId);
       const curL = m.enhancementLevel || 0;
@@ -1209,7 +1287,7 @@
       const remain = Math.max(0, (it.repeat - it.done - p) * it.dur);
       const remainTxt = remain > 60 ? Math.floor(remain / 60) + 'm ' + Math.round(remain % 60) + 's' : Math.round(remain) + 's';
       // 进度中的状态词按队列区分，避免增强剂显示成「冶炼中」
-      const QK_LABEL = { buildQueue: '建造中', moduleQueue: '建造中', boosterQueue: '合成中', inventQueue: '研发中', manufactureQueue: '制造中', equipQueue: '制造中', smeltQueue: '冶炼中', enhanceQueue: '强化中' };
+      const QK_LABEL = { buildQueue: '建造中', moduleQueue: '建造中', boosterQueue: '合成中', inventQueue: '研发中', manufactureQueue: '制造中', equipQueue: '制造中', smeltQueue: '冶炼中', enhanceQueue: '强化中', equipEnhanceQueue: '装备强化中' };
       const status = it.done >= it.repeat ? '完成'
         : it.outType === "study" ? '研究中' : (QK_LABEL[job.qk] || '生产中');
       return '<div class="wb-job">'
@@ -1610,7 +1688,8 @@
 
   // ---------- 动作 ----------
   function doAdd() {
-    if (!cur || !cur.recipeId) { CTX.toast("请先选择配方"); return; }
+    const isEnh = cur && cur.type === "manufacture" && cur.tab === "enhance";
+    if (!cur || (!cur.recipeId && !isEnh)) { CTX.toast("请先选择配方"); return; }
     const st = state();
     let r;
     if (cur.type === "smelt") r = Prod().enqueue(st, "smelt", cur.recipeId, cur.count);
@@ -1629,9 +1708,16 @@
     else if (isModule()) r = Prod().enqueueModule(st, cur.recipeId, cur.count);
     else if (cur.type === "manufacture" && cur.tab === "enhance") {
       if (!cur.enhMember) { CTX.toast("请先选择成员"); return; }
-      r = Prod().enhanceShip(st, cur.enhMember, cur.count);
+      if (cur.enhMode === "equip") {
+        if (!cur.enhRef) { CTX.toast("请先选择装备"); return; }
+        r = Prod().enhanceEquipment(st, cur.enhMember, cur.enhRef, cur.count);
+      } else {
+        r = Prod().enhanceShip(st, cur.enhMember, cur.count);
+      }
     }
-    if (r && r.ok) CTX.toast("已加入队列 · " + recipeOutName(cur.recipeId) + " ×" + cur.count);
+    if (r && r.ok) CTX.toast(isEnh
+      ? ("已加入强化队列 · " + CTX.fmt(cur.count) + " 次")
+      : ("已加入队列 · " + recipeOutName(cur.recipeId) + " ×" + cur.count));
     else CTX.toast((r && r.err) || "无法加入队列");
     CTX.renderView();
   }
@@ -1734,7 +1820,9 @@
       }
       return;
     }
-    else if (sub === "enhsel") { cur.enhMember = p.slice(2).join(":"); render(); return; }
+    else if (sub === "enhsel") { cur.enhMember = p.slice(2).join(":"); cur.enhRef = null; render(); return; }
+    else if (sub === "enhmode") { cur.enhMode = p[2] === "equip" ? "equip" : "ship"; cur.enhRef = null; render(); return; }
+    else if (sub === "enhref") { cur.enhRef = p.slice(2).join(":"); render(); return; }
     // 切分类（反应实验室 / 制造车间共用）：清空已选配方，避免「加入队列」仍指向看不见的另一分类配方
     else if (sub === "cat") {
       if (cur.type === "equip") cur.equipCat = p[2]; else cur.boosterCat = p[2];

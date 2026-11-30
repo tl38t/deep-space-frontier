@@ -102,7 +102,7 @@
       for (const m of state.members) if (!Array.isArray(m.milestones)) m.milestones = [];
     }
     // 向后兼容：旧档（version<8）缺工业 buildQueue / boosterQueue 字段时兜底（MVP 周五新增）
-    if (!base.industry) base.industry = { smeltQueue: [], manufactureQueue: [], inventQueue: [], buildQueue: [], boosterQueue: [], equipQueue: [], enhanceQueue: [] };
+    if (!base.industry) base.industry = { smeltQueue: [], manufactureQueue: [], inventQueue: [], buildQueue: [], boosterQueue: [], equipQueue: [], enhanceQueue: [], equipEnhanceQueue: [] };
     else if (!Array.isArray(base.industry.buildQueue)) base.industry.buildQueue = [];
     if (!Array.isArray(base.industry.boosterQueue)) base.industry.boosterQueue = [];
     // 2026-11-03：装备制造独立成「制造车间」队列。旧档只补空队列（不升版本、不迁移在制任务 ——
@@ -110,6 +110,8 @@
     if (!Array.isArray(base.industry.equipQueue)) base.industry.equipQueue = [];
     // ② 舰船强化队列（总装船坞共享槽位）：旧档补空队列（不升版本、不迁移在制任务）
     if (!Array.isArray(base.industry.enhanceQueue)) base.industry.enhanceQueue = [];
+    // 装备等级强化队列（2026-11-29）：旧档补空队列，不升版本、不迁移在制任务
+    if (!Array.isArray(base.industry.equipEnhanceQueue)) base.industry.equipEnhanceQueue = [];
     // ③ 舱段建造队列（2026-11-25）：旧档补空队列，不迁移（旧即时建造无在制任务）
     if (!Array.isArray(base.industry.moduleQueue)) base.industry.moduleQueue = [];
     // 增强剂状态迁移到 state.boosters（全局 16 槽 + 库存=state.res["booster:<id>"]），见 engine/booster.js。

@@ -478,6 +478,16 @@
     globalDamageReduction: "全局减伤",
     shieldRepair: "护盾回充量",
     armorRepair: "装甲维修量",
+    // —— 改装件（rig）聚合键（RIG_SERIES.bonusKey，UI 装配详情需要中文标签）——
+    shieldCapacityPercent: "护盾容量",
+    armorCapacityPercent: "装甲容量",
+    structureCapacityPercent: "结构容量",
+    miningRichChance: "伴生矿物采集",
+    gasRichChance: "伴生气云采集",
+    archaeologyScanPercent: "扫描强度",
+    archaeologyInterferenceReduction: "考古干扰缩短",
+    archaeologyCycleReductionPercent: "遗迹速掘",
+    skillXpBonus: "神经训练",
   };
 
   return { EQUIPMENT, byId, all, bySlot, byCategory, BONUS_LABELS,

@@ -77,7 +77,10 @@
     if (!ship) return null;
     const n = N(L);
     const cost = {};
-    for (const k in (ship.cost || {})) cost[k] = (ship.cost[k] || 0) * n;
+    // 2026-11-29：造船已走 shipBuildCost()（含 SHIP_MATERIAL_COST 的加密数据/深层数据），
+    // 强化报价必须同源，否则 L0 强化漏掉这批料。
+    const buildCost = Ships.shipBuildCost ? Ships.shipBuildCost(shipId) : ship.cost;
+    for (const k in (buildCost || {})) cost[k] = (buildCost[k] || 0) * n;
     const tier = ship.classTier || 1;
     const creditsBase = ({ 1: 50000, 2: 200000, 3: 600000, 4: 1000000, 5: 2000000 })[tier] || 50000;
     cost.credits = creditsBase * n;

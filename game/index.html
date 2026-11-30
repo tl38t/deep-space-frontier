@@ -105,10 +105,10 @@
 <script src="js/core/codec.js?v=1"></script>
 <script src="js/core/storage.js?v=1"></script>
 <!-- 装备实例层（2026-11-28）：须先于 store.js 加载，normalize 迁移 fitted 时惰性取用 -->
-<script src="js/core/equip-instances.js?v=2"></script>
+<script src="js/core/equip-instances.js?v=3"></script>
 <!-- 弹药实例栈（2026-11-28）：须先于 store.js 加载，normalize 迁移旧 res 三计数时使用 -->
 <script src="js/core/ammo-stacks.js?v=1"></script>
-<script src="js/core/store.js?v=44"></script>
+<script src="js/core/store.js?v=45"></script>
 <script src="js/core/save-envelope.js?v=1"></script>
 <script src="js/core/cloud-save-contract.js?v=1"></script>
 <script src="js/core/cloud-providers.js?v=1"></script>
@@ -120,7 +120,7 @@
 <script src="js/data/archaeology.js?v=1"></script>
 <script src="js/data/archaeology-content.js?v=1"></script>
 <script src="js/data/ships.js?v=60"></script>
-<script src="js/data/equipment.js?v=9"></script>
+<script src="js/data/equipment.js?v=10"></script>
 <script src="js/data/titans.js?v=1"></script>
 <script src="js/data/pirates.js?v=8"></script>
 <script src="js/data/recipes.js?v=24"></script>
@@ -154,17 +154,17 @@
 <!-- Engine 层（无 DOM 依赖） -->
 <script src="js/engine/state.js?v=18"></script>
 <script src="js/engine/recruit.js?v=3"></script>
-<script src="js/engine/base.js?v=17"></script>
+<script src="js/engine/base.js?v=18"></script>
 <script src="js/engine/dispatch.js?v=20"></script>
 <script src="js/engine/npc.js?v=4"></script>
 <script src="js/engine/booster.js?v=7"></script>
 <script src="js/engine/invention.js?v=4"></script>
 <script src="js/engine/mastery.js?v=2"></script>
 <script src="js/engine/tech.js?v=9"></script>
-<script src="js/engine/production.js?v=45"></script>
+<script src="js/engine/production.js?v=46"></script>
 <script src="js/engine/faction-shop.js?v=1"></script>
 <script src="js/engine/faction.js?v=14"></script>
-  <script src="js/engine/combat.js?v=56"></script>
+  <script src="js/engine/combat.js?v=58"></script>
 <script src="js/engine/deathspace.js?v=7"></script>
   <script src="js/engine/logistics.js?v=7"></script>
   <script src="js/engine/sites.js?v=4"></script>
@@ -173,23 +173,25 @@
 <!-- 剧情：数据（story.js 由 story-editor.html 生成）+ 运行时（播放状态机/头像解析/分支） -->
 <script src="js/narrative/story.js?v=2"></script>
 <script src="js/narrative/story-runtime.js?v=2"></script>
-<script src="js/engine/settle.js?v=78"></script>
-<script src="js/engine/ship-enhancement.js?v=2"></script>
+<script src="js/engine/settle.js?v=79"></script>
+<script src="js/engine/ship-enhancement.js?v=3"></script>
 <script src="js/engine/enhancement-chance.js?v=1"></script>
+<!-- 装备等级强化：实例级 level + 成本/成功率/预览（1 代生效版口径） -->
+<script src="js/engine/equipment-enhance.js?v=1"></script>
 <script src="js/engine/rig-resonance.js?v=1"></script>
 <!-- 改装件强化（词条附魔）：1 代 invention.js:470-899 原式；依赖 Equipment / EquipInstances / Tech / Settle -->
 <script src="js/engine/rig-enhance.js?v=2"></script>
 <script src="js/engine/chips.js?v=1"></script>
 <script src="js/engine/implants.js?v=2"></script>
-<script src="js/engine/archaeology.js?v=10"></script>
+<script src="js/engine/archaeology.js?v=12"></script>
 <script src="js/engine/repair.js?v=6"></script>
-<script src="js/engine/fleet.js?v=4"></script>
+<script src="js/engine/fleet.js?v=5"></script>
 <!-- UI 层 -->
 <script src="js/ui/planet-svg.js?v=1"></script>
 <script src="js/ui/portraits.js?v=2"></script>
 <script src="js/ui/fit-orbit.js?v=7"></script>
 <script src="js/ui/baseinfo.js?v=4"></script>
-<script src="js/ui/workbench.js?v=34"></script>
+<script src="js/ui/workbench.js?v=35"></script>
 <script src="js/ui/app.js?v=163"></script>
 </body>
 </html>

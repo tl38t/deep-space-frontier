@@ -837,9 +837,13 @@
               if (!res.success && !m.destroyed) {
                 const red = Math.max(0, Math.min(0.90, (fit && fit.archaeologyInterferenceReduction) || 0));
                 const sec = Math.max(3, Math.round(period * 0.15 * (1 - red)));
-                a.exploreProgress = -sec / period;
+                // ★ 1 代原式（archaeology.js:1681）：失败只把「下次扫描时间」推迟 sec 秒，
+                //   不抹掉已攒的进度。旧写法 `= -sec/period` 会把离线一次 dt 里剩余的所有周期
+                //   清零（在线逐 tick 只丢 ~0，离线丢几十个）→ 在线/离线 parity 断裂。
+                //   改为从当前剩余进度里扣 sec/period，且不 break —— 攒着的后续周期照常消费，
+                //   等价于 1 代 nextScanAt += sec 后继续按时间戳推进。
+                a.exploreProgress -= sec / period;
                 if (state.archaeology) state.archaeology.interferenceUntil = now + sec * 1000;
-                break;
               }
               if (m.destroyed) { a.exploreProgress = 0; break; }
             }

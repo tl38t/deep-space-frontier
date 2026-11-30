@@ -240,6 +240,8 @@
         const eq = (Eq && itemId) ? Eq.byId(itemId) : null;
         if (!eq || !eq.combat) continue;
         const c = eq.combat;
+        // 装备等级强化倍率（1 代 selectors.js:3051/2755：基础伤害与维修量乘 resolved.multiplier）。
+        const eqMult = (EI && EI.effectMultiplierOf) ? EI.effectMultiplierOf(state, ref) : 1;
         out.fuelPerVolley += (c.fuelCost || 0);   // 1 代每齐射燃料 = Σ参战装备 combat.fuelCost（武器+维修+损伤控制）
         if (c.kind === "weapon") {
           const skKey = SKILL_OF_WEAPON[c.weaponType];
@@ -255,7 +257,7 @@
           const wbm = (eff && eff.weaponDamageMultiplier && eff.weaponDamageMultiplier[c.weaponType]) ? eff.weaponDamageMultiplier[c.weaponType] : 1;
           // 植入体武器伤害乘区（1 代 getImplantBonuses().weaponDamage[type]，账号级独立乘区连乘）
           const impW = impB ? (impB.weaponDamage[c.weaponType] || 1) : 1;
-          let dmg = (c.baseDamage || 0) * (1 + lv * 0.02) * dmgMult * wbm * impW * (1 + (shipB[c.weaponType + "Damage"] || 0)) * enhDmg * ammoDmg; // 1 代伤害乘区 × 指挥塔 × 增强剂 × 植入体 × 舰船武器伤害加成 × 强化 × T2 dmgMult
+          let dmg = (c.baseDamage || 0) * eqMult * (1 + lv * 0.02) * dmgMult * wbm * impW * (1 + (shipB[c.weaponType + "Damage"] || 0)) * enhDmg * ammoDmg; // 1 代伤害乘区 × 指挥塔 × 增强剂 × 植入体 × 舰船武器伤害加成 × 强化 × T2 dmgMult
           // 死亡空间 X 型武器小技能（1 代 systems/combat.js:955-995）在本作 O(1) 闭式下的口径：
           //   1 代是逐轮状态机（dot 每轮首 tick / vuln 2 轮 / lifesteal 即时回甲），离线侧也逐轮仿真，
           //   与本作「O(1) 纯闭式、绝不逐秒回放」铁律冲突。这里按 1 代**持续开火稳定态**折算：
@@ -276,7 +278,7 @@
           // dot（灼蚀）：1 代轮首 tick 固定伤害，不掷命中、不吃克制，按层顺延。
           // 故只进 dpsByType、不进 out.weapons —— 保持「必中」语义，否则会被 hitChance 二次打折。
           if (c.xEffect && c.xEffect.kind === "dot") {
-            const dot = Math.max(1, Math.round((Number(c.baseDamage) || 0) * Math.max(0, Number(c.xEffect.rate) || 0)));
+            const dot = Math.max(1, Math.round((Number(c.baseDamage) || 0) * eqMult * Math.max(0, Number(c.xEffect.rate) || 0)));
             out.dpsByType[c.weaponType] += dot / ROUND_SEC;
           }
           out.ammoRate[c.weaponType] = (out.ammoRate[c.weaponType] || 0) + (c.ammoCost || 0) / ROUND_SEC;
@@ -284,7 +286,7 @@
           // 增强剂维修乘区：1 代 repairMultiplier 分 shield/armor/structure 三层；本作维修为单一池（不分层），
           // 故取三层平均值作为整池乘区（与 1 代「维修器按层恢复」语义近似，且任一维修增强剂都生效）。
           const rpm = (eff && eff.repairMultiplier) ? (eff.repairMultiplier.shield + eff.repairMultiplier.armor + eff.repairMultiplier.structure) / 3 : 1;
-          out.repair += (c.amount || 0) / ROUND_SEC * rpm;          // 1 代每轮恢复绝对值 → 每秒，再乘增强剂
+          out.repair += (c.amount || 0) * eqMult / ROUND_SEC * rpm; // 1 代每轮恢复绝对值 → 每秒，再乘强化倍率与增强剂
         }
       }
     }
@@ -350,16 +352,18 @@
       }
     }
 
-    // 舰船级维修加成（1 代 structureRepair/armorRepair，与装备维修平行乘区）
-    out.repair *= (1 + (shipB.structureRepair || 0) + (shipB.armorRepair || 0));
+    // 舰船级 + 装备级维修加成（1 代 selectors.js:2681-2694：shipRepairMult = 1 + roleBonus + Σ装备 repairBonus）。
+    //   1 代按 shield/armor/structure 三层各自吃 bonuses[target+"Repair"]；本作是单一维修池，
+    //   故 shieldRepair + armorRepair 合并进同一加数（两件势力 DCU 各 +1% / +3%）。
+    //   fittedBonuses 一次扫三槽 + rig，结果复用给下方减伤，避免每成员重复扫两遍。
+    const ArchB = (Arch && Arch.fittedBonuses) ? Arch.fittedBonuses(m, state) : null;
+    const eqRepair = ArchB ? ((ArchB.shieldRepair || 0) + (ArchB.armorRepair || 0)) : 0;
+    out.repair *= (1 + (shipB.structureRepair || 0) + (shipB.armorRepair || 0) + eqRepair);
     // 植入体维修量乘区（1 代 repair 脑插 ×1.10，独立乘区）
     if (impB && impB.repair && impB.repair !== 1) out.repair *= impB.repair;
     out.repair += out.xRepair;   // X 型「装甲回流」独立修理流，不进上面任何维修乘区
     out.emergencyRepair = out.repair > 0 ? (shipB.structureEmergencyRepair || 0) : 0;
-    if (Arch && Arch.fittedBonuses) {
-      const b = Arch.fittedBonuses(m, state);
-      out.dmgRed = b.globalDamageReduction || 0;
-    }
+    out.dmgRed = ArchB ? (ArchB.globalDamageReduction || 0) : 0;
     return out;
   }
 
@@ -380,7 +384,7 @@
         const key = SKILL_OF_WEAPON[c.weaponType];
         if (!key) continue;
         return { key: key, weaponType: c.weaponType,
-                 level: (Settle && Settle.skillLvOf) ? Settle.skillLvOf(state, m, key) : 1 };
+                 level: (Settle && Settle.skillLvOf) ? Settle.skillLvOf(s, m, key) : 1 };
       }
     }
     return null;

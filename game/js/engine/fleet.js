@@ -138,8 +138,9 @@
           // 实例 uid → 取回 itemId 再退库存，并销毁实例；裸 id → 原样退回。
           const itemId = EI ? EI.itemIdOf(state, ref) : ref;
           const key = itemId || ref;
-          state.equipment[key] = (state.equipment[key] || 0) + 1;
-          if (EI && EI.looksLikeUid(ref)) EI.remove(state, ref);
+          const keep = !!(EI && EI.isPersistent && EI.isPersistent(state, ref));
+          if (!keep) state.equipment[key] = (state.equipment[key] || 0) + 1;
+          if (EI && EI.looksLikeUid(ref) && !keep) EI.remove(state, ref);
         }
       }
       m.fitted[slot] = arr;

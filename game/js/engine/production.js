@@ -101,7 +101,8 @@
   function manufactureUsed(state) {
     const ind = state.base.industry;
     return (ind.manufactureQueue || []).length + (ind.buildQueue || []).length
-      + (ind.enhanceQueue || []).length + (ind.moduleQueue || []).length;
+      + (ind.enhanceQueue || []).length + (ind.moduleQueue || []).length
+      + (ind.equipEnhanceQueue || []).length;
   }
 
   // 入队：检查槽位 + 原料，扣原料，写队列项
@@ -808,6 +809,108 @@
     return log;
   }
 
+  // ---- 装备等级强化（2026-11-29）----
+  // 等级存实例；里程碑「同型号 +0 件」从计数池扣。失败照扣、等级不变，与舰船强化同构。
+  function _EE() {
+    return (typeof window !== "undefined" && window.NSK && window.NSK.Engine)
+      ? window.NSK.Engine.EquipmentEnhance : null;
+  }
+  function equipDonorOk(state, cost) {
+    if (!cost || !cost.donor) return true;
+    return (state.equipment && (state.equipment[cost.donor] || 0)) >= 1;
+  }
+  function spendEquipCost(state, cost) {
+    if (!cost) return;
+    spend(state.res, cost.res || {});
+    if (cost.donor) state.equipment[cost.donor] = Math.max(0, (state.equipment[cost.donor] || 0) - 1);
+  }
+
+  function enhanceEquipment(state, memberId, ref, repeat) {
+    const m = (state.members || []).find(x => x.id === memberId);
+    if (!m) return { ok: false, err: "成员不存在" };
+    if (m.status === "dispatched" || m.status === "traveling" || m.status === "repairing")
+      return { ok: false, err: "成员正在出勤/维修，回港后才能强化" };
+    const EI = _EI(), EE = _EE();
+    if (!EI || !EE) return { ok: false, err: "装备强化系统未就绪" };
+    let uid = ref, inst = null;
+    if (EI.looksLikeUid(ref)) {
+      inst = (state.equipInstances || {})[ref];
+      if (!inst) return { ok: false, err: "装备实例不存在" };
+    } else {
+      // 裸 itemId（探针/旧调用）：从计数池取一件生成 +0 实例，再按实例强化。
+      if (!EqOf(state, ref)) return { ok: false, err: "装备不存在" };
+      if ((state.equipment[ref] || 0) < 1) return { ok: false, err: "库存不足" };
+      state.equipment[ref] -= 1;
+      uid = EI.create(state, ref, [], 0);
+      inst = state.equipInstances[uid];
+    }
+    const plan = Ship.bodyLevelPlan(state.base.bodyLevel);
+    if (manufactureUsed(state) >= plan.manufacture) return { ok: false, err: "总装船坞槽位已满（需升级舰基）" };
+    const curL = EI.levelOf(state, uid);
+    const cost = EE.costOf(inst.itemId, curL + 1);
+    if (!cost || !canAfford(state.res, cost.res) || !equipDonorOk(state, cost))
+      return { ok: false, err: "精炼矿/同型号 +0 装备不足" };
+    spendEquipCost(state, cost);
+    const Base = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Base : null;
+    const durationMult = Base && Base.queueDurationMultiplier ? Base.queueDurationMultiplier(state, "manufacture") : 1;
+    const dur = 30 * durationMult;
+    const q = state.base.industry.equipEnhanceQueue || (state.base.industry.equipEnhanceQueue = []);
+    q.push({ memberId: memberId, uid: uid, itemId: inst.itemId, level: curL, fromLevel: curL, toLevel: curL + 1,
+      repeat: repeat || 1, dur: dur, startedAt: Date.now(), done: 0 });
+    return { ok: true, uid: uid, fromLevel: curL, toLevel: curL + 1 };
+  }
+
+  // 结算：种子由 rngSeed + startedAt + done 派生，在线/离线同源；成功才升级，失败料已扣。
+  function processEquipEnhanceQueue(state, now) {
+    const pm = (Base && Base.powerMult) ? Base.powerMult(state) : 1;
+    const B = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Booster : null;
+    const bm = (B && B.getEffectState) ? B.getEffectState(state).shipSpeedMultiplier : 1;
+    const M = _Mastery();
+    const mm = (M && M.industryTimeMult) ? M.industryTimeMult(state) : 1;
+    const effDur = (it) => it.dur / (pm * bm) * mm;
+    const q = state.base.industry.equipEnhanceQueue || (state.base.industry.equipEnhanceQueue = []);
+    const log = [];
+    let guard = 0;
+    const alive = [];
+    for (const it of q) {
+      let keep = true;
+      while (guard < MAX_BATCHES) {
+        guard++;
+        const elapsed = (now - it.startedAt) / 1000;
+        if (elapsed < effDur(it)) break;
+        const EI = _EI(), EE = _EE();
+        const inst = (EI && state.equipInstances) ? state.equipInstances[it.uid] : null;
+        if (!inst || !EE) { keep = false; break; }
+        const m = (state.members || []).find(x => x.id === it.memberId);
+        const curL = EI.levelOf(state, it.uid);
+        const pc = m ? EE.successChance(state, m, it.itemId, curL) : 0;
+        const seed = ((state.rngSeed || 0) ^ Math.imul(it.startedAt >>> 0, 0x85EBCA77) ^ Math.imul(it.done + 1, 2654435761)) >>> 0;
+        const ok = Core.makeRng(seed)() < pc;
+        if (ok) {
+          inst.level = curL + 1;
+          it.level = curL + 1;
+          const Sx = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Settle : null;
+          if (Sx && Sx.grantBatchXp && Base && Base.stationWorker) {
+            const w = Base.stationWorker(state, "build");
+            if (w) Sx.grantBatchXp(state, w.member, w.skill, EE.successXp(it.itemId, curL));
+          }
+          log.push({ memberId: m.id, uid: it.uid, itemId: it.itemId, level: curL + 1, ok: true });
+        } else {
+          log.push({ memberId: m && m.id, uid: it.uid, itemId: it.itemId, level: curL, ok: false });
+        }
+        it.done += 1;
+        if (it.done >= it.repeat) { keep = false; break; }
+        it.startedAt += effDur(it) * 1000;
+        const nextCost = EE.costOf(it.itemId, EI.levelOf(state, it.uid) + 1);
+        if (!nextCost || !canAfford(state.res, nextCost.res) || !equipDonorOk(state, nextCost)) { keep = false; break; }
+        spendEquipCost(state, nextCost);
+      }
+      if (keep) alive.push(it);
+    }
+    if (alive.length !== q.length) { q.length = 0; for (let k = 0; k < alive.length; k++) q.push(alive[k]); }
+    return log;
+  }
+
   // ---- 舰船装配（成员四槽；复用 1 代 fitted 数组模型）----
   // 装配：从 state.equipment 库存取一件装备，建实例后装入成员 m.fitted[slot]（存 uid）；
   // 卸下：解析 uid 取回 itemId 退回计数库存，并销毁实例（词条若有则随实例消失——本阶段 affixes 恒空）。
@@ -896,9 +999,11 @@
     // 1 代原式：改装件（rig）卸下/被替换即销毁，不返库存（1 代 actions.js:2191,2212,2278
     //   destroyRigRefFromFitting + rig:destroyed 事件）；普通装备退回库存。
     const isRig = slot === "rig" || (EqOf(state, itemId) && EqOf(state, itemId).slot === "rig");
-    if (!isRig) state.equipment[itemId] = (state.equipment[itemId] || 0) + 1;
-    if (EI && EI.looksLikeUid(stored)) EI.remove(state, stored);
-    return { ok: true, equip: EqOf(state, itemId), destroyed: isRig };
+    // 2026-11-29：强化过 / 带词条的实例卸下后转为游离实例保留，不销毁、不回计数池，否则等级白费。
+    const keep = !!(EI && EI.isPersistent && EI.isPersistent(state, stored));
+    if (!isRig && !keep) state.equipment[itemId] = (state.equipment[itemId] || 0) + 1;
+    if (EI && EI.looksLikeUid(stored) && !keep) EI.remove(state, stored);
+    return { ok: true, equip: EqOf(state, itemId), destroyed: isRig && !keep, keptInstance: keep };
   }
 
   function buildStatus(state, now) {
@@ -921,6 +1026,7 @@
     all.push(...processBuildQueue(state, now));
     all.push(...processModuleQueue(state, now));
     all.push(...processEnhanceQueue(state, now));
+    all.push(...processEquipEnhanceQueue(state, now));
     return all;
   }
 
@@ -932,5 +1038,5 @@
     });
   }
 
-  return { enqueue, enqueueFuel, enqueueStudy, boosterSpeedFor, processAll, processQueue, processBuildQueue, processModuleQueue, processEnhanceQueue, buildShip, enqueueModule, enhanceShip, buildEquipment, probeCostOf, buildProbe, equipGateLevel, fitEquipment, fitInstance, unfitEquipment, buildStatus, manufactureUsed, queueStatus, canAfford, canAffordWithArt, spend, spendWithArt, gain, dismantleEquipment, dismantlePreview, recoverRate };
+  return { enqueue, enqueueFuel, enqueueStudy, boosterSpeedFor, processAll, processQueue, processBuildQueue, processModuleQueue, processEnhanceQueue, enhanceEquipment, processEquipEnhanceQueue, buildShip, enqueueModule, enhanceShip, buildEquipment, probeCostOf, buildProbe, equipGateLevel, fitEquipment, fitInstance, unfitEquipment, buildStatus, manufactureUsed, queueStatus, canAfford, canAffordWithArt, spend, spendWithArt, gain, dismantleEquipment, dismantlePreview, recoverRate };
 });

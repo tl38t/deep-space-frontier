@@ -296,8 +296,9 @@
               // 新档 uid → 取 itemId 退回 + 销毁实例；旧档裸 id → 原样退回。
               const itemId = (_EI && _EI.itemIdOf) ? _EI.itemIdOf(s, ref) : ref;
               const key = itemId || ref;
-              s.equipment[key] = (s.equipment[key] || 0) + 1;
-              if (_EI && _EI.looksLikeUid && _EI.looksLikeUid(ref)) _EI.remove(s, ref);
+              const keep = !!(_EI && _EI.isPersistent && _EI.isPersistent(s, ref));
+              if (!keep) s.equipment[key] = (s.equipment[key] || 0) + 1;
+              if (_EI && _EI.looksLikeUid && _EI.looksLikeUid(ref) && !keep) _EI.remove(s, ref);
             }
           }
         }

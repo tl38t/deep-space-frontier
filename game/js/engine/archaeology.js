@@ -290,6 +290,26 @@
     return { chosen: chosen, found: found };
   }
 
+  // ★ 打捞臂·考古被动货柜（2026-11-29，1 代 systems/archaeology.js:343,703-712 逐值照搬）：
+  //   每次解析**成功**周期，若该成员装配打捞臂（Σ salvageEfficiency > 0），按
+  //   min(0.06 × (1 + Σeff), 0.5) 独立掷一个货柜，尺寸按地点 cargoWeights 抽。
+  //   与「焦点常规收益」的货柜是两套独立源，可同周期各掉一个（1 代原式即如此）。
+  //   ⚠️ 调用点必须在 resolveRare 之后 —— 保证既有掷骰序列（成功判定/星币/图纸/功勋/
+  //      焦点三选一/校准/稀有）逐值不变；在线逐 tick 与离线一次结算共用本周期 rng，同核。
+  const ARCH_SALVAGE_CARGO_CHANCE = 0.06;   // 1 代 ARCHAEOLOGY_SALVAGE_CARGO_CHANCE
+  const ARCH_SALVAGE_CARGO_CAP = 0.5;       // 1 代 min(..., 0.5)
+  function resolveSalvageCargo(state, loc, fit, rng) {
+    const eff = (fit && fit.salvageEfficiency) || 0;
+    if (!(eff > 0) || !loc) return null;
+    const chance = Math.min(ARCH_SALVAGE_CARGO_CHANCE * (1 + eff), ARCH_SALVAGE_CARGO_CAP);
+    if (!(rng() < chance)) return null;
+    const pick = weightedPick(loc.cargoWeights, rng);
+    if (!pick) return null;
+    const resId = "cargo_" + pick.size;
+    state.res[resId] = (state.res[resId] || 0) + 1;
+    return { kind: "cargo", id: resId, size: pick.size, source: "salvage" };
+  }
+
   // 校准材料（1 代 resolveArchaeologyCalibration 同式）：
   // 概率 = tier.calibrationRate × profile.calibrationMultiplier；数量 = tier.calibrationAmount
   function resolveCalibration(state, band, focusId, rng) {
@@ -456,8 +476,8 @@
     const lines = [];
     if (success) {
       // 保留本作原有的星币/图纸/功勋直发（老档经济不倒退）
+      // 打捞臂不放大星币：1 代 salvageEfficiency 只作用于被动货柜掉率（systems/archaeology.js:703-714），星币无此乘区。
       drops.credits = profile.credits(band);
-      if (focusId === "salvage") drops.credits = Math.round(drops.credits * (1 + (fit.salvageEfficiency || 0)));
       if (profile.bpChance > 0 && rng() < profile.bpChance) drops.bp += profile.bp(band);
       if (profile.repChance > 0 && rng() < profile.repChance) drops.rep += profile.rep(band);
       lines.push(m.name + " 在「" + body.name + "」完成「" + profile.name + "」遗址解析，获得 " + drops.credits + "⛁");
@@ -474,10 +494,13 @@
         drops.calibration = resolveCalibration(state, band, focusId, rng);
         drops.rare = resolveRare(state, band, loc, fit, rng, tier);
         drops.probe = charge;
+        // ★ 打捞臂被动货柜：最后掷，不扰动上面任何既有序列（1 代 archaeology.js:703 同位置）。
+        const salvCargo = resolveSalvageCargo(state, loc, fit, rng);
+        if (salvCargo) drops.cargo.push(salvCargo);
 
         const artNames = drops.artifacts.map(x => x.name).join("、");
         if (artNames) lines.push("寻获文物：" + artNames + "（入库，可在仓库回收）。");
-        for (const c of drops.cargo) lines.push("发现未开启的货柜 " + c.size + "（📦，去仓库开启）。");
+        for (const c of drops.cargo) lines.push("发现未开启的货柜 " + c.size + "（📦，去仓库开启）" + (c.source === "salvage" ? "［打捞臂］" : "") + "。");
         if (drops.calibration) lines.push("取得 " + drops.calibration.name + " ×" + drops.calibration.qty + "（校准基体，待改造件强化使用）。");
         if (drops.rare) {
           if (drops.rare.kind === "blueprint") lines.push("★ 稀有发现：" + (drops.rare.blueprintType === "equipment" ? "装备" : "增强剂") + "蓝图「" + drops.rare.id + "」已登记。");
@@ -528,7 +551,7 @@
     skillScore, fittedBonuses, scanStrength, cycleReduction, successChance, applyHullDamage, cycle,
     // ★ S3 考古复刻
     ensureArch, probeCostState, selectedProbeOf, chargeProbe,
-    resolveRegularYield, resolveCalibration, resolveRare,
+    resolveRegularYield, resolveSalvageCargo, resolveCalibration, resolveRare,
     voucherMult, recycleArtifact, recycleAll,
     // ★ S4 科技乘区
     archResearchMult, successBonus, backlashReduction, archExpMult,

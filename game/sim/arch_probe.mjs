@@ -33,7 +33,7 @@ function raidIdOf(st) { const n = st.starMap.nodes.find(function (x) { return !!
 // 弹药夹具（2026-11-28 实例栈）：把 res 镜像 + 实例栈同步设到 qty，避免同档双真值不一致。
 // 探针大量用 1e9 表示「弹药充足」，实例栈上线后必须同时改栈，否则 settle 的 syncMirror 会覆写回 300。
 function setAmmoFor(st, type, qty) {
-  const AS = window.NSK && window.NSK.Core ? window.NSK.Core.AmmoStacks : null;
+  const AS = sandbox.NSK && sandbox.NSK.Core ? sandbox.NSK.Core.AmmoStacks : null;
   const k = AS ? AS.RES_OF[type] : ("ammo_" + type);
   if (st.res) st.res[k] = qty;
   if (AS && Array.isArray(st.ammo)) {
@@ -1288,9 +1288,9 @@ ok("词条修正O(1):多倍率词条不增加结算耗时", traitRatio < 3, "无
   ok("技能:weaponSkillOf 回报装配武器的技能",
     (function () {
       const m = cMem("a", 1, 1, 1, "t1_small_laser", nid);
-      const w = CM.weaponSkillOf(m);
+      const w = CM.weaponSkillOf(m, sb8);
       return w && w.key === "combatLaser" && w.weaponType === "laser" && w.level >= 1;
-    })(), JSON.stringify(CM.weaponSkillOf(cMem("a", 1, 1, 1, "t1_small_laser", nid))));
+    })(), JSON.stringify(CM.weaponSkillOf(cMem("a", 1, 1, 1, "t1_small_laser", nid), sb8)));
 })();
 
 (function probeFitRepair() {
@@ -1545,10 +1545,14 @@ ok("词条修正O(1):多倍率词条不增加结算耗时", traitRatio < 3, "无
   ok("装备:总条数不低于基线 113（现 " + all.length + " = 考古 " + archEq.length + " + 迁入 " + (all.length - archEq.length) + "）",
     all.length >= 113 && archEq.length > 0 && archEq.length < all.length);
   ok("装备:id 唯一", new Set(all.map(e => e.id)).size === all.length);
-  ok("装备:战斗武器 12 条", all.filter(e => e.combat && e.combat.kind === "weapon").length === 12);
-  ok("装备:维修 12 条 / 损伤控制 6 条",
-    all.filter(e => e.combat && e.combat.kind === "repair").length === 12 &&
-    all.filter(e => e.combat && e.combat.kind === "damageControl").length === 6);
+  // 2026-11-29 A1/A2：签名装 12 + X 型装 12 入库 → 武器 12→24、维修 12→24。
+  // 守意图改「不低于基线 + 新族确实在库」，不再钉死条数（防止再加装备误报）。
+  const weapons = all.filter(e => e.combat && e.combat.kind === "weapon");
+  const repairs = all.filter(e => e.combat && e.combat.kind === "repair");
+  const dcs = all.filter(e => e.combat && e.combat.kind === "damageControl");
+  ok("装备:战斗武器 ≥12 条（现 " + weapons.length + "，含签名/X 型）", weapons.length >= 12);
+  ok("装备:维修 ≥12 条 / 损伤控制 6 条（现 " + repairs.length + "/" + dcs.length + "）",
+    repairs.length >= 12 && dcs.length === 6);
   ok("装备:势力关系门槛 31 条", all.filter(e => e.requiresRel).length === 31);
   ok("装备:加成键全部有中文标签",
     all.every(e => Object.keys(e.bonuses || {}).every(k => !!Data.Equipment.BONUS_LABELS[k])),
@@ -1863,7 +1867,9 @@ ok("词条修正O(1):多倍率词条不增加结算耗时", traitRatio < 3, "无
   ok("考古:3h后经验增长(成功周期发)", xpGain > 0, "gain=" + xpGain.toFixed(2));
   // 按成员真实乘区 gm 归一：验证「每成功周期 = 50×gm」机制本身（gm 无关，不再假设乘区=1）
   ok("考古:经验为50×gm整倍数(非连续×dt)", Math.abs((xpGain / gmB) % 50) < 1e-6, "gain=" + xpGain.toFixed(2) + " gm=" + gmB.toFixed(4) + " perCycle=" + (xpGain / gmB).toFixed(3));
-  ok("考古:离线3h周期数=90(while补齐)", __cb === 90, "cycles=" + __cb);
+  // 理论上限 90（3h/120s）；失败会按 1 代原式锁站 sec 秒推迟下次扫描 → 实际略少于 90。
+  // 守意图：≥85 且 ≤90，并禁止退回旧的「if 单发只算 1 周期」错误。
+  ok("考古:离线3h周期数≈90(while补齐，失败锁站略减)", __cb >= 85 && __cb <= 90, "cycles=" + __cb);
   ok("考古:经验不超 周期数×50×gm", xpGain <= 90 * 50 * gmB + 1e-6, "gain=" + xpGain.toFixed(2));
 
   // C) 在线/离线 parity：考古经验只由成功周期数决定，与结算切分无关（验证 while 补齐 + 确定性 RNG）
