@@ -408,15 +408,18 @@ function smeltRun({ occupy, lv, sec }) {
     "=" + Base.stationSpeedMult(s2, "manufacture").toFixed(3));
 }
 {
-  // 科研：驻发明舱 + 研究完成涨经验；无人驻舱 → 研究变慢（×1.4）
+  // 科研：驻科研舱 + 研究完成涨经验；无人驻舱 → 研究变慢（×1.4）
   const st = fresh();
   const m = solo(st);
   const nodeId = (Data.Tech.all() || [])[0].id;
   const noOne = Tech.researchSpeedMult(st);
-  ok("科研:发明舱无人 → 研究时长 ×1.4", Math.abs(noOne - 1.4) < 1e-9, "=" + noOne);
+  ok("科研:科研舱无人 → 研究时长 ×1.4", Math.abs(noOne - 1.4) < 1e-9, "=" + noOne);
   setLv(m, "research", 10);
   station(st, "invent", m);
-  ok("科研:驻 Lv10 → 研究时长显著缩短", Tech.researchSpeedMult(st) < 0.9, "=" + Tech.researchSpeedMult(st).toFixed(4));
+  // 2026-11-30 拍板：科研效率 2%/级 → 0.5%/级（时长乘区 1/(1+0.005×Lv)，Lv10 = ×0.9524）。
+  // 旧断言写的是 <0.9（2% 口径），改系数后必须同步，否则会误报成"技能失效"。
+  const rsm = Tech.researchSpeedMult(st);
+  ok("科研:驻 Lv10 → 研究时长 ×0.9524（0.5%/级）", Math.abs(rsm - 1 / 1.05) < 1e-9, "=" + rsm.toFixed(4));
   const x0 = m.skills.research;
   const r = Tech.start(st, nodeId, now);
   ok("科研:开始研究成功", r.ok === true, r.err || "");

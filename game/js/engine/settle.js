@@ -887,7 +887,7 @@
       } else if (a.type === "station") {
         // 驻舱（2026-11-01，用户定「驻舱不涨技能」）：**只有演训舱按时间涨经验** ——
         // 全游戏唯一「不产出也涨」的通道，玩家付的是一个人力。
-        // 其余舱段（精炼环/总装船坞/发明舱/指挥塔/泊位/仓储/能源）驻着**不涨**：
+        // 其余舱段（精炼环/总装船坞/科研舱/指挥塔/泊位/仓储/能源）驻着**不涨**：
         // 工业经验只在「真的产出一批」时结算（见 production.js → Settle.grantBatchXp）。
         if (a.slotType === "habitat" && a.trainSkill && a.trainSkill !== "train" && m.skills && m.skills[a.trainSkill] !== undefined) {
           const sk = a.trainSkill;
@@ -1007,7 +1007,7 @@
         const BR = (typeof window !== "undefined" && window.BOOSTER_RECIPES) ? window.BOOSTER_RECIPES : null;
         const r = BR ? BR.find(x => x.id === it.recipeId) : null; rxp = r ? r.xp : null;
       } else if (queueType === "invent") {
-        // 发明舱两路（2026-11-08 定稿）：
+        // 科研舱两路（2026-11-08 定稿）：
         //  ① 蓝图效率研究 → 1 代 xpForBlueprint = ceil(0.4×1.1^E)，逐循环定值
         //     （发明树「研习精进」inv_lab_xp 再 ×1.25 向上取整）；
         //  ② inv_bp 图纸合成 → 配方显式 xp:12（原占位回退 0.6×40×0.5 转正，手感不变）。

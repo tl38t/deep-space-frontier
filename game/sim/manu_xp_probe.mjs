@@ -197,7 +197,7 @@ ok("全树跑满各级 xp 合计足以到科研 Lv7（合计=" + sumXp + " → L
    sumXp > 0 && lvOf(sumXp) >= 7, "sum=" + sumXp + " lv=" + lvOf(sumXp) + " 节点数=" + nodes.length);
 
 const E = fresh();
-const em = stationAt(E, "invent", "research"); // 驻发明舱，发 research 经验
+const em = stationAt(E, "invent", "research"); // 驻科研舱，发 research 经验
 const beforeE = em.skills.research || 0;
 ok("研究前 research xp 为 0", beforeE === 0);
 E.tech = E.tech || {}; E.tech.levels = E.tech.levels || {}; E.tech.prog = E.tech.prog || {};

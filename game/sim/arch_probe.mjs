@@ -967,7 +967,7 @@ ok("词条修正O(1):多倍率词条不增加结算耗时", traitRatio < 3, "无
     Engine.Base.activeCombos(sl).every(a => a.combo.kind !== "duration")
     && Math.abs(Engine.Base.queueDurationMultiplier(sl, "manufacture") - 1) < 1e-9,
     "mult=" + Engine.Base.queueDurationMultiplier(sl, "manufacture"));
-  // ⑤ 精炼环 4,4 ↔ 发明舱 2,2：精炼环挪到 (2,2) 后与能量(3,1)/总装(3,2) 两两 ≤2
+  // ⑤ 精炼环 4,4 ↔ 科研舱 2,2：精炼环挪到 (2,2) 后与能量(3,1)/总装(3,2) 两两 ≤2
   const swC = Engine.Base.swapSlots(sl, cellIdOfType(sl, "smelt"), cellIdOfType(sl, "invent"));
   const combosAfter = Engine.Base.activeCombos(sl).map(a => a.combo.id);
   ok("布局:精炼环换到 2,2 后激活「全厂供能网」", swC.ok && combosAfter.indexOf("powergrid") >= 0, combosAfter.join(","));

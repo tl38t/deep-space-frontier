@@ -43,7 +43,7 @@ function fresh(xpResearch) {
   st.rngSeed = 0x5EED1234;
   st.res.credits = 1e9; st.res.bp = 1e7;
   I.ensure(st);
-  // 发明舱槽位由舰基等级给（BODY_LEVELS：Lv1=0 / Lv2=1 / Lv3=2 / Lv4=3），默认 Lv1 是 0 槽。
+  // 科研舱槽位由舰基等级给（BODY_LEVELS：Lv1=0 / Lv2=1 / Lv3=2 / Lv4=3），默认 Lv1 是 0 槽。
   st.base.bodyLevel = 3;   // 深空要塞：3 个发明槽，够本探针用
   st.base.industry.inventQueue = [];
   if (xpResearch) st.members.forEach(m => { m.skills.research = xpResearch; });

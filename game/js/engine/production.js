@@ -214,7 +214,7 @@
     if (!I.isUnlocked(state, bp)) return { ok: false, err: "科研 Lv" + bp.gate + " 解锁" };
     const plan = Data.Ships.bodyLevelPlan(state.base.bodyLevel);
     const q = state.base.industry.inventQueue || (state.base.industry.inventQueue = []);
-    if (q.length >= plan.invent) return { ok: false, err: "发明舱槽位已满（需升级舰基）" };
+    if (q.length >= plan.invent) return { ok: false, err: "科研舱槽位已满（需升级舰基）" };
     const d = dir === "te" ? "te" : "me";
     const startedAt = Date.now();
     // 第 1 批按「该图纸的第 0 循环」掷免耗；后续批由 processQueue 按已完成循环数重掷。

@@ -1566,7 +1566,7 @@
     html += '</div>';
     html += '<div class="base-queue-note"><span>新排产效率</span><b>精炼 ' + smelt.count + '/' + plan.smelt + ' · 耗时 -' + Math.round((1 - smeltMult) * 100) + '%</b><b>制造 ' + manufacture.count + '/' + plan.manufacture + ' · 耗时 -' + Math.round((1 - manufactureMult) * 100) + '%</b><b>发明 ' + invent.count + '/' + plan.invent + ' · 耗时 -' + Math.round((1 - inventMult) * 100) + '%</b><b>制造车间 ' + (state.base.industry.equipQueue || []).length + '/' + plan.equip + ' · 耗时 -' + Math.round((1 - Engine.Base.queueDurationMultiplier(state, "equip")) * 100) + '%</b><small>模块布局在排产时确定，本批次按已锁定耗时运行。</small></div>';
     // 工业三队列（精炼 / 制造 / 发明 / 造船）已迁入「舱段工作台」：点击舰基页对应舱段卡片打开（独立弹窗）。
-    html += '<div class="panel dim">精炼 / 制造 / 发明 / 造船 / 增强剂 / 装备 统一在「舱段工作台」中操作：点击舰基页对应的 <b>精炼环 · 总装船坞 · 发明舱 · 反应实验室 · 制造车间</b> 卡片即可打开弹窗（可连续生产、加队列、随时取消）。</div>';
+    html += '<div class="panel dim">精炼 / 制造 / 发明 / 造船 / 增强剂 / 装备 统一在「舱段工作台」中操作：点击舰基页对应的 <b>精炼环 · 总装船坞 · 科研舱 · 反应实验室 · 制造车间</b> 卡片即可打开弹窗（可连续生产、加队列、随时取消）。</div>';
     html += equipStockBlock();
     html += repairDockBlock();
     // 剿匪编制上限（科技解锁 1→2→3，见「科技」页）——原先的「花钱升级小队协议」已退役

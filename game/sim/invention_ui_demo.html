@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>发明舱 · 效率研究 UI Demo（演示态）</title>
+<title>科研舱 · 效率研究 UI Demo（演示态）</title>
 <link id="real-css" rel="stylesheet" href="../css/main.css">
 <style id="fallback-css">
 /* 兜底：摘自 game/css/main.css:2-19 / 1271-1343。仅当内置预览无法加载外链时启用；
@@ -171,7 +171,7 @@ body { background:radial-gradient(ellipse at 50% -12%,rgba(35,105,121,.13),trans
 <body>
 <div class="demo-wrap">
   <div class="demo-bar">
-    <h1>发明舱 · 效率研究 UI Demo <span class="iv-tag">演示态 · 不接引擎</span></h1>
+    <h1>科研舱 · 效率研究 UI Demo <span class="iv-tag">演示态 · 不接引擎</span></h1>
     <p>数据由真实 <code>window.BOOSTER_RECIPES</code>（63 张）与 <code>NSK.Data.Recipes.COMPONENT</code>（弹药 T1 三张）按定稿公式派生；
       视觉复用 <code>main.css</code> 的 <code>.wb-*</code> 工作台样式。点击蓝图 / 切页签 / 筛选 / 加入队列均为本地演示交互。</p>
     <div class="iv-tags">
@@ -374,7 +374,7 @@ body { background:radial-gradient(ellipse at 50% -12%,rgba(35,105,121,.13),trans
   }
   function synthHtml() {
     return '<div class="wb-note" style="font-size:12px;color:var(--dim);margin:10px 0 4px">'
-      + '原发明舱单配方保持不变：结构件 ×4 + 标准钛材 ×10 → 改装图纸 ×1（40s / 张，bodyLevel ≥ 2）。'
+      + '原科研舱单配方保持不变：结构件 ×4 + 标准钛材 ×10 → 改装图纸 ×1（40s / 张，bodyLevel ≥ 2）。'
       + '此页产出 <b>bp</b>，正是「效率研究」每次循环的耗材。</div>'
       + '<div class="wb-recipes"><button class="wb-recipe sel">'
       + '<div class="wb-r1">结构件 ×4 + 标准钛材 ×10 → 改装图纸 ×1</div>'
@@ -392,7 +392,7 @@ body { background:radial-gradient(ellipse at 50% -12%,rgba(35,105,121,.13),trans
     var list = visibleBlueprints();
     var b = BP_BY_KEY[S.sel];
     var canAdd = !!b && !b.locked;
-    var body = '<div class="wb-head"><div><b>发明舱 · 工作台</b>'
+    var body = '<div class="wb-head"><div><b>科研舱 · 工作台</b>'
       + '<span class="wb-sub">槽位 ' + S.queue.length + ' / 3 · 科研 Lv' + DEMO_SKILL_LEVEL + ' · 耗时 −0%</span></div>'
       + '<span class="wb-close">×</span></div>'
       + '<div class="wb-tabs">'

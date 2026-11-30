@@ -1,7 +1,7 @@
 // ================================================================
 // 深空星疆 —— UI.Workbench：舱段工作台（独立弹窗）
-// 点击舰基页工业舱段（精炼环 / 总装船坞 / 发明舱）后弹出。
-// 精炼环 → smelt；总装船坞 → 部件(enqueue manufacture) + 造船(buildShip) 两个子页签（共享总装槽）；发明舱 → invent。
+// 点击舰基页工业舱段（精炼环 / 总装船坞 / 科研舱）后弹出。
+// 精炼环 → smelt；总装船坞 → 部件(enqueue manufacture) + 造船(buildShip) 两个子页签（共享总装槽）；科研舱 → invent。
 // 复用现有引擎入队契约（enqueue / buildShip / 队列 splice 取消），引擎层零改动。
 // 设计确认（2026-11-02）：独立弹窗 + 精炼/制造/发明统一 + 造船并进 + 连续=入队 9999 批+随时取消。
 // ================================================================
@@ -24,7 +24,7 @@
   let rdOverlay = null;      // 二级「配方详情」弹窗 DOM：盖在工作台之上，独立承载材料表+批量控制，解决右栏详情被挤没
   const RD_PREFIX = "workbench:rd";
   const MAX_CONTINUOUS = 9999;
-  // 工业舱段（点击弹出工作台）：精炼环 / 总装船坞 / 发明舱 / 反应实验室（增强剂制造）
+  // 工业舱段（点击弹出工作台）：精炼环 / 总装船坞 / 科研舱 / 反应实验室（增强剂制造）
   const INDUSTRIAL = { smelt: 1, manufacture: 1, invent: 1, booster: 1, equip: 1 };
 
   function init(ctx) {
@@ -112,7 +112,7 @@
     const instType = (Base().moduleAt(st, slotId) || {}).type;
     cur = {
       slotId: slotId, type: instType,
-      // 发明舱双子页签：效率研究（默认）/ 图纸合成。总装船坞沿用 component/ship。
+      // 科研舱双子页签：效率研究（默认）/ 图纸合成。总装船坞沿用 component/ship。
       tab: instType === "manufacture" ? "component" : instType === "invent" ? "study" : null,
       boosterCat: null,       // 反应实验室当前分类（null = 取第一个有配方的分类）
       equipCat: null,         // 制造车间当前分类（高槽/中槽/低槽/改装件）
@@ -575,7 +575,21 @@
             + '</div>';
         }).join("")
       : '<div class="wb-detail-empty">该配方无需材料</div>';
+    // ★ 舰体固有特性（2026-11-30）：造船页签选中船时显示。
+    //   1 代 ui/manufacturing-render.js:226 同位置同文案；不做这块，属性面板就等于在撒谎
+    //   （战斗里真吃偏导护盾/应激装甲/结构过载，界面上却一个字不提）。
+    let traitHtml = "";
+    if (cur.type === "manufacture" && cur.tab === "ship") {
+      const sd = Data().Ships.shipById(cur.recipeId);
+      const tr = sd && sd.capitalTrait;
+      if (tr) {
+        traitHtml = '<div class="wb-sec">固有特性</div>'
+          + '<div class="wb-trait"><b>' + CTX.esc(tr.name) + '</b>'
+          + '<span>' + CTX.esc(tr.description || '') + '</span></div>';
+      }
+    }
     return '<div class="wb-detail-title">' + CTX.esc(outName) + '</div>'
+      + traitHtml
       + '<div class="wb-sec">制造材料</div>'
       + '<div class="wb-mats">' + mats + '</div>'
       + '<div class="wb-detail-foot">' + dur + ' · 最多制造 <b>' + mx + '</b> 批</div>'
@@ -665,7 +679,7 @@
     renderRecipeDetail();
   }
 
-  // ---------- 发明舱 · 改装件强化（1 代 invention.js:470-899 原式）----------
+  // ---------- 科研舱 · 改装件强化（1 代 invention.js:470-899 原式）----------
   function RE() { return (window.NSK.Engine && window.NSK.Engine.RigEnhance) ? window.NSK.Engine.RigEnhance : null; }
   function isRigTab() { return !!cur && cur.type === "invent" && cur.tab === "rig"; }
   function isDecodeTab() { return !!cur && cur.type === "invent" && cur.tab === "decode"; }
@@ -882,7 +896,7 @@
     return h;
   }
 
-  // ---------- 发明舱 · 效率研究（66 张蓝图，由真实配方派生） ----------
+  // ---------- 科研舱 · 效率研究（66 张蓝图，由真实配方派生） ----------
   // 桌面用原生 title hover；手机端按跨项目方案 C 用 ⓘ 提供点按等价物。
   // ⚠️ esc() 不转义双引号，属性内文本一律走 attrEsc（并把换行编成 &#10;，供 #nsk-pop 的 pre-line 渲染）。
   function attrEsc(s) { return CTX.esc(s).replace(/"/g, "&quot;").replace(/\n/g, "&#10;"); }

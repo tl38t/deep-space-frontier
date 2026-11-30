@@ -218,7 +218,7 @@ iframe{position:absolute;left:-9999px;top:0;width:1240px;height:1720px;border:0}
     ok("F5 同一件已装在该槽 = 拒绝（仍拦重复安装）", !r3.ok, r3.ok ? "ok" : r3.err);
 
     // === G. 舱位详情弹窗：模块库列表退役，改一行指引（决策 ④） ===
-    // 腾空发明舱：把它的模块拆下（引擎直调，避免依赖拖拽布局）
+    // 腾空科研舱：把它的模块拆下（引擎直调，避免依赖拖拽布局）
     B.uninstallModule(st, cellOf(st, "invent"));
     await toBase();
     await clickEl(q(".base-module.base-invent"));

@@ -49,7 +49,7 @@ body.shot.narrow iframe { width: 390px; height: 1100px; }
     return h.toString(16);
   }
   function fixState(st) {
-    st.base.bodyLevel = 3;                       // 确保发明舱有槽位
+    st.base.bodyLevel = 3;                       // 确保科研舱有槽位
     st.res.credits = 1e9; st.res.bp = 1e6;
     if (!st.members.length) st.members.push({ id: "probe_m", destroyed: false, skills: {}, assignment: null });
     var m = st.members[0];
@@ -317,14 +317,14 @@ body.shot.narrow iframe { width: 390px; height: 1100px; }
     try { backup = w.localStorage.getItem(saveKey); } catch (e) { backup = null; }
     var st = LIVE();
     var inv = (Base.stateSlots(st) || []).filter(function (s) { var m = w.NSK.Engine.Base.moduleAt(st, s.id); return m && m.type === "invent"; })[0];
-    ok("I1 舰基存在发明舱槽位", !!inv, inv ? inv.id : "无");
+    ok("I1 舰基存在科研舱槽位", !!inv, inv ? inv.id : "无");
     if (!inv || !Wb) return;
 
     // 切到舰基页并点开工作台；未装模块则临时装一个（最后恢复存档）
     var tabBase = doc.querySelector('[data-act="tab:base"]');
     if (tabBase) tabBase.click();
     var card = doc.querySelector("button.base-invent");
-    ok("I2 舰基页渲染出发明舱卡片", !!card);
+    ok("I2 舰基页渲染出科研舱卡片", !!card);
     if (card) card.click();
     var ov = doc.querySelector(".wb-overlay.active");
     if (!ov && !Base.moduleAt(st, inv.id)) {
@@ -334,7 +334,7 @@ body.shot.narrow iframe { width: 390px; height: 1100px; }
       if (card2) card2.click(); else Wb.open(inv.id, null);
       ov = doc.querySelector(".wb-overlay.active");
     }
-    ok("I3 发明舱弹出工作台", !!ov);
+    ok("I3 科研舱弹出工作台", !!ov);
     if (!ov) { restore(); return; }
 
     function qa(sel) { return Array.prototype.slice.call(ov.querySelectorAll(sel)); }
@@ -415,7 +415,7 @@ body.shot.narrow iframe { width: 390px; height: 1100px; }
       var close = ov.querySelector(".wb-close"); if (close) close.click();
       ok("I20 关闭后弹窗消失", !doc.querySelector(".wb-overlay.active"));
     } else {
-      // 截图模式：保留工作台弹窗与窄屏宽度，让 headless Chrome 拍到发明舱真实界面
+      // 截图模式：保留工作台弹窗与窄屏宽度，让 headless Chrome 拍到科研舱真实界面
       fr.style.width = /[?&]narrow=1/.test(location.search) ? "390px" : "1280px";
       clickAct("workbench:stier:0");
       if (first) first.click();

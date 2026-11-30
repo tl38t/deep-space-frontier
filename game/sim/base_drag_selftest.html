@@ -46,7 +46,7 @@
     pevAt(inventCard, "pointerdown", ix, iy);
     pevAt(inventCard, "pointerup", ix, iy);
     inventCard.dispatchEvent(new w.MouseEvent("click", { bubbles: true, cancelable: true, clientX: ix, clientY: iy }));
-    ok("阈值内点击仍打开舱位详情", (q(".base-focus-panel h3") || {}).textContent === "发明舱",
+    ok("阈值内点击仍打开舱位详情", (q(".base-focus-panel h3") || {}).textContent === "科研舱",
       "h3=" + ((q(".base-focus-panel h3") || {}).textContent || ""));
     ok("点击后未留下拖拽残留类", !q(".base-module.dragging") && !q(".base-module.drop-target"));
     // 工业舱段现在打开的是「舱段工作台」浮层（2026-11-03 迁移），必须关掉：

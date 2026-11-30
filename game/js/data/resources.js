@@ -219,7 +219,7 @@
   //      与 1 代后期「13 个系列各成一件」的拆分不同 —— 本作资源键必须静态登记进 ALL，
   //      而系列名来自 Equipment 数据（加载顺序晚于本文件），拆 13 件会把显示名硬编码成副本。
   const CHIP = {
-    chip_unknown: { id: "chip_unknown", name: "未知的潜能芯片", icon: "🧩", cat: "special", desc: "据点精英 3% / 首领 20% 掉落。在发明舱「芯片解码」里解出技能模块、催化芯片或词条芯片。" },
+    chip_unknown: { id: "chip_unknown", name: "未知的潜能芯片", icon: "🧩", cat: "special", desc: "据点精英 3% / 首领 20% 掉落。在科研舱「芯片解码」里解出技能模块、催化芯片或词条芯片。" },
     chip_sk_mining: { id: "chip_sk_mining", name: "潜能芯片 · 采矿", icon: "⛏", cat: "special", desc: "使用后全团「采矿」技能 +5 级，持续 10 分钟（重复使用只刷新时长）。" },
     chip_sk_gas: { id: "chip_sk_gas", name: "潜能芯片 · 采气", icon: "💨", cat: "special", desc: "使用后全团「采气」技能 +5 级，持续 10 分钟。" },
     chip_sk_archaeology: { id: "chip_sk_archaeology", name: "潜能芯片 · 考古", icon: "🏺", cat: "special", desc: "使用后全团「考古」技能 +5 级，持续 10 分钟。" },

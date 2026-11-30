@@ -1,4 +1,4 @@
-// 定向自检：发明舱「芯片解码」页签真实渲染（假 DOM，不依赖浏览器/服务器）。
+// 定向自检：科研舱「芯片解码」页签真实渲染（假 DOM，不依赖浏览器/服务器）。
 // 目的：守住「页签切过去白屏 / 关键文案缺失 / 按钮 act 拼错」这类上屏问题。
 // ⚠️ 只读断言，不写盘。
 import fs from "fs";
@@ -76,7 +76,7 @@ const C = Engine.Chips;
 let pass = 0, fail = 0;
 const ok = (n, c, e) => { if (c) pass++; else { fail++; console.log("FAIL", n, e || ""); } };
 
-// ---- 造一份装了「发明舱」的存档 ----
+// ---- 造一份装了「科研舱」的存档 ----
 const st = Engine.State.defaultState(1000, Data);
 st.rngSeed = 0x5EED1234;
 st.res.credits = 1e9; st.res.bp = 1e9;
@@ -84,7 +84,7 @@ st.base.bodyLevel = 3;
 st.base.modules = st.base.modules || {};
 st.base.modules.owned = st.base.modules.owned || [];
 st.base.modules.installed = st.base.modules.installed || [];
-// 找一个**未被默认布局占用**的格位装发明舱（默认布局里有能源舱等，直接占用会被 installation 的 find 抢先）
+// 找一个**未被默认布局占用**的格位装科研舱（默认布局里有能源舱等，直接占用会被 installation 的 find 抢先）
 const usedSlots = new Set(st.base.modules.installed.map(x => x.slotId));
 const slotId = Engine.Base.stateSlots(st).find(s => !s.core && !usedSlots.has(s.id)).id;
 st.base.modules.owned.push({ id: "m_inv_smoke", type: "invent" });
@@ -103,7 +103,7 @@ const CTX = {
 };
 W.init(CTX);
 W.open(slotId);
-ok("发明舱工作台已打开", W.isOpen() === true);
+ok("科研舱工作台已打开", W.isOpen() === true);
 
 // ---- 切到「芯片解码」页签并取真实 HTML ----
 W.handle("workbench:tab:decode");

@@ -229,9 +229,8 @@
     //   weaponType+Damage → 乘进该型武器伤害；hitBonus → 加进命中；structure/armorRepair → 乘进维修池；
     //   structureEmergencyRepair → 留待 advance 按我方结构比<0.7 触发。
     const _D = _Data();
-    const shipB = (_D && _D.Ships && _D.Ships.shipById && m.shipId)
-      ? ((_D.Ships.shipById(m.shipId) || {}).bonuses || {})
-      : {};
+    const _shipDef = (_D && _D.Ships && _D.Ships.shipById && m.shipId) ? _D.Ships.shipById(m.shipId) : null;
+    const shipB = (_shipDef && _shipDef.bonuses) || {};
     // ② 强化系统：成员舰船强化等级的伤害倍率（damageMultiplier）。惰性取 ShipEnhancement（晚注册安全）。
     const SE = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.ShipEnhancement : null;
     const enhDmg = (SE && m && m.enhancementLevel) ? SE.getBonuses(m.shipId, m.enhancementLevel).damageMultiplier : 1;
@@ -500,6 +499,12 @@
     }
     if (!cnt) return null;
 
+    // ★ 舰体固有特性（2026-11-30）：三条全部按队伍聚合（不叠加，各取最优一条）。
+    //   ⚠️ 结构过载**不在这里算倍率** —— 它取决于「我方自己当前的结构比」，只能由承伤账本
+    //   逐段现算（见 playerStructureRatio / drainEnemies / volleyEnemies）。
+    //   因此 P 里不带 structOverdriveMult，fullWaveSec / waveSec 一律按**满结构基准**（倍率 1）。
+    const capTraits = squadCapitalTraits(members);
+
     // 我方每秒伤害 = 所有装配武器的伤害之和。
     // ⚠️ 伤害 100% 来自武器：没有武器 = 没有伤害（1 代同规则）。
     //    此前这里有一项自创的「本能输出」，已整段删除（见文件头说明）。
@@ -529,9 +534,13 @@
     //   两者不等是正常的：敌舰陆续阵亡后实际火力低于此值。
     const auraMult = fleetAuraMult(fleet);
     let incomingRaw = 0;
+    // 每轮期望命中次数 K = Σ 存活敌舰 hitCoeff —— 偏导护盾按它分摊「前 N 发减伤」。
+    let hitsPerRound = 0;
     for (const s of (fleet.ships || [])) {
+      const hc = hitCoeff(s.hit, playerDodge);
+      hitsPerRound += hc;
       const base = (Number(s.baseDamage) || 0) * (Number(s.auraDamage) ? 1 : auraMult);
-      incomingRaw += base * hitCoeff(s.hit, playerDodge) / ROUND_SEC;
+      incomingRaw += base * hc / ROUND_SEC;
     }
 
     // 敌方对我方的压力（维修器每轮恢复绝对值，1 代 kind:"repair" 的 amount 直接用）
@@ -540,7 +549,9 @@
     const repairSuppr = fleetRepairSuppr(fleet);
     const repairRawEff = repairRaw * (1 - repairSuppr);
     const repairPerSec = Math.min(REPAIR_CAP * incomingRaw, repairRawEff);
-    const incomingDps = Math.max(0, incomingRaw * (1 - dmgReduction) - repairPerSec);
+    // 偏导护盾（满盾起手的乘区）：只用于面板与探针估算，真正结算在 fireLedger 里按实时盾量判。
+    const deflFactor = deflectionFactor(capTraits.deflection, hitsPerRound, 1);
+    const incomingDps = Math.max(0, incomingRaw * (1 - dmgReduction) * deflFactor - repairPerSec);
 
     // 每波掉落（成员星币倍率进掉落，声望不吃）
     // ⚠️ 科技树·战利品协议是赏金**唯一**活乘区；精通点的 combatYieldMult 是死代码（本作不接）。
@@ -554,7 +565,7 @@
     //    （ROUND_SEC=1 时实测激光队：无克制 2.12s vs 真实 1.86s；改时基后两者同比例放大）。
     let waveSec = 0;
     for (const L of LAYER_ORDER) {
-      const d = layerDps(dpsByType, L, null);
+      const d = layerDps(dpsByType, L, null, 1);   // 结构过载按满结构基准（倍率 1）估值
       if (!(d > 0)) { waveSec = Infinity; break; }
       waveSec += (fleet.hpSum[L] || 0) / d;
     }
@@ -581,6 +592,11 @@
       fuelPerVolley: fuelPerVolley,
       repairPerSec: repairPerSec,
       dmgReduction: dmgReduction,
+      // ★ 舰体固有特性（2026-11-30）：三条特性的聚合结果与派生量。
+      //   capitalTrait 供 fireLedger 逐段取（偏导/应激）；结构过载按账本现算，故不在此。
+      capitalTrait: capTraits,
+      deflectFactor: deflFactor,
+      hitsPerRound: hitsPerRound,
       repairRaw: repairRaw,
       repairRawEff: repairRawEff,      // P1b：已扣抑制修理（emergencyRepair 分支要用这个）
       repairSuppr: repairSuppr,        // P1b：boss 抑制修理强度（UI 提示用）
@@ -608,21 +624,119 @@
     };
   }
 
+  // ================================================================
+  // 舰体固有特性 capitalTrait（1 代 systems/capital-combat.js:62-92 纯函数层）
+  // ----------------------------------------------------------------
+  // 1 代是**逐轮事件**：每轮敌方攻击阶段首 N 次命中护盾减伤 / 阶段末按甲损修甲 /
+  //   按我方结构缺失层数提伤。本作铁律是 O(1) 纯闭式、绝不逐轮回放，故三条全部按
+  //   「稳态等效」折算到**速率 / 乘区**，不改分段结构（整波跳除仍然成立）：
+  //     deflection_shield   → 护盾段敌方伤害 ×(1 − reduction×min(hits,K)/K)。
+  //                           K = 每轮期望命中次数（Σ 存活敌舰 hitCoeff）。推导：
+  //                           一轮 K 发命中里前 hits 发各打 (1−red) 折，加权平均即上式（精确，非近似）。
+  //     reactive_armor      → 装甲段额外维修速率 min(甲段净伤×restoreRate,
+  //                           最大装甲×maxArmorRate/ROUND_SEC)；盾段/构段恒为 0。
+  //     structure_overdrive → 全队火炮最终伤害 ×(1+layers×perLayer)，
+  //                           layers 由**我方**结构缺失比例分档（见 structureOverdriveMult）。
+  // 生效门禁：1 代 isCapitalCombatShip（type = capital|supercapital|titan）。本作没有
+  //   type 字段，改为「船体数据带 capitalTrait」—— data/ships.js 已逐值照搬 6 艘
+  //   （天穹/重垒/裂界 + 星冕/恒城/裁决）。泰坦未搬 hull 选择系统，故暂不给。
+  // 小队聚合：本作是「队伍聚合血池」（没有单一一艘「本舰」），多艘旗舰的特性
+  //   **不叠加**，同一条按强度取最优（与 P1b 索敌门禁「取队内最高 classTier」同源）。
+  // ================================================================
+  const CAPITAL_TRAIT_IDS = ["deflection_shield", "reactive_armor", "structure_overdrive"];
+
+  // 同 id 的两条特性谁更「强」——只用于小队聚合取最优，不参与任何数值计算。
+  function traitStrength(t) {
+    if (!t) return -1;
+    if (t.id === "deflection_shield") return (Number(t.shieldHits) || 0) * 1000 + (Number(t.reduction) || 0);
+    if (t.id === "reactive_armor") return (Number(t.restoreRate) || 0) * 1000 + (Number(t.maxArmorRate) || 0);
+    if (t.id === "structure_overdrive") return (Number(t.maxLayers) || 0) * 1000 + (Number(t.perLayer) || 0);
+    return -1;
+  }
+
+  // 从参战成员聚合三条特性（各取最优一条；缺失为 null）。
+  function squadCapitalTraits(members) {
+    const Data = _Data();
+    const Ships = (Data && Data.Ships) ? Data.Ships : null;
+    const out = { deflection: null, reactive: null, overdrive: null };
+    if (!Ships || !Ships.shipById) return out;
+    const best = { deflection: -1, reactive: -1, overdrive: -1 };
+    for (const m of (members || [])) {
+      const shp = Ships.shipById(m && m.shipId);
+      const t = shp && shp.capitalTrait;
+      if (!t || CAPITAL_TRAIT_IDS.indexOf(t.id) < 0) continue;
+      const key = (t.id === "deflection_shield") ? "deflection"
+        : (t.id === "reactive_armor") ? "reactive" : "overdrive";
+      const s = traitStrength(t);
+      if (s > best[key]) { best[key] = s; out[key] = t; }
+    }
+    return out;
+  }
+
+  // 偏导护盾乘区。盾见底（shieldLeft<=0）或没有命中 → 不触发（1 代 :69 同判定）。
+  function deflectionFactor(trait, hitsPerRound, shieldLeft) {
+    if (!trait || trait.id !== "deflection_shield") return 1;
+    if (!(shieldLeft > 0) || !(hitsPerRound > 0)) return 1;
+    const red = Math.max(0, Math.min(1, Number(trait.reduction) || 0));
+    const hits = Math.max(0, Math.min(Number(trait.shieldHits) || 0, hitsPerRound));
+    return 1 - red * (hits / hitsPerRound);
+  }
+
+  // 应激装甲：装甲段每秒额外维修。1 代是「每轮末按本轮甲损恢复」，
+  // 除以 ROUND_SEC 即同一速率的连续表达（段内速率恒定 ⇒ 积分与逐轮求和精确相等）。
+  function reactiveArmorRepairRate(trait, armorLossRate, maxArmor) {
+    if (!trait || trait.id !== "reactive_armor") return 0;
+    const loss = Math.max(0, Number(armorLossRate) || 0);
+    if (!(loss > 0)) return 0;
+    const restored = loss * Math.max(0, Number(trait.restoreRate) || 0);
+    const cap = Math.max(0, Number(maxArmor) || 0) * Math.max(0, Number(trait.maxArmorRate) || 0) / ROUND_SEC;
+    return Math.min(restored, cap);
+  }
+
+  // 结构过载：**按我方自己的结构缺失层数**提升全队火炮最终伤害。
+  //   ⚠️ 1 代 gate 是 `getCapitalWeaponTraitMultiplier(ship, weaponType, c.hp, c.maxHp)`（combat.js:1787），
+  //   c 是**玩家自己**的战斗状态，且这个倍率直接乘进 `damage`，对**敌方所有层**一视同仁 ——
+  //   不是「敌方结构段才生效」，也不是按敌舰缺失血量算。本函数逐值照 1 代 :84-92。
+  //   layers = min(maxLayers, floor((1 − 我方结构比 + 1e-9) / 0.10))。
+  function structureOverdriveMult(trait, structureRatio) {
+    if (!trait || trait.id !== "structure_overdrive") return 1;
+    const perLayer = Math.max(0, Number(trait.perLayer) || 0);
+    const maxLayers = Math.max(0, Math.floor(Number(trait.maxLayers) || 0));
+    if (!(perLayer > 0) || maxLayers <= 0) return 1;
+    const r = Number(structureRatio);
+    const ratio = isFinite(r) ? Math.max(0, Math.min(1, r)) : 1;
+    const layers = Math.min(maxLayers, Math.floor((1 - ratio + 1e-9) / 0.10));
+    return layers > 0 ? (1 + layers * perLayer) : 1;
+  }
+
+  // 我方结构剩余比例（承伤账本口径）。shield/armor 是账本创建时抓的**当前**三防总量，
+  //   账本内 layerEaten 只累计本 tick 的净伤 ⇒ 溢出到结构的部分 = net − 盾 − 甲。
+  function playerStructureRatio(led) {
+    if (!led || !(led.structure > 0)) return 1;
+    const lost = Math.max(0, led.net - led.shield - led.armor);
+    return Math.max(0, Math.min(1, (led.structure - lost) / led.structure));
+  }
+
   // 当前「有弹 + 该层克制」下的实际 DPS
   //   dryMask 省略 = 全部弹种有弹（用于 prepareNode 预算「一波真实耗时」）
-  function layerDps(dpsByType, layer, dryMask) {
+  //   cannonMult：结构过载的火炮倍率（**所有层**都乘，与 1 代一致；省略 = 无过载）
+  function layerDps(dpsByType, layer, dryMask, cannonMult) {
     let d = 0;
+    const od = (cannonMult > 1) ? cannonMult : 1;
     for (const t of AMMO_TYPES) {
-      const v = dpsByType[t] || 0;
+      let v = dpsByType[t] || 0;
       if (v <= 0) continue;
       if (dryMask && dryMask[t]) continue;
+      if (od !== 1 && t === "cannon") v *= od;
       d += v * counterMult(t, layer);
     }
     return d;
   }
 
-  function dpsAtLayer(P, layer, dryMask) {
-    return layerDps(P.dpsByType, layer, dryMask);
+  // odMult 省略 = 1（满结构基准：fullWaveSec / fireSegments / 面板估值都走这条）。
+  //   真正接线在 drainEnemies / volleyEnemies，逐段按 playerStructureRatio(led) 现算。
+  function dpsAtLayer(P, layer, dryMask, odMult) {
+    return layerDps(P.dpsByType, layer, dryMask, odMult);
   }
 
   // 一整波的耗时 = 盾段 + 甲段 + 构段（每段按该层克制后的 DPS 算）。
@@ -632,7 +746,7 @@
     const hs = P.fleetHpSum || { shield: 0, armor: 0, structure: 0 };
     let s = 0;
     for (const L of LAYER_ORDER) {
-      const d = layerDps(P.dpsByType, L, dryMask);
+      const d = dpsAtLayer(P, L, dryMask);
       if (!(d > 0)) return Infinity;
       s += (hs[L] || 0) / d;
     }
@@ -705,7 +819,7 @@
       dmg += k * P.fleetHp;
       t += k * tf;
       for (const L of LAYER_ORDER) {
-        const d = layerDps(P.dpsByType, L, dryMask);
+        const d = dpsAtLayer(P, L, dryMask);
         const sec = (hpOf[LAYER_ORDER.indexOf(L)] || 0) / d;
         if (!(sec > 0)) continue;
         segs.push({ sec: sec * k, dps: d, layer: L, waves: k });
@@ -815,6 +929,8 @@
         if (cost > 1e-12) stock[t] -= cost;
         if (Math.random() < w.hitChance) {
           hits++;
+          // ⚠️ 本函数已不是生产路径（生产走 volleyEnemies，带承伤账本）。结构过载需要「我方
+          //   结构比」，这里没有账本 ⇒ 保持满结构基准（倍率 1），禁止在此自造第二条口径。
           roundDmg += w.dmg * counterMult(t, layer) * damageVariance() * roundSec;
         } else {
           misses++;
@@ -1031,6 +1147,9 @@
         || (Number(s.total) || 0);
       out.push({
         dps: (Number(s.baseDamage) || 0) * hitCoeff(s.hit, P.playerDodge) / ROUND_SEC,
+        // 命中概率单独留存：偏导护盾要按「每轮期望命中次数 K」分摊前 N 发减伤，
+        // K 只由存活者的命中率决定（与伤害量无关）。
+        hit: hitCoeff(s.hit, P.playerDodge),
         aura: Number(s.auraDamage) || 0,
         suppr: Number(s.repairSuppr) || 0,
         enrageMul: Number(s.enrageMul) || 0,
@@ -1054,7 +1173,7 @@
       if (p.aura > aura) aura = p.aura;
       if (p.suppr > suppr) suppr = p.suppr;
     }
-    let raw = 0;
+    let raw = 0, hits = 0;
     for (let i = 0; i < n; i++) {
       if (!enemyAlive(list[i])) continue;
       const p = profile[i];
@@ -1064,8 +1183,9 @@
         if (enemyTotalHp(list[i]) / p.maxTotal < p.enrageAt) d *= p.enrageMul;
       }
       raw += d;
+      hits += p.hit || 0;              // 每轮期望命中次数（偏导护盾分摊用）
     }
-    return { raw: raw, suppr: Math.min(0.95, suppr) };
+    return { raw: raw, suppr: Math.min(0.95, suppr), hitsPerRound: hits };
   }
 
   // 我方承伤账本。三段累计量足以精确还原净伤：
@@ -1077,6 +1197,14 @@
     const pool = o.hpPool;
     return {
       rawSec: 0, repSec: 0, net: 0, wiped: false,
+      // ★ 舰体固有特性（2026-11-30）：
+      //   dmgSec     = 实打在我方身上的伤害（已含减伤与偏导）
+      //   repSec     = 维修池回复
+      //   traitRep   = 应激装甲回复（**不进 layerEaten**：它只修甲，不该让层判定回退）
+      //   layerEaten = dmgSec − repSec（层判定 / 紧急维修看它）
+      //   net        = layerEaten − traitRep（最终净伤，advanceCore 直接用）
+      trait: (P && P.capitalTrait) || null,
+      dmgSec: 0, traitRep: 0, layerEaten: 0,
       hpPool: (pool === undefined || pool === null || !isFinite(pool)) ? Infinity : Math.max(0, pool),
       shield: Math.max(0, o.shield || 0),
       armor: Math.max(0, o.armor || 0),
@@ -1088,25 +1216,49 @@
     };
   }
 
-  // 段首取一次：本段的瞬时火力与维修量。
+  // 段首取一次：本段的瞬时火力、维修量、以及三条特性的作用位置。
   // 紧急维修用**当前累计净伤**推结构比（1 代 structureEmergencyRepair 的原意），
   //   而不是 P1a 那样「用满编火力乘总时长当上界」——那个上界在火力递减后偏大，会过早触发。
+  // ★ 舰体固有特性（2026-11-30）：
+  //     偏导护盾 —— 只在「盾还没被磨穿」的段生效（1 代 currentShield<=0 不触发）；
+  //     应激装甲 —— 只在「当前正掉甲」的段生效（盾段/构段恒 0）；
+  //   两者都用**段首累计量**判定，段内视为常数（段数 ≤6 舰×3 层，与 dt 无关）。
   function fireLedgerTick(led, list) {
     const st = aliveFire(led.profile, list);
     let mult = 1;
     if (led.emergency > 0 && led.structure > 0) {
-      const eaten = Math.max(0, led.net - led.shield - led.armor);   // 穿透盾/甲打到结构的净伤
+      const eaten = Math.max(0, led.layerEaten - led.shield - led.armor);   // 穿透盾/甲打到结构的净伤
       if (Math.max(0, led.structure - eaten) / led.structure < 0.7) mult = 1 + led.emergency;
     }
+    const tr = led.trait || {};
+    // 盾余量夹在 [0, 满盾]：维修过冲会让 layerEaten 变负，此处不能让「盾余量」超过满盾。
+    const shieldLeft = Math.max(0, Math.min(led.shield, led.shield - led.layerEaten));
+    const inArmor = !(shieldLeft > 0) && led.layerEaten < led.shield + led.armor;
+    const defl = deflectionFactor(tr.deflection, st.hitsPerRound, shieldLeft);
+    const dmgRate = st.raw * (1 - led.red) * defl;
     const rep = Math.min(REPAIR_CAP * st.raw, led.repairRaw * mult * (1 - st.suppr));
-    return { raw: st.raw, rep: rep, netRate: st.raw * (1 - led.red) - rep };
+    // 应激装甲：按「本段真正会打在甲上的伤害」的 restoreRate 恢复，并受「每轮上限」约束。
+    const repT = inArmor ? reactiveArmorRepairRate(tr.reactive, Math.max(0, dmgRate - rep), led.armor) : 0;
+    return { raw: st.raw, rep: rep, repT: repT, dmgRate: dmgRate, netRate: dmgRate - rep - repT };
   }
 
-  function fireLedgerPost(led, raw, rep, sec) {
+  // tick = fireLedgerTick 的返回值（含 dmgRate / repT，故不能再拆成 (raw, rep) 两个参数）
+  function fireLedgerPost(led, tick, sec) {
     if (!(sec > 0)) return;
+    const raw = (tick && tick.raw) || 0;
+    const rep = (tick && tick.rep) || 0;
+    const repT = (tick && tick.repT) || 0;
+    const rate = (tick && tick.dmgRate !== undefined) ? tick.dmgRate : raw * (1 - led.red);
     led.rawSec += raw * sec;
     led.repSec += rep * sec;
-    led.net = led.rawSec * (1 - led.red) - led.repSec;
+    led.traitRep += repT * sec;
+    led.dmgSec += rate * sec;
+    // ⚠️ 两者都**不夹 0**：无特性时 traitRep=0 且 dmgSec=rawSec*(1-red) ⇒
+    //   layerEaten === 旧版 led.net，逐位一致（维修过冲可让累计净伤为负，fireLedgerCap 会据此放宽
+    //   avail，这是既有语义，不在本次特性实现里改）。应激装甲的回复单独记在 traitRep，
+    //   不参与层判定（只修甲，不该让「打到结构」的进度回退）。
+    led.layerEaten = led.dmgSec - led.repSec;
+    led.net = led.layerEaten - led.traitRep;
   }
 
   // 本段最多能走多久：血池先空就在中途截断
@@ -1303,7 +1455,11 @@
       for (let i = 0; i < 3; i++) { if (target.hp[i] > 1e-9) { L = i; break; } }
       if (L < 0) { target.hp = [0, 0, 0]; continue; }
 
-      const d = layerDps(P.dpsByType, LAYER_ORDER[L], dryMask);
+      // 结构过载（capitalTrait）：按**我方**当前结构比现算火炮倍率，逐段重取。
+      //   1 代是逐发武器取一次（c.hp 实时），这里退到「段首取一次」——段内视为常数，
+      //   段数 ≤ 船×层×弹尽，与 dt 无关；段首口径与闭式跳波/焦点两条路径共用，不会分叉。
+      const odMult = structureOverdriveMult(led.trait && led.trait.overdrive, playerStructureRatio(led));
+      const d = dpsAtLayer(P, LAYER_ORDER[L], dryMask, odMult);
       if (!(d > 0)) break;                     // 该层无火力 → 停（对回聚合「当前层打不动就停」）
 
       // 本段的时间上限：dt / 最近一个还没打空的弹种 / 下一次 boss 回血
@@ -1332,7 +1488,7 @@
         t += tLayer;
         dmg += target.hp[L];
         for (const ty of AMMO_TYPES) if (P.dpsByType[ty] > 0 && !dryMask[ty]) usedAmmo[ty] += (P.ammoRate[ty] || 0) * tLayer;
-        fireLedgerPost(led, tick.raw, tick.rep, tLayer);
+        fireLedgerPost(led, tick, tLayer);
         target.hp[L] = 0;
         if (!enemyAlive(target)) killed.push(ti);
         flipDry();
@@ -1344,7 +1500,7 @@
       dmg += dd;
       target.hp[L] = Math.max(0, target.hp[L] - dd);
       for (const ty of AMMO_TYPES) if (P.dpsByType[ty] > 0 && !dryMask[ty]) usedAmmo[ty] += (P.ammoRate[ty] || 0) * step;
-      fireLedgerPost(led, tick.raw, tick.rep, step);
+      fireLedgerPost(led, tick, step);
       if (!enemyAlive(target)) killed.push(ti);
       if (cap.cut) { led.wiped = true; break; }      // 血池在本段中途打空 → 当场撤离
       if (t >= dt - 1e-9) break;
@@ -1391,7 +1547,7 @@
     if (!(span > 0)) return;
     if (!killed || !killed.length || !(roundDmg > 0)) {
       const s = fireLedgerTick(led, after);
-      fireLedgerPost(led, s.raw, s.rep, span);
+      fireLedgerPost(led, s, span);
       return;
     }
     const n = before.length;
@@ -1423,14 +1579,14 @@
     for (const c of cuts) {
       if (c.at > segStart + 1e-9) {
         const s = fireLedgerTick(led, virtual);
-        fireLedgerPost(led, s.raw, s.rep, c.at - segStart);
+        fireLedgerPost(led, s, c.at - segStart);
       }
       if (virtual[c.idx]) virtual[c.idx].hp = [0, 0, 0];
       segStart = c.at;
     }
     if (segStart < span - 1e-9) {
       const s = fireLedgerTick(led, virtual);
-      fireLedgerPost(led, s.raw, s.rep, span - segStart);
+      fireLedgerPost(led, s, span - segStart);
     }
   }
 
@@ -1471,6 +1627,9 @@
       const layer = LAYER_ORDER[L];
       // ★ P1 修：轮首快照用于反推「本轮内哪只舰在何时死」，按击杀切分火力段
       const before = cloneEnemies(next);
+      // 结构过载（capitalTrait）：与我方结构比挂钩，轮首取一次（上一轮末账本值）。
+      //   只乘 cannon，且**不区分敌舰当前层**（1 代 combat.js:1787 就是这个口径）。
+      const odMult = structureOverdriveMult(led.trait && led.trait.overdrive, playerStructureRatio(led));
 
       let roundDmg = 0;
       for (const w of P.weapons) {
@@ -1480,7 +1639,8 @@
         if (cost > 1e-12) stock[ty] -= cost;
         if (Math.random() < w.hitChance) {
           hits++;
-          roundDmg += w.dmg * counterMult(ty, layer) * damageVariance() * roundSec;
+          const od = (odMult > 1 && ty === "cannon") ? odMult : 1;
+          roundDmg += w.dmg * od * counterMult(ty, layer) * damageVariance() * roundSec;
         } else {
           misses++;
         }
@@ -1546,7 +1706,7 @@
       if (!enemyAlive(e)) continue;
       for (let L = 0; L < 3; L++) {
         if (!(e.hp[L] > 0)) continue;
-        const d = layerDps(P.dpsByType, LAYER_ORDER[L], dryMask);
+        const d = dpsAtLayer(P, LAYER_ORDER[L], dryMask);
         if (!(d > 0)) return Infinity;
         s += e.hp[L] / d;
       }
@@ -1813,11 +1973,12 @@
   }
 
   // 一整波耗时（任意 dpsByType / 三防总量 / 弹种掩码）—— 折叠与逐波都用它
-  function waveSecFrom(dpsByType, hpSum, dryMask) {
+  //   cannonMult：结构过载的火炮倍率（省略 = 满结构基准 1；所有层都乘，与 1 代一致）
+  function waveSecFrom(dpsByType, hpSum, dryMask, cannonMult) {
     const hs = hpSum || { shield: 0, armor: 0, structure: 0 };
     let s = 0;
     for (const L of LAYER_ORDER) {
-      const d = layerDps(dpsByType, L, dryMask);
+      const d = layerDps(dpsByType, L, dryMask, cannonMult);
       if (!(d > 0)) return Infinity;
       s += (hs[L] || 0) / d;
     }
@@ -1833,7 +1994,7 @@
     let hp = Math.max(0, waveHp || 0);
     let s = 0;
     for (const L of LAYER_ORDER) {
-      const d = layerDps(P.dpsByType, L, dryMask);
+      const d = dpsAtLayer(P, L, dryMask);
       if (!(d > 0)) return Infinity;
       const layerHp = hs[L] || 0;
       const take = Math.min(layerHp, Math.max(0, hp));
@@ -1860,14 +2021,18 @@
   // 某个编队对我方的有效每秒伤害（与 prepareNode 同口径，但可对任意编队求值）
   function effIncomingOf(P, fleet) {
     const aura = fleetAuraMult(fleet);
-    let raw = 0;
+    let raw = 0, hits = 0;
     for (const s of (fleet.ships || [])) {
+      const hc = hitCoeff(s.hit, P.playerDodge);
+      hits += hc;
       const base = (Number(s.baseDamage) || 0) * (Number(s.auraDamage) ? 1 : aura);
-      raw += base * hitCoeff(s.hit, P.playerDodge) / ROUND_SEC;
+      raw += base * hc / ROUND_SEC;
     }
     const repRaw = (P.repairRawEff !== undefined ? P.repairRawEff : P.repairRaw);
     const repair = Math.min(REPAIR_CAP * raw, repRaw);
-    return Math.max(0, raw * (1 - P.dmgReduction) - repair);
+    // 偏导护盾（满盾起手）：与 prepareNode.incomingDps 同一乘区，避免面板与实际结算两套口径。
+    const defl = deflectionFactor(P.capitalTrait && P.capitalTrait.deflection, hits, 1);
+    return Math.max(0, raw * (1 - P.dmgReduction) * defl - repair);
   }
 
   // 一轮的期望：**(MAX_WAVE-1) 个普通波 + 1 个 boss 波**。
@@ -2377,6 +2542,9 @@
     AMMO_TYPES, AMMO_OF, AMMO_CN, COUNTER_OF, LAYER_ORDER,
     SKILL_OF_WEAPON, weaponSkillOf,
     hitCoeff, counterMult, layerAt, layerDps, fullWaveSec,
+    // ★ 2026-11-30 舰体固有特性（capitalTrait）
+    CAPITAL_TRAIT_IDS, squadCapitalTraits, traitStrength,
+    deflectionFactor, reactiveArmorRepairRate, structureOverdriveMult, playerStructureRatio,
     prepareNode, advance, advanceCore, fleetSnapshot, fireSegments, simulateVolley, drainHp, fittedFuelCost, scanFit,
     encryptedDataDropOf,
     // ★ 2026-11-27 P0 波次系统

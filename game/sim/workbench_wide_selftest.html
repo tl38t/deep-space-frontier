@@ -116,7 +116,7 @@ const overflowCards=()=>cards().filter(el=>el.scrollHeight>el.clientHeight+2).le
     }
   } else skip("总装船坞宽屏回归", "总装船坞未装配");
 
-  // ---------- 发明舱研究页：宽屏下搜索框 / 详情容器 ----------
+  // ---------- 科研舱研究页：宽屏下搜索框 / 详情容器 ----------
   click(".wb-close"); await wait(160);
   const iv=q("button.base-invent");
   if(iv && !iv.classList.contains("empty")){
@@ -135,8 +135,8 @@ const overflowCards=()=>cards().filter(el=>el.scrollHeight>el.clientHeight+2).le
       click('[data-act="workbench:sdir:te"]'); await wait(160);
       ok("[研究页] ME/TE 切换后 panel 未重建", q(".wb-panel")===pI);
       ok("[研究页] 方向高亮已切换", !!q('.iv-dir span[data-act="workbench:sdir:te"].on'));
-    } else skip("研究页宽屏回归", "发明舱未装配或蓝图未就绪");
-  } else skip("研究页宽屏回归", "发明舱未装配");
+    } else skip("研究页宽屏回归", "科研舱未装配或蓝图未就绪");
+  } else skip("研究页宽屏回归", "科研舱未装配");
 
   click(".wb-close"); await wait(150);
   ok("关闭后弹窗消失", q(".wb-overlay.active")===null);

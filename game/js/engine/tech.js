@@ -158,15 +158,22 @@
 
   // 开始研究：扣星币（**全额，即使已保留进度也照收**），写 active
   // base = 之前取消时留下来的进度；本次只需要熬剩下的 (1-base) 时长。
-  // 科研技能对研究时长的乘数（2026-11-01 技能体系）：由发明舱驻舱者的 research 等级决定。
+  // 科研技能对研究时长的乘数：由科研舱驻舱者的 research（＝发明等级）决定。
+  // 2026-11-30 用户拍板：**每级 +0.5% 科研效率**（原 2%）。理由见下。
+  //   1 代科技树时长是冻结的（systems/research.js:77 直取 durationByLevel，全引擎无速度乘区），
+  //   本作节点时长已按 1 代表照搬，若再挂 2%/级 会把基线整体压掉 25%+（Lv17 → ×0.746），
+  //   等于变相推翻「时长按一代来」。0.5%/级 的量级 = Lv50 ×0.80 / Lv100 ×0.667，
+  //   是「边际回馈」而非「重标定」。等级来源见 settle 的 XP_RATE / 科技节点 xp / 发明循环，
+  //   实际能到 Lv60~100，故本乘区上限约 −23%~−33%。
   // 无人驻舱 → ×1.4，与生产队列的无人惩罚同一口径（用户定的规则 2）。
+  const RESEARCH_SPEED_PER_LV = 0.005;
   function researchSpeedMult(state) {
     const E = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine : null;
     const B = E ? E.Base : null;
     if (!state || !B || !B.stationedOfType) return 1;
     const w = B.stationedOfType(state, "invent");
     if (!w) return B.UNMANNED_PENALTY || 1.4;
-    return 1 / (1 + (B.memberSkillLv ? B.memberSkillLv(w, "research", state) : 1) * 0.02);
+    return 1 / (1 + (B.memberSkillLv ? B.memberSkillLv(w, "research", state) : 1) * RESEARCH_SPEED_PER_LV);
   }
 
   function start(state, id, now) {
@@ -247,7 +254,7 @@
     if (state.tech.prog[a.id] !== undefined) delete state.tech.prog[a.id];  // 升级后进度归零
     state.tech.active = null;
     // 科研经验（2026-11-01）：研究**真的完成**才给，与「真正使用才涨」同口径。
-    // 发给发明舱驻舱者；无人驻舱则没人涨。
+    // 发给科研舱驻舱者；无人驻舱则没人涨。
     // 2026-11-08 定稿：8 个节点已按 sec 分档显式配 xp（data/tech.js），全树 900 xp；
     // 原「节点漏配 xp 时按 sec×0.03 估」的回退分支已成永远走不到的死代码，删除避免误读。
     const rxp = node.xp;
@@ -360,6 +367,7 @@
   return {
     ensure, levelOf, isDone, squadCapacity, canStart, start, cancel, advance,
     progress, savedProgressOf, nodeView, list, reset, STATUS_CN, researchSpeedMult,
+    RESEARCH_SPEED_PER_LV,
     addResearchHours, hourBankOf,
     bonusSum, hitBonus, bountyMult, smeltYieldMult, manuSpeedFactor, hopReduce, fuelMult,
   };

@@ -202,7 +202,7 @@ const booted=()=>{ const d=D(); return !!d && !!d.querySelector("#nsk-tabs .tab"
             if(a2){
               const span=(a2.endsAt-a2.startedAt)/1000;
               // 剩余时长 = 全时长 × (1 − 保留进度) × **研究速度系数**。
-              // 速度系数来自发明舱是否有人驻舱：无人 = UNMANNED_PENALTY(1.4)，有人按 research 技能缩短。
+              // 速度系数来自科研舱是否有人驻舱：无人 = UNMANNED_PENALTY(1.4)，有人按 research 技能缩短。
               // 早期这条写死 `span < secFull*0.7`，漏了这个乘区 —— 无人驻舱时 0.6×1.4=0.84 就误报红。
               // 改成直接锁模型：断言的应该是「公式对不对」，不是「比例小于某个拍出来的数」。
               const TechM=W().NSK.Engine.Tech;
