@@ -346,7 +346,7 @@ function cMem(shipId, lvL, lvT, lvM, lvD, weaponId, nodeId) {
   ok("防御:不再产生减伤（dmgReduction 与低技能完全一致）",
     Math.abs(dHi.dmgReduction - dLo.dmgReduction) < 1e-9,
     "Lv1=" + (dLo.dmgReduction * 100).toFixed(2) + "% Lv10=" + (dHi.dmgReduction * 100).toFixed(2) + "%");
-  ok("防御:减伤仍受 DMG_RED_CAP 约束（不超过 0.60）", dHi.dmgReduction <= 0.6000001, "cap=" + dHi.dmgReduction);
+  ok("防御:减伤仍受 DMG_RED_CAP 约束（不超过 0.50，与 1 代一致）", dHi.dmgReduction <= 0.5000001, "cap=" + dHi.dmgReduction);
 }
 
 // ── 4. 工业三项：驻舱倍率 + 批次经验 ──────────────────────────

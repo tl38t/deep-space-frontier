@@ -259,6 +259,17 @@ ok("虫洞系 7 枚保留但无来源", D.ofSource("wormholeShop").length === 7)
   const st2 = fresh();
   ok("重复授予返回 dup", I.grant(st2, "implant_laser").ok === true && I.grant(st2, "implant_laser").dup === true);
   ok("非法 id 拒绝", I.grant(st2, "implant_nope").ok === false);
+
+  // 货柜桥接契约（2026-11-30）：旧实现 `grantImplant=()=>null` 恒「已拥有」，
+  // 导致 1 代 cargo.js:609 全部走 implantdup 分支、首发也被折 200 功勋，真发放分支不可达。
+  const st3 = fresh();
+  const g1 = sandbox.grantImplant(st3, "implant_laser");
+  ok("货柜桥接:首发返回 id 且真写入 state.implants",
+    g1 === "implant_laser" && st3.implants.implant_laser === true, "ret=" + g1);
+  ok("货柜桥接:重复返回 null（cargo 据此产 implantdup → 折功勋）",
+    sandbox.grantImplant(st3, "implant_laser") === null);
+  ok("货柜桥接:未知 id 返回 null（不误发）",
+    sandbox.grantImplant(st3, "implant_nope") === null);
 }
 
 console.log("[implant_probe] PASS " + pass + " / FAIL " + fail);

@@ -62,9 +62,28 @@ const mhK = Data.Ships.maxHp("kestrel");
 ok("②c kestrel 仅 armor 放大、shield/structure 保持本体", mhK.armor === 330 && mhK.shield === 100 && mhK.structure === 100, "s/a/st=" + mhK.shield + "/" + mhK.armor + "/" + mhK.structure);
 
 // 战斗节点 bootstrap
+// ⚠️ ⑧ 与 ⑤ 是 A/B 对比：必须让两边看到**同一套敌方编队**，否则比值无意义。
+//   钉三处：① 编队池每 band 只留第一项（chance 归 1）② rngSeed 固定 ③ 招募 RNG 换固定种子。
+const T0 = 1764800000000;
+const SEED = 0x5EED0521;
+function seededRand(seed) {
+  let s = seed >>> 0;
+  return function () { s = (Math.imul(s, 1664525) + 1013904223) >>> 0; return s / 4294967296; };
+}
+{
+  const P = Data.Pirates && Data.Pirates.BAND_FORMATION_POOLS;
+  if (P) {
+    for (const b of Object.keys(P)) {
+      const f = P[b] && P[b][0];
+      if (f) P[b] = [{ id: f.id, normal: f.normal, elite: f.elite, chance: 1 }];
+    }
+  }
+}
 function combatState(shipId, fitted, hp) {
-  const st = St.defaultState(Date.now(), Data);
-  while (st.members.length < 2) st.members.push(St.makeMember(Data, Math.random, st.base.nodeId));
+  const st = St.defaultState(T0, Data);
+  st.rngSeed = SEED;
+  const rnd = seededRand(SEED);
+  while (st.members.length < 2) st.members.push(St.makeMember(Data, rnd, st.base.nodeId));
   const m = st.members[0];
   m.shipId = shipId;
   m.skills = {};                 // 清零技能，隔离舰船加成（lv=0 → 技能乘区=1）

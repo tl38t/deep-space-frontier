@@ -44,6 +44,9 @@
     if (!state.tech.levels || typeof state.tech.levels !== "object") state.tech.levels = {};
     if (!state.tech.prog || typeof state.tech.prog !== "object") state.tech.prog = {};
     if (state.tech.active === undefined) state.tech.active = null;
+    // 科研工时银行（2026-11-30 广告系统）：1 代 researchHourBank 的等价物，单位秒。
+    // 只在 start() 时抵扣，不自动消耗；跨天不清零（与 1 代一致）。
+    if (!isFinite(Number(state.tech.hourBank)) || Number(state.tech.hourBank) < 0) state.tech.hourBank = 0;
     // 清洗：非法 id / NaN 等级
     for (const k in state.tech.levels) {
       const v = state.tech.levels[k];
@@ -175,17 +178,37 @@
     state.res.credits -= v.cost;
     // 科研技能只作用于**本次剩余**时长；base 是比例，与技能无关，取消/续研都仍成立。
     const speed = researchSpeedMult(state);
+    const needMs = Math.max(0, full * (1 - base) * 1000 * speed);
+    // 科研工时银行抵扣（2026-11-30 广告系统，1 代 addResearchHours 语义）：
+    //   先扣银行，剩余才走真实时间。银行够则 endsAt=t，下一次 advance 立即完成（照 1 代）。
+    const bankMs = Math.max(0, (Number(state.tech.hourBank) || 0) * 1000);
+    const usedMs = Math.min(needMs, bankMs);
+    if (usedMs > 0) {
+      state.tech.hourBank = Math.max(0, (bankMs - usedMs) / 1000);
+      state._dirty = true;
+    }
     state.tech.active = {
       id: id,
       targetLevel: v.targetLevel,
       base: base,
       startedAt: t,
-      endsAt: t + full * (1 - base) * 1000 * speed,
+      endsAt: t + (needMs - usedMs),
     };
     return {
       ok: true, node: v.node, base: base, speedMult: speed,
-      endsAt: state.tech.active.endsAt, targetLevel: v.targetLevel,
+      endsAt: state.tech.active.endsAt, targetLevel: v.targetLevel, bankUsedMs: usedMs,
     };
+  }
+
+  // 科研工时入库（2026-11-30 广告系统）：1 代 `ResearchSystem.addResearchHours` 等价物。
+  // 只累加不消耗；无进行中研究时也可存着（下个 start 抵扣）。
+  function addResearchHours(state, seconds) {
+    ensure(state);
+    const add = Number(seconds);
+    if (!isFinite(add) || add <= 0) return { ok: false, reason: "INVALID_SECONDS" };
+    state.tech.hourBank = Math.max(0, (Number(state.tech.hourBank) || 0) + add);
+    state._dirty = true;
+    return { ok: true, addedSeconds: add, bankSeconds: state.tech.hourBank };
   }
 
   // 取消研究：**不退星币**，但把已熬的进度折成比例存进 prog[id]，下次接着来。
@@ -325,13 +348,19 @@
 
   // 清空（设置页「删除存档」/ 探针用）
   function reset(state) {
-    state.tech = { levels: {}, prog: {}, active: null };
+    state.tech = { levels: {}, prog: {}, active: null, hourBank: 0 };
     return state.tech;
+  }
+
+  function hourBankOf(state) {
+    ensure(state);
+    return Math.max(0, Number(state.tech.hourBank) || 0);
   }
 
   return {
     ensure, levelOf, isDone, squadCapacity, canStart, start, cancel, advance,
     progress, savedProgressOf, nodeView, list, reset, STATUS_CN, researchSpeedMult,
+    addResearchHours, hourBankOf,
     bonusSum, hitBonus, bountyMult, smeltYieldMult, manuSpeedFactor, hopReduce, fuelMult,
   };
 });

@@ -102,9 +102,15 @@
     if (!T || !T.levelOf) return 0;
     return Math.max(0, Number(T.levelOf(state, id)) || 0);
   }
-  // 实验室速度乘区（1 代 labSpeedParts 只接 技能/后勤/科研/脑插/增强剂/军团/广告/研究加速；
-  // 本作后五项不存在或另有乘区，故这里只体现研究加速节点自身）。
-  function labSpeedMult(state) { return 1 + LAB_SPEED_PER_LV * techLv(state, "inv_lab_speed"); }
+  // 实验室速度乘区（1 代 labSpeedParts 接 技能/后勤/科研/脑插/增强剂/军团/**广告**/研究加速；
+  // 本作前几项不存在，2026-11-30 补上「广告 · 脑突触加速」，研究加速节点在此）。
+  function labSpeedMult(state) {
+    const base = 1 + LAB_SPEED_PER_LV * techLv(state, "inv_lab_speed");
+    const A = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.AdBuff : null;
+    // 广告乘区取真实时间判断：离线补算发生在「现在」，与结算时刻一致（1 代同口径）。
+    const m = A ? A.multiplier(state) : 1;
+    return base * (m > 1 ? m : 1);
+  }
   function matrixFreeChance(state) { return LAB_FREE_PER_LV * techLv(state, "inv_lab_matrix"); }
   function creditCutPerCycle(state) { return LAB_CREDIT_PER_LV * techLv(state, "inv_lab_reduce"); }
   function creditPerCycle(state, bp) {

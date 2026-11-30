@@ -53,7 +53,7 @@
   const DMG_VAR_SPAN = 0.20;     // 浮动区间宽度（三角分布）
   // 以下为防溢出安全阀（不是数值标定，是保证不出负数/无敌）：
   const REPAIR_CAP = 0.50;       // 维修最多抵消敌方火力的比例
-  const DMG_RED_CAP = 0.60;      // 损伤控制减伤总上限
+  const DMG_RED_CAP = 0.50;      // 损伤控制减伤总上限（1 代 combat.js:1584 / offline-combat.js:1188 均 Math.min(0.5, dc)）
   // ★ 时基：一轮 = 几秒。这是全文件唯一的时间刻度，改它等于整体时间膨胀。
   //   1 代 = setInterval(runScheduledGameTick, 1000) 每秒一回合（js/core/tick.js:172 → combatTick）。
   //   本作按「放慢到 1 代 1/3 节奏」的要求改成 3 秒一轮：
@@ -197,7 +197,12 @@
     const Bm = (state && window.NSK && window.NSK.Engine && window.NSK.Engine.Booster) ? window.NSK.Engine.Booster : null;
     const eff = (Bm && Bm.getEffectState) ? Bm.getEffectState(state) : null;
     const hitAdd = (cmd && cmd.hitAdd) || 0;      // 指挥塔给全队的命中加成
-    const dmgMult = (cmd && cmd.dmgMult) || 1;    // 指挥塔给全队的伤害乘区
+    // 脑突触加速（2026-11-30 广告系统）：玩家战斗伤害 ×1.3 独立乘区。
+    // 1 代消费点：在线 combat.js:1702/1794/1932、离线 offline-combat.js:948、面板 selectors.js:2785。
+    // 本作 scanFit 是唯一装配快照入口（在线/离线共用），故在此乘一次即可覆盖武器与泰坦主炮（:318）。
+    const _adB = (state && typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.AdBuff : null;
+    const _adDmg = _adB ? _adB.multiplier(state) : 1;
+    const dmgMult = ((cmd && cmd.dmgMult) || 1) * (_adDmg > 1 ? _adDmg : 1);    // 指挥塔给全队的伤害乘区 × 脑突触
     // ★ T2 弹药乘区（1 代 combat.js:1783/1792 原式：hit×hitMult、damage×dmgMult）。
     //   按「每船开关 + 该型 T2 栈有货」逐武器判定（在下方武器循环内取），段首快照、闭式段内不变。
     //   AS.prefOf(m.id) 默认 true=照搬 1 代全局优先高级；关闭则只用 T1、不吃乘区。

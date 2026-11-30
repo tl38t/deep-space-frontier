@@ -27,6 +27,7 @@
   const W = () => (typeof window !== "undefined" && window.NSK) ? window.NSK : null;
   function D() { const w = W(); return (w && w.Data && w.Data.Implants) ? w.Data.Implants : null; }
   function S() { const w = W(); return (w && w.Engine && w.Engine.Settle) ? w.Engine.Settle : null; }
+  function AD() { const w = W(); return (w && w.Engine && w.Engine.AdBuff) ? w.Engine.AdBuff : null; }
 
   // 掉落常量（1 代 `js/data/implants.js:438-445` 原值）
   // 采矿/采气：p = (area.baseTime / REF) / DROP_INV，满装战列单枚 ~24~31h
@@ -51,13 +52,18 @@
     return allIds().filter(id => !!own[id]).length;
   }
 
-  // 授予。已拥有 → 不重复（1 代转「小型脑突触加速提取剂」，本作提取剂延后 → 交由调用方折功勋）。
-  // 返回 { ok, id } 或 { dup:true }。
+  // 授予。已拥有 → 不重复，**转 1 个小型脑突触加速提取剂（5 分钟）**。
+  // 2026-11-30 起照 1 代 `data/implants.js:501-504`（`addExtractor(state,"small",1)`），
+  // 不再折 200 功勋。返回 { ok, id } / { dup:true, extractor:"small" }。
   function grant(state, id) {
     const d = D();
     if (!state || !d || !d.byId(id)) return { ok: false, err: "BAD_ID" };
     ensure(state);
-    if (state.implants[id]) return { dup: true };
+    if (state.implants[id]) {
+      const A = AD();
+      if (A && A.addExtractor) A.addExtractor(state, "small", 1);
+      return { dup: true, extractor: "small" };
+    }
     state.implants[id] = true;
     if (typeof state._dirty !== "undefined") state._dirty = true;
     return { ok: true, id: id };

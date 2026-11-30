@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>深空星疆 · 商业与战争</title>
-<link rel="stylesheet" href="css/main.css?v=130">
+<link rel="stylesheet" href="css/main.css?v=131">
 </head>
 <body>
 <div id="nsk-app">
@@ -101,6 +101,11 @@
 </div>
 
 <!-- Core 层 -->
+<!-- 广告平台层（2026-11-30 脑突触加速）：config + providers 必须早于 ad-service —— 其 IIFE 尾部立即 create() -->
+<script src="js/platform/ad-platform-config.js?v=1"></script>
+<script src="js/platform/providers/noop-ad-provider.js?v=1"></script>
+<script src="js/platform/providers/taptap-ad-provider.js?v=1"></script>
+<script src="js/core/ad-service.js?v=1"></script>
 <script src="js/core/rng.js?v=11"></script>
 <script src="js/core/codec.js?v=1"></script>
 <script src="js/core/storage.js?v=1"></script>
@@ -108,7 +113,7 @@
 <script src="js/core/equip-instances.js?v=3"></script>
 <!-- 弹药实例栈（2026-11-28）：须先于 store.js 加载，normalize 迁移旧 res 三计数时使用 -->
 <script src="js/core/ammo-stacks.js?v=1"></script>
-<script src="js/core/store.js?v=45"></script>
+<script src="js/core/store.js?v=46"></script>
 <script src="js/core/save-envelope.js?v=1"></script>
 <script src="js/core/cloud-save-contract.js?v=1"></script>
 <script src="js/core/cloud-providers.js?v=1"></script>
@@ -143,7 +148,7 @@
 <script src="js/lib/eveidle/data/ammo.js?v=1"></script>
 <script src="js/lib/eveidle/data/cargo.js?v=1"></script>
 <!-- 货柜桥：把 cargo 的 1 代资源 id 代理到本作 state.res（必须在 cargo.js 之后、Engine 之前） -->
-<script src="js/engine/cargo-bridge.js?v=9"></script>
+<script src="js/engine/cargo-bridge.js?v=11"></script>
 <!-- 打捞臂：salvageEfficiency 此前是零消费死字段，这里接被动货柜加成 + 主动组件打捞 -->
 <script src="js/engine/salvage.js?v=2"></script>
 <script src="js/lib/eveidle/data/boosters.js?v=1"></script>
@@ -158,13 +163,16 @@
 <script src="js/engine/dispatch.js?v=20"></script>
 <script src="js/engine/npc.js?v=4"></script>
 <script src="js/engine/booster.js?v=7"></script>
-<script src="js/engine/invention.js?v=4"></script>
+<script src="js/engine/invention.js?v=5"></script>
 <script src="js/engine/mastery.js?v=2"></script>
-<script src="js/engine/tech.js?v=9"></script>
-<script src="js/engine/production.js?v=46"></script>
+<script src="js/engine/tech.js?v=10"></script>
+<!-- 脑突触加速（2026-11-30 广告系统）：纯乘区模块，settle/combat/production/invention 惰性取 -->
+<script src="js/engine/ad-buff.js?v=1"></script>
+<script src="js/engine/research-ad.js?v=1"></script>
+<script src="js/engine/production.js?v=47"></script>
 <script src="js/engine/faction-shop.js?v=1"></script>
 <script src="js/engine/faction.js?v=14"></script>
-  <script src="js/engine/combat.js?v=58"></script>
+  <script src="js/engine/combat.js?v=60"></script>
 <script src="js/engine/deathspace.js?v=7"></script>
   <script src="js/engine/logistics.js?v=7"></script>
   <script src="js/engine/sites.js?v=4"></script>
@@ -173,7 +181,7 @@
 <!-- 剧情：数据（story.js 由 story-editor.html 生成）+ 运行时（播放状态机/头像解析/分支） -->
 <script src="js/narrative/story.js?v=2"></script>
 <script src="js/narrative/story-runtime.js?v=2"></script>
-<script src="js/engine/settle.js?v=79"></script>
+<script src="js/engine/settle.js?v=80"></script>
 <script src="js/engine/ship-enhancement.js?v=3"></script>
 <script src="js/engine/enhancement-chance.js?v=1"></script>
 <!-- 装备等级强化：实例级 level + 成本/成功率/预览（1 代生效版口径） -->
@@ -182,7 +190,7 @@
 <!-- 改装件强化（词条附魔）：1 代 invention.js:470-899 原式；依赖 Equipment / EquipInstances / Tech / Settle -->
 <script src="js/engine/rig-enhance.js?v=2"></script>
 <script src="js/engine/chips.js?v=1"></script>
-<script src="js/engine/implants.js?v=2"></script>
+<script src="js/engine/implants.js?v=3"></script>
 <script src="js/engine/archaeology.js?v=12"></script>
 <script src="js/engine/repair.js?v=6"></script>
 <script src="js/engine/fleet.js?v=5"></script>
@@ -192,6 +200,7 @@
 <script src="js/ui/fit-orbit.js?v=7"></script>
 <script src="js/ui/baseinfo.js?v=4"></script>
 <script src="js/ui/workbench.js?v=35"></script>
-<script src="js/ui/app.js?v=163"></script>
+<script src="js/ui/ad-buff-widget.js?v=2"></script>
+<script src="js/ui/app.js?v=164"></script>
 </body>
 </html>

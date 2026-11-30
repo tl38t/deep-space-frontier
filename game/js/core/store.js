@@ -135,6 +135,14 @@
       else if (!s.implants || typeof s.implants !== "object" || Array.isArray(s.implants)) s.implants = {};
     } catch (e) { /* 植入体状态迁移失败不阻断读档 */ }
 
+    // 脑突触加速 / 广告额度池（2026-11-30，1 代 state.adBuffs / state.adQuota）：
+    // 旧档补默认结构；不升 STATE_VERSION（沿用 ensure*() 模式）。
+    try {
+      const AB = (typeof window !== "undefined" && window.NSK && window.NSK.Engine)
+        ? window.NSK.Engine.AdBuff : null;
+      if (AB && AB.ensure) AB.ensure(s);
+    } catch (e) { /* 广告状态迁移失败不阻断读档 */ }
+
     // 泰坦门禁状态（④ 泰坦子系统，2026-11-10）：旧档补 legion.formed / starMapDone
     if (!s.legion || typeof s.legion !== "object") s.legion = { formed: false };
     if (typeof s.legion.formed !== "boolean") s.legion.formed = false;

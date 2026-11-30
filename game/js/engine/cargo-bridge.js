@@ -13,13 +13,15 @@
 //   · 资源 id 映射表 `ID_MAP`：1 代 "namespace:中文" → 本作 ASCII 键
 //   · 覆盖 ResourceRegistry.get/add/spend → 代理到 state.res
 //   · 覆盖 addAmmo → 折算成本作真实弹药资源（本作战斗真的在烧 ammo_*，不是死库存）
-//   · 覆盖 grantImplant → 恒返回 null（=已拥有），随后由本层折算成功勋
-//   · 补 IMPLANT_DB 空表（只为让 cargo 取得到名字，不发放）
+//   · 覆盖 grantImplant → 真桥到 NSK.Engine.Implants.grant：首发真发放，重复/未知返回 null
+//   · 补 IMPLANT_DB 空表兜底（仅在 1 代 data/implants.js 未加载时生效）
 //
 // ⚠️ 弹药折算：本作无「弹药实例（T1/T2 × 武器类型 × 弹匣）」体系，只有三种弹药资源。
 //    1 代 T2 弹 = dmgMult 1.1 / hitMult 1.1（≈1.21 战力）⇒ 折算系数取 **1.2**（提议值待标定）。
-// ⚠️ 脑插折算：本作 `implants.js` 已搬但无 `state.implants` 字段、无消费点。
-//    发放 = 死物品，故折算成功勋 **200 rep / 枚**（与重复蓝图的 200 lp 同量级，提议值待标定）。
+// ⚠️ 脑插：2026-11-29 植入体已实装（`state.implants` + `Engine.Implants.grant`，存档已保留）。
+//    首发真发放；**重复**照 1 代转 1 个小型脑突触加速提取剂（5 分钟）。
+//    1 代原值 `data/implants.js:501-504 addExtractor(state,"small",1)`；2026-11-30 接广告系统时对齐。
+//    AdBuff 未加载时退回 200 功勋（防御性，理论不发生）。
 // ================================================================
 (function () {
   "use strict";
@@ -143,8 +145,16 @@
       }
     };
     if (!window.IMPLANT_DB) window.IMPLANT_DB = {};
-    // 恒「已拥有」→ cargo 走重复分支（不写 state.implants，不产生死物品）
-    window.grantImplant = function () { return null; };
+    // 脑插真桥接（2026-11-30 修）：1 代 `data/cargo.js:609` 靠本函数返回值区分首发/重复。
+    //   首发 → 返回 id，cargo 产出 `{ implant:true, implantId }`，由 normalizeRolls 走 IM.grant 真发放；
+    //   重复/未知 id → 返回 null，cargo 产出 `{ id:"implantdup:…" }`，由 normalizeRolls 折 IMPLANT_REP 功勋。
+    // ⚠️ 必须显式返回 null（cargo 用 `=== null` 判定），返回 undefined 会被当成「首发」而误发。
+    // 旧实现是 `()=>null` 恒「已拥有」，导致所有脑插（含首发）都被折成功勋、真发放分支不可达。
+    window.grantImplant = function (state, id) {
+      const IM = (window.NSK && window.NSK.Engine) ? window.NSK.Engine.Implants : null;
+      const r = (IM && IM.grant) ? IM.grant(state, id) : null;
+      return (r && r.ok) ? id : null;
+    };
   }
 
   // ================================================================
@@ -154,6 +164,24 @@
     const R = (NSK.Data && NSK.Data.Resources);
     const m = (R && R.meta) ? R.meta(k) : null;
     return (m && m.name) || k;
+  }
+
+  // 重复脑插 → 1 个小型脑突触加速提取剂（5 分钟），照 1 代 `data/implants.js:501-504`。
+  // AdBuff 未加载（理论不发生）时退回 200 功勋，避免静默吞掉奖励。
+  function markSmallExtractor(state, g) {
+    const A = (NSK.Engine && NSK.Engine.AdBuff) ? NSK.Engine.AdBuff : null;
+    if (A && A.addExtractor) {
+      A.addExtractor(state, "small", 1);
+      g.resKey = null;
+      g.qty = 1;
+      g.name = "脑突触加速提取剂·小型";
+      g.note = "重复脑插已转化：5 分钟脑突触加速";
+      return;
+    }
+    if (state && state.res) state.res.rep = (Number(state.res.rep) || 0) + IMPLANT_REP;
+    g.resKey = "rep"; g.qty = IMPLANT_REP;
+    g.name = "脑插·折算功勋";
+    g.note = "已拥有该植入体，按 " + IMPLANT_REP + " 功勋折算";
   }
 
   function normalizeRolls(state, res) {
@@ -181,18 +209,12 @@
           g.name = g.name || "神经植入体";
           g.note = "植入体已激活：永久生效，不占装备槽";
         } else {
-          // grant 失败/重复：退回 1 代同口径（重复脑插最终折 IMPLANT_REP 功勋）
-          if (state && state.res) state.res.rep = (Number(state.res.rep) || 0) + IMPLANT_REP;
-          g.resKey = "rep"; g.qty = IMPLANT_REP;
-          g.name = "脑插·折算功勋";
-          g.note = "已拥有该植入体，按 " + IMPLANT_REP + " 功勋折算";
+          // grant 失败/重复：2026-11-30 起照 1 代转 1 个小型脑突触加速提取剂（5 分钟）
+          markSmallExtractor(state, g);
         }
       } else if (typeof g.id === "string" && g.id.indexOf("implantdup:") === 0) {
-        if (state && state.res) state.res.rep = (Number(state.res.rep) || 0) + IMPLANT_REP;
-        g.resKey = "rep";
-        g.qty = IMPLANT_REP;
-        g.name = "脑插·折算功勋";
-        g.note = "已拥有该植入体，按 " + IMPLANT_REP + " 功勋折算";
+        // 货柜重复脑插（cargo.js:611 产出 implantdup 标记，因为 grantImplant 返回 null）
+        markSmallExtractor(state, g);
         g.converted = true;
       } else if (g.loot) {
         g.note = "具名战利品，已入库（" + (g.kind === "isk" ? "可出售换星币" : "可兑换功勋") + "）";

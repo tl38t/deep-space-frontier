@@ -306,7 +306,11 @@
     };
     // 植入体·舰船制造精通（1 代 shipMfgEff ×1.06）：舰船是单件产出，只能缩耗时 —— 效率越高耗时越短。
     const impShipFit = (impB && impB.shipMfgEff > 0) ? (1 / impB.shipMfgEff) : 1;
-    const effDur = (it) => it.dur / (pm * boosterSpeedFor(state, queueType, it)) * mm / (1 + smeltFit) * sf * labFit(it) * ((queueType === "manufacture" || queueType === "equip") ? techManu : 1) * ((queueType === "manufacture" && it && it.outType === "ship") ? impShipFit : 1); // 棕化(pm<1)拉长；增强剂(逐队列项乘区)缩短；精通(mm<1)缩短；精炼泵缩短；驻舱技能缩短/无人拉长；研究加速缩短；科技树·柔性产线(manufacture)缩短；植入体·舰船制造精通缩短
+    // 脑突触加速（2026-11-30 广告系统）：1 代 selectors.js:786 冶炼效率 ×1.3，仅 smelt 队列。
+    // 加速 = 耗时缩短 ⇒ 放分母。now 由 settle 传入，离线取结算时刻单点（与 1 代同口径）。
+    const _adBuf = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.AdBuff : null;
+    const adMult = (queueType === "smelt" && _adBuf) ? _adBuf.multiplier(state, now) : 1;
+    const effDur = (it) => it.dur / (pm * boosterSpeedFor(state, queueType, it) * adMult) * mm / (1 + smeltFit) * sf * labFit(it) * ((queueType === "manufacture" || queueType === "equip") ? techManu : 1) * ((queueType === "manufacture" && it && it.outType === "ship") ? impShipFit : 1); // 棕化(pm<1)拉长；增强剂(逐队列项乘区)缩短；精通(mm<1)缩短；精炼泵缩短；驻舱技能缩短/无人拉长；研究加速缩短；科技树·柔性产线(manufacture)缩短；植入体·舰船制造精通缩短
     // 增强剂双倍产出（冶炼/增幅剂）：取双倍概率；逐批确定性掷骰（派生 rng，避免在线/离线分歧）。
     const eff = (Booster && Booster.getEffectState) ? Booster.getEffectState(state) : null;
     // 植入体双生（冶炼 3% / 增强剂 3% 概率产出×2）：与增强剂同池相加，再统一掷一次骰。

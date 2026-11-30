@@ -123,8 +123,24 @@
     }
     // 在勤成员数（有派遣任务）= 实时红点提示，点开抽屉看每个人在干什么
     const busy = state.members.filter(m => !m.destroyed && m.assignment).length;
+    // 脑突触加速（2026-11-30 广告系统）：顶栏常驻状态条（照 1 代 ad-buff-widget 入口）。
+    // 只在「生效中 / 已暂停 / 有提取剂库存」时出现，避免开局挂一个无意义按钮。
+    let adChip = "";
+    const AdB = (window.NSK && window.NSK.Engine && window.NSK.Engine.AdBuff) ? window.NSK.Engine.AdBuff : null;
+    if (AdB) {
+      const s = AdB.status(state);
+      const hasEx = (s.extractors.large + s.extractors.small) > 0;
+      if (s.active || s.paused || hasEx) {
+        const sec = Math.floor(s.remainingMs / 1000);
+        const mm = Math.floor(sec / 60), ss = sec % 60;
+        const txt = s.active
+          ? (mm >= 60 ? (Math.floor(mm / 60) + "h" + (mm % 60) + "m") : (mm + ":" + (ss < 10 ? "0" : "") + ss))
+          : (s.paused ? "已暂停" : "待注入");
+        adChip = '<button class="ad-chip' + (s.active ? " on" : "") + '" data-act="adbuff" title="脑突触加速：点击注入 / 获取">🧠 ' + txt + "</button>";
+      }
+    }
     $hud.innerHTML =
-      '<div class="hud-scroll">' + inner + "</div>" +
+      '<div class="hud-scroll">' + inner + "</div>" + adChip +
       '<button class="hud-act-btn" data-act="openSettings" title="设置 · 存档" aria-label="设置">⚙</button>' +
       '<button class="hud-act-btn" data-act="toggleActivity" title="成员动态 · 他们在干什么" aria-label="成员动态">👥' +
       (busy ? '<span class="hud-badge">' + busy + "</span>" : "") + "</button>";
@@ -3661,6 +3677,12 @@
     clearTimeout(t._timer);
     t._timer = setTimeout(() => t.classList.remove("show"), 1600);
   }
+  // 供其它 UI 模块复用（ad-buff-widget 等），避免各自造一套 toast 与计时器冲突。
+  if (typeof window !== "undefined") {
+    window.NSK = window.NSK || {};
+    window.NSK.UI = window.NSK.UI || {};
+    window.NSK.UI.toast = toast;
+  }
 
   // 单张候选卡：复用 NPC 档案的视觉语言（肖像 / 人格语录 / 出身经历词条 / 技能矩阵 / 势力亲和）
   function recruitCardHtml(m, index) {
@@ -3956,6 +3978,12 @@
     if (cmd === "fire_cancel") { pendingFireId = null; openNpcDetail(a); return; }
     if (cmd === "sys") { curSystem = a; tab = "system"; renderTabs(); renderView(); return; }
     if (cmd === "toggleActivity") { toggleActivityDrawer(); return; }
+    if (cmd === "adbuff") {
+      const W = (window.NSK && window.NSK.UI) ? window.NSK.UI.AdBuff : null;
+      if (W && W.open) W.open();
+      else toast("脑突触加速界面未加载");
+      return;
+    }
     if (cmd === "openSettings") { openSettings(); return; }
     if (cmd === "nodeinfo") { openNodeMenu(a, e); return; }
     if (cmd === "body") { showBody(a, b); return; }

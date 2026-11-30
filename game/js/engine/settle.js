@@ -148,9 +148,12 @@
   //   ledger 需要的字段：fightSec / combatants([{id,keys}]) / fuelPerVolley / damage。
   //   hitLayers[成员id] = 本段实际掉血层数（0–3），防御经验按层计份（三合一技能对回三代技能）。
   //   锚点取 fightSec（齐射数 = fightSec/ROUND_SEC），O(1)，与离线时长无关。
-  function grantCombatSkillXp(state, ledger, memberById, band, hitLayers) {
+  function grantCombatSkillXp(state, ledger, memberById, band, hitLayers, adMult) {
     const Combat = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Combat : null;
     if (!Combat || !ledger || !(ledger.fightSec > 0) || !ledger.combatants) return;
+    // 脑突触加速：只作用于**战斗技能经验**（1 代 production.js:916 同口径：
+    // 仅 meta.source === "station-combat-command" 的经验吃增益，生产/考古/制造不吃）。
+    const xpAd = (adMult && adMult > 1) ? adMult : 1;
     const inten = combatIntensity(band);
     const volleys = ledger.fightSec / Combat.ROUND_SEC;   // 1 代 1 齐射 = ROUND_SEC 秒
     // 电容管理经验锚（1 代 combat.js:1771 `volleyFuel × 0.3`）：volleyFuel 已含电容折扣 capMult。
@@ -159,14 +162,14 @@
     for (const c of ledger.combatants) {
       const m = memberById[c.id];
       if (!m || m.destroyed) continue;
-      for (const key of c.keys) grantBatchXp(state, m, key, COMBAT_VOLLEY_XP * volleys * inten);
+      for (const key of c.keys) grantBatchXp(state, m, key, COMBAT_VOLLEY_XP * volleys * inten * xpAd);
       // 受创才发的两项（1 代同源：受创事件触发）
       if (ledger.damage > 0) {
         const nl = hitLayers ? (hitLayers[m.id] || 0) : 1;
-        if (nl > 0) grantBatchXp(state, m, "defense", COMBAT_DEF_XP * volleys * inten * nl);
-        grantBatchXp(state, m, "piloting", COMBAT_DEF_XP * volleys * inten);
+        if (nl > 0) grantBatchXp(state, m, "defense", COMBAT_DEF_XP * volleys * inten * nl * xpAd);
+        grantBatchXp(state, m, "piloting", COMBAT_DEF_XP * volleys * inten * xpAd);
       }
-      grantBatchXp(state, m, "capacitor", volleyFuel * volleys * COMBAT_CAP_XP_RATIO * inten);
+      grantBatchXp(state, m, "capacitor", volleyFuel * volleys * COMBAT_CAP_XP_RATIO * inten * xpAd);
     }
   }
   function miningXpRate(node, isGas) {
@@ -451,6 +454,11 @@
     const M = _Mastery();
     // 植入体（账号级被动）：本 tick 的掉落与里程碑都走它
     const ImplantsRef = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Implants : null;
+    // 脑突触加速（2026-11-30 广告系统）：本 tick 的全局乘区（采矿/采气/战斗技能经验）。
+    // ⚠️ 离线大 dt 只取**结算时刻单点**判断，不做分段积分 —— 与 1 代 offline-combat.js:948
+    //    `getAdBuffMultiplier(state, adBuffRef)` 同口径，保住 O(1)。
+    const AdBuffRef = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.AdBuff : null;
+    const adMult = AdBuffRef ? AdBuffRef.multiplier(state, now) : 1;
 
     // 舰基自动修复（§14）：受损成员回港后排队修复，每 tick 推进
     const Repair = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Repair : null;
@@ -515,7 +523,7 @@
           if (dsSite) b.band = dsSite.band;
           // ★ 战斗技能经验：1 代副本战斗和普通战斗是同一条循环（combat.js 同一段 tick 经验），
           //   此前这里直接 continue，导致「刷副本完全不涨战斗技能」。现与据点共用 grantCombatSkillXp。
-          grantCombatSkillXp(state, dr, memberById, dr.band || (dsSite && dsSite.band) || 1, dsLayers);
+          grantCombatSkillXp(state, dr, memberById, dr.band || (dsSite && dsSite.band) || 1, dsLayers, adMult);
           continue;
         }
         const focus = (state.combatFocus === nid);
@@ -586,7 +594,7 @@
         let hitLayers = null;
         if (r.damage > 0) hitLayers = applyCombatDamage(state, nid, r.damage).layers;
         // 战斗经验：与死亡空间共用 grantCombatSkillXp（1 代副本战斗与普通战斗是同一条经验循环）
-        grantCombatSkillXp(state, r, memberById, r.band, hitLayers);
+        grantCombatSkillXp(state, r, memberById, r.band, hitLayers, adMult);
         // 战报每 tick 刷新（含波内进度，供 UI 画编队血条）；只写标量，不拼字符串、不建数组
         const b = state.battles[nid] || (state.battles[nid] = { waves: 0, credits: 0, rep: 0, lastTs: 0 });
         b.waves += r.waves;
@@ -716,7 +724,7 @@
         const ImpM = (window.NSK && window.NSK.Engine && window.NSK.Engine.Implants) ? window.NSK.Engine.Implants : null;
         const impCollect = ImpM ? ImpM.collectMult(state, mineKey) : 1;
         const impDouble = ImpM ? ImpM.doubleChanceOf(state, mineKey) : 0;
-        const y = BASE_MINE * skillBonusOf(state, m, mineKey) * abv * dt * ym * effLogi * fitEff * shipEff * bSpeed * (1 + bDouble + impDouble) * impCollect;
+        const y = BASE_MINE * skillBonusOf(state, m, mineKey) * abv * dt * ym * effLogi * fitEff * shipEff * bSpeed * (1 + bDouble + impDouble) * impCollect * adMult;
         state.res[ore] = (state.res[ore] || 0) + y;
         m.skills[mineKey] = (m.skills[mineKey] || 0) + miningXpRate(node, isGas) * dt * passionMult(m, mineKey) * xpMultOf(state, m, mineKey);
 
