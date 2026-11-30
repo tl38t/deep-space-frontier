@@ -2545,7 +2545,7 @@
     const model = techTreeModel();
     const active = state.tech.active;
 
-    let html = "<h2>科技 · 军团研究</h2>";
+    let html = "<h2>科技树</h2>";
 
     // 顶部：编制总览 + 进行中（1 代这里是「科研工时余额 + 进行中 + 可折叠队列」，
     // 本作没有工时货币、也没有队列，就只保留进行中这一条）
@@ -2628,6 +2628,7 @@
       "</div>";
 
     html += '<div class="research-detail" id="nsk-tech-detail">' + techDetailHtml() + "</div>";
+    html += protocolPanelHtml();
     html += implantPanelHtml();
     return html;
   }
@@ -2672,6 +2673,65 @@
     const rest = list.filter(i => !i.sourceSkill && i.source !== "wormholeShop");
     h += '<div class="imp-sec">掉落获得（' + rest.length + ' 枚）</div>';
     h += '<div class="imp-grid">' + rest.map(card).join("") + "</div>";
+    h += "</div>";
+    return h;
+  }
+
+  // 研究协议面板（2026-11-30，1 代 research.js:310-357 三协议）：
+  //   三个开关都受「研究解锁 + 开关」双门槛；未解锁显示灰字。intship 带作业进度与取消，
+  //   autoenh 带成员/次数一键强化。事件走全局 change（.rp-toggle）与 click（data-act）委托。
+  function protocolPanelHtml() {
+    const RP = Engine.ResearchProtocols;
+    if (!RP) return "";
+    const T = Engine.Tech;
+    const P = state.protocols || {};
+    const unlocked = (id) => !!(T && T.levelOf && T.levelOf(state, id) >= 1);
+    function toggle(id, name, hint) {
+      const ok = unlocked(id);
+      return '<label class="row" style="align-items:center;gap:8px;margin:5px 0">'
+        + '<input type="checkbox" class="rp-toggle" data-rp="' + id + '"'
+        + (P[id] ? " checked" : "") + (ok ? "" : " disabled") + ">"
+        + "<b>" + name + "</b><span class=\"dim\">" + esc(hint) + "</span>"
+        + (ok ? "" : '<span class="tag">需先研究</span>') + "</label>";
+    }
+    let h = '<div class="panel"><div class="row"><b>研究协议</b>'
+      + '<span class="dim">研究解锁后开启；离线期间同样生效</span></div>';
+    h += toggle("intship", "一体化造船", "自动补缺件→制造→总装，在下方发起作业");
+    h += toggle("autoenh", "自动强化", "一键连续强化到材料不足");
+    h += toggle("autorepair", "野外自动维修", "考古失败未毁舰时，用舰上维修器当场修复三防");
+
+    // intship 作业控制
+    if (unlocked("intship")) {
+      const job = P.intshipJob;
+      const owned = (state.ships || []).filter(s => s && s.shipId && !s.destroyed);
+      const shipOpts = (Data.Ships ? Data.Ships.all() : []).filter(s => s && s.cost)
+        .map(s => '<option value="' + esc(s.id) + '">' + esc(s.name) + "</option>").join("");
+      h += '<div class="rp-sub"><b>一体化造船作业</b>';
+      if (job && job.active) {
+        const remain = Object.keys(job.componentPlan || {}).length;
+        h += '<div class="dim">进行中：' + esc((Data.Ships.shipById(job.shipId) || {}).name || job.shipId)
+          + " ×" + job.quantity + " · " + (job.phase === "assembly" ? "总装阶段" : "缺件 " + remain + " 种")
+          + ' <button class="sm" type="button" data-act="intshipCancel">取消作业</button></div>';
+      } else {
+        h += '<div class="row" style="gap:6px;flex-wrap:wrap">'
+          + '<select class="rp-ship">' + shipOpts + "</select>"
+          + '<input class="rp-qty" type="number" min="1" max="' + RP.INTSHIP_MAX_QTY + '" value="1" style="width:64px">'
+          + '<button class="sm" type="button" data-act="intshipStart">开始一体化造船</button></div>'
+          + '<div class="dim">按目标舰的部件缺口自动制造，齐全后自动总装。需总装船坞有空槽。</div>';
+      }
+      h += "</div>";
+    }
+    // autoenh 一键强化
+    if (unlocked("autoenh")) {
+      const members = (state.members || []).filter(m => !m.destroyed && m.shipId);
+      const mOpts = members.map(m => '<option value="' + esc(m.id) + '">' + esc(m.name) + "</option>").join("");
+      h += '<div class="rp-sub"><b>一键自动强化</b>'
+        + '<div class="row" style="gap:6px;flex-wrap:wrap">'
+        + '<select class="rp-member">' + mOpts + "</select>"
+        + '<input class="rp-attempts" type="number" min="0" value="0" style="width:80px" title="0 = 跑到材料不足">'
+        + '<button class="sm" type="button" data-act="autoenhRun">连续强化</button></div>'
+        + '<div class="dim">次数填 0 表示一直强化到材料不足（受总装船坞槽位限制）。</div></div>';
+    }
     h += "</div>";
     return h;
   }
@@ -4121,7 +4181,7 @@
       const r = Engine.Tech.start(state, a, Date.now());
       if (!r.ok) toast(r.err || "无法开始研究");
       else {
-        toast("开始研究「" + r.node.name + "」，" + fmtSpan(r.node.sec * (1 - (r.base || 0))) + "后完成" +
+        toast("开始研究「" + r.node.name + "」，" + fmtSpan((r.fullSec || r.node.sec) * (1 - (r.base || 0))) + "后完成" +
           (r.base > 0 ? "（承接已保留的 " + Math.round(r.base * 100) + "% 进度）" : ""));
         techDetailId = null;
       }
@@ -4132,6 +4192,36 @@
       if (!r.ok) toast(r.err || "没有可取消的研究");
       else toast("已取消「" + (r.node ? r.node.name : r.id) + "」：保留 " +
         Math.round(r.progress * 100) + "% 进度，星币不退");
+      renderView();
+    }
+    // ★ 2026-11-30 研究协议操作
+    else if (cmd === "intshipStart") {
+      const RP = Engine.ResearchProtocols;
+      const view = document.querySelector("#view") || document.querySelector(".view") || document.body;
+      const shipSel = view.querySelector(".rp-ship");
+      const qtyIn = view.querySelector(".rp-qty");
+      const shipId = shipSel ? shipSel.value : null;
+      const qty = qtyIn ? parseInt(qtyIn.value, 10) : 1;
+      if (!RP) { toast("协议模块未加载"); return; }
+      const r = RP.startIntship(state, shipId, qty, Date.now());
+      toast(r.ok ? "一体化造船作业已建立：自动补缺件→制造→总装" : (r.err || "无法建立作业"));
+      renderView();
+    }
+    else if (cmd === "intshipCancel") {
+      const RP = Engine.ResearchProtocols;
+      if (RP) { RP.cancelIntship(state); toast("造船作业已取消（已造出的部件保留）"); }
+      renderView();
+    }
+    else if (cmd === "autoenhRun") {
+      const RP = Engine.ResearchProtocols;
+      const view = document.querySelector("#view") || document.querySelector(".view") || document.body;
+      const mSel = view.querySelector(".rp-member");
+      const aIn = view.querySelector(".rp-attempts");
+      const memberId = mSel ? mSel.value : null;
+      const attempts = aIn ? parseInt(aIn.value, 10) : 0;
+      if (!RP) { toast("协议模块未加载"); return; }
+      const r = RP.runAutoEnhance(state, memberId, isFinite(attempts) ? attempts : 0, Date.now());
+      toast(r.ok ? "已排入 " + r.attempts + " 次自动强化（走总装船坞队列）" : (r.err || "无法强化"));
       renderView();
     }
     else if (cmd === "upgrade") {
@@ -4549,6 +4639,17 @@
         if (!Arch || !Arch.protocolUnlocked(state, kind)) { toast("需先研究「" + (kind === "autosell" ? "文物自动出售协议" : "文物自动兑换协议") + "」科技"); renderView(); return; }
         Arch.ensureArch(state).protocols[kind] = !!ap.checked;
         toast(ap.checked ? "协议已开启，成功解析后自动结算" : "协议已关闭");
+        renderView(); return;
+      }
+      // ★ 2026-11-30 研究协议开关：只写 state.protocols，引擎按解锁+开关双门槛执行
+      const rp = e.target.closest(".rp-toggle");
+      if (rp) {
+        const kind = rp.getAttribute("data-rp");
+        const T = Engine.Tech;
+        if (!T || T.levelOf(state, kind) < 1) { toast("需先研究对应协议科技"); renderView(); return; }
+        state.protocols = state.protocols || {};
+        state.protocols[kind] = !!rp.checked;
+        toast(rp.checked ? "协议已开启（离线期间同样生效）" : "协议已关闭");
         renderView(); return;
       }
       // ★ S6 装置自动续费：勾选只改开关，数字框只改储备金（两者互不覆盖）

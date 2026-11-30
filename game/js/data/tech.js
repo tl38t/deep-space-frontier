@@ -59,6 +59,7 @@
   // 主研究树的列（1 代用「时代 era」分列，本作用「分类」分列，其余布局/连线算法完全同构）。
   // 列顺序 = 屏幕从左到右；color 是列头条的底色（1 代也是每列一个色块）。
   const COLS = [
+    { cat: "foundation", label: "基础", code: "FOUNDATION", color: "#23323a" },
     { cat: "combat", label: "战斗", code: "COMBAT", color: "#4a2430" },
     { cat: "industry", label: "工业", code: "INDUSTRY", color: "#4a3a22" },
     { cat: "logistics", label: "后勤", code: "LOGISTICS", color: "#1f3d4a" },
@@ -188,17 +189,18 @@
       desc: "回收跃迁余辉、优化曲速包络，让每次跃迁少喝一口燃料。",
     },
     // ★ 2026-11-27 行星财政管理：1 代 research.js:281 planfin 逐值（每级 -1.8%，5 级 -9%）。
-    //   1 代前置 dataan@1，本作无对应节点 → 设为根节点；cost/sec 为本作提议值（待标定）。
-    //   消费点现成：sites.js renewCostOf 已走 Tech.bonusSum(state,"planCost")，无需改引擎。
+    //   前置 dataan@1 照 1 代 research.js:282（本作 dataan 已于 11-30 补入 foundation 列）。
+    //   cost/sec 为本作提议值（待标定）。消费点现成：sites.js renewCostOf 已走 Tech.bonusSum(state,"planCost")。
     //   另作考古协议 autosell/autoconv 的前置（1 代要求 planfin@4）。
     {
       id: "planfin",
       name: "行星财政管理",
       cat: "logistics",
       maxLevel: 5,
-      requires: [],
+      requires: [{ id: "dataan", level: 1 }],
       cost: { credits: 10000 },
       sec: 45 * 60,
+      secByLevel: [1977.79,5933.36,17800.08,53400.25,160200.76],
       xp: 50,                    // 45 min 档，每级 50（全树定稿分档）
       bonus: { planCost: 0.018 },
       effects: [
@@ -216,8 +218,9 @@
     //   本作无这两列 → 统一归 logistics（不新增列，避免改 UI 布局；planfin 同列）。
     //   cost/sec 为本作提议值待标定；xp 按 45min→50 / 60min→60 档。
     {
-      id: "arch", name: "遗迹分析效率", cat: "logistics", maxLevel: 5, requires: [],
+      id: "arch", name: "遗迹分析效率", cat: "logistics", maxLevel: 5, requires: [{ id: "syseng", level: 1 }],
       cost: { credits: 9000 }, sec: 45 * 60, xp: 50,
+      secByLevel: [1977.79,5933.36,17800.08,53400.25,160200.76],
       bonus: { archEff: 0.012 },
       effects: ["考古效率 +1.2%", "效率 +2.4%（累计）", "效率 +3.6%（累计）", "效率 +4.8%（累计）", "效率 +6%（累计）"],
       desc: "提升遗址解析速度；与深层解析同乘区相加。",
@@ -225,20 +228,23 @@
     {
       id: "deeparch", name: "深层遗迹解析", cat: "logistics", maxLevel: 5, requires: [{ id: "arch", level: 5 }],
       cost: { credits: 18000 }, sec: 60 * 60, xp: 60,
+      secByLevel: [1977.79,5933.36,17800.08,53400.25,160200.76],
       bonus: { archEff: 0.024 },
       effects: ["考古效率 +2.4%", "效率 +4.8%（累计）", "效率 +7.2%（累计）", "效率 +9.6%（累计）", "效率 +12%（累计）"],
       desc: "深层遗迹的高密度数据结构解析，大幅压缩考古周期。",
     },
     {
-      id: "signal", name: "信号解析", cat: "logistics", maxLevel: 5, requires: [{ id: "arch", level: 1 }],
+      id: "signal", name: "信号解析", cat: "logistics", maxLevel: 5, requires: [{ id: "dataan", level: 1 }],
       cost: { credits: 8000 }, sec: 45 * 60, xp: 50,
+      secByLevel: [1977.79,5933.36,17800.08,53400.25,160200.76],
       bonus: { archSuccess: 0.006 },
       effects: ["考古成功率 +0.6pp", "成功率 +1.2pp（累计）", "+1.8pp", "+2.4pp", "+3pp"],
       desc: "提高信号解码准确率，直接抬升遗址解析成功率。",
     },
     {
-      id: "backlash", name: "反冲隔离", cat: "logistics", maxLevel: 5, requires: [{ id: "arch", level: 1 }],
+      id: "backlash", name: "反冲隔离", cat: "logistics", maxLevel: 5, requires: [{ id: "matsci", level: 1 }],
       cost: { credits: 8000 }, sec: 45 * 60, xp: 50,
+      secByLevel: [1977.79,5933.36,17800.08,53400.25,160200.76],
       bonus: { backlash: 0.012 },
       effects: ["反噬伤害 -1.2%", "伤害 -2.4%（累计）", "-3.6%", "-4.8%", "-6%"],
       desc: "降低遗迹反噬对舰体的破坏性。",
@@ -246,6 +252,7 @@
     {
       id: "probe", name: "探针经济学", cat: "logistics", maxLevel: 5, requires: [{ id: "signal", level: 2 }],
       cost: { credits: 12000 }, sec: 60 * 60, xp: 60,
+      secByLevel: [1977.79,5933.36,17800.08,53400.25,160200.76],
       bonus: { probe: 0.012 },
       effects: ["探针消耗 -1.2%", "消耗 -2.4%（累计）", "-3.6%", "-4.8%", "-6%"],
       desc: "优化探针使用，每周期攒下的小数节省会累计到免扣一整支。",
@@ -253,6 +260,7 @@
     {
       id: "dataarch", name: "数据归档", cat: "logistics", maxLevel: 5, requires: [{ id: "signal", level: 3 }, { id: "probe", level: 3 }],
       cost: { credits: 20000 }, sec: 60 * 60, xp: 60,
+      secByLevel: [1977.79,5933.36,17800.08,53400.25,160200.76],
       bonus: { archExp: 0.012 },
       effects: ["考古经验 +1.2%", "经验 +2.4%（累计）", "+3.6%", "+4.8%", "+6%"],
       desc: "优化考古数据的存储与分析效率；也是文物自动协议的前置。",
@@ -261,6 +269,7 @@
       id: "autosell", name: "文物自动出售协议", cat: "logistics", maxLevel: 1,
       requires: [{ id: "dataarch", level: 4 }, { id: "planfin", level: 4 }],
       cost: { credits: 24000 }, sec: 45 * 60, xp: 50,
+      secByLevel: [5493.85],
       bonus: {},
       effects: ["解锁自动出售协议"],
       desc: "研究后可在考古面板开启：每次成功周期自动把普通/独特文物换成星币。校准基体永不自动处理。",
@@ -269,6 +278,7 @@
       id: "autoconv", name: "文物自动兑换协议", cat: "logistics", maxLevel: 1,
       requires: [{ id: "dataarch", level: 5 }, { id: "planfin", level: 4 }],
       cost: { credits: 30000 }, sec: 60 * 60, xp: 60,
+      secByLevel: [5493.85],
       bonus: {},
       effects: ["解锁自动兑换协议"],
       desc: "研究后可在考古面板开启：每次成功周期自动把功勋信标换成功勋。",
@@ -407,6 +417,7 @@
       requires: [],
       cost: { credits: 8000 },
       sec: 30 * 60,
+      secByLevel: [1318.52],
       xp: 40,
       bonus: null,
       effects: ["解锁发明研究分支（改装件强化）"],
@@ -420,6 +431,7 @@
       requires: [{ id: "inv_root", level: 1 }],
       cost: { credits: 15000 },
       sec: 45 * 60,
+      secByLevel: [2197.54],
       xp: 50,
       bonus: null,
       effects: ["卓越品质概率 +10%"],
@@ -433,6 +445,7 @@
       requires: [{ id: "inv_rig_quality", level: 1 }],
       cost: { credits: 30000 },
       sec: 60 * 60,
+      secByLevel: [329.63,988.89,2966.68,8900.04,26700.13],
       xp: 60,
       bonus: null,
       effects: ["强化成功率 +2%", "强化成功率 +4%", "强化成功率 +6%", "强化成功率 +8%", "强化成功率 +10%"],
@@ -446,6 +459,7 @@
       requires: [{ id: "inv_rig_theory", level: 3 }],
       cost: { credits: 45000 },
       sec: 60 * 60,
+      secByLevel: [329.63,988.89,2966.68,8900.04,26700.13],
       xp: 60,
       bonus: null,
       effects: ["焦点命中 +2%", "焦点命中 +4%", "焦点命中 +6%", "焦点命中 +8%", "焦点命中 +10%"],
@@ -459,6 +473,7 @@
       requires: [{ id: "inv_rig_focus", level: 3 }],
       cost: { credits: 60000 },
       sec: 2 * 3600,
+      secByLevel: [329.63,988.89,2966.68,8900.04,26700.13],
       xp: 120,
       bonus: null,
       effects: ["3% 几率免耗校准基体", "6% 几率免耗校准基体", "9% 几率免耗校准基体", "12% 几率免耗校准基体", "15% 几率免耗校准基体"],
@@ -475,6 +490,7 @@
       requires: [{ id: "inv_root", level: 1 }],
       cost: { credits: 18000 },
       sec: 45 * 60,
+      secByLevel: [329.63,988.89,2966.68,8900.04,26700.13],
       xp: 50,
       bonus: null,
       effects: ["解码额外产出概率 +1%", "解码额外产出概率 +2%", "解码额外产出概率 +3%", "解码额外产出概率 +4%", "解码额外产出概率 +5%"],
@@ -488,6 +504,7 @@
       requires: [{ id: "inv_root", level: 1 }],
       cost: { credits: 20000 },
       sec: 45 * 60,
+      secByLevel: [879.02,2637.05,7911.15],
       xp: 50,
       bonus: null,
       effects: ["单次批量上限 ×5", "单次批量上限 ×10", "单次批量上限 ×25（解锁自动解码协议）"],
@@ -501,6 +518,7 @@
       requires: [{ id: "inv_dec_bulk", level: 3 }],
       cost: { credits: 40000 },
       sec: 90 * 60,
+      secByLevel: [5493.85],
       xp: 60,
       bonus: null,
       effects: ["解锁自动解码开关（默认关）"],
@@ -519,6 +537,7 @@
       requires: [{ id: "inv_root", level: 1 }],
       cost: { credits: 18000 },
       sec: 45 * 60,
+      secByLevel: [329.63,988.89,2966.68,8900.04,26700.13],
       xp: 50,
       bonus: null,
       effects: ["实验室速度 +5%", "实验室速度 +10%", "实验室速度 +15%", "实验室速度 +20%", "实验室速度 +25%"],
@@ -532,6 +551,7 @@
       requires: [{ id: "inv_lab_speed", level: 3 }],
       cost: { credits: 32000 },
       sec: 60 * 60,
+      secByLevel: [329.63,988.89,2966.68,8900.04,26700.13],
       xp: 60,
       bonus: null,
       effects: ["5% 几率免耗改装图纸", "10% 几率免耗改装图纸", "15% 几率免耗改装图纸", "20% 几率免耗改装图纸", "25% 几率免耗改装图纸"],
@@ -545,6 +565,7 @@
       requires: [{ id: "inv_lab_speed", level: 3 }],
       cost: { credits: 24000 },
       sec: 60 * 60,
+      secByLevel: [879.02,2637.05,7911.15],
       xp: 60,
       bonus: null,
       effects: ["星币 / 循环 −400", "星币 / 循环 −800", "星币 / 循环 −1200"],
@@ -558,10 +579,228 @@
       requires: [{ id: "inv_lab_matrix", level: 3 }, { id: "inv_lab_reduce", level: 3 }],
       cost: { credits: 70000 },
       sec: 2.5 * 3600,
+      secByLevel: [5493.85],
       xp: 120,
       bonus: null,
       effects: ["蓝图循环经验 ×1.25"],
       desc: "每个蓝图循环获得的科研经验 ×1.25（向上取整）；科研等级随之上升，反哺蓝图解锁门槛与改装件强化的成功率、焦点命中（跨支柱协同）。",
+    },
+
+    // ===== 1 代主树补完（2026-11-30，A 方案第一批 14 节点）=====
+    // 时长逐值照 1 代 durationByLevel（secByLevel 引擎优先取，sec 保留首级值兼容旧探针）。
+    // 效果逐值照 1 代 bonus.group / perLevel（见 research.js）；本作引擎只认 bonus 键，
+    // 故 group 名即 bonus 键，perLevel 即每级增量。xp 按本作 45min→50 / 60min→60 定稿分档。
+    // 基础层：1 代 foundation 分类、flat 2%（非每级）；本作 maxLevel=1，bonusSum 每级×1 等价。
+    {
+      id: "syseng", name: "系统工程", cat: "foundation", maxLevel: 1, requires: [],
+      cost: { credits: 8000 }, sec: 1318.52, secByLevel: [1318.52], xp: 40,
+      bonus: { allMining: 0.02 },
+      effects: ["所有采集效率 +2%"],
+      desc: "基础工程方法论，为所有科技领域提供理论支撑。",
+    },
+    {
+      id: "matsci", name: "材料科学", cat: "foundation", maxLevel: 1, requires: [],
+      cost: { credits: 8000 }, sec: 1318.52, secByLevel: [1318.52], xp: 40,
+      bonus: { allMfg: 0.02 },
+      effects: ["所有制造效率 +2%"],
+      desc: "研究材料的微观结构与宏观性能。",
+    },
+    {
+      id: "dataan", name: "数据分析", cat: "foundation", maxLevel: 1, requires: [],
+      cost: { credits: 8000 }, sec: 1318.52, secByLevel: [1318.52], xp: 40,
+      bonus: { allWeapon: 0.02 },
+      effects: ["全武器伤害 +2%"],
+      desc: "大规模数据处理与模式识别技术。",
+    },
+    {
+      id: "autocon", name: "自动控制", cat: "foundation", maxLevel: 1, requires: [],
+      cost: { credits: 8000 }, sec: 1318.52, secByLevel: [1318.52], xp: 40,
+      bonus: { archEff: 0.02 },
+      effects: ["考古效率 +2%"],
+      desc: "自动化系统与反馈控制理论。与遗迹分析效率同乘区相加。",
+    },
+
+    // 战斗层：1 代 combat/firectrl/defense/repair rank 1.1 五级。
+    {
+      id: "combat_theory", name: "作战理论", cat: "combat", maxLevel: 5, requires: [{ id: "syseng", level: 1 }, { id: "matsci", level: 1 }],
+      cost: { credits: 12000 }, sec: 2417.3,
+      secByLevel: [2417.3, 7251.89, 21755.66, 65266.98, 195800.93], xp: 50,
+      bonus: { combatExp: 0.012 },
+      effects: ["战斗经验 +1.2%", "+2.4%", "+3.6%", "+4.8%", "+6%"],
+      desc: "提升战斗经验获取效率；作用于四门战斗技能（含电容管理）。",
+    },
+    {
+      id: "firectrl", name: "火控预测", cat: "combat", maxLevel: 5, requires: [{ id: "combat_theory", level: 2 }],
+      cost: { credits: 12000 }, sec: 2417.3,
+      secByLevel: [2417.3, 7251.89, 21755.66, 65266.98, 195800.93], xp: 50,
+      bonus: { weaponDmg: 0.006 },
+      effects: ["武器伤害 +0.6%", "+1.2%", "+1.8%", "+2.4%", "+3%"],
+      desc: "提高武器命中预测精度；按 1 代真值作用于伤害（group=weaponDmg）。",
+    },
+    {
+      id: "defense_engineering", name: "防御工程", cat: "combat", maxLevel: 5, requires: [{ id: "combat_theory", level: 2 }],
+      cost: { credits: 12000 }, sec: 2417.3,
+      secByLevel: [2417.3, 7251.89, 21755.66, 65266.98, 195800.93], xp: 50,
+      bonus: { tierHp: 0.006 },
+      effects: ["舰船三围容量 +0.6%", "+1.2%", "+1.8%", "+2.4%", "+3%"],
+      desc: "增强舰船综合防御能力。按项目铁律：容量不是减伤。",
+    },
+    {
+      id: "battlefield_repair", name: "战场维修理论", cat: "combat", maxLevel: 5, requires: [{ id: "defense_engineering", level: 3 }],
+      cost: { credits: 12000 }, sec: 2417.3,
+      secByLevel: [2417.3, 7251.89, 21755.66, 65266.98, 195800.93], xp: 50,
+      bonus: { repair: 0.012 },
+      effects: ["主动维修效率 +1.2%", "+2.4%", "+3.6%", "+4.8%", "+6%"],
+      desc: "提升主动维修效率，与装备/舰船维修乘区平行叠加。",
+    },
+
+    // 战斗专精层（2026-11-30 补全）：1 代 research.js:215-270 七个节点逐值，
+    //   时长同为 rank 1.1 五级曲线；bonus 组名与 1 代 COMBAT_RESEARCH_GROUPS
+    //   （selectors.js:2457-2471）一致：伤害按武器类型、容量按层，tactical 同时进两边。
+    {
+      id: "laser_spec", name: "激光物理", cat: "combat", maxLevel: 5, requires: [{ id: "firectrl", level: 3 }],
+      cost: { credits: 12000 }, sec: 2417.3,
+      secByLevel: [2417.3, 7251.89, 21755.66, 65266.98, 195800.93], xp: 50,
+      bonus: { laserDmg: 0.012 },
+      effects: ["激光伤害 +1.2%", "+2.4%", "+3.6%", "+4.8%", "+6%"],
+      desc: "研究激光武器能量输出；与全武器伤害、火控预测同组相加。",
+    },
+    {
+      id: "missile_spec", name: "导弹动力学", cat: "combat", maxLevel: 5, requires: [{ id: "firectrl", level: 3 }],
+      cost: { credits: 12000 }, sec: 2417.3,
+      secByLevel: [2417.3, 7251.89, 21755.66, 65266.98, 195800.93], xp: 50,
+      bonus: { missileDmg: 0.012 },
+      effects: ["导弹伤害 +1.2%", "+2.4%", "+3.6%", "+4.8%", "+6%"],
+      desc: "优化导弹飞行与制导；与全武器伤害、火控预测同组相加。",
+    },
+    {
+      id: "proj_spec", name: "射弹弹道学", cat: "combat", maxLevel: 5, requires: [{ id: "firectrl", level: 3 }],
+      cost: { credits: 12000 }, sec: 2417.3,
+      secByLevel: [2417.3, 7251.89, 21755.66, 65266.98, 195800.93], xp: 50,
+      bonus: { projDmg: 0.012 },
+      effects: ["射弹伤害 +1.2%", "+2.4%", "+3.6%", "+4.8%", "+6%"],
+      desc: "改进射弹武器的弹道特性；本作火炮沿用 1 代 projDmg 组。",
+    },
+    {
+      id: "shield_spec", name: "护盾谐振", cat: "combat", maxLevel: 5, requires: [{ id: "defense_engineering", level: 3 }],
+      cost: { credits: 12000 }, sec: 2417.3,
+      secByLevel: [2417.3, 7251.89, 21755.66, 65266.98, 195800.93], xp: 50,
+      bonus: { shield: 0.012 },
+      effects: ["护盾容量 +1.2%", "+2.4%", "+3.6%", "+4.8%", "+6%"],
+      desc: "优化护盾发生器频率；只加护盾层，与防御工程同组相加，不是减伤。",
+    },
+    {
+      id: "armor_spec", name: "装甲复合材料", cat: "combat", maxLevel: 5, requires: [{ id: "defense_engineering", level: 3 }],
+      cost: { credits: 12000 }, sec: 2417.3,
+      secByLevel: [2417.3, 7251.89, 21755.66, 65266.98, 195800.93], xp: 50,
+      bonus: { armor: 0.012 },
+      effects: ["装甲容量 +1.2%", "+2.4%", "+3.6%", "+4.8%", "+6%"],
+      desc: "研发新型装甲合金；只加装甲层，与防御工程同组相加，不是减伤。",
+    },
+    {
+      id: "structure_spec", name: "结构应力控制", cat: "combat", maxLevel: 5, requires: [{ id: "defense_engineering", level: 3 }],
+      cost: { credits: 12000 }, sec: 2417.3,
+      secByLevel: [2417.3, 7251.89, 21755.66, 65266.98, 195800.93], xp: 50,
+      bonus: { structure: 0.012 },
+      effects: ["结构容量 +1.2%", "+2.4%", "+3.6%", "+4.8%", "+6%"],
+      desc: "改进舰船骨架结构；只加结构层，与防御工程同组相加，不是减伤。",
+    },
+    {
+      id: "tactical", name: "综合战术模型", cat: "combat", maxLevel: 5, requires: [{ id: "firectrl", level: 3 }, { id: "defense_engineering", level: 3 }],
+      cost: { credits: 12000 }, sec: 2417.3,
+      secByLevel: [2417.3, 7251.89, 21755.66, 65266.98, 195800.93], xp: 50,
+      bonus: { tactical: 0.003 },
+      effects: ["伤害与三层生命 +0.3%", "+0.6%", "+0.9%", "+1.2%", "+1.5%"],
+      desc: "火控与防御的交叉研究；同一组加成同时进武器伤害与三层容量。",
+    },
+
+    // 工业层（合并版）：1 代 8 节点 → 3 节点。mining_all 合并 mine+gas；
+    //   prod_all 合并 boostereng+shipcomp+shipasm（本作 smelt_1/manu_1 顶替原 smelt/equipeng）。
+    //   时长取 rank 1.0 五级曲线；加成为「两路相加」故每路增量沿用 1 代 1.2%。
+    //   前置按 1 代映射取并集：mining_all ← syseng@1 + matsci@1（mine/gas 各自的根）；
+    //   prod_all ← dataan@1 + mine@3(→mining_all@3) + smelt@3(→smelt_1@3)；
+    //   reclaim ← smelt@3(→smelt_1@3) + equipeng@3(→manu_1 满级 2)。
+    {
+      id: "mining_all", name: "采矿学", cat: "industry", maxLevel: 5, requires: [{ id: "syseng", level: 1 }, { id: "matsci", level: 1 }],
+      cost: { credits: 14000 }, sec: 2197.54,
+      secByLevel: [2197.54, 6592.62, 19777.87, 59333.62, 178000.85], xp: 50,
+      bonus: { mining: 0.012, gas: 0.012 },
+      effects: ["采矿/采气效率 +1.2%", "+2.4%", "+3.6%", "+4.8%", "+6%"],
+      desc: "合并 1 代「采矿理论」「气云动力学」：矿与气两条采集线同步提升。",
+    },
+    {
+      id: "prod_all", name: "生产工程", cat: "industry", maxLevel: 5, requires: [{ id: "dataan", level: 1 }, { id: "mining_all", level: 3 }, { id: "smelt_1", level: 3 }],
+      cost: { credits: 16000 }, sec: 2197.54,
+      secByLevel: [2197.54, 6592.62, 19777.87, 59333.62, 178000.85], xp: 50,
+      bonus: { booster: 0.012, shipComp: 0.012, shipAsm: 0.012 },
+      effects: ["增强剂/部件/总装制造速度 +1.2%", "+2.4%", "+3.6%", "+4.8%", "+6%"],
+      desc: "合并 1 代「增强剂工程理论」「舰船组件工程」「舰船装配工程」。",
+    },
+    {
+      id: "reclaim", name: "拆解回收工程", cat: "industry", maxLevel: 5, requires: [{ id: "smelt_1", level: 3 }, { id: "manu_1", level: 2 }],
+      cost: { credits: 14000 }, sec: 2197.54,
+      secByLevel: [2197.54, 6592.62, 19777.87, 59333.62, 178000.85], xp: 50,
+      bonus: { reclaim: 0.01 },
+      effects: ["拆解回收率 +1%", "+2%", "+3%", "+4%", "+5%"],
+      desc: "优化残骸与组件的逆向拆解工艺，在冶炼技能决定的回收率上按每级 +1 个百分点叠加，合计封顶 100%。",
+    },
+
+    // 后勤层：1 代 englog/planind rank 0.9 五级 + planauto 单级解锁。
+    //   前置按 1 代映射：englog 原 syseng@1+fuellog@2，本作无维护燃料节点 → 仅留 syseng@1；
+    //   planauto 原 planfin@5+planind@5+fuellog@4+autocon@1，缺 fuellog → 保留其余三项。
+    {
+      id: "englog", name: "工程统筹", cat: "logistics", maxLevel: 5, requires: [{ id: "syseng", level: 1 }],
+      cost: { credits: 14000 }, sec: 1977.79,
+      secByLevel: [1977.79, 5933.36, 17800.08, 53400.25, 160200.76], xp: 50,
+      bonus: { build: 0.018 },
+      effects: ["空间站建造效率 +1.8%", "+3.6%", "+5.4%", "+7.2%", "+9%"],
+      desc: "提高空间站建设工程效率，作用于舰基模块/舰船/强化的建造队列。",
+    },
+    {
+      id: "planind", name: "行星工业管理", cat: "logistics", maxLevel: 5, requires: [{ id: "planfin", level: 2 }],
+      cost: { credits: 14000 }, sec: 1977.79,
+      secByLevel: [1977.79, 5933.36, 17800.08, 53400.25, 160200.76], xp: 50,
+      bonus: { planProd: 0.018 },
+      effects: ["行星基地生产效率 +1.8%", "+3.6%", "+5.4%", "+7.2%", "+9%"],
+      desc: "提高行星基地采集装置的产率，与芯片/植入体行星乘区平行叠加。",
+    },
+    {
+      id: "planauto", name: "行星维护自动化", cat: "logistics", maxLevel: 1, requires: [{ id: "planfin", level: 5 }, { id: "planind", level: 5 }, { id: "autocon", level: 1 }],
+      cost: { credits: 30000 }, sec: 5493.85, secByLevel: [5493.85], xp: 60,
+      bonus: {},
+      effects: ["解锁行星采集装置自动续费"],
+      desc: "研究后可在行星面板开启自动续费（sites.js 已预留解锁钩子）。",
+    },
+
+    // ★ 2026-11-30 协议节点补完（1 代 research.js:310-357）：
+    //   maxLevel 1 / type 解锁型 / bonus 空 / rank protocol=2.5 → sec 5493.85，逐值照 1 代。
+    //   前置映射：1 代 shipcomp/shipasm/boostereng 三节点本作合并为 prod_all（生产工程）；
+    //   mine/gas→mining_all、smelt→smelt_1、equipeng→manu_1、
+    //   repair→battlefield_repair、combat→combat_theory、backlash→backlash。
+    //   本作各前置节点满级低于 1 代 5 级，等级按「本作满级」取（同 reclaim 的 equipeng 处理）。
+    {
+      id: "intship", name: "一体化造船协议", cat: "logistics", maxLevel: 1,
+      requires: [{ id: "prod_all", level: 5 }, { id: "mining_all", level: 5 }, { id: "smelt_1", level: 3 }, { id: "manu_1", level: 2 }],
+      cost: { credits: 36000 }, sec: 5493.85, secByLevel: [5493.85], xp: 70,
+      bonus: {},
+      effects: ["解锁一体化造船：自动补缺件→制造→总装"],
+      desc: "研究后可在总装船坞开启：选定舰船与数量，自动计算缺少的部件，依次制造，齐全后自动总装。",
+    },
+    {
+      id: "autoenh", name: "自动强化协议", cat: "logistics", maxLevel: 1,
+      requires: [{ id: "prod_all", level: 5 }, { id: "mining_all", level: 5 }, { id: "smelt_1", level: 3 }, { id: "manu_1", level: 2 }],
+      cost: { credits: 38000 }, sec: 5493.85, secByLevel: [5493.85], xp: 70,
+      bonus: {},
+      effects: ["解锁自动强化：一键连续强化到材料耗尽"],
+      desc: "研究后可在强化页开启：消费仓库已有材料，对选定成员自动连续执行舰船强化，直到材料不足或达到次数上限。",
+    },
+    {
+      id: "autorepair", name: "野外自动维修协议", cat: "logistics", maxLevel: 1,
+      requires: [{ id: "backlash", level: 5 }, { id: "battlefield_repair", level: 5 }, { id: "combat_theory", level: 4 }],
+      cost: { credits: 32000 }, sec: 5493.85, secByLevel: [5493.85], xp: 70,
+      bonus: {},
+      effects: ["解锁野外自动维修：考古反噬后自动修复三防"],
+      desc: "研究后可在舰队面板开启：考古失败但未毁舰时，用舰上维修器当场修复护盾/装甲/结构（燃料已在装船时按维修器预付，不重复扣）。",
     },
   ];
 

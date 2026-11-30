@@ -80,7 +80,10 @@
     // 植入体·行星加速（1 代 planetSpeed ×1.05）：独立乘区，与芯片同为「产出侧」。
     const ImpM = E ? E.Implants : null;
     const impPlanet = (ImpM && ImpM.bonuses) ? (ImpM.bonuses(state).planetSpeed || 1) : 1;
-    return SITE_RATE * levelMult(site.level) * rich * chipMult * impPlanet;
+    // 1 代主树补完·行星工业管理（2026-11-30）：planProd 科研乘子作用于采集装置产率。
+    const T = _Tech();
+    const planProd = (T && T.planProdMult) ? T.planProdMult(state) : 1;
+    return SITE_RATE * levelMult(site.level) * rich * chipMult * impPlanet * planProd;
   }
   function capOf(rate) { return rate * BUFFER_HOURS * 3600; }
   function capOfSite(state, bodyId) {

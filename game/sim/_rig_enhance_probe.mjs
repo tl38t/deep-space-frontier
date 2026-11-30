@@ -35,15 +35,15 @@ for (const id of ["inv_root", "inv_rig_quality", "inv_rig_theory", "inv_rig_focu
   ok("节点存在 " + id, !!T.byId(id));
 }
 ok("invention 节点 12 个（三支柱齐备）", T.all().filter(n => T.packOf(n) === "invention").length === 12);
-ok("主树 25 节点未动", T.all().filter(n => T.packOf(n) === "main").length === 25);
+ok("主树 49 节点（原 25 + 补完 14 + 专精 7 + 协议 3）", T.all().filter(n => T.packOf(n) === "main").length === 49);
 ok("invention 覆盖 era 0~4", [...new Set(T.all().filter(n => T.packOf(n) === "invention").map(n => n.era))].sort().join(",") === "0,1,2,3,4");
 // 区内列号：发明按 era、主树按 cat
 ok("colOf inv_root=0", T.colOf(T.byId("inv_root")) === 0);
 ok("colOf inv_rig_theory=2", T.colOf(T.byId("inv_rig_theory")) === 2);
 ok("colOf inv_rig_catalyst=4", T.colOf(T.byId("inv_rig_catalyst")) === 4);
-ok("colOf 主树回归 combat=0", T.colOf(T.byId("combat_squad_1")) === 0);
-ok("colOf 主树回归 titan=3", T.colOf(T.byId("titan_command")) === 3);
-ok("colsOf main=4 列", T.colsOf("main").length === 4);
+ok("colOf 主树回归 combat=1", T.colOf(T.byId("combat_squad_1")) === 1);
+ok("colOf 主树回归 titan=4", T.colOf(T.byId("titan_command")) === 4);
+ok("colsOf main=5 列（含 foundation）", T.colsOf("main").length === 5);
 ok("colsOf invention=5 列", T.colsOf("invention").length === 5);
 // 前置链逐条照 1 代
 ok("theory←quality Lv1", T.byId("inv_rig_theory").requires[0].id === "inv_rig_quality" && T.byId("inv_rig_theory").requires[0].level === 1);

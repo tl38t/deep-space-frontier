@@ -68,9 +68,9 @@ console.log("[① 数据完整性]");
     const n = Data.Tech.byId(id);
     ok("节点 " + id + " 存在且含 bonus." + expectBonus[id], !!n && n.bonus && typeof n.bonus[expectBonus[id]] === "number", n && n.bonus);
   }
-  ok("combat_aim 归战斗列(col 0)", Data.Tech.colOf(Data.Tech.byId("combat_aim")) === 0);
-  ok("smelt_1 归工业列(col 1)", Data.Tech.colOf(Data.Tech.byId("smelt_1")) === 1);
-  ok("hop_1 归后勤列(col 2)", Data.Tech.colOf(Data.Tech.byId("hop_1")) === 2);
+  ok("combat_aim 归战斗列(col 1)", Data.Tech.colOf(Data.Tech.byId("combat_aim")) === 1);
+  ok("smelt_1 归工业列(col 2)", Data.Tech.colOf(Data.Tech.byId("smelt_1")) === 2);
+  ok("hop_1 归后勤列(col 3)", Data.Tech.colOf(Data.Tech.byId("hop_1")) === 3);
   const bn = Data.Tech.byId("bounty_1");
   ok("bounty_1 前置 combat_squad_1 Lv1", bn.requires.length === 1 && bn.requires[0].id === "combat_squad_1" && bn.requires[0].level === 1, bn.requires);
   ok("combat_aim 前置 combat_squad_1 Lv1", Data.Tech.byId("combat_aim").requires[0].id === "combat_squad_1");

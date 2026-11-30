@@ -583,6 +583,18 @@
     const rem = Number(A.probeSavingRemainder);
     A.probeSavingRemainder = (isFinite(rem) && rem > 0) ? (rem - Math.floor(rem)) : 0;
 
+    // ★ 2026-11-30 研究协议状态（幂等补字段，不升 STATE_VERSION）
+    //   · 三个开关强制布尔；旧档无此字段 → 全关（等同未解锁，读档纯幂等）
+    //   · intshipJob 只允许纯对象或 null；autoenhCfg 的 maxAttempts 限非负整数
+    if (!s.protocols || typeof s.protocols !== "object" || Array.isArray(s.protocols)) s.protocols = {};
+    const PR = s.protocols;
+    PR.intship = !!PR.intship; PR.autoenh = !!PR.autoenh; PR.autorepair = !!PR.autorepair;
+    if (PR.intshipJob !== null && (typeof PR.intshipJob !== "object" || Array.isArray(PR.intshipJob))) PR.intshipJob = null;
+    if (!PR.autoenhCfg || typeof PR.autoenhCfg !== "object" || Array.isArray(PR.autoenhCfg)) PR.autoenhCfg = {};
+    if (typeof PR.autoenhCfg.memberId !== "string") PR.autoenhCfg.memberId = null;
+    const ma = Math.floor(Number(PR.autoenhCfg.maxAttempts) || 0);
+    PR.autoenhCfg.maxAttempts = (isFinite(ma) && ma > 0) ? ma : 0;
+
     return s;
   }
 

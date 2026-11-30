@@ -202,13 +202,28 @@
     // 本作 scanFit 是唯一装配快照入口（在线/离线共用），故在此乘一次即可覆盖武器与泰坦主炮（:318）。
     const _adB = (state && typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.AdBuff : null;
     const _adDmg = _adB ? _adB.multiplier(state) : 1;
-    const dmgMult = ((cmd && cmd.dmgMult) || 1) * (_adDmg > 1 ? _adDmg : 1);    // 指挥塔给全队的伤害乘区 × 脑突触
+    const Th = (state && typeof window !== "undefined" && window.NSK && window.NSK.Engine && window.NSK.Engine.Tech) ? window.NSK.Engine.Tech : null;
+    // 1 代主树补完（2026-11-30）：科研伤害乘区必须**按武器类型**在武器循环里取
+    //   （1 代 selectors.js:2461-2464 COMBAT_RESEARCH_GROUPS：allWeapon+weaponDmg+
+    //   该型专精+tactical 同组相加）。在这里统一乘一次会让分武器专精失效，
+    //   且与循环内相乘形成双重加成，故此处只留指挥塔 × 脑突触。
+    const dmgMult = ((cmd && cmd.dmgMult) || 1) * (_adDmg > 1 ? _adDmg : 1);
+    // ⚡ 性能（2026-11-30 全量回归抓到）：researchWeaponMult 内部 4 次 bonusSum，
+    //   每次 O(全树 49 节点)。若在每门武器循环里直接调用，单段 scanFit 会从 1 次涨到
+    //   「武器数×4」次 → 闭式 advance 实测 0.166ms→0.859ms（arch_probe 阈值 0.5ms）。
+    //   按武器类型在段首一次性快照，段内不变（与 T2 弹药的「段首快照」同口径）。
+    const techWCache = Object.create(null);
+    const techWOf = (wt) => {
+      if (!Th || !Th.researchWeaponMult) return 1;
+      const k = wt || "";
+      if (techWCache[k] === undefined) techWCache[k] = Th.researchWeaponMult(state, k);
+      return techWCache[k];
+    };
     // ★ T2 弹药乘区（1 代 combat.js:1783/1792 原式：hit×hitMult、damage×dmgMult）。
     //   按「每船开关 + 该型 T2 栈有货」逐武器判定（在下方武器循环内取），段首快照、闭式段内不变。
     //   AS.prefOf(m.id) 默认 true=照搬 1 代全局优先高级；关闭则只用 T1、不吃乘区。
     const AS = (state && window.NSK && window.NSK.Core) ? window.NSK.Core.AmmoStacks : null;
     const shipPrefT2 = !!(AS && m && AS.prefOf(state, m.id));
-    const Th = (state && typeof window !== "undefined" && window.NSK && window.NSK.Engine && window.NSK.Engine.Tech) ? window.NSK.Engine.Tech : null;
     const techHit = (Th && Th.hitBonus) ? Th.hitBonus(state) : 0;   // 科技树·精准瞄准（加性，独立于指挥塔）
     // 潜能芯片·索敌（2026-11-29）：本作无索敌技能，1 代该芯片 +5 级改为「全武器命中 +10 点」10 分钟，
     // 与科技树 hitBonus 同一加性位（1 代 targeting 也是加性进命中）。
@@ -261,7 +276,9 @@
           const wbm = (eff && eff.weaponDamageMultiplier && eff.weaponDamageMultiplier[c.weaponType]) ? eff.weaponDamageMultiplier[c.weaponType] : 1;
           // 植入体武器伤害乘区（1 代 getImplantBonuses().weaponDamage[type]，账号级独立乘区连乘）
           const impW = impB ? (impB.weaponDamage[c.weaponType] || 1) : 1;
-          let dmg = (c.baseDamage || 0) * eqMult * (1 + lv * 0.02) * dmgMult * wbm * impW * (1 + (shipB[c.weaponType + "Damage"] || 0)) * enhDmg * ammoDmg; // 1 代伤害乘区 × 指挥塔 × 增强剂 × 植入体 × 舰船武器伤害加成 × 强化 × T2 dmgMult
+          // 科研按型乘区（1 代 researchGroups，与 allWeapon/weaponDmg 同组相加）
+          const techW = techWOf(c.weaponType);
+          let dmg = (c.baseDamage || 0) * eqMult * (1 + lv * 0.02) * dmgMult * techW * wbm * impW * (1 + (shipB[c.weaponType + "Damage"] || 0)) * enhDmg * ammoDmg; // 1 代伤害乘区 × 指挥塔 × 脑突触 × 科研(按型) × 增强剂 × 植入体 × 舰船武器伤害加成 × 强化 × T2 dmgMult
           // 死亡空间 X 型武器小技能（1 代 systems/combat.js:955-995）在本作 O(1) 闭式下的口径：
           //   1 代是逐轮状态机（dot 每轮首 tick / vuln 2 轮 / lifesteal 即时回甲），离线侧也逐轮仿真，
           //   与本作「O(1) 纯闭式、绝不逐秒回放」铁律冲突。这里按 1 代**持续开火稳定态**折算：
@@ -363,6 +380,9 @@
     const ArchB = (Arch && Arch.fittedBonuses) ? Arch.fittedBonuses(m, state) : null;
     const eqRepair = ArchB ? ((ArchB.shieldRepair || 0) + (ArchB.armorRepair || 0)) : 0;
     out.repair *= (1 + (shipB.structureRepair || 0) + (shipB.armorRepair || 0) + eqRepair);
+    // 1 代主树补完·战场维修理论（2026-11-30）：repair 科研乘子（1 代 archaeology.js:206），
+    //   只乘主动维修池、不进 X 型回流/xRepair（后者是独立修理流，不进任何维修乘区）。
+    if (Th && Th.repairMult) { const tr = Th.repairMult(state); if (tr !== 1) out.repair *= tr; }
     // 植入体维修量乘区（1 代 repair 脑插 ×1.10，独立乘区）
     if (impB && impB.repair && impB.repair !== 1) out.repair *= impB.repair;
     out.repair += out.xRepair;   // X 型「装甲回流」独立修理流，不进上面任何维修乘区

@@ -269,6 +269,10 @@
     const Tech = (typeof window !== "undefined" && window.NSK && window.NSK.Engine && window.NSK.Engine.Tech) ? window.NSK.Engine.Tech : null;
     const smeltYieldMult = (Tech && Tech.smeltYieldMult) ? Tech.smeltYieldMult(state) : 1;   // 科技树·精炼工艺（仅 smelt 产出）
     const techManu = (Tech && Tech.manuSpeedFactor) ? Tech.manuSpeedFactor(state) : 1;       // 科技树·柔性产线（仅 manufacture 耗时）
+    // 1 代主树补完·材料科学/生产工程（2026-11-30）：allMfg+booster+shipComp+shipAsm 加法汇总进制造耗时
+    //   （1 代 manufacturing.js:170/353、selectors.js:1348 是 ÷(1+Σ)）。作用于制造类队列，不碰冶炼/考古。
+    const allMfg = (Tech && Tech.allMfgMult) ? Tech.allMfgMult(state) : 1;
+    const mfgQueues = { manufacture: 1, equip: 1, booster: 1, module: 1, probe: 1 };
     // 植入体（2026-11-29）：账号级一次性聚合，循环外取一次（22 条遍历，别放进逐批路径）。
     const ImpM = (typeof window !== "undefined" && window.NSK && window.NSK.Engine && window.NSK.Engine.Implants) ? window.NSK.Engine.Implants : null;
     const impB = ImpM ? ImpM.bonuses(state) : null;
@@ -310,7 +314,7 @@
     // 加速 = 耗时缩短 ⇒ 放分母。now 由 settle 传入，离线取结算时刻单点（与 1 代同口径）。
     const _adBuf = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.AdBuff : null;
     const adMult = (queueType === "smelt" && _adBuf) ? _adBuf.multiplier(state, now) : 1;
-    const effDur = (it) => it.dur / (pm * boosterSpeedFor(state, queueType, it) * adMult) * mm / (1 + smeltFit) * sf * labFit(it) * ((queueType === "manufacture" || queueType === "equip") ? techManu : 1) * ((queueType === "manufacture" && it && it.outType === "ship") ? impShipFit : 1); // 棕化(pm<1)拉长；增强剂(逐队列项乘区)缩短；精通(mm<1)缩短；精炼泵缩短；驻舱技能缩短/无人拉长；研究加速缩短；科技树·柔性产线(manufacture)缩短；植入体·舰船制造精通缩短
+    const effDur = (it) => it.dur / (pm * boosterSpeedFor(state, queueType, it) * adMult) * mm / (1 + smeltFit) * sf * labFit(it) / ((mfgQueues[queueType] && allMfg > 0) ? allMfg : 1) * ((queueType === "manufacture" || queueType === "equip") ? techManu : 1) * ((queueType === "manufacture" && it && it.outType === "ship") ? impShipFit : 1); // 棕化(pm<1)拉长；增强剂(逐队列项乘区)缩短；精通(mm<1)缩短；精炼泵缩短；驻舱技能缩短/无人拉长；研究加速缩短；1代材料科学·生产工程(制造队列÷)；科技树·柔性产线(manufacture)缩短；植入体·舰船制造精通缩短
     // 增强剂双倍产出（冶炼/增幅剂）：取双倍概率；逐批确定性掷骰（派生 rng，避免在线/离线分歧）。
     const eff = (Booster && Booster.getEffectState) ? Booster.getEffectState(state) : null;
     // 植入体双生（冶炼 3% / 增强剂 3% 概率产出×2）：与增强剂同池相加，再统一掷一次骰。
@@ -494,7 +498,9 @@
     let guard = 0;
     const alive = [];
     for (const it of q) {
-      const effDur = it.dur / pm * mm * techManu;
+      // 1 代主树补完·工程统筹：build 科研乘子缩短舰基模块建设耗时。
+    const buildFm = (Tech && Tech.buildSpeedFactor) ? Tech.buildSpeedFactor(state) : 1;
+    const effDur = it.dur / pm * mm * buildFm * techManu;
       while (guard < MAX_BATCHES) {
         if ((now - it.startedAt) / 1000 < effDur) break;
         const r = (Base && Base.finishModuleBuild) ? Base.finishModuleBuild(state, it.moduleType) : { ok: false };
@@ -626,13 +632,34 @@
     return { ok: true, probe: p };
   }
 
-  // 装备拆解回收精炼料（2026-11-10）：拆未装配的库存装备 → 按精炼回收率无损返还制造成本材料，
-  // 形成「造→拆→回料→再造」闭环，补齐 1 代精炼 parity。
-  // 回收率复用科技树·精炼工艺（Tech.smeltYieldMult），默认 1.0 即无损，封顶 1.0（不超发材料）。
+  // 装备拆解回收制造成本材料（2026-11-10 建闭环，2026-11-30 对回 1 代口径）。
+  // 1 代真值（selectors.js:4363-4376）：rate = min(1, 0.35 + 0.002×(refiningLvl−1) + reclaim科研)。
+  //   冶炼 1 级=35%，每级 +0.2pp，326 级封顶；科研「拆解回收工程」perLevel 1%（research.js:142-145）。
+  //   ⚠️ 科研加成与技能基线先相加再统一钳制；任一项单独封顶会把加成整块吞掉。
+  // ⚠️ 旧版误把「冶炼产出倍率」smeltYieldMult（默认 1.0）当回收基线 → 恒 100%、科研加成全废，已删除。
+  // 本作技能挂在成员身上（1 代为账号级），L 取全团最高 refine 有效等级（含芯片 buff，走 skillLvOf）。
+  const RECLAIM_BASE = 0.35;
+  const RECLAIM_PER_LV = 0.002;
+  function refineLevelOf(state) {
+    const E = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine : null;
+    const Settle = E && E.Settle;
+    let best = 1;
+    const members = (state && state.members) || [];
+    for (let i = 0; i < members.length; i++) {
+      const m = members[i];
+      if (!m) continue;
+      const lv = (Settle && Settle.skillLvOf)
+        ? Settle.skillLvOf(state, m, "refine")
+        : ((Settle && Settle.levelOf) ? Settle.levelOf((m.skills && m.skills.refine) || 0) : 1);
+      if (lv > best) best = lv;
+    }
+    return best;
+  }
   function recoverRate(state) {
     const Tech = (typeof window !== "undefined" && window.NSK && window.NSK.Engine && window.NSK.Engine.Tech) ? window.NSK.Engine.Tech : null;
-    const y = (Tech && Tech.smeltYieldMult) ? Tech.smeltYieldMult(state) : 1;
-    return Math.min(1.0, y);
+    const base = Math.min(1.0, RECLAIM_BASE + RECLAIM_PER_LV * (refineLevelOf(state) - 1));
+    const rc = (Tech && Tech.reclaimBonus) ? Tech.reclaimBonus(state) : 0;
+    return Math.min(1.0, base + rc);
   }
   // 纯计算（不落库）：返回某装备拆 count 件的回收明细，供 UI 预览。
   function dismantlePreview(state, equipId, count) {
@@ -680,7 +707,10 @@
     // 植入体·舰船制造精通（1 代 shipMfgEff ×1.06）：造船队列全部是舰船，直接缩耗时。
     const ImpM2 = (typeof window !== "undefined" && window.NSK && window.NSK.Engine && window.NSK.Engine.Implants) ? window.NSK.Engine.Implants : null;
     const impShip = ImpM2 ? ImpM2.bonuses(state).shipMfgEff : 1;
-    const effDur = (it) => it.dur / (pm * bm) * mm / (impShip > 0 ? impShip : 1);
+    // 1 代主树补完·工程统筹（2026-11-30）：build 科研乘子缩短建造耗时（1 代 station.js:135 ÷）。
+    const TechB = (typeof window !== "undefined" && window.NSK && window.NSK.Engine && window.NSK.Engine.Tech) ? window.NSK.Engine.Tech : null;
+    const buildF = (TechB && TechB.buildSpeedFactor) ? TechB.buildSpeedFactor(state) : 1;
+    const effDur = (it) => it.dur / (pm * bm) * mm * buildF / (impShip > 0 ? impShip : 1);
     const q = state.base.industry.buildQueue || (state.base.industry.buildQueue = []);
     const log = [];
     let guard = 0;
@@ -753,7 +783,10 @@
     const bm = (B && B.getEffectState) ? B.getEffectState(state).shipSpeedMultiplier : 1;
     const M = _Mastery();
     const mm = (M && M.industryTimeMult) ? M.industryTimeMult(state) : 1;
-    const effDur = (it) => it.dur / (pm * bm) * mm;
+    // 1 代主树补完·工程统筹：build 科研乘子缩短建造/强化耗时。
+    const TechB = (typeof window !== "undefined" && window.NSK && window.NSK.Engine && window.NSK.Engine.Tech) ? window.NSK.Engine.Tech : null;
+    const buildF = (TechB && TechB.buildSpeedFactor) ? TechB.buildSpeedFactor(state) : 1;
+    const effDur = (it) => it.dur / (pm * bm) * mm * buildF;
     const q = state.base.industry.enhanceQueue || (state.base.industry.enhanceQueue = []);
     const log = [];
     let guard = 0;
@@ -871,7 +904,10 @@
     const bm = (B && B.getEffectState) ? B.getEffectState(state).shipSpeedMultiplier : 1;
     const M = _Mastery();
     const mm = (M && M.industryTimeMult) ? M.industryTimeMult(state) : 1;
-    const effDur = (it) => it.dur / (pm * bm) * mm;
+    // 1 代主树补完·工程统筹：build 科研乘子缩短建造/强化耗时。
+    const TechB = (typeof window !== "undefined" && window.NSK && window.NSK.Engine && window.NSK.Engine.Tech) ? window.NSK.Engine.Tech : null;
+    const buildF = (TechB && TechB.buildSpeedFactor) ? TechB.buildSpeedFactor(state) : 1;
+    const effDur = (it) => it.dur / (pm * bm) * mm * buildF;
     const q = state.base.industry.equipEnhanceQueue || (state.base.industry.equipEnhanceQueue = []);
     const log = [];
     let guard = 0;

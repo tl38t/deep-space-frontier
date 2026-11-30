@@ -410,7 +410,7 @@
   //   三个技能各管一层容量（selectors.js:2532/2544/2555，均 ×(1+lv×0.03)），本作三合一为 defense，
   //   故同一系数作用于三层。此前 defense 被接进 combat 的 dmgRedRaw（减伤），1 代技能从不产生减伤，已废除。
   // impCap：植入体三围乘区（1 代 `getImplantBonuses().hpCap[layer]`，priority 55 独立乘区，连乘）
-  function maxHp(shipId, enhLvl, capBonus, rigCap, impCap) {
+  function maxHp(shipId, enhLvl, capBonus, rigCap, impCap, researchCap) {
     const s = SHIPS[shipId];
     if (!s) return { shield: 100, armor: 100, structure: 100 };
     // 舰船级 HP 容量加成（1 代 shield/armor/structureCapacity，全局生效 = 舰船本体属性，与 1 代一致）
@@ -418,16 +418,19 @@
     const c = (typeof capBonus === "number" && isFinite(capBonus)) ? capBonus : 0;
     const rc = rigCap || {};
     const ic = impCap || {};
+    const sc = researchCap || {};
     const ip = (layer) => (typeof ic[layer] === "number" && isFinite(ic[layer])) ? ic[layer] : 1;
+    // 科研容量乘子（1 代 priority 60 组：tierHp + 该层专精 + tactical 同组相加）
+    const sp = (layer) => (typeof sc[layer] === "number" && isFinite(sc[layer]) && sc[layer] > 0) ? sc[layer] : 1;
     const enh = (enhLvl && enhLvl > 0)
       ? (function () { const SE = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.ShipEnhancement : null; return SE ? SE.getBonuses(shipId, enhLvl).hpMultiplier : 1; })()
       : 1;
     return {
       // 三乘区连乘：1 代 selectors.js:2532/2544/2555 + combat-modifiers.js:31
       //   （priority 10 船体、20 技能、50 rig），逐条 `value *= amount`，不复利合并。
-      shield: s.hp.shield * (1 + (b.shieldCapacity || 0)) * (1 + c) * (1 + (rc.shieldCapacityPercent || 0)) * ip("shield") * enh,
-      armor: s.hp.armor * (1 + (b.armorCapacity || 0)) * (1 + c) * (1 + (rc.armorCapacityPercent || 0)) * ip("armor") * enh,
-      structure: s.hp.structure * (1 + (b.structureCapacity || 0)) * (1 + c) * (1 + (rc.structureCapacityPercent || 0)) * ip("structure") * enh,
+      shield: s.hp.shield * (1 + (b.shieldCapacity || 0)) * (1 + c) * (1 + (rc.shieldCapacityPercent || 0)) * sp("shield") * ip("shield") * enh,
+      armor: s.hp.armor * (1 + (b.armorCapacity || 0)) * (1 + c) * (1 + (rc.armorCapacityPercent || 0)) * sp("armor") * ip("armor") * enh,
+      structure: s.hp.structure * (1 + (b.structureCapacity || 0)) * (1 + c) * (1 + (rc.structureCapacityPercent || 0)) * sp("structure") * ip("structure") * enh,
     };
   }
   // 成员级三围上限：maxHp + 防御技能容量 + rig 谐振容量。
@@ -447,12 +450,19 @@
         structureCapacityPercent: mods.structureCapacityPercent || 0,
       };
     }
+    // 科研三围乘区（1 代 priority 60 组）：tierHp + 该层专精 + tactical 同组相加。
+    const T = (state && eng && eng.Tech) ? eng.Tech : null;
+    const researchCap = T ? {
+      shield: T.researchHpMult(state, "shield"),
+      armor: T.researchHpMult(state, "armor"),
+      structure: T.researchHpMult(state, "structure"),
+    } : null;
     return maxHp(m.shipId, m.enhancementLevel, bonus, rigCap, (function () {
       // 植入体三围乘区（1 代 getImplantBonuses().hpCap，账号级全船生效）
       const I = (eng && eng.Implants) ? eng.Implants : null;
       if (!I || !state) return null;
       return { shield: I.hpCapMult(state, "shield"), armor: I.hpCapMult(state, "armor"), structure: I.hpCapMult(state, "structure") };
-    })());
+    })(), researchCap);
   }
   function upgradeCost(lv) {
     // lv = 当前等级，返回升到下一级的代价

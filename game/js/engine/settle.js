@@ -154,6 +154,10 @@
     // 脑突触加速：只作用于**战斗技能经验**（1 代 production.js:916 同口径：
     // 仅 meta.source === "station-combat-command" 的经验吃增益，生产/考古/制造不吃）。
     const xpAd = (adMult && adMult > 1) ? adMult : 1;
+    // 1 代主树补完·作战理论（2026-11-30）：combatExp 科研乘子（1 代 station.js:1769，
+    //   只乘一次、不与精通/增强剂复利）。作用于四门战斗技能 + 电容管理。
+    const Tech = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Tech : null;
+    const xpTech = Tech ? Tech.combatExpMult(state) : 1;
     const inten = combatIntensity(band);
     const volleys = ledger.fightSec / Combat.ROUND_SEC;   // 1 代 1 齐射 = ROUND_SEC 秒
     // 电容管理经验锚（1 代 combat.js:1771 `volleyFuel × 0.3`）：volleyFuel 已含电容折扣 capMult。
@@ -162,14 +166,14 @@
     for (const c of ledger.combatants) {
       const m = memberById[c.id];
       if (!m || m.destroyed) continue;
-      for (const key of c.keys) grantBatchXp(state, m, key, COMBAT_VOLLEY_XP * volleys * inten * xpAd);
+      for (const key of c.keys) grantBatchXp(state, m, key, COMBAT_VOLLEY_XP * volleys * inten * xpAd * xpTech);
       // 受创才发的两项（1 代同源：受创事件触发）
       if (ledger.damage > 0) {
         const nl = hitLayers ? (hitLayers[m.id] || 0) : 1;
-        if (nl > 0) grantBatchXp(state, m, "defense", COMBAT_DEF_XP * volleys * inten * nl * xpAd);
-        grantBatchXp(state, m, "piloting", COMBAT_DEF_XP * volleys * inten * xpAd);
+        if (nl > 0) grantBatchXp(state, m, "defense", COMBAT_DEF_XP * volleys * inten * nl * xpAd * xpTech);
+        grantBatchXp(state, m, "piloting", COMBAT_DEF_XP * volleys * inten * xpAd * xpTech);
       }
-      grantBatchXp(state, m, "capacitor", volleyFuel * volleys * COMBAT_CAP_XP_RATIO * inten * xpAd);
+      grantBatchXp(state, m, "capacitor", volleyFuel * volleys * COMBAT_CAP_XP_RATIO * inten * xpAd * xpTech);
     }
   }
   function miningXpRate(node, isGas) {
@@ -238,6 +242,10 @@
     if (!m || !m.skills) return 0;
     // state 可选：老调用方（无 state）退化为「只算成员自身等级」，行为与旧版逐值一致。
     const lv = state ? skillLvOf(state, m, "defense") : levelOf(m.skills.defense || 0);
+    // 2026-11-30 口径校正：1 代技能组（priority 20）与科研组（priority 60）是
+    //   **独立乘区连乘**（selectors.js:2532/2544/2555 + 2468-2470），tierHp 不等于技能容量。
+    //   全部科研加成（tierHp + 分科 + tactical）统一走 Tech.researchHpMult(state, layer)，
+    //   在 ships.js maxHpOf 按层乘；这里只保留防御技能本身的 lv×0.02。
     return lv * DEFENSE_CAP_PER_LEVEL;
   }
   // ⚠️ 已删 combatBonus()（三技能 skillBonus 的算术平均）：无调用方，且与 1 代不符。
@@ -724,7 +732,10 @@
         const ImpM = (window.NSK && window.NSK.Engine && window.NSK.Engine.Implants) ? window.NSK.Engine.Implants : null;
         const impCollect = ImpM ? ImpM.collectMult(state, mineKey) : 1;
         const impDouble = ImpM ? ImpM.doubleChanceOf(state, mineKey) : 0;
-        const y = BASE_MINE * skillBonusOf(state, m, mineKey) * abv * dt * ym * effLogi * fitEff * shipEff * bSpeed * (1 + bDouble + impDouble) * impCollect * adMult;
+        // 1 代主树补完·系统工程/采矿学（2026-11-30）：allMining + mining + gas 三键纯加法汇总，
+        //   唯一乘子 1+Σ（1 代 core/research-state.js:418 口径，科研内部绝不复利）。矿/气共用同一乘子。
+        const techMining = Tech ? Tech.allMiningMult(state) : 1;
+        const y = BASE_MINE * skillBonusOf(state, m, mineKey) * abv * dt * ym * effLogi * fitEff * shipEff * bSpeed * (1 + bDouble + impDouble) * impCollect * techMining * adMult;
         state.res[ore] = (state.res[ore] || 0) + y;
         m.skills[mineKey] = (m.skills[mineKey] || 0) + miningXpRate(node, isGas) * dt * passionMult(m, mineKey) * xpMultOf(state, m, mineKey);
 
@@ -935,6 +946,13 @@
     produced.push(...batchLog);
     // 精通点：完成 1 批工业/总装 +1（离散发点，非 tick；MAN 批次数已由 MAX_BATCHES 限流）
     if (batchLog.length && M && M.award) M.award(state, batchLog.length, "industry");
+    // ★ 2026-11-30 一体化造船协议：工业批次结算后再推进一步作业（缺件制造→齐了总装）。
+    //   放 processAll 之后，本 tick 到账的部件下一 tick 立即被重算为已齐，不会多吃一轮。
+    const RP = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.ResearchProtocols : null;
+    if (RP && RP.advanceIntship) {
+      const intshipLog = RP.advanceIntship(state, now);
+      for (const a of intshipLog) produced.push({ out: a.action === "assembly" ? a.shipId : a.componentId, qty: 1, protocol: "intship" });
+    }
 
     // 4) 势力刷新（rng 内部派生，见 faction.js）
     Faction.refreshFactions(state, now);

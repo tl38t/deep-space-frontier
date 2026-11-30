@@ -194,7 +194,7 @@ ok("催化 15 / 词条 5", C.byId("chip_cat").weight === 15 && C.byId("chip_affi
   ok("double←root1", T.byId("inv_dec_double").requires[0].id === "inv_root");
   ok("bulk 三级", T.maxLevelOf(T.byId("inv_dec_bulk")) === 3);
   ok("auto←bulk3", T.byId("inv_dec_auto").requires[0].id === "inv_dec_bulk" && T.byId("inv_dec_auto").requires[0].level === 3);
-  ok("主树仍 25", T.all().filter(n => T.packOf(n) === "main").length === 25);
+  ok("主树 49（原 25 + 补 14 + 专精 7 + 协议 3）", T.all().filter(n => T.packOf(n) === "main").length === 49);
 }
 
 // ---------- 9. 存档：新资源 / 新状态字段不被清洗 ----------

@@ -541,6 +541,16 @@
           lines.push(m.name + " 在「" + body.name + "」的「" + profile.name + "」遇险，舰体结构崩解，成员阵亡。");
         } else {
           lines.push(m.name + " 在「" + body.name + "」的「" + profile.name + "」遇险，舰体受损（" + Math.round(frac * 100) + "%）。");
+          // ★ 2026-11-30 野外自动维修协议（1 代 systems/archaeology.js:232-287）：
+          //   仅非致命反噬后触发，用舰上维修器按层回血；燃料已在考古每周期按装载维修器预付，此处不重复扣。
+          const RP = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.ResearchProtocols : null;
+          if (RP && RP.applyFieldRepair) {
+            const fr = RP.applyFieldRepair(state, m);
+            if (fr.changed) {
+              const parts = fr.repaired.map(x => x.target + " +" + Math.round(x.amount));
+              lines.push("野外自动维修启动：" + parts.join("、") + "。");
+            }
+          }
         }
       }
     }

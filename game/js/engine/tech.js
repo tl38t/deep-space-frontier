@@ -39,34 +39,51 @@
     return (D && D.Tech) ? D.Tech : null;
   }
 
+  // ⚡ 读路径轻量守卫（2026-11-30 全量回归：arch_probe 闭式 0.166ms→0.859ms 的性能回退根因）。
+  //   bonusSum/levelOf 在战斗热路径每门武器×每层血量被调用，原来每次跑完整 ensure
+  //   （含 for-in levels/prog 全量清洗 + T.byId 查表），profile 里 ensure 占 19006 采样 / _Tech 12367。
+  //   读路径只需保证「结构在」即可安全取值为 0；深度清洗属于写路径职责（start/cancel/UI）。
+  function ensureShape(state) {
+    if (!state || !state.tech || typeof state.tech !== "object") {
+      if (!state) return { levels: {}, prog: {}, active: null, schemaVersion: 1, hourBank: 0 };
+      state.tech = { levels: {}, prog: {}, active: null, schemaVersion: 1, hourBank: 0 };
+    }
+    const t = state.tech;
+    if (!t.levels || typeof t.levels !== "object") t.levels = {};
+    if (!t.prog || typeof t.prog !== "object") t.prog = {};
+    if (t.active === undefined) t.active = null;
+    return t;
+  }
+
   function ensure(state) {
-    if (!state.tech || typeof state.tech !== "object") state.tech = { levels: {}, prog: {}, active: null };
-    if (!state.tech.levels || typeof state.tech.levels !== "object") state.tech.levels = {};
-    if (!state.tech.prog || typeof state.tech.prog !== "object") state.tech.prog = {};
-    if (state.tech.active === undefined) state.tech.active = null;
+    const t = ensureShape(state);
+    // 科技数据格式版本（2026-11-30 用户拍板）：旧档幂等补 1，不升 STATE_VERSION。
+    // 以后要重标定科研数值时按此版本做一次性迁移（v1→v2 读档换算一次），
+    // 不必让引擎永远背着旧算法兼容分支。
+    if (!isFinite(Number(t.schemaVersion)) || Number(t.schemaVersion) < 1) t.schemaVersion = 1;
     // 科研工时银行（2026-11-30 广告系统）：1 代 researchHourBank 的等价物，单位秒。
     // 只在 start() 时抵扣，不自动消耗；跨天不清零（与 1 代一致）。
-    if (!isFinite(Number(state.tech.hourBank)) || Number(state.tech.hourBank) < 0) state.tech.hourBank = 0;
+    if (!isFinite(Number(t.hourBank)) || Number(t.hourBank) < 0) t.hourBank = 0;
     // 清洗：非法 id / NaN 等级
-    for (const k in state.tech.levels) {
-      const v = state.tech.levels[k];
-      if (!isFinite(v) || v <= 0) delete state.tech.levels[k];
+    for (const k in t.levels) {
+      const v = t.levels[k];
+      if (!isFinite(v) || v <= 0) delete t.levels[k];
     }
     // 清洗：保留进度越界/垃圾值。
     // ⚠️ 只在「该节点已修满 maxLevel」时才删掉半截进度 —— 多级节点 Lv1 已完成、
     // Lv2 研究到一半后取消时 levels[k]=1 仍然存在，误删会丢掉玩家已熬的时间。
     const T0 = _Tech();
-    for (const k in state.tech.prog) {
-      const v = state.tech.prog[k];
-      if (!isFinite(v) || v <= 0 || v >= 1) { delete state.tech.prog[k]; continue; }
+    for (const k in t.prog) {
+      const v = t.prog[k];
+      if (!isFinite(v) || v <= 0 || v >= 1) { delete t.prog[k]; continue; }
       const nd = T0 ? T0.byId(k) : null;
-      if (!nd) { delete state.tech.prog[k]; continue; }
+      if (!nd) { delete t.prog[k]; continue; }
       const maxLv = T0.maxLevelOf ? T0.maxLevelOf(nd) : 1;
-      if ((state.tech.levels[k] || 0) >= maxLv) delete state.tech.prog[k];
+      if ((t.levels[k] || 0) >= maxLv) delete t.prog[k];
     }
-    const a = state.tech.active;
-    if (a && (!a.id || !isFinite(a.endsAt))) state.tech.active = null;
-    return state.tech;
+    const a = t.active;
+    if (a && (!a.id || !isFinite(a.endsAt))) t.active = null;
+    return t;
   }
 
   // 已积累但尚未完成的研究进度（0~1）——取消研究后保留
@@ -77,8 +94,7 @@
   }
 
   function levelOf(state, id) {
-    ensure(state);
-    return state.tech.levels[id] || 0;
+    return ensureShape(state).levels[id] || 0;
   }
 
   // 单项是否已研究到顶（单级节点 = 研究过一级；多级节点 = 修满 maxLevel）
@@ -104,15 +120,33 @@
     return cap;
   }
 
+  // 研究某目标等级所需时长（秒）。
+  // 1 代原式：durationByLevel = 2197.541 × rank × 3^(n-1)（逐级 ×3，全 83 节点零误差）。
+  // 本作兼容两种数据：
+  //   · secByLevel:[...] —— 按目标等级取（第 n 级 = 数组[n-1]），超出数组长度沿用末级×3^(超出)；
+  //   · sec:标量（旧节点）—— 每级同长，行为与旧版逐值一致。
+  // 取消续研时 base 是比例，与本函数无关，照旧乘在 needMs 上。
+  function secOf(node, targetLevel) {
+    if (!node) return 0;
+    const arr = node.secByLevel;
+    if (Array.isArray(arr) && arr.length) {
+      const n = Math.max(1, Math.floor(Number(targetLevel) || 1));
+      if (n <= arr.length) return Math.max(0, Number(arr[n - 1]) || 0);
+      const last = Math.max(0, Number(arr[arr.length - 1]) || 0);
+      return last * Math.pow(3, n - arr.length);
+    }
+    return Math.max(0, Number(node.sec) || 0);
+  }
+
   // 通用：把某 bonus 键按「每级增量 × 当前等级」汇总（全节点求和，与 squadCap 同一口径）。
   // 新乘区（命中 / 赏金 / 冶炼 / 制造 / 跳数 / 燃料）都走这里聚合，引擎热路径只消费下面的派生访问器。
   function bonusSum(state, key) {
     const T = _Tech();
     if (!T) return 0;
-    ensure(state);
+    const levels = ensureShape(state).levels;
     let s = 0;
     for (const node of T.all()) {
-      const lv = levelOf(state, node.id);
+      const lv = levels[node.id] || 0;
       if (lv < 1) continue;
       const b = (node.bonus && node.bonus[key]) || 0;
       if (b) s += b * lv;
@@ -133,6 +167,33 @@
   function hopReduce(state) { return bonusSum(state, "hopReduce"); }
   // 燃料消耗：缩短因子（<1 减耗；封顶 90% 缩减）
   function fuelMult(state) { return Math.max(0.1, 1 - bonusSum(state, "fuelEff")); }
+
+  // —— 1 代主树补完 12 乘区（2026-11-30）——
+  // 口径全照 1 代 core/research-state.js:418：同类加成纯加法汇总，唯一乘子 1+Σ，科研内部绝不复利。
+  // researchGroups 分组表见 1 代 core/selectors.js:2461-2470 / systems/manufacturing.js:170。
+  function allMiningMult(state) { return 1 + bonusSum(state, "allMining") + bonusSum(state, "mining") + bonusSum(state, "gas"); }
+  function allMfgMult(state) { return 1 + bonusSum(state, "allMfg") + bonusSum(state, "booster") + bonusSum(state, "shipComp") + bonusSum(state, "shipAsm"); }
+  function allWeaponMult(state) { return 1 + bonusSum(state, "allWeapon") + bonusSum(state, "weaponDmg"); }
+  function combatExpMult(state) { return 1 + bonusSum(state, "combatExp"); }
+  function tierHpMult(state) { return 1 + bonusSum(state, "tierHp"); }
+  function repairMult(state) { return 1 + bonusSum(state, "repair"); }
+  function reclaimBonus(state) { return bonusSum(state, "reclaim"); }
+  function buildSpeedFactor(state) { return Math.max(0.1, 1 - bonusSum(state, "build")); }
+  function planProdMult(state) { return 1 + bonusSum(state, "planProd"); }
+  function autoRenewUnlocked(state) { return levelOf(state, "planauto") >= 1; }
+
+  // 战斗专精（2026-11-30 补全 7 节点）：1 代 COMBAT_RESEARCH_GROUPS
+  //   （core/selectors.js:2457-2471）——同组纯加法汇总，唯一乘子 1+Σ，科研内部绝不复利。
+  //   伤害按武器类型：allWeapon + weaponDmg + 该型专精 + tactical；
+  //   容量按层：tierHp + 该层专精 + tactical。本作火炮沿用 1 代 projDmg 组。
+  function researchWeaponMult(state, weaponType) {
+    const key = weaponType === "cannon" ? "projDmg" : ((weaponType || "") + "Dmg");
+    return 1 + bonusSum(state, "allWeapon") + bonusSum(state, "weaponDmg")
+      + bonusSum(state, key) + bonusSum(state, "tactical");
+  }
+  function researchHpMult(state, layer) {
+    return 1 + bonusSum(state, "tierHp") + bonusSum(state, layer) + bonusSum(state, "tactical");
+  }
 
   // 研究某项的可行性（不扣费，纯判定，供 UI 与 start 共用）
   function canStart(state, id) {
@@ -181,7 +242,7 @@
     if (!v.ok) return v;
     const t = isFinite(now) ? now : Date.now();
     const base = savedProgressOf(state, id);
-    const full = v.node.sec || 0;
+    const full = secOf(v.node, v.targetLevel);
     state.res.credits -= v.cost;
     // 科研技能只作用于**本次剩余**时长；base 是比例，与技能无关，取消/续研都仍成立。
     const speed = researchSpeedMult(state);
@@ -202,7 +263,7 @@
       endsAt: t + (needMs - usedMs),
     };
     return {
-      ok: true, node: v.node, base: base, speedMult: speed,
+      ok: true, node: v.node, base: base, speedMult: speed, fullSec: full,
       endsAt: state.tech.active.endsAt, targetLevel: v.targetLevel, bankUsedMs: usedMs,
     };
   }
@@ -319,7 +380,7 @@
     const effects = Array.isArray(node.effects) ? node.effects : [];
     const eff = effects.length ? String(effects[Math.min(Math.max(targetLevel, 1) - 1, effects.length - 1)]) : (node.desc || "");
     const saved = savedProgressOf(state, id);
-    const fullSec = node.sec || 0;
+    const fullSec = secOf(node, targetLevel);
 
     return {
       node: node,
@@ -366,9 +427,12 @@
 
   return {
     ensure, levelOf, isDone, squadCapacity, canStart, start, cancel, advance,
-    progress, savedProgressOf, nodeView, list, reset, STATUS_CN, researchSpeedMult,
+    progress, savedProgressOf, nodeView, list, reset, STATUS_CN, researchSpeedMult, secOf,
     RESEARCH_SPEED_PER_LV,
     addResearchHours, hourBankOf,
     bonusSum, hitBonus, bountyMult, smeltYieldMult, manuSpeedFactor, hopReduce, fuelMult,
+    allMiningMult, allMfgMult, allWeaponMult, combatExpMult, tierHpMult, repairMult,
+    reclaimBonus, buildSpeedFactor, planProdMult, autoRenewUnlocked,
+    researchWeaponMult, researchHpMult,
   };
 });

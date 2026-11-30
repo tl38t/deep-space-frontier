@@ -86,7 +86,8 @@
       members: members,
       // 科技树研究（单线队列）：levels 已完成节点 / active 正在研究的 {id,startedAt,endsAt}
       // prog：取消研究后保留的半截进度（0~1），研究完成即清除
-      tech: { levels: {}, prog: {}, active: null },
+      // schemaVersion：科技数据格式版本（2026-11-30，旧档由 Tech.ensure 幂等补 1）
+      tech: { levels: {}, prog: {}, active: null, schemaVersion: 1 },
       // 发明系统状态（2026-11-29）：1 代 state.invention.rigEnhance 原式（invention.js:594-600）。
       // 目前只有改装件强化用到 attempts / success / pending；将来接潜能芯片解码、
       // 蓝图效率研究时同在此对象下扩字段，不要再另开顶层键。
@@ -107,6 +108,16 @@
       // ★ 2026-11-27 打捞臂：主动打捞开关（1 代 settings.salvageArmActive 的本作映射）
       //   关 = 仅被动（打捞效率放大货柜掉率）；开 = 每击杀耗同位素换舰船组件（见 engine/salvage.js）
       salvage: { active: false },
+      // ★ 2026-11-30 研究协议（1 代 research.js:310-357 / research-state.js protocolJobs）：
+      //   · 三个开关都是「研究解锁 + 开关」双门槛，未解锁时引擎强制视为关（fail closed）。
+      //   · intshipJob：一体化造船作业 { shipId, quantity, phase:"component"|"assembly",
+      //     componentPlan:{componentId:qty}, producedShips, active }；本作 O(1) 队列模型下
+      //     由 processAll 每 tick 推进一步，不用 1 代的事件总线。
+      protocols: {
+        intship: false, autoenh: false, autorepair: false,
+        intshipJob: null,
+        autoenhCfg: { memberId: null, maxAttempts: 0 },  // 0 = 跑到材料不足
+      },
       // ★ 2026-11-27 考古复刻（S2）：探针/文物/凭证独立库存（不进 state.res、不进 Resources.ALL）
       //   probes: {probeId: qty} / artifacts: {artId: qty} / vouchers: {voucherId: 1}（唯一）
       //   protocols: {autosell:bool, autoconv:bool}；probeSavingRemainder ∈ [0,1) 确定性节省累计器
