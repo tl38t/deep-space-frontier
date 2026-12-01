@@ -307,6 +307,91 @@ console.log("[④ 引擎接线]");
   })());
 }
 
+// ---------- ⑤ 四条真实路径断言（汇总层绿 ≠ 引擎真消费）----------
+console.log("[⑤ 采矿/制造/建造/战斗经验真实路径]");
+{
+  const P = Engine.Production;
+  // ⚠️ defaultState 的 rngSeed = Math.random，两次 state0() 会生成**不同星图**（丰度不同）。
+  // 所以这里先快照一份，所有分支深拷贝同一份星图，只切科技等级 —— 否则比值会被丰度差污染。
+  const BASE_JSON = JSON.stringify(state0());
+  // 采矿/采气：调真正的 settle，比较同成员同天体只切科研等级的资源增量。
+  // 矿石在 belt 的 abundance，气体在 kind:"gas" 的 body，必须传 bodyId 才会走采气分支。
+  function minedDelta(levels, oreId) {
+    const s = JSON.parse(BASE_JSON);
+    const isGas = oreId === "crude_fullerene";
+    let node = null, body = null;
+    for (const n of s.starMap.nodes) {
+      const b = (n.bodies || []).find(x => x.kind === (isGas ? "gas" : "belt") && (x.abundance || {})[oreId] > 0);
+      if (b) { node = n; body = b; break; }
+    }
+    if (!node || !body) return null;
+    const m = s.members[0];
+    s.members = [m];   // 清掉其他成员的物流/增强剂/植入体干扰
+    m.skills = { [isGas ? "gas" : "mining"]: 0 };
+    m.mods = {};
+    m.fitted = { high: [], mid: [], low: [], rig: [] };
+    m.shipId = "rookie_corvette";
+    m.assignment = { type: "mine", nodeId: node.id, bodyId: body.id, oreId: oreId };
+    s.base.nodeId = node.id;
+    s.lastSeen = 1000000;
+    s.tech.levels = Object.assign({}, levels);
+    const before = s.res[oreId] || 0;
+    Settle.settle(s, 1000000 + 60000);
+    return (s.res[oreId] || 0) - before;
+  }
+  // 三级科技看**增量比**，对基线里的固定产出（月矿/伴生等不进乘区的量）免疫：
+  //   M0=1（无科技）→ M1=1.02（syseng only）→ M2=1.14（+ mining_all 满级）
+  //   (out2−out1)/(out1−out0) 必须 = (1.14−1.02)/(1.02−1) = 6
+  const LV0 = {}, LV1 = { syseng: 1 }, LV2 = { syseng: 1, mining_all: 5 };
+  const incRatio = (oreId) => {
+    const a = minedDelta(LV0, oreId), b = minedDelta(LV1, oreId), c = minedDelta(LV2, oreId);
+    return { a, b, c, ratio: (c - b) / (b - a) };
+  };
+  const oreR = incRatio("fe_ore");
+  ok("真实采矿：科技乘区传导 → 增量比 (1.14−1.02)/(1.02−1)=6", oreR.a > 0 && near(oreR.ratio, 6, 1e-6), oreR);
+  const gasR = incRatio("crude_fullerene");
+  ok("真实采气：同一乘区 → 增量比 6", gasR.a > 0 && near(gasR.ratio, 6, 1e-6), gasR);
+
+  // 通用制造：无人驻舱 ×1.4，100s 工期等效 140s；卡在 130s，无科技不完成、满科技完成。
+  function mfgFinished(techOn) {
+    const s = state0();
+    s.members = [];   // 钉死驻舱/增强剂/植入体，避免随机招募影响阈值
+    if (techOn) { s.tech.levels.matsci = 1; s.tech.levels.prod_all = 5; }
+    const now = 1000000;
+    s.base.industry.manufactureQueue = [{
+      out: "fe_alloy", qty: 1, dur: 100, startedAt: now - 130000, done: 0, repeat: 1, in: {},
+    }];
+    return P.processQueue(s, "manufacture", now, 1).length > 0;
+  }
+  ok("真实制造：allMfg 满级 → 130s 未完队列本帧完成", !mfgFinished(false) && mfgFinished(true));
+
+  // 建造：englog 满级 buildF=0.91；100s 工期卡在 95s。
+  function buildFinished(techOn) {
+    const s = state0();
+    s.members = [];
+    if (techOn) s.tech.levels.englog = 5;
+    const now = 1000000;
+    s.base.industry.buildQueue = [{ shipId: "rookie_corvette", dur: 100, startedAt: now - 95000, done: 0, repeat: 1 }];
+    const before = s.ships.length;
+    P.processBuildQueue(s, now);
+    return s.ships.length > before;
+  }
+  ok("真实建造：englog 满级 → 95s 未完工期本帧完工", !buildFinished(false) && buildFinished(true));
+
+  // 战斗经验：grantCombatSkillXp 刚加进 settle 导出，这里直接调真实发放路径。
+  function combatXp(techOn) {
+    const s = state0();
+    if (techOn) s.tech.levels.combat_theory = 5;
+    // XP_RATE 的真键是 combatLaser（不是 laser），writing laser 会被 grantBatchXp 当无效键丢掉。
+    const m = { id: "m_x", mods: {}, fitted: {}, skills: { combatLaser: 0 }, destroyed: false };
+    const ledger = { fightSec: 100, combatants: [{ id: "m_x", keys: ["combatLaser"] }], fuelPerVolley: 0, damage: 0 };
+    Settle.grantCombatSkillXp(s, ledger, { m_x: m }, 1, null, 1);
+    return m.skills.combatLaser;
+  }
+  const xp0 = combatXp(false), xp1 = combatXp(true);
+  ok("真实战斗经验：combat_theory 满级 → 技能 XP ×1.06", xp0 > 0 && near(xp1 / xp0, 1.06, 1e-9), { xp0, xp1 });
+}
+
 console.log("== 汇总 ==");
 console.log("PASS " + pass + " / FAIL " + fail);
 if (fail) { console.log("失败项：" + fails.join(", ")); process.exit(1); }
