@@ -2,22 +2,26 @@
 // 深空星疆 —— Engine.FactionShop：势力商店（蓝图永久买断）
 //
 // 设计正本：深空星疆·势力商店_设计稿.md（2026-11-25 定稿，2026-11-28 实装）
-//   商品池 67 张 = 装备 27 + 增强剂 26 + 舰船 14
+//   商品池 41 张 = 装备 27 + 舰船 14
 //     · 装备：equipment.js 现有 faction 字段（federation 6 / angel 10 / blood 11）
 //             faction 为空的 7 件是考古稀有池专属（RARE_BLUEPRINT_ONLY），**不进商店**
-//     · 增强剂：BOOSTER_RECIPES 中 requiresBlueprint 的 26 张，按 9 大系列归属 6 家势力
 //     · 舰船：ships.js SHIP_BLUEPRINT_DEFS 14 艘（1 代 18 艘扣掉 sansha 4 艘）
-//   sansha 静默集群 14 张（10 装备 + 4 舰船）**挂起**：商店不展示、不加门禁，未来走战斗掉落。
+//   sansha 静默集群 14 张（10 装备 + 4 舰船）**挂起**：商店不展示、不加门禁，走战斗掉落。
+//
+// ★ 2026-12-01 变更：26 张增强剂蓝图**移出商店**（对回 1 代）。
+//   1 代增强剂蓝图从来不可购买 —— 24 张在考古 location.boosterBlueprints（archaeology.js:470），
+//   2 张（neural_booster_r/l）在货柜掉落（1 代 data/cargo.js:266-271）。
+//   本作考古池已完整搬入这 24 张，商店再卖就是双渠道 ⇒ 能买谁还去挖，考古整条线变死内容。
+//   因此 BOOSTER_PRICE（自创 15/35/70）与 BOOSTER_SERIES_OWNER 一并删除。
 //
 // 键格式铁律（与 1 代 actions.js:196/339 同口径，三套互不冲突）：
 //   装备   "equipment:<equipId>"
-//   增强剂 "booster:<recipeId>"
 //   舰船   裸 shipId
 //
 // 校验顺序严格照 1 代 Base.buyBlueprint：
 //   已拥有 → 归属合法 → 关系门槛（仅装备）→ 舰基等级（仅舰船）→ 余额 → 扣款 → 写键
 //
-// 付款：装备/增强剂/阵营舰船付 rep（1 代 LP）；中立 6 艘付 credits（1 代 ISK 50,000）。
+// 付款：装备/阵营舰船付 lp（功勋，1 代 LP）；中立 6 艘付 credits（1 代 ISK 50,000）。
 //
 // ⚠️ 本模块只写 state.ownedBlueprints —— 它同时是「装备制造 / 增强剂制造 / 舰船制造」三处
 //    门禁的唯一事实源（production.buildEquipment / Booster.canCraft / production.buildShip），
@@ -38,26 +42,6 @@
 })(typeof self !== "undefined" ? self : this, function () {
   "use strict";
 
-  // —— 增强剂系列 → 势力（设计稿 §1.2）——
-  //   1 代 BOOSTER_SERIES 只有 name/desc，没有 faction 字段，只能在商店侧登记。
-  //   9 系列 × 档数 = 26 张，与设计稿逐项对齐（mining_guild 6 / salvage_union 3 / lone_star 3 /
-  //   abyssal_inst 9 / bounty_league 2 / settlers 3）。
-  const BOOSTER_SERIES_OWNER = {
-    high_temp_flux: "mining_guild",
-    lattice_proliferation: "mining_guild",
-    assembly_coordinator: "salvage_union",
-    gas_rheology: "lone_star",
-    fullerene_nucleation: "abyssal_inst",
-    reaction_accelerant: "abyssal_inst",
-    reaction_chain_proliferation: "abyssal_inst",
-    neural_booster: "bounty_league",
-    precision_rationing: "settlers",
-  };
-
-  // —— 增强剂定价（设计稿 §4 提议值，待标定）：普通 15 / 精工 35 / 传奇 70 ——
-  const BOOSTER_PRICE = { n: 15, r: 35, l: 70 };
-  const BOOSTER_QUALITY_NAME = { n: "普通", r: "精工", l: "传奇" };
-
   // 势力商店**永不展示**的势力（挂起）；sansha 的装备/舰船数据仍在，只是没有购买入口。
   const SUSPENDED = { sansha: 1 };
 
@@ -74,23 +58,24 @@
     if (typeof globalThis !== "undefined" && globalThis.NSK) return globalThis.NSK;
     return null;
   }
-  // 全局根对象（增强剂配方表 BOOSTER_RECIPES 由 1 代库挂在全局，不在 NSK 命名空间下）
-  function GROOT() {
-    if (typeof globalThis !== "undefined") return globalThis;
-    if (typeof window !== "undefined") return window;
-    if (typeof self !== "undefined") return self;
-    return {};
-  }
   function EqData() { const N = G(); return (N && N.Data && N.Data.Equipment) || null; }
   function ShipData() { const N = G(); return (N && N.Data && N.Data.Ships) || null; }
   function FacData() { const N = G(); return (N && N.Data && N.Data.Factions) || null; }
   function ResData() { const N = G(); return (N && N.Data && N.Data.Resources) || null; }
 
-  // 资源显示名/图标（rep=宇宙声望、credits=星币）
+  // 资源显示名/图标（lp=功勋、credits=星币，均取 data/resources.js 的 TOP 登记）
   function curMeta(cur) {
     const R = ResData();
     const m = R && R.meta ? R.meta(cur) : null;
-    return m ? { name: m.name, icon: m.icon } : { name: cur === "rep" ? "声望" : "星币", icon: "" };
+    return m ? { name: m.name, icon: m.icon } : { name: "星币", icon: "" };
+  }
+
+  // 门槛文案：把声望值翻成档名（玩家不该看到 25200 这种数）
+  function relText(value) {
+    const N = G();
+    const Rep = (N && N.Data && N.Data.Reputation) ? N.Data.Reputation : null;
+    if (Rep) { const t = Rep.tierOf(value); return t ? t.name : String(value); }
+    return String(value);
   }
 
   // 装备加成 → 一行中文（|v|<1 视为比例，其余视为绝对值；hitBonus 10 这类不能乘 100）
@@ -129,7 +114,7 @@
         out.push({
           kind: "equip", id: eq.id, key: Eq.bpKey(eq.id), name: eq.name,
           factionId: eq.faction,
-          price: (Eq.shopPrice ? Eq.shopPrice(eq) : 40), currency: "rep",
+          price: (Eq.shopPrice ? Eq.shopPrice(eq) : 40), currency: "lp",
           relFaction: eq.faction,
           relMin: (eq.requiresRel && eq.requiresRel[eq.faction]) || 0,
           bodyLevel: 0,
@@ -139,23 +124,7 @@
       }
     }
 
-    // ② 增强剂蓝图（数据在 1 代库 window.BOOSTER_RECIPES，本作不改数据）
-    const recipes = GROOT().BOOSTER_RECIPES || [];
-    for (const r of recipes) {
-      if (!r.requiresBlueprint) continue;
-      const fid = BOOSTER_SERIES_OWNER[r.series];
-      if (!fid || SUSPENDED[fid] || !known[fid]) continue;
-      out.push({
-        kind: "booster", id: r.id, key: "booster:" + r.id, name: r.name,
-        factionId: fid,
-        price: BOOSTER_PRICE[r.quality] || BOOSTER_PRICE.n, currency: "rep",
-        relFaction: null, relMin: 0, bodyLevel: 0,
-        tag: "增强剂 · " + (BOOSTER_QUALITY_NAME[r.quality] || r.quality) + " · Lv" + (r.level || 1),
-        desc: r.description || ("增幅剂配方（" + (BOOSTER_QUALITY_NAME[r.quality] || r.quality) + "档）"),
-      });
-    }
-
-    // ③ 舰船蓝图（ships.js SHIP_BLUEPRINT_DEFS 为唯一真值）
+    // ② 舰船蓝图（ships.js SHIP_BLUEPRINT_DEFS 为唯一真值）
     const defs = (Ship && Ship.SHIP_BLUEPRINT_DEFS) || {};
     for (const sid in defs) {
       const d = defs[sid];
@@ -167,8 +136,8 @@
       out.push({
         kind: "ship", id: d.shipId, key: d.shipId, name: sh.name,
         factionId: home,
-        price: d.price, currency: d.currency,
-        relFaction: null, relMin: 0, bodyLevel: d.bodyLevelReq || 0,
+        price: d.price, currency: (d.currency === "rep" ? "lp" : d.currency),
+        relFaction: home, relMin: 0, bodyLevel: d.bodyLevelReq || 0,
         neutral: !d.factionId,
         tag: "舰船蓝图 · 需舰基 Lv." + ((d.bodyLevelReq || 0) + 1),
         desc: "解锁后可在总装船坞建造「" + sh.name + "」（一次性买断，无限建造）",
@@ -205,7 +174,24 @@
 
   function relationOf(state, fid) {
     const ent = ((state && state.factions) || []).find(x => x.id === fid);
-    return ent ? (Number(ent.relation) || 0) : 0;
+    return ent ? (Number(ent.rep) || 0) : 0;
+  }
+
+  // 付账（2026-12-01，1 代 core/actions.js:211 原式）：currency 二选一，不是双扣。
+  //   · "lp"      = 功勋 → state.res.lp（势力装备/舰船蓝图）
+  //   · "credits" = 星币 → 中立船坞的基础舰
+  //   声望 f.rep 只做**门槛**（八档，等价于 1 代的「装备生产许可 D/C/B/A/S」），永不因消费而减少，
+  //   所以不存在「买了就掉档」的问题 —— 1 代就是靠「许可管门槛、LP 管钱」这两本账分离的。
+  function balanceOf(state, item) {
+    if (!item) return 0;
+    return Number((state && state.res && state.res[item.currency]) || 0);
+  }
+  // 扣款：返回 false 表示账目不存在（不静默吞掉）
+  function spend(state, item, amount) {
+    if (!state || !item) return false;
+    if (!state.res) return false;
+    state.res[item.currency] = (Number(state.res[item.currency]) || 0) - amount;
+    return true;
   }
   function hasKey(state, key) {
     return Array.isArray(state && state.ownedBlueprints) && state.ownedBlueprints.indexOf(key) >= 0;
@@ -218,11 +204,11 @@
     if (hasKey(state, item.key)) return { ok: false, why: "已拥有", tone: "owned" };
     if (item.relMin > 0) {
       const cur = relationOf(state, item.relFaction);
-      if (cur < item.relMin) return { ok: false, why: "关系需 " + item.relMin + "（当前 " + Math.round(cur) + "）", tone: "lock" };
+      if (cur < item.relMin) return { ok: false, why: "需「" + relText(item.relMin) + "」（当前 " + relText(cur) + "）", tone: "lock" };
     }
     if (item.kind === "ship" && item.bodyLevel > ((state && state.base && state.base.bodyLevel) || 0))
       return { ok: false, why: "需舰基 Lv." + (item.bodyLevel + 1), tone: "lock" };
-    const have = Number((state && state.res && state.res[item.currency]) || 0);
+    const have = balanceOf(state, item);
     if (have < item.price) return { ok: false, why: curMeta(item.currency).name + "不足", tone: "lock" };
     return { ok: true, why: "购买", tone: "ok" };
   }
@@ -238,18 +224,18 @@
       const cur = relationOf(state, it.relFaction);
       if (cur < it.relMin) {
         const f = FacData() && FacData().factionById ? FacData().factionById(it.relFaction) : null;
-        return { ok: false, item: it, err: "势力关系不足（" + (f ? f.name : it.relFaction) + " 需 " + it.relMin + "，当前 " + Math.round(cur) + "）" };
+        return { ok: false, item: it, err: "声望不足（" + (f ? f.name : it.relFaction) + " 需「" + relText(it.relMin) + "」，当前「" + relText(cur) + "」）" };
       }
     }
     if (it.kind === "ship") {
       const body = (state.base && state.base.bodyLevel) || 0;
       if (body < it.bodyLevel) return { ok: false, item: it, err: "舰基核心等级不足（需 Lv." + (it.bodyLevel + 1) + "）" };
     }
-    const have = Number((state.res && state.res[it.currency]) || 0);
+    const have = balanceOf(state, it);
     if (have < it.price) {
       return { ok: false, item: it, err: curMeta(it.currency).name + "不足（需 " + it.price + "，当前 " + Math.floor(have) + "）" };
     }
-    state.res[it.currency] = have - it.price;
+    if (!spend(state, it, it.price)) return { ok: false, item: it, err: "账目异常，扣款失败" };
     state.ownedBlueprints.push(it.key);
     return { ok: true, item: it, paid: it.price, currency: it.currency };
   }
@@ -269,7 +255,7 @@
   }
 
   return {
-    BOOSTER_SERIES_OWNER, BOOSTER_PRICE, SUSPENDED, NEUTRAL_HOME,
-    items, catalog, check, buy, migrate, relationOf, curMeta,
+    SUSPENDED, NEUTRAL_HOME,
+    items, catalog, check, buy, migrate, relationOf, curMeta, relText, balanceOf,
   };
 });

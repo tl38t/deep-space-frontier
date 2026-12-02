@@ -107,7 +107,7 @@ const before = state.res.credits;
 const cr = SR.choose(state, 0);
 ok("选「家里人给的」跳到 prologue_origin_family", cr.ok && cr.next === "prologue_origin_family", JSON.stringify(cr));
 ok("星币 +100,000", state.res.credits === before + 100000, before + " -> " + state.res.credits);
-ok("联邦声望 +500（封顶100）", state.factions[0].relation === 100, "relation=" + state.factions[0].relation);
+ok("联邦声望 +500（八档刻度，无钳制）", state.factions[0].rep === 500, "rep=" + state.factions[0].rep);
 ok("flag origin_family 已写", state.story.flags.origin_family === true);
 
 // 支线播完 → 交还菲欧娜 → prologue_flora
@@ -161,16 +161,16 @@ ok("扣成负数被夹到 0", neg.res.credits === 0, String(neg.res.credits));
 
 // ---------- 10. special 动作分发（独立 state）----------
 // factionRep 封顶 100
-const sFR = { res: {}, factions: [{ id: "federation", relation: 80 }] };
+const sFR = { res: {}, factions: [{ id: "federation", rep: 80 }] };
 SR.applyEffect(sFR, { special: [{ type: "factionRep", faction: "federation", amount: 500 }] });
-ok("factionRep +500 在 80 基础上封顶 100", sFR.factions[0].relation === 100, "relation=" + sFR.factions[0].relation);
-const sFR2 = { res: {}, factions: [{ id: "federation", relation: 0 }] };
+ok("factionRep +500 在 80 基础上叠加到 580", sFR.factions[0].rep === 580, "rep=" + sFR.factions[0].rep);
+const sFR2 = { res: {}, factions: [{ id: "federation", rep: 0 }] };
 SR.applyEffect(sFR2, { special: [{ type: "factionRep", faction: "federation", amount: 30 }] });
-ok("factionRep +30 → 30", sFR2.factions[0].relation === 30, "relation=" + sFR2.factions[0].relation);
+ok("factionRep +30 → 30", sFR2.factions[0].rep === 30, "rep=" + sFR2.factions[0].rep);
 // 未知势力 no-op 不崩
-const sFR3 = { res: {}, factions: [{ id: "federation", relation: 0 }] };
+const sFR3 = { res: {}, factions: [{ id: "federation", rep: 0 }] };
 SR.applyEffect(sFR3, { special: [{ type: "factionRep", faction: "ghost", amount: 50 }] });
-ok("factionRep 未知势力 no-op", sFR3.factions[0].relation === 0);
+ok("factionRep 未知势力 no-op", sFR3.factions[0].rep === 0);
 
 // addMembers 真加 2 名（依赖桩）
 const sAM = { res: {}, members: [] };
@@ -186,11 +186,11 @@ ok("learnTech 记 learnedTech_harvest3 flag", sLT.story.flags.learnedTech_harves
 const realWin = global.window;
 global.window = { NSK: {} };           // 去掉 Engine/Data/Core
 const SR2 = require(path.join(__dirname, "../js/narrative/story-runtime.js"));
-const sNoDep = { res: {}, members: [], factions: [{ id: "federation", relation: 0 }] };
+const sNoDep = { res: {}, members: [], factions: [{ id: "federation", rep: 0 }] };
 let threw = false;
 try { SR2.applyEffect(sNoDep, { special: [{ type: "addMembers", count: 2 }, { type: "factionRep", faction: "federation", amount: 500 }] }); } catch (e) { threw = true; }
 ok("special 无依赖时不抛错", !threw);
-ok("special 无依赖时 factionRep 仍生效（不依赖引擎）", sNoDep.factions[0].relation === 100);
+ok("special 无依赖时 factionRep 仍生效（不依赖引擎）", sNoDep.factions[0].rep === 500);
 ok("special 无依赖时 addMembers no-op（无 Engine）", sNoDep.members.length === 0);
 global.window = realWin;
 

@@ -178,8 +178,9 @@
       g.note = "重复脑插已转化：5 分钟脑突触加速";
       return;
     }
-    if (state && state.res) state.res.rep = (Number(state.res.rep) || 0) + IMPLANT_REP;
-    g.resKey = "rep"; g.qty = IMPLANT_REP;
+    // 2026-12-01：重复脑插折算为功勋（1 代 LP 原样），不再折星币
+    if (state && state.res) state.res.lp = (Number(state.res.lp) || 0) + IMPLANT_REP;
+    g.resKey = "lp"; g.qty = IMPLANT_REP;
     g.name = "脑插·折算功勋";
     g.note = "已拥有该植入体，按 " + IMPLANT_REP + " 功勋折算";
   }
@@ -321,28 +322,30 @@
   // ----------------------------------------------------------------
   // 1 代把 loot:isk / loot:lp 铸成背包具名物（state.cargoLoot），靠**兑换 UI** 变现；
   // 本作没搬那个 UI，直接留着就是「看得见卖不掉」的死物品。
-  // 这里补唯一出口：kind=isk → credits（÷46），kind=lp → rep（1:1）。
+  // 这里补唯一出口：kind=isk → credits（÷46）、kind=lp → credits（1:1）。
+  //   ⚠️ 2026-12-01：宇宙声望已删除，lp 不再进 rep 池，统一折星币。
   // ================================================================
   function lootCount(state) { return Array.isArray(state && state.cargoLoot) ? state.cargoLoot.length : 0; }
 
   function sellLoot(state) {
     const arr = Array.isArray(state && state.cargoLoot) ? state.cargoLoot : [];
-    let credits = 0, rep = 0, n = 0;
+    let credits = 0, lp = 0, n = 0;
     const keep = [];
     for (const it of arr) {
       const v = Math.max(0, Number(it && it.value) || 0);
       if (!it || !(v > 0)) continue;
+      // 1 代 cargo 两类掉货：ISK ÷46 折星币；LP 1:1 进功勋（不折星币，2026-12-01 恢复）
       if (it.kind === "isk") { credits += Math.round(v / ISK_TO_CREDITS); n++; }
-      else if (it.kind === "lp") { rep += Math.round(v); n++; }
+      else if (it.kind === "lp") { lp += Math.round(v); n++; }
       else keep.push(it);
     }
     if (n > 0) {
       state.cargoLoot = keep;
       if (!state.res) state.res = {};
-      state.res.credits = (Number(state.res.credits) || 0) + credits;
-      state.res.rep = (Number(state.res.rep) || 0) + rep;
+      if (credits) state.res.credits = (Number(state.res.credits) || 0) + credits;
+      if (lp) state.res.lp = (Number(state.res.lp) || 0) + lp;
     }
-    return { count: n, credits: credits, rep: rep, left: keep.length };
+    return { count: n, credits: credits, lp: lp, rep: 0, left: keep.length };
   }
 
   installResourceBridge();

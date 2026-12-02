@@ -802,6 +802,26 @@
       effects: ["解锁野外自动维修：考古反噬后自动修复三防"],
       desc: "研究后可在舰队面板开启：考古失败但未毁舰时，用舰上维修器当场修复护盾/装甲/结构（燃料已在装船时按维修器预付，不重复扣）。",
     },
+    // ★ 2026-12-01 委托席位（势力声望系统配套）：任务板容量 1 → 2 → 3。
+    //   口径：每势力每 30 分钟补 1 单（data/reputation.js 的 MISSION_CD_MS），板满了就不再累积；
+    //   容量只决定「离线/挂机期间最多能囤几单」，不提高每小时声望上限（上限由 CD 决定）。
+    //   所以这两个节点是**给不在线的人补收益**，不是给在线猛刷的人加速。
+    {
+      id: "questslot_1", name: "委托席位 I", cat: "logistics", maxLevel: 1,
+      requires: [{ id: "englog", level: 1 }],
+      cost: { credits: 9000 }, sec: 1800, secByLevel: [1800], xp: 40,
+      bonus: { questSlot: 1 },
+      effects: ["所有势力的委托板容量 +1（最多同时挂 2 单）。"],
+      desc: "为每个势力增设一个对外窗口，使其委托板能多存一单。挂机或离线期间累积的委托不再溢出。",
+    },
+    {
+      id: "questslot_2", name: "委托席位 II", cat: "logistics", maxLevel: 1,
+      requires: [{ id: "questslot_1", level: 1 }],
+      cost: { credits: 26000 }, sec: 5400, secByLevel: [5400], xp: 70,
+      bonus: { questSlot: 1 },
+      effects: ["所有势力的委托板容量再 +1（最多同时挂 3 单）。"],
+      desc: "把委托窗口扩成常设办事处，容量再提一档。",
+    },
   ];
 
   const CAT_CN = {

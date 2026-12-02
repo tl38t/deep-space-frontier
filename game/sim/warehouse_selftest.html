@@ -165,7 +165,7 @@ iframe{position:absolute;left:-9999px;top:0;width:1280px;height:2000px;border:0}
 
       var domKeys = qa('.wh-item[data-act^="whinfo:"]').map(function (e) { return e.getAttribute("data-act").slice(7); });
       // 顶层三卡（credits/fuel/rep）走页首，不进网格，从可见性断言里剔除（另由 G1/G2 反向锁定）
-      var gridKeys = initKeys.filter(function (k) { return ["credits", "fuel", "rep"].indexOf(k) < 0; });
+      var gridKeys = initKeys.filter(function (k) { return ["credits", "fuel", "lp"].indexOf(k) < 0; });
       var missing = gridKeys.filter(function (k) { return domKeys.indexOf(k) < 0; });
       ok("D1 全部网格资源键都在仓库出现", missing.length === 0, "缺 " + missing.length + " 个：" + missing.join(","));
       if (boosterKey) {

@@ -143,8 +143,9 @@
   //   ⚠️ band5 用 nullsec **不是** deepnull：本作 SEC_BAND（data/raids.js:49）只有 5 档且 "0.0"→5，
   //      band5 敌舰是 lv80/lv82，对应 1 代「0.0 外环」（data/combat.js:166-168，formationPool:"nullsec"）。
   //      deepnull 对应 lv90 深层 / lv110 深渊，本作没有这两档敌舰，暂不接（将来加深层星域再启用）。
-  //   ⚠️ 1 代 getFactionEliteChanceBonus（负势力声望拉高精英率）**本作不接**：
-  //      本作只有单一 state.res.rep（settle.js:329），没有分势力声望，接了就是死机制。
+  //   ⚠️ 1 代 getFactionEliteChanceBonus（负势力声望拉高精英率）**本作仍未接**：
+  //      2026-12-01 分势力声望已就位（state.factions[].rep，八档见 data/reputation.js），
+  //      但没有 1 代那份「声望 → 精英率」的映射表可抄，先留白，别自创系数。
   const BAND_FORMATION_POOLS = {
     1: [ { id: "2_normal",         normal: 2, elite: 0, chance: 0.45 },
          { id: "3_normal",         normal: 3, elite: 0, chance: 0.45 },
@@ -407,6 +408,21 @@
     };
   }
 
+  // ★ 2026-12-01 击坠声望分值（用户定值）：一艘护卫 0.005 / 驱逐 0.01 / 巡洋 0.015
+  //   / 战列 0.02 / 旗舰 0.025 / 超级旗舰 0.03 / 泰坦 0.05。
+  //   本作敌人表的「normal/elite/boss × band 1..5」与舰级**一一对应**：
+  //     band1 = lv1~lv20   → 护卫舰
+  //     band2 = lv20~lv30  → 驱逐舰
+  //     band3 = lv40~lv50  → 巡洋舰
+  //     band4 = lv60~lv70  → 战列舰
+  //     band5 = lv80~lv90  → 旗舰
+  //   所以「一艘敌舰值多少声望」= REP_BY_CLASS[band]，不必逐条目建表。
+  //   ⚠️ 槽位 6（超级旗舰 0.03）/ 7（泰坦 0.05）本作**没有敌方单位** —— 玩家泰坦是
+  //      data/titans.js 里的自组装舰，不是敌人。两档先落值，等以后做泰坦 boss 才启用。
+  const REP_BY_CLASS = { 1: 0.005, 2: 0.01, 3: 0.015, 4: 0.02, 5: 0.025, 6: 0.03, 7: 0.05 };
+  const CLASS_CN = { 1: "护卫舰", 2: "驱逐舰", 3: "巡洋舰", 4: "战列舰", 5: "旗舰", 6: "超级旗舰", 7: "泰坦" };
+  function repPerKill(band) { return REP_BY_CLASS[clampBand(band)] || 0; }
+
   // 兼容接口：某档编队总血 / 每轮总伤害（供探针与 UI 快速取用）
   // ⚠️ 2026-11-01 清理：删掉 totalHp(band) / fleetDps(band) 两个只取 angel 势力的
   //    便捷 wrapper（无人调用，且默认势力会让调用方误以为「强度与势力无关」）。
@@ -427,6 +443,9 @@
     factionKey: factionKey,
     compKinds: compKinds,
     clearLpOf: clearLpOf,
+    REP_BY_CLASS: REP_BY_CLASS,       // ★ 2026-12-01 击坠声望：舰级 → 单艘声望
+    CLASS_CN: CLASS_CN,
+    repPerKill: repPerKill,           // band → 单艘声望（band 即舰级）
     rollFormation: rollFormation,     // ★ P0：每波抽签
     bossFormation: bossFormation,     // ★ P0：第 20 波固定 boss
     fleetFor: fleetFor,               // ★ P0：第三参 compId

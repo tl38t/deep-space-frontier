@@ -143,6 +143,15 @@
       if (AB && AB.ensure) AB.ensure(s);
     } catch (e) { /* 广告状态迁移失败不阻断读档 */ }
 
+    // 每日委托刷新额度（2026-12-02）：旧档补 questRefresh，不升 STATE_VERSION。
+    // 直接内联规范化而不调 Engine.Faction：store.js 在 engine/faction.js 之前加载，
+    // normalize 虽在运行时才执行，内联可避免依赖加载顺序。
+    if (!s.questRefresh || typeof s.questRefresh !== "object" || Array.isArray(s.questRefresh)) {
+      s.questRefresh = { date: "", used: 0 };
+    }
+    if (typeof s.questRefresh.date !== "string") s.questRefresh.date = "";
+    if (!isFinite(Number(s.questRefresh.used)) || Number(s.questRefresh.used) < 0) s.questRefresh.used = 0;
+
     // 泰坦门禁状态（④ 泰坦子系统，2026-11-10）：旧档补 legion.formed / starMapDone
     if (!s.legion || typeof s.legion !== "object") s.legion = { formed: false };
     if (typeof s.legion.formed !== "boolean") s.legion.formed = false;
@@ -196,6 +205,9 @@
     // MVP 周六/周日新增字段兜底（旧档迁移）：精通点 / 待决事件 / 成员里程碑
     if (!s.mastery || typeof s.mastery !== "object") s.mastery = { points: 0, earned: 0, spent: 0, nodes: {} };
     if (!Array.isArray(s.pendingEvents)) s.pendingEvents = [];
+    // NPC 采矿事件（2026-12-01）：预约链 + 临时减益。纯 additive，旧档读入即补齐，幂等。
+    if (!Array.isArray(s.scheduledEvents)) s.scheduledEvents = [];
+    if (!Array.isArray(s.debuffs)) s.debuffs = [];
     // 行星采集设施（EVE 式收菜，2026-10-27 方案 B）字段兜底
     if (!s.sites || typeof s.sites !== "object") s.sites = {};
     // ★ 2026-11-27 S5 维护费字段（1 代 data/planets.js：每 24h 付费，到期停产）
@@ -272,6 +284,14 @@
       if (m.assignment && (typeof m.assignment.richProgress !== "number" || !isFinite(m.assignment.richProgress) || m.assignment.richProgress < 0 || m.assignment.richProgress >= 1))
         m.assignment.richProgress = 0;
       if (m.origin === undefined) m.origin = "人才市场";
+      // 性别（2026-12-01）：事件文案 [他/她] 用。旧档按与 makeMember 相同的名字哈希兜底，纯 additive 不升版本。
+      if (m.gender !== "male" && m.gender !== "female") {
+        let h = 0; const s = String(m.name || m.id || "");
+        for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0;
+        m.gender = (h & 1) ? "male" : "female";
+        // 旧档已有头像缓存是按「不分性别」抽的，补性别后清一次缓存让立绘按性别重选（幂等：之后 gender 有值不再清）。
+        delete m.portraitUrl;
+      }
       if (!Array.isArray(m.milestones)) m.milestones = [];
       if (!m.passion) m.passion = {};
       // 旧键迁移必须先于下面的「补默认」：否则 scanning/command/invent 会被当成缺失字段补成 0，
@@ -345,6 +365,24 @@
     }
     // ⚠️ 2026-11-01：持久战斗小队（s.squad）与 base.squadTier 已退役，此处不再补默认值。
     //    迁移在上方 normalizeMembers 开头做（squadTier → 科技等级，然后删字段）。
+    // 势力声望迁移（2026-12-01，幂等）：旧 relation(0~100) → rep（八档刻度，见 data/reputation.js）。
+    //   ⚠️ 按「旧档位」映射而非数值缩放：25/45/70/90 是旧商店四档门槛，对应新刻度
+    //   友善/尊敬/崇敬/崇拜的下界，这样已解锁的货架不会突然关门。旧值 <25 一律归中立。
+    //   迁移完删除 relation 字段，避免残留旧值被门槛逻辑误读。
+    try {
+      if (Array.isArray(s.factions)) {
+        const R = (typeof window !== "undefined" && window.NSK && window.NSK.Data) ? window.NSK.Data.Reputation : null;
+        const conv = (R && R.migrateRelation) ? R.migrateRelation : null;
+        for (const f of s.factions) {
+          if (f.rep === undefined) f.rep = conv ? conv(f.relation) : 0;
+          if (f.lastMissionAt === undefined) f.lastMissionAt = 0;
+          if (f.relation !== undefined) delete f.relation;
+          // 2026-12-01：repSpent（已消费额度）方案作废 —— 声望只做门槛，付账走 state.res.lp。
+          if (f.repSpent !== undefined) delete f.repSpent;
+        }
+      }
+    } catch (e) { /* 声望迁移失败不阻断读档 */ }
+
     // 势力任务板迁移（幂等）：老档补齐新增的 questGiver 势力（questGiver:false 的野怪势力不补）。
     // 放在 normalize 里，load / 云档合并都会过这里；some() 去重保证多次调用不重复派任务。
     try {
@@ -356,10 +394,17 @@
           if (s.factions.some(x => x.id === f.id)) continue;
           s.factions.push({
             id: f.id,
-            relation: 0,
-            quests: [F.generateQuest(mkRng((Math.random() * 4294967296) >>> 0), f, 1)],
-            nextRefreshAt: Date.now() + 6 * 3600 * 1000,
+            rep: 0,
+            lastMissionAt: 0,
+            quests: [F.generateQuest(mkRng((Math.random() * 4294967296) >>> 0), f, 1, 1)],
           });
+        }
+        // nextRefreshAt 已退役（2026-12-01：整板 6 小时重掷 → 30 分钟累积补单）；
+        // 静默集群的板必须为空，questGiver:false 的旧档残留任务一并清掉。
+        for (const x of s.factions) {
+          if (x.nextRefreshAt !== undefined) delete x.nextRefreshAt;
+          const meta = F.factionById ? F.factionById(x.id) : null;
+          if (meta && meta.questGiver === false) x.quests = [];
         }
       }
     } catch (e) { /* 势力迁移失败不阻断读档 */ }
@@ -387,6 +432,17 @@
       if (typeof re.success !== "number" || !isFinite(re.success) || re.success < 0) re.success = 0;
       if (re.pending !== null && (typeof re.pending !== "object" || Array.isArray(re.pending))) re.pending = null;
     }
+
+    // 功勋迁移（2026-12-01）：旧档的全局 state.res.rep（曾显示为「宇宙声望/功勋」）整体并入
+    //   state.res.lp，键名与 1 代 currency:lp 对齐；玩家已刷的量不丢。
+    //   ⚠️ 必须在下面的「资源键清洗」之前跑 —— rep 已不在 Resources.ALL 里，清洗会直接删掉它。
+    try {
+      if (s.res && typeof s.res === "object"
+        && typeof s.res.rep === "number" && isFinite(s.res.rep)) {
+        s.res.lp = (Number(s.res.lp) || 0) + Math.max(0, s.res.rep);
+        delete s.res.rep;
+      }
+    } catch (e) { /* 功勋迁移失败不阻断读档 */ }
 
     // 资源键清洗（2026-10-31）：历史 bug（配方 in 曾是字符串，production.canAfford/spend 用
     // for...in 遍历 → 拿到字符下标 "0".."7"）曾往 state.res 写入 NaN 键并随存档落盘。

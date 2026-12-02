@@ -1,6 +1,7 @@
-// 探针：势力商店（2026-11-28 实装）
-//   覆盖：目录 67 张构成 / 三套键格式 / 定价台阶 / 校验链逐条拒绝 / 扣款 /
-//         三处门禁（造船·造装备·增强剂）在购买前后翻转 / 老档一次性回落幂等 / sansha 挂起
+// 探针：势力商店（2026-11-28 实装 / 2026-12-01 对回 1 代口径）
+//   覆盖：目录 41 张构成 / 两套键格式 / 1 代定价公式（clearLp×10）/ 校验链逐条拒绝 / 扣款 /
+//         门禁（造船·造装备）在购买前后翻转 / 老档一次性回落幂等 / sansha 挂起 /
+//         增强剂蓝图**不在商店**（1 代即不可购买，走考古与货柜）
 // 运行：node sim/faction_shop_selftest.mjs
 import fs from "fs";
 import vm from "vm";
@@ -9,7 +10,7 @@ import path from "path";
 const ROOT = path.resolve("D:/深空星疆：商业与战争/game");
 const files = [
   "js/core/rng.js", "js/core/equip-instances.js", "js/core/ammo-stacks.js", "js/core/store.js", "js/engine/rig-resonance.js",
-  "js/data/resources.js", "js/data/starmap.js", "js/data/ships.js",
+  "js/data/resources.js", "js/data/starmap.js", "js/data/ships.js", "js/data/pirates.js",
   "js/data/equipment.js", "js/data/recipes.js", "js/data/factions.js", "js/data/names.js",
   "js/engine/state.js", "js/engine/recruit.js", "js/engine/base.js",
   "js/engine/booster.js", "js/engine/production.js", "js/engine/faction.js",
@@ -40,65 +41,89 @@ function fresh(patch) {
 console.log("== 势力商店探针 ==");
 
 // ---------- 1. 目录构成 ----------
-console.log("[目录 67 张]");
+console.log("[目录 41 张]");
 const cat = FS.catalog();
 const by = k => cat.list.reduce((n, r) => n + r[k].length, 0);
-ok("总数 = 67", cat.total === 67, cat.total);
+ok("总数 = 41", cat.total === 41, cat.total);
 ok("装备 27", by("equip") === 27, by("equip"));
-ok("增强剂 26", by("booster") === 26, by("booster"));
+ok("增强剂 0（不在商店）", by("booster") === 0, by("booster"));
 ok("舰船 14", by("ship") === 14, by("ship"));
 const per = {};
 cat.list.forEach(r => { per[r.id] = r.items.length; });
-const want = { federation: 12, angel: 14, blood: 15, mining_guild: 6, salvage_union: 3, lone_star: 3, abyssal_inst: 9, bounty_league: 2, settlers: 3, sansha: 0 };
+// 2026-12-01：26 张增强剂蓝图移出商店后，6 家中型势力（原本只靠增强剂撑货架）变为 0 件 —— 只发委托不卖货。
+const want = { federation: 12, angel: 14, blood: 15, mining_guild: 0, salvage_union: 0, lone_star: 0, abyssal_inst: 0, bounty_league: 0, settlers: 0, sansha: 0 };
 let perOk = true, perDiff = {};
 for (const k in want) if (per[k] !== want[k]) { perOk = false; perDiff[k] = per[k] + "≠" + want[k]; }
-ok("逐势力件数对齐设计稿", perOk, perDiff);
+ok("逐势力件数（中型势力 0 件，只发委托）", perOk, perDiff);
 ok("sansha 挂起且 0 件", cat.byId.sansha.suspended === true && per.sansha === 0, per.sansha);
 
 // ---------- 2. 键格式 ----------
-console.log("[三套键格式]");
+console.log("[两套键格式]");
 const all = FS.items();
 ok("装备键 = equipment:<id>", all.filter(x => x.kind === "equip").every(x => x.key === "equipment:" + x.id));
-ok("增强剂键 = booster:<id>", all.filter(x => x.kind === "booster").every(x => x.key === "booster:" + x.id));
+ok("无增强剂商品（1 代即不可购买）", all.every(x => x.kind !== "booster"));
 ok("舰船键 = 裸 shipId", all.filter(x => x.kind === "ship").every(x => x.key === x.id && !!Ship.shipById(x.id)));
 ok("无 sansha 商品泄漏", all.every(x => !String(x.key).includes("sansha") && x.factionId !== "sansha"));
 ok("无考古稀有 7 件", all.every(x => !Eq.RARE_BLUEPRINT_ONLY || !Eq.RARE_BLUEPRINT_ONLY[x.id]));
 
-// ---------- 3. 定价台阶 ----------
-console.log("[装备定价台阶]");
-const ladder = { 1: 20, 10: 20, 15: 40, 25: 40, 35: 80, 45: 80, 55: 160, 65: 160, 80: 320, 85: 320 };
+// ---------- 3. 定价（1 代 equipment.js:580-596 公式） ----------
+console.log("[装备定价 = 源区域 clearLp × 10]");
+// 本作装备无区域字段，按 level 映射 band：≤1→1 / ≤25→2 / ≤45→3 / ≤65→4 / ≥80→5
+const ladder = { 1: 30, 10: 60, 15: 60, 25: 60, 35: 100, 45: 100, 55: 150, 65: 150, 80: 250, 85: 250 };
 let ladderOk = true, ladDiff = {};
 for (const lv in ladder) {
   const p = Eq.shopPrice({ level: Number(lv) });
   if (p !== ladder[lv]) { ladderOk = false; ladDiff[lv] = p; }
 }
-ok("level→价格 20/40/80/160/320", ladderOk, ladDiff);
-ok("增强剂 n/r/l = 15/35/70", FS.BOOSTER_PRICE.n === 15 && FS.BOOSTER_PRICE.r === 35 && FS.BOOSTER_PRICE.l === 70);
+ok("level→价格 30/60/100/150/250", ladderOk, ladDiff);
+{
+  // 与据点肃清功勋的联动校验：价格必须恒等于 clearLp(band) × 10（1 代「打 10 轮换一张图」）
+  const Pirates = (sandbox.NSK.Data && sandbox.NSK.Data.Pirates) ? sandbox.NSK.Data.Pirates : null;
+  if (Pirates && Pirates.clearLpOf) {
+    let linkOk = true, linkDiff = {};
+    for (const b of [1, 2, 3, 4, 5]) {
+      const want10 = Pirates.clearLpOf(b) * 10;
+      if (Eq.BLUEPRINT_PRICE_BY_BAND[b] !== want10) { linkOk = false; linkDiff[b] = Eq.BLUEPRINT_PRICE_BY_BAND[b] + "≠" + want10; }
+    }
+    ok("价格表 ≡ clearLp×10（五档全等）", linkOk, linkDiff);
+  } else {
+    ok("价格表 ≡ clearLp×10（Pirates 未加载，跳过联动）", true);
+  }
+}
+ok("无 BOOSTER_PRICE 导出（已删）", FS.BOOSTER_PRICE === undefined);
 
 // ---------- 4. 校验链逐条拒绝 ----------
 console.log("[校验链]");
+// 2026-12-01（1 代 core/actions.js:211 原式）：声望只做门槛，付账走 state.res.lp（功勋）。
+//   两本账分离 —— 消费不削减 f.rep，所以不存在「买了就掉档」。
+function richRep(st, v) { for (const f of st.factions) f.rep = v; st.res.lp = 999999; }
 {
-  const st = fresh({ res: Object.assign({}, Data.Resources.startingResources(), { rep: 0, credits: 0 }) });
+  const st = fresh({ res: Object.assign({}, Data.Resources.startingResources(), { credits: 0 }) });
   // ⚠️ 不能取初始免费集那两件（raider_mining_laser / raider_gas_harvester）：它们开局就有，
   //    否则命中的是「已拥有」分支而不是「余额不足」分支。
   const it = all.find(x => x.kind === "equip" && x.relMin === 0 && x.price > 0 && Eq.FREE_BLUEPRINT_KEYS.indexOf(x.key) < 0);
   const r = FS.buy(st, "equip", it.id);
-  ok("声望 0 时买装备被拒（声望不足）", r.ok === false && /不足/.test(r.err), r.err);
+  ok("功勋 0 时买装备被拒（功勋不足）", r.ok === false && /不足/.test(r.err), r.err);
   ok("被拒后不写键", (st.ownedBlueprints || []).indexOf(it.key) < 0);
 }
 {
-  const st = fresh({ res: Object.assign({}, Data.Resources.startingResources(), { rep: 9999 }) });
-  const it = all.find(x => x.relMin === 25);
+  const st = fresh({ res: Object.assign({}, Data.Resources.startingResources(), { credits: 0 }) });
+  const it = all.find(x => x.relMin === 600);           // 友善档
   const r0 = FS.buy(st, "equip", it.id);
-  ok("关系 0 买 rel25 件被拒", r0.ok === false && /关系不足/.test(r0.err), r0.err);
-  const f = st.factions.find(x => x.id === it.relFaction); f.relation = 25;
+  ok("声望 0 买友善档件被拒", r0.ok === false && /声望不足/.test(r0.err), r0.err);
+  const f = st.factions.find(x => x.id === it.relFaction);
+  f.rep = 600;
+  st.res.lp = 999999;
   const r1 = FS.buy(st, "equip", it.id);
-  ok("关系达标后可买", r1.ok === true && (st.ownedBlueprints || []).indexOf(it.key) >= 0, r1.err);
+  ok("声望达标 + 功勋充足后可买", r1.ok === true && (st.ownedBlueprints || []).indexOf(it.key) >= 0, r1.err);
   ok("重复购买被拒（已拥有）", FS.buy(st, "equip", it.id).ok === false);
-  ok("扣款精确 = price", st.res.rep === 9999 - it.price, { rep: st.res.rep, price: it.price });
+  // 关键回归：买完声望一分数不掉（门槛是资历，付账是功勋，两本账）
+  ok("扣款后声望档位不倒退", f.rep === 600, { rep: f.rep, price: it.price });
+  ok("功勋精确扣款 = price", st.res.lp === 999999 - it.price, { lp: st.res.lp, price: it.price });
 }
 {
-  const st = fresh({ res: Object.assign({}, Data.Resources.startingResources(), { rep: 9999, credits: 999999 }) });
+  const st = fresh({ res: Object.assign({}, Data.Resources.startingResources(), { credits: 999999 }) });
+  richRep(st, 25200);
   st.base.bodyLevel = 0;
   const hi = all.find(x => x.kind === "ship" && x.bodyLevel === 3);
   const r0 = FS.buy(st, "ship", hi.id);
@@ -129,8 +154,8 @@ console.log("[门禁翻转]");
 {
   // 5.1 造船（Production.buildShip，1 代顺序「蓝图 → 等级 → 船坞 → 材料」）
   const st = fresh();
-  const hull = all.find(x => x.kind === "ship" && x.price === 60 && x.currency === "rep");
-  Object.assign(st.res, { rep: 9999 });
+  const hull = all.find(x => x.kind === "ship" && x.price === 60 && x.currency === "lp");
+  richRep(st, 25200);
   const r0 = Prod.buildShip(st, hull.id);
   ok("无舰船蓝图时 buildShip 被蓝图拦下", r0.ok === false && /蓝图/.test(r0.err), r0.err);
   // 材料充足后仍必须被蓝图拦（证明不是「材料不足」冒充）
@@ -147,7 +172,7 @@ console.log("[门禁翻转]");
 {
   // 5.2 造装备（Production.buildEquipment）
   const st = fresh();
-  Object.assign(st.res, { rep: 9999 });
+  richRep(st, 25200);
   const it = all.find(x => x.kind === "equip" && x.relMin === 0 && Eq.FREE_BLUEPRINT_KEYS.indexOf(x.key) < 0);
   const def = Eq.byId(it.id);
   for (const k in (def.cost || {})) st.res[k] = 1e9;
@@ -159,18 +184,17 @@ console.log("[门禁翻转]");
   ok("买蓝图后 buildEquipment 放行", r1.ok === true, r1.err);
 }
 {
-  // 5.3 增强剂（Booster.canCraft）
+  // 5.3 增强剂：★ 2026-12-01 起**不进商店**。这里验证「商店不给入口，但考古/货柜的键式仍被识别」。
   const st = fresh();
-  Object.assign(st.res, { rep: 9999 });
-  const bt = all.find(x => x.kind === "booster");
-  const recipe = B.getRecipe(bt.id);
-  ok("无增强剂蓝图时 canCraft=false", (() => {
-    const r = B.hasBlueprint(st, bt.id); return r === false;
-  })());
-  const r0 = B.canCraft(st, bt.id);
+  richRep(st, 25200);
+  ok("商店无增强剂商品（buy 必失败）", FS.buy(st, "booster", "gas_rheology_n").ok === false);
+  // 蓝图门禁本身仍在（Booster.canCraft 读 ownedBlueprints 的 booster:<id> 键），
+  // 只是授予通道变成考古 boosterBlueprints / 货柜 CARGO_BOOSTER_BLUEPRINT_BY_SIZE。
+  ok("无增强剂蓝图时 canCraft=false", B.hasBlueprint(st, "gas_rheology_n") === false);
+  const r0 = B.canCraft(st, "gas_rheology_n");
   ok("canCraft 报缺蓝图", r0.ok === false && /蓝图/.test(r0.err), r0.err);
-  ok("购买增强剂蓝图", FS.buy(st, "booster", bt.id).ok === true);
-  ok("买后 canCraft=true", B.canCraft(st, bt.id).ok === true, recipe && recipe.id);
+  st.ownedBlueprints.push("booster:gas_rheology_n");   // 模拟考古产出
+  ok("考古授予后 canCraft=true", B.canCraft(st, "gas_rheology_n").ok === true);
 }
 
 // ---------- 6. 老档一次性回落 ----------
@@ -201,10 +225,10 @@ console.log("[迁移 A]");
 
 // ---------- 7. UI 依赖的展示字段 ----------
 console.log("[卡片字段]");
-ok("每件都有 name/tag/desc/price/currency", all.every(x => x.name && x.tag && x.desc && x.price > 0 && /^(rep|credits)$/.test(x.currency)));
+ok("每件都有 name/tag/desc/price/currency", all.every(x => x.name && x.tag && x.desc && x.price > 0 && /^(lp|credits)$/.test(x.currency)));
 ok("装备 tag 含等级", all.filter(x => x.kind === "equip").every(x => /Lv\d+/.test(x.tag)));
 ok("舰船 tag 含舰基等级", all.filter(x => x.kind === "ship").every(x => /舰基 Lv\.\d/.test(x.tag)));
-ok("curMeta(rep) = 宇宙声望", FS.curMeta("rep").name === "宇宙声望", FS.curMeta("rep"));
+ok("curMeta(lp) = 功勋", FS.curMeta("lp").name === "功勋", FS.curMeta("lp"));
 
 console.log("\n结果：" + pass + " PASS / " + fail + " FAIL");
 if (fail) { console.log("失败项：" + fails.join(" | ")); process.exit(1); }

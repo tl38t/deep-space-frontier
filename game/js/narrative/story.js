@@ -30,7 +30,7 @@
 //     · flag    记录关键选择（state.story.flags）
 //     · special 引擎级特殊效果（见下），编辑器不提供 UI 但导出时原样保留
 //   special 动作（由 story-runtime applyEffect 分发）：
-//     { type:"factionRep", faction:"federation", amount:500 }  某势力关系值 +n（封顶 100）
+//     { type:"factionRep", faction:"federation", amount:500 }  某势力声望 +n（八档刻度，无上限钳制）
 //     { type:"addMembers", count:2 }                           随机招募 n 名初始团员（名册<20 时）
 //     { type:"learnTech", tech:"harvest3" }                    暂记 flag（科技树未建，待接）
 //

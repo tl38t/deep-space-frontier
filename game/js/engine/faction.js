@@ -23,6 +23,90 @@
 
   function findFaction(state, id) { return state.factions.find(f => f.id === id) || null; }
 
+  // ---- 声望档位 API（唯一真源 js/data/reputation.js）----
+  // 取不到的降级策略：冷却当 0、声望当 0 → 宁可多给一次也不锁死玩家。
+  function repApi() {
+    if (typeof window !== "undefined" && window.NSK && window.NSK.Data && window.NSK.Data.Reputation) return window.NSK.Data.Reputation;
+    if (typeof module !== "undefined" && module.exports && typeof require === "function") {
+      try { return require("../data/reputation.js"); } catch (e) { return null; }
+    }
+    return null;
+  }
+  function factionRep(f) { return (f && Number(f.rep)) || 0; }
+
+  // 科技引擎（委托席位容量用）。浏览器走 NSK.Engine.Tech，node 探针走同目录 require。
+  function techApi() {
+    if (typeof window !== "undefined" && window.NSK && window.NSK.Engine && window.NSK.Engine.Tech) return window.NSK.Engine.Tech;
+    if (typeof module !== "undefined" && module.exports && typeof require === "function") {
+      try { return require("./tech.js"); } catch (e) { return null; }
+    }
+    return null;
+  }
+
+  // 委托板容量：基础 1 + 科技「委托席位 I/II」，上限 3（数字全在 data/reputation.js）。
+  function boardCap(state) {
+    const R = repApi();
+    const base = (R && R.BOARD_CAP_BASE) || 1;
+    const max = (R && R.BOARD_CAP_MAX) || 3;
+    const Th = techApi();
+    const extra = (Th && Th.questSlots) ? Th.questSlots(state) : 0;
+    return Math.max(1, Math.min(max, base + extra));
+  }
+
+  // 击坠声望（2026-12-01 用户口径）：
+  //   打苍穹劫团 → 苍穹 −p、赤誓 +p（互斥，对称）
+  //   打赤誓教团 → 赤誓 −p、苍穹 +p
+  //   打静默集群 → 苍穹 +p、赤誓 +p（野怪，不选边；静默自己无声望、不显示）
+  //   联邦海军 / 七家中型势力**没有敌方单位**，只能靠任务与事件涨。
+  //   ⚠️ 与 1 代的偏差：1 代是 `分数 = 总击杀 − 3×自家击杀`（打 X 时 X −2p、其余各 +p），
+  //      本作改成对称 ±p（两家对打的退化形态），这是用户 2026-12-01 明确拍板的口径。
+  const KILL_MATRIX = {
+    angel:  { angel: -1, blood: 1 },
+    blood:  { blood: -1, angel: 1 },
+    sansha: { angel: 1, blood: 1 },
+  };
+  function applyKillRep(state, faction, points) {
+    const p = Number(points) || 0;
+    if (!(p > 0)) return null;
+    const row = KILL_MATRIX[faction];
+    if (!row) return null;
+    const out = {};
+    for (const fid in row) {
+      const f = findFaction(state, fid);
+      if (!f) continue;
+      f.rep = factionRep(f) + p * row[fid];
+      out[fid] = p * row[fid];
+    }
+    return out;
+  }
+
+  // 该势力委托冷却剩余毫秒（0 = 可接）。每家独立计时，以最后一次补单为起点。
+  //   ⚠️ 这不是「完成锁」：交任务不受任何冷却限制，玩家随时能交。
+  //   2026-12-01 口径：每 30 分钟给该势力补 1 单，板满即停（板满期间时间不累积）。
+  function cooldownLeft(state, f, now) {
+    const R = repApi();
+    if (!R) return 0;
+    const cap = boardCap(state);
+    if (Array.isArray(f && f.quests) && f.quests.length >= cap) return 0;
+    const last = Number(f && f.lastMissionAt) || 0;
+    const left = last + R.MISSION_CD_MS - (now || 0);
+    return left > 0 ? left : 0;
+  }
+
+  // 全团技能等级上限（难度档抽取权重用，1 代 chooseTier 的 skillCeiling）。
+  //   O(成员 × 12)，20 人规模 = 240 次取值，每 6 小时刷新时才调一次，不在 tick 里。
+  function bestSkillLv(state) {
+    let best = 1;
+    for (const m of (state.members || [])) {
+      if (m.destroyed) continue;
+      for (const k in (m.skills || {})) {
+        const lv = Settle ? Settle.levelOf(m.skills[k] || 0) : 1;
+        if (lv > best) best = lv;
+      }
+    }
+    return best;
+  }
+
   // 取名册中对某势力亲和最高的成员（用于「缴纳任务」自动享受声望/收入加成，§13.7）
   function bestAffinityMember(state, factionId) {
     let best = null, bestRep = 1;
@@ -45,17 +129,172 @@
     return Math.max(0.05, Math.min(0.97, chance));
   }
 
-  // 内部：发奖 + 补新任务（submit / dispatch 共用）
+  // 冷却文案（秒级）。剩余 > 0 才调用。
+  function cooldownText(ms) {
+    const s = Math.ceil(ms / 1000);
+    return Math.floor(s / 60) + " 分 " + (s % 60 < 10 ? "0" : "") + (s % 60) + " 秒";
+  }
+
+  // ================================================================
+  // 每日委托刷新（2026-12-02 用户拍板）
+  //   范围：按势力单独刷（每个面板一个按钮），额度全局共享 3 次/天，UTC+8 零点重置。
+  //   效果：只重掷「库存尚未备齐」的提交单与全部派遣单；已备齐物资的单原样保留。
+  //   ⚠️ 不重置 30min 补单 CD、不加板容量、不额外补单——否则等于绕过整套补单节奏。
+  // ================================================================
+  function now_(t) { return (typeof t === "number" && isFinite(t)) ? t : Date.now(); }
+
+  function ensureQuestRefresh(state) {
+    if (!state || typeof state !== "object") return null;
+    if (!state.questRefresh || typeof state.questRefresh !== "object" || Array.isArray(state.questRefresh)) {
+      state.questRefresh = { date: "", used: 0 };
+    }
+    const q = state.questRefresh;
+    if (typeof q.date !== "string") q.date = "";
+    if (!isFinite(Number(q.used)) || Number(q.used) < 0) q.used = 0;
+    return q;
+  }
+
+  // UTC+8 当日 key（与 ad-buff.js:172-179 同口径）
+  function questRefreshKey(atTime) {
+    const utc8 = new Date(now_(atTime) + 8 * 3600 * 1000);
+    return utc8.getUTCFullYear() + "-" + String(utc8.getUTCMonth() + 1).padStart(2, "0")
+      + "-" + String(utc8.getUTCDate()).padStart(2, "0");
+  }
+
+  function dailyRefreshCap() {
+    const R = repApi();
+    return (R && R.QUEST_REFRESH_DAILY) || 3;
+  }
+
+  function questRefreshUsed(state, atTime) {
+    const q = ensureQuestRefresh(state);
+    if (!q || q.date !== questRefreshKey(atTime)) return 0;
+    return Math.min(dailyRefreshCap(), Number(q.used) || 0);
+  }
+
+  function questRefreshRemaining(state, atTime) {
+    return Math.max(0, dailyRefreshCap() - questRefreshUsed(state, atTime));
+  }
+
+  function rerollFaction(state, factionId, atTime) {
+    const t = now_(atTime);
+    const f = findFaction(state, factionId);
+    if (!f) return { ok: false, err: "势力不存在" };
+    const meta = Data && Data.Factions ? Data.Factions.factionById(factionId) : null;
+    if (!meta || meta.questGiver === false) return { ok: false, err: "该势力不发布委托" };
+    if (!Array.isArray(f.quests) || !f.quests.length) return { ok: false, err: "当前没有可刷新委托" };
+    if (questRefreshRemaining(state, t) <= 0) return { ok: false, err: "今日刷新次数已用完（每日 3 次）" };
+
+    // 已备齐物资的提交单不动；派遣单无物资可备，一律重掷。
+    const keep = [], reroll = [];
+    for (const q of f.quests) {
+      const ready = q && q.mode === "submit" && q.item
+        && questStockOf(state, q) >= (Number(q.qty) || 0);
+      (ready ? keep : reroll).push(q);
+    }
+    if (!reroll.length) return { ok: false, err: "没有可刷新的委托（已备齐物资的单会保留）" };
+
+    const rng = factionRng(state, f);
+    const ceil = bestSkillLv(state);
+    const hint = (state.base && Number(state.base.bodyLevel) + 1) || 1;
+    f.quests = keep.concat(reroll.map(() => Data.Factions.generateQuest(rng, meta, hint, ceil)));
+
+    const q = ensureQuestRefresh(state);
+    const key = questRefreshKey(t);
+    if (q.date !== key) { q.date = key; q.used = 0; }
+    q.used = (Number(q.used) || 0) + 1;
+    state._dirty = true;
+    return { ok: true, rerolled: reroll.length, kept: keep.length, remaining: dailyRefreshCap() - q.used };
+  }
+
+  // 内部：发奖 + 从任务板移除该单（submit / dispatch 共用）。
+  //   2026-12-01：声望改为「进该势力 f.rep」，不再有全局 state.res.rep。
+  //   ⚠️ 这里**只负责移除，不负责补单** —— 补单节奏由 refreshFactions 的累积计时器唯一管。
+  //   曾经在发奖时无条件 push 一单，等于「交完立刻有货」，30 分钟 CD 与板容量科技双双失效。
+  // ---- 任务库存来源（2026-12-02 资产交付）----
+  // 资源类：state.res[item]（不变）。
+  // 装备类：q.enhance>0 → state.equipInstances 里同 itemId 且 level≥门槛的件；
+  //         q.enhance=0 → state.equipment[itemId] 计数池（1 代 inventory 的 +0 件）。
+  // 舰船类：state.ships 里 shipId 匹配、memberId 为空（无驾驶员）、无装配的库存船。
+  //   ⚠️ 与 1 代 star-map-trial 同口径：已配驾驶员 / 已装配的船不可交（避免把主力舰交掉）。
+  // 已装配的装备 uid（1 代 availableEquipment 排除 installedOn；本作对应 member.fitted）
+  function fittedUidsOf(state) {
+    const set = new Set();
+    for (const m of (state && state.members) || []) {
+      const f = m && m.fitted || {};
+      for (const k of ["high", "mid", "low", "rig"]) {
+        for (const uid of (Array.isArray(f[k]) ? f[k] : [])) if (uid) set.add(String(uid));
+      }
+    }
+    return set;
+  }
+  function equipInstancesOf(state) {
+    if (!state || !state.equipInstances || typeof state.equipInstances !== "object") return [];
+    const fitted = fittedUidsOf(state);
+    return Object.keys(state.equipInstances)
+      .filter(uid => !fitted.has(uid))
+      .map(uid => Object.assign({ uid: uid }, state.equipInstances[uid]));
+  }
+  function questStockOf(state, q) {
+    if (!q) return 0;
+    const src = q.source || "res";
+    if (src === "equipment") {
+      const need = Math.max(0, Number(q.enhance) || 0);
+      if (need > 0) return equipInstancesOf(state).filter(e => e.itemId === q.item && (Number(e.level) || 0) >= need).length;
+      return Math.max(0, Number(state.equipment && state.equipment[q.item]) || 0);
+    }
+    if (src === "ship") {
+      if (!Array.isArray(state.ships)) return 0;
+      return state.ships.filter(s => s && !s.memberId && s.shipId === q.item && !shipHasFitted(state, s)).length;
+    }
+    return Math.max(0, Number(state.res && state.res[q.item]) || 0);
+  }
+  function shipHasFitted(state, ship) {
+    for (const m of (state.members || [])) {
+      if (m.shipUid !== ship.id || m.destroyed) continue;
+      const f = m.fitted || {};
+      return ["high", "mid", "low", "rig"].some(k => Array.isArray(f[k]) && f[k].some(Boolean));
+    }
+    return false;
+  }
+  // 扣除资产（调用前 questStockOf 已确认足够）。按强化等级从低到高扣，保护高强化件。
+  function questSpendOf(state, q) {
+    const src = q.source || "res";
+    const qty = Math.max(1, Number(q.qty) || 1);
+    if (src === "equipment") {
+      const need = Math.max(0, Number(q.enhance) || 0);
+      if (need > 0) {
+        const picked = equipInstancesOf(state)
+          .filter(e => e.itemId === q.item && (Number(e.level) || 0) >= need)
+          .sort((a, b) => (Number(a.level) || 0) - (Number(b.level) || 0)).slice(0, qty);
+        if (picked.length < qty) return false;
+        for (const e of picked) delete state.equipInstances[e.uid];
+        return true;
+      }
+      if ((state.equipment[q.item] || 0) < qty) return false;
+      state.equipment[q.item] -= qty;
+      if (state.equipment[q.item] <= 0) delete state.equipment[q.item];
+      return true;
+    }
+    if (src === "ship") {
+      const picked = state.ships.filter(s => s && !s.memberId && s.shipId === q.item && !shipHasFitted(state, s)).slice(0, qty);
+      if (picked.length < qty) return false;
+      const ids = new Set(picked.map(s => s.id));
+      state.ships = state.ships.filter(s => !ids.has(s.id));
+      return true;
+    }
+    if ((state.res[q.item] || 0) < qty) return false;
+    state.res[q.item] -= qty;
+    return true;
+  }
+
   function grantAndRefresh(state, f, quest, repMult, creditMult) {
     const rep = Math.round(quest.reward.rep * repMult);
     const credits = Math.round(quest.reward.credits * creditMult);
-    state.res.rep += rep;
+    f.rep = factionRep(f) + rep;
     state.res.credits += credits;
-    f.relation = Math.min(100, f.relation + 4);
     state.counters.delivered = (state.counters.delivered || 0) + 1;
-    const rng = Core.makeRng((state.rngSeed ^ (Date.now() >>> 0) ^ Math.floor(Math.random() * 4294967296)) >>> 0);
     f.quests = f.quests.filter(x => x.id !== quest.id);
-    f.quests.push(Data.Factions.generateQuest(rng, Data.Factions.factionById(f.id), state.base.bodyLevel + 1));
     // 精通点：完成一次势力任务 +2（离散发点，非 tick）
     const M = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Mastery : null;
     if (M && M.award) M.award(state, 2, "quest");
@@ -63,14 +302,15 @@
   }
 
   // 交付「提交类」任务（囤够物品→缴纳）。memberId 可省：省略时自动取该势力最高亲和成员享受加成。
+  //   ⚠️ 无冷却门禁：每 30 分钟只补 1 单的限制在「补单」侧，不在「交付」侧。
   function deliverQuest(state, factionId, questId, memberId) {
     const f = findFaction(state, factionId);
     if (!f) return { ok: false, err: "势力不存在" };
     const q = f.quests.find(x => x.id === questId);
     if (!q) return { ok: false, err: "任务不存在" };
     if (q.mode === "dispatch") return { ok: false, err: "这是派遣任务，需用「派遣」执行" };
-    if ((state.res[q.item] || 0) < q.qty) return { ok: false, err: "库存不足，无法交付" };
-    state.res[q.item] = Math.max(0, state.res[q.item] - q.qty);
+    if (questStockOf(state, q) < (Number(q.qty) || 1)) return { ok: false, err: "库存不足，无法交付" };
+    if (!questSpendOf(state, q)) return { ok: false, err: "扣除失败，请重试" };
     const m = memberId ? state.members.find(x => x.id === memberId) : bestAffinityMember(state, factionId);
     const am = (m && m.factionAffinity === factionId && m.affinity) ? m.affinity : { repMult: 1, creditMult: 1 };
     const got = grantAndRefresh(state, f, q, am.repMult, am.creditMult);
@@ -88,10 +328,11 @@
     const m = state.members.find(x => x.id === memberId);
     if (!m || m.destroyed) return { ok: false, err: "团员不存在/已阵亡" };
     const chance = missionSuccessChance(m, q);
-    // 单次确定性掷骰（种子含 rngSeed+questId+memberId+时间），无循环 → 不踩 §14.5
+    // 单次确定性掷骰（种子含 rngSeed + questId + memberId，**不掺真实时间**）。
+    //   ⚠️ 原来这里有 `^ Date.now()`，导致同一个任务同一个人点两次结果不同 ——
+    //   那就没法做「接单时算好、离线到点揭晓」，而且失败可以无限重掷。去掉后结果可复现。
     let h = state.rngSeed >>> 0;
     for (const c of (questId + memberId)) h = (Math.imul(h, 0x9E3779B1) ^ c.charCodeAt(0)) >>> 0;
-    h = (h ^ (Date.now() >>> 0)) >>> 0;
     const roll = Core.makeRng(h)();
     const success = roll < chance;
     let result;
@@ -99,7 +340,7 @@
       const am = (m.factionAffinity === factionId && m.affinity) ? m.affinity : { repMult: 1, creditMult: 1 };
       const got = grantAndRefresh(state, f, q, am.repMult, am.creditMult);
       result = { ok: true, success: true, chance: chance, reward: got, affinity: !!(m.factionAffinity === factionId) };
-      pushMissionReport(state, m.name + " 完成「" + q.title + "」", ["成功率 " + Math.round(chance * 100) + "%，掷骰 " + Math.round(roll * 100) + "% 通过，获得 💠" + got.credits + " ⭐" + got.rep + (am.repMult > 1 ? "（出身加成）" : "")]);
+      pushMissionReport(state, m.name + " 完成「" + q.title + "」", ["成功率 " + Math.round(chance * 100) + "%，掷骰 " + Math.round(roll * 100) + "% 通过，获得 💠" + got.credits + " · 声望 +" + got.rep + (am.repMult > 1 ? "（出身加成）" : "")]);
     } else {
       result = { ok: true, success: false, chance: chance };
       pushMissionReport(state, m.name + " 折戟「" + q.title + "」", ["成功率 " + Math.round(chance * 100) + "%，掷骰 " + Math.round(roll * 100) + "% 未过，任务失败无收益。"]);
@@ -123,14 +364,37 @@
   }
 
   // 到期刷新任务板（rng 内部派生，不依赖调用频率 → 在线离线一致）
+  //   2026-12-01 改累积口径：每 30 分钟补 1 单，最多囤到 boardCap 单。
+  //   与旧版「每 6 小时整板重掷」的区别：旧版会把你没接的单直接冲掉，且交掉即补 = 无限刷；
+  //   新版只增不减，板满即停（板满期间时间不累积，否则取走一单能瞬间补满）。
+  //   静默集群 questGiver:false，永远不发任务，active 只保留空板。
   function refreshFactions(state, now) {
+    const R = repApi();
+    const cd = (R && R.MISSION_CD_MS) || 1800000;
+    let ceil = null;   // 全团技能上限：整轮只算一次（9 家共用同一权重语境）
+    let cap = 0;
     for (const f of state.factions) {
-      if (now >= f.nextRefreshAt) {
-        f.quests = [Data.Factions.generateQuest(factionRng(state, f), Data.Factions.factionById(f.id), state.base.bodyLevel + 1)];
-        f.nextRefreshAt = now + 6 * 3600 * 1000;
+      const meta = Data.Factions.factionById(f.id);
+      if (!meta || meta.questGiver === false) { f.quests = []; continue; }
+      if (!Array.isArray(f.quests)) f.quests = [];
+      if (!cap) cap = boardCap(state);
+      if (ceil === null) ceil = bestSkillLv(state);
+      // 首次（新档 / 老档迁移后 lastMissionAt 为 0）：把起点推到「刚好可以补一单」，即刻补满。
+      if (!(Number(f.lastMissionAt) > 0)) f.lastMissionAt = now - cd;
+      let guard = 0;
+      while (f.quests.length < cap && (now - (Number(f.lastMissionAt) || 0)) >= cd && guard++ < 32) {
+        f.quests.push(Data.Factions.generateQuest(factionRng(state, f), meta, state.base.bodyLevel + 1, ceil));
+        f.lastMissionAt = (Number(f.lastMissionAt) || 0) + cd;
       }
+      // 板满：把计时器贴到当前时刻，杜绝「离线攒了 8 小时 → 取走一单立刻补满」的无限存货。
+      if (f.quests.length >= cap && (now - (Number(f.lastMissionAt) || 0)) >= cd) f.lastMissionAt = now;
     }
   }
 
-  return { deliverQuest, attemptMission, missionSuccessChance, refreshFactions, findFaction };
+  return {
+    deliverQuest, attemptMission, missionSuccessChance, refreshFactions,
+    findFaction, cooldownLeft, cooldownText, factionRep, boardCap, applyKillRep,
+    ensureQuestRefresh, questRefreshUsed, questRefreshRemaining, rerollFaction,
+    questStockOf, questSpendOf,
+  };
 });

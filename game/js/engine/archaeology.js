@@ -414,9 +414,10 @@
     A.artifacts[artId] -= n;
     if (A.artifacts[artId] <= 0) delete A.artifacts[artId];
     if (art.category === "lp") {
-      const rep = Math.round((art.lpValue || 0) * n * voucherMult(state, "rep"));
-      state.res.rep = (state.res.rep || 0) + rep;
-      return { kind: "rep", qty: rep };
+      // 2026-12-01：功勋信标 → state.res.lp（1 代 LP 原样，唯一用途是买蓝图）
+      const lp = Math.round((art.lpValue || 0) * n * voucherMult(state, "rep"));
+      state.res.lp = (state.res.lp || 0) + lp;
+      return { kind: "lp", qty: lp };
     }
     if (art.category === "common_isk" || art.category === "unique") {
       const credits = Math.round((art.iskValue || 0) * n * voucherMult(state, "credits"));
@@ -427,9 +428,9 @@
   }
   function recycleAll(state, kind) {
     const AC = _AC();
-    if (!AC) return { credits: 0, rep: 0, count: 0 };
+    if (!AC) return { credits: 0, lp: 0, count: 0 };
     const A = ensureArch(state);
-    const out = { credits: 0, rep: 0, count: 0 };
+    const out = { credits: 0, lp: 0, count: 0 };
     for (const artId in A.artifacts) {
       const art = AC.artifactById(artId);
       if (!art) continue;
@@ -482,7 +483,7 @@
       if (profile.repChance > 0 && rng() < profile.repChance) drops.rep += profile.rep(band);
       lines.push(m.name + " 在「" + body.name + "」完成「" + profile.name + "」遗址解析，获得 " + drops.credits + "⛁");
       if (drops.bp) lines.push("并寻获 " + drops.bp + " 份改装图纸（📐）。");
-      if (drops.rep) lines.push("因英勇探勘获 " + drops.rep + " 功勋。");
+      if (drops.rep) lines.push("因英勇探勘获 " + drops.rep + " 🎖 功勋。");
 
       // ★ S3 新增：地点稀有池（1 代五地点表，band→tier 1:1）
       if (AC) {
@@ -518,7 +519,7 @@
       }
       if (A.protocols.autoconv) {
         const r = recycleAll(state, "autoconv");
-        if (r.count) { drops.rep += r.rep; lines.push("自动兑换 " + r.count + " 件信标，+ " + r.rep + " 功勋。"); }
+        if (r.count) { drops.rep += (r.lp || 0); lines.push("自动兑换 " + r.count + " 件信标，+ " + (r.lp || 0) + " 🎖 功勋。"); }
       }
     } else if (!m.destroyed) {
       // 反噬：先判非致命免伤，再判稳定器减免后的船体损伤

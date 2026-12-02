@@ -223,7 +223,7 @@
   }
 
   // 引擎级特殊效果（剧情奖励里引用游戏系统，而非单纯资源增减）：
-  //   factionRep  某势力关系值 +n（state.factions[].relation，封顶 100，与势力引擎一致）
+  //   factionRep  某势力声望 +n（state.factions[].rep，八档刻度见 data/reputation.js，无上限钳制）
   //   addMembers  随机招募 n 名初始团员（名册 < 20 时；调用 Engine.State.recruitMember）
   //   learnTech   暂记 flag，待科技树系统建成后接（state.story.flags.learnedTech_<tech>）
   // 注意：addMembers 依赖浏览器全局 NSK.Engine.State / NSK.Data / NSK.Core；
@@ -239,7 +239,7 @@
       if (a.type === "factionRep") {
         const fid = a.faction || "federation";
         const f = state.factions && state.factions.find(x => x.id === fid);
-        if (f) f.relation = Math.min(100, (Number(f.relation) || 0) + (Number(a.amount) || 0));
+        if (f) f.rep = (Number(f.rep) || 0) + (Number(a.amount) || 0);
       } else if (a.type === "addMembers") {
         const n = Number(a.count) || 0;
         if (S && S.recruitMember && D && C) {

@@ -1,0 +1,569 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>深空星疆 · 战斗模拟器（内部工具）</title>
+<link rel="stylesheet" href="../css/main.css">
+<style>
+  .sim-wrap { max-width: 1440px; margin: 0 auto; padding: 12px 14px 32px; }
+  .sim-head { display:flex; align-items:baseline; gap:12px; flex-wrap:wrap; margin-bottom:10px; }
+  .sim-head h1 { font-size:20px; color:var(--acc); letter-spacing:.5px; }
+  .sim-head small { color:var(--dim); }
+  .sim-note { color:var(--dim); font-size:12px; line-height:1.6; margin:6px 0 10px; }
+  .sim-grid { display:grid; grid-template-columns: 1fr 1fr; gap:12px; }
+  @media (max-width: 980px) { .sim-grid { grid-template-columns: 1fr; } }
+  .sim-card { padding:10px 12px 12px; }
+  .sim-card h2 { font-size:15px; color:var(--acc); margin-bottom:8px; border-bottom:1px solid var(--line); padding-bottom:5px; }
+  .sim-card h3 { font-size:13px; color:var(--warn); margin:9px 0 4px; }
+  .sim-line { display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin:3px 0; }
+  .sim-line > label { min-width:66px; color:var(--dim); font-size:12px; }
+  .sim-line select, .sim-line input { background:var(--panel2); color:var(--fg); border:1px solid var(--line); border-radius:3px; padding:3px 5px; font:12px var(--font-tech); }
+  .sim-line select { min-width:170px; max-width:290px; }
+  .sim-line input[type=number] { width:62px; }
+  .sim-inline { display:flex; gap:6px; align-items:center; flex-wrap:wrap; }
+  .sim-inline select { flex:1; min-width:120px; }
+  .sim-inline input { width:52px; }
+  button.sim-btn { background:linear-gradient(180deg,var(--btn-neutral-top),var(--btn-neutral-bottom)); color:var(--fg);
+    border:1px solid var(--btn-border); border-radius:var(--btn-radius); padding:5px 12px; cursor:pointer; font-size:12px; }
+  button.sim-btn:hover { background:linear-gradient(180deg,var(--btn-hover-top),var(--btn-hover-bottom)); }
+  button.sim-btn.primary { background:var(--btn-primary-bg); color:var(--btn-primary-fg); font-weight:600; border-color:transparent; }
+  .sim-result { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
+  .sim-col { background:linear-gradient(160deg,var(--card-a),var(--card-b)); border:1px solid var(--line); border-radius:6px; padding:9px 11px; min-width:0; }
+  .sim-col h3 { color:var(--good); font-size:13px; margin-bottom:6px; }
+  .sim-kv { display:flex; justify-content:space-between; gap:8px; padding:2px 0; border-bottom:1px dotted rgba(93,145,161,.18); font-size:12px; }
+  .sim-kv span:first-child { color:var(--dim); }
+  .sim-kv b { font-family:var(--font-tech); color:var(--fg); font-weight:600; }
+  .sim-delta { margin-top:8px; padding:7px 9px; background:var(--panel2); border-left:2px solid var(--acc); font-size:12px; }
+  .sim-err { color:var(--bad); font-size:12px; padding:6px 0; }
+  table.sim-tab { width:100%; border-collapse:collapse; font-size:12px; margin-top:6px; }
+  table.sim-tab th, table.sim-tab td { padding:4px 6px; border-bottom:1px solid var(--line); text-align:left; white-space:nowrap; }
+  table.sim-tab th { color:var(--dim); font-weight:500; }
+  table.sim-tab td.num { font-family:var(--font-tech); text-align:right; }
+  table.sim-tab tr.best td { color:var(--good); }
+  table.sim-tab tbody tr:hover { background:rgba(79,196,211,.07); }
+  .sim-scroll { max-height:420px; overflow:auto; }
+  .sim-badge { display:inline-block; padding:1px 6px; border:1px solid var(--line); border-radius:9px; color:var(--dim); font-size:11px; }
+  .sim-warn { color:var(--warn); }
+</style>
+</head>
+<body>
+<div class="sim-wrap">
+  <div class="sim-head">
+    <h1>战斗模拟器</h1>
+    <small>内部工具 · 独立页 · 不写存档 · 闭式秒出</small>
+    <span class="sim-badge" id="bootBadge">加载中…</span>
+  </div>
+  <p class="sim-note">
+    口径：直接调用产品战斗引擎的 <b>prepareNode → waveOutcomeOfFleet</b> 闭式路径，命中/克制/回血/分层与实战同源。
+    燃料是<b>估算</b>（产品引擎只在写状态的 advance 里扣燃料，这里按 <code>fuelPerVolley ÷ (1+capLv×0.02) ÷ 3</code> 复算）。
+    每槽最多 2 件装备；死亡空间不走本页。整轮 = 19 个按编队池加权的普通波 + 1 个 boss 波。
+    <b>生存口径</b>：累计承伤 = 各波 <code>net</code>（已含减伤/维修）按编队池加权之和；血池取 <code>Ships.maxHpOf</code> 三层之和（已含 defense、船体强化、改装件容量、科研/植入体乘区）。
+    <b>练级门槛</b> = 保持其它配置不变、使整轮承伤 ≤ 血池的最低 <code>defense</code> 等级（1~120 逐级扫描，找不到则显示需组队）。未计波间回复，属保守估计。
+  </p>
+
+  <section class="panel sim-card" id="enemyPanel">
+    <h2>敌方（A / B 共用）</h2>
+    <div class="sim-line">
+      <label>星域档</label><select id="enBand"></select>
+      <label>势力</label><select id="enFaction"></select>
+      <label>编队</label><select id="enMode"></select>
+      <label>索敌</label><select id="enTarget"></select>
+    </div>
+  </section>
+
+  <div class="sim-grid">
+    <section class="panel sim-card" id="cfgA"></section>
+    <section class="panel sim-card" id="cfgB"></section>
+  </div>
+
+  <section class="panel sim-card" style="margin-top:12px">
+    <h2>结果对比 <button class="sim-btn primary" id="runBtn">重新计算</button></h2>
+    <div class="sim-result" id="results"></div>
+    <div class="sim-delta" id="delta"></div>
+  </section>
+
+  <section class="panel sim-card" style="margin-top:12px">
+    <h2>扫表：换装备看整轮耗时</h2>
+    <div class="sim-line">
+      <label>基准配置</label>
+      <select id="sweepBase"><option value="A">A</option><option value="B">B</option></select>
+      <label>替换槽位</label><select id="sweepSlot"></select>
+      <label>类型过滤</label><select id="sweepType"></select>
+      <button class="sim-btn primary" id="sweepBtn">开始扫表</button>
+      <span class="sim-note" id="sweepStat" style="margin:0"></span>
+    </div>
+    <div class="sim-scroll"><table class="sim-tab" id="sweepTable"><thead></thead><tbody></tbody></table></div>
+    <p class="sim-note">扫表只替换该槽的<b>第 1 件</b>装备，强化等级沿用基准配置；耗时短的排前面。「vs 当前槽」为负值 = 更快。</p>
+  </section>
+
+  <footer class="sim-note" id="foot"></footer>
+</div>
+
+<!-- 与 index.html 同序加载引擎层（不加载 UI 层，避免本页被主游戏 DOM 依赖污染） -->
+<script src="../js/platform/ad-platform-config.js?v=1"></script>
+<script src="../js/platform/providers/noop-ad-provider.js?v=1"></script>
+<script src="../js/platform/providers/taptap-ad-provider.js?v=1"></script>
+<script src="../js/core/ad-service.js?v=1"></script>
+<script src="../js/core/rng.js?v=11"></script>
+<script src="../js/core/codec.js?v=1"></script>
+<script src="../js/core/storage.js?v=1"></script>
+<script src="../js/core/equip-instances.js?v=3"></script>
+<script src="../js/core/ammo-stacks.js?v=1"></script>
+<script src="../js/core/store.js?v=49"></script>
+<script src="../js/core/save-envelope.js?v=1"></script>
+<script src="../js/core/cloud-save-contract.js?v=1"></script>
+<script src="../js/core/cloud-providers.js?v=1"></script>
+<script src="../js/core/cloud-save-service.js?v=1"></script>
+<script src="../js/core/persistence.js?v=1"></script>
+<script src="../js/data/resources.js?v=47"></script>
+<script src="../js/data/starmap.js?v=27"></script>
+<script src="../js/data/archaeology.js?v=1"></script>
+<script src="../js/data/archaeology-content.js?v=1"></script>
+<script src="../js/data/ships.js?v=64"></script>
+<script src="../js/data/equipment.js?v=12"></script>
+<script src="../js/data/titans.js?v=1"></script>
+<script src="../js/data/pirates.js?v=9"></script>
+<script src="../js/data/recipes.js?v=24"></script>
+<script src="../js/data/raids.js?v=5"></script>
+<script src="../js/data/deathspace.js?v=4"></script>
+<script src="../js/data/planets.js?v=1"></script>
+<script src="../js/data/tech.js?v=19"></script>
+<script src="../js/lib/eveidle/host-stubs.js?v=2"></script>
+<script src="../js/lib/eveidle/core/resources.js?v=1"></script>
+<script src="../js/lib/eveidle/data/display-names.js?v=1"></script>
+<script src="../js/lib/eveidle/data/equipment.js?v=1"></script>
+<script src="../js/lib/eveidle/systems/enhancement-chance.js?v=1"></script>
+<script src="../js/lib/eveidle/systems/equipment-enhancement.js?v=1"></script>
+<script src="../js/lib/eveidle/systems/rigs.js?v=1"></script>
+<script src="../js/lib/eveidle/systems/ship-enhancement.js?v=1"></script>
+<script src="../js/lib/eveidle/data/ammunition.js?v=1"></script>
+<script src="../js/lib/eveidle/data/ammo.js?v=1"></script>
+<script src="../js/lib/eveidle/data/cargo.js?v=1"></script>
+<script src="../js/engine/cargo-bridge.js?v=13"></script>
+<script src="../js/engine/salvage.js?v=2"></script>
+<script src="../js/lib/eveidle/data/boosters.js?v=1"></script>
+<script src="../js/lib/eveidle/data/implants.js?v=1"></script>
+<script src="../js/data/implants.js?v=3"></script>
+<script src="../js/data/reputation.js?v=1"></script>
+<script src="../js/data/factions.js?v=22"></script>
+<script src="../js/data/names.js?v=12"></script>
+<script src="../js/engine/state.js?v=22"></script>
+<script src="../js/engine/recruit.js?v=3"></script>
+<script src="../js/engine/base.js?v=18"></script>
+<script src="../js/engine/dispatch.js?v=20"></script>
+<script src="../js/engine/npc.js?v=4"></script>
+<script src="../js/engine/booster.js?v=7"></script>
+<script src="../js/engine/invention.js?v=5"></script>
+<script src="../js/engine/mastery.js?v=2"></script>
+<script src="../js/engine/tech.js?v=16"></script>
+<script src="../js/engine/ad-buff.js?v=1"></script>
+<script src="../js/engine/research-ad.js?v=1"></script>
+<script src="../js/engine/production.js?v=50"></script>
+<script src="../js/engine/faction-shop.js?v=4"></script>
+<script src="../js/engine/faction.js?v=16"></script>
+<script src="../js/engine/combat.js?v=66"></script>
+<script src="../js/engine/deathspace.js?v=7"></script>
+<script src="../js/engine/logistics.js?v=7"></script>
+<script src="../js/engine/sites.js?v=5"></script>
+<script src="../js/narrative/events.js?v=20"></script>
+<script src="../js/narrative/story.js?v=3"></script>
+<script src="../js/narrative/story-runtime.js?v=2"></script>
+<script src="../js/engine/settle.js?v=87"></script>
+<script src="../js/engine/ship-enhancement.js?v=3"></script>
+<script src="../js/engine/enhancement-chance.js?v=1"></script>
+<script src="../js/engine/equipment-enhance.js?v=1"></script>
+<script src="../js/engine/rig-resonance.js?v=1"></script>
+<script src="../js/engine/rig-enhance.js?v=2"></script>
+<script src="../js/engine/chips.js?v=1"></script>
+<script src="../js/engine/implants.js?v=3"></script>
+<script src="../js/engine/archaeology.js?v=15"></script>
+<script src="../js/engine/research-protocols.js?v=2"></script>
+<script src="../js/engine/repair.js?v=6"></script>
+<script src="../js/engine/fleet.js?v=5"></script>
+<script>
+(function () {
+  "use strict";
+  const $ = function (id) { return document.getElementById(id); };
+  const NSK = window.NSK;
+  if (!NSK || !NSK.Engine || !NSK.Engine.Combat) {
+    $("bootBadge").textContent = "引擎未加载";
+    $("bootBadge").style.color = "var(--bad)";
+    return;
+  }
+  const C = NSK.Engine.Combat;
+  const D = NSK.Data;
+  const Ships = D.Ships, Eq = D.Equipment, Pirates = D.Pirates;
+  const EI = NSK.Core.EquipInstances, AS = NSK.Core.AmmoStacks;
+  const SLOTS = ["high", "mid", "low", "rig"];
+  const SLOT_CN = { high: "高槽", mid: "中槽", low: "低槽", rig: "改装" };
+  const BAND_CN = { 1: "band1 高安", 2: "band2 边境", 3: "band3 低安", 4: "band4 深空", 5: "band5 0.0" };
+  const FAC_CN = { angel: "苍穹劫团", blood: "赤誓教团", sansha: "静默集群" };
+  const TYPE_CN = { laser: "激光", missile: "导弹", cannon: "射弹" };
+  const MAX_PER_SLOT = 2;
+
+  // ---- 基础夹具：只建一次星图/默认存档，之后每次计算用浅克隆，不写回 ----
+  const baseState = NSK.Engine.State.defaultState(Date.now(), D);
+  const NODE_ID = "sim_node";   // prepareNode 有 override.fleet 时不需要真 raid 节点
+
+  function lvXp(lv) {
+    const L = Math.max(1, Math.floor(Number(lv) || 1));
+    return Math.round(((Math.pow(1.1, L - 1) + Math.pow(1.1, L)) / 2 - 1) * 1000);
+  }
+  function num(id, dflt) {
+    const v = Number($(id).value);
+    return isFinite(v) ? v : dflt;
+  }
+  function opts(list, sel) {
+    return list.map(function (x) {
+      const v = String(x[0]), n = String(x[1]);
+      return '<option value="' + v + '"' + (v === String(sel) ? " selected" : "") + '>' + n + "</option>";
+    }).join("");
+  }
+  function esc(s) {
+    return String(s == null ? "" : s).replace(/[&<>"]/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c];
+    });
+  }
+
+  // ---- 配置面板 ----
+  function shipOptions(sel) {
+    const list = Object.values(Ships.SHIPS).map(function (s) {
+      return [s.id, s.name + " · T" + s.classTier + " · " + s.slots + "槽"];
+    });
+    list.sort(function (a, b) { return a[1].localeCompare(b[1], "zh"); });
+    return opts(list, sel);
+  }
+  function equipOptions(slot, sel) {
+    const list = [[ "", "— 空 —" ]];
+    Eq.bySlot(slot).forEach(function (e) {
+      const w = e.combat && e.combat.kind === "weapon"
+        ? " [" + (TYPE_CN[e.combat.weaponType] || e.combat.weaponType) + " " + (e.combat.baseDamage || 0) + "]"
+        : "";
+      list.push([e.id, e.name + " · Lv" + e.level + w]);
+    });
+    return opts(list, sel);
+  }
+  function configHTML(tag, title) {
+    let h = '<h2>' + title + '</h2><div class="sim-line"><label>舰船</label><select id="ship_' + tag + '">' + shipOptions("rookie_corvette") + "</select></div>";
+    h += '<div class="sim-line">'
+      + '<label>船强化</label><input id="shipEnh_' + tag + '" type="number" min="0" max="20" value="0">'
+      + '<label>激光技能</label><input id="sk_laser_' + tag + '" type="number" min="1" max="80" value="10">'
+      + '<label>导弹技能</label><input id="sk_missile_' + tag + '" type="number" min="1" max="80" value="10">'
+      + '<label>射弹技能</label><input id="sk_turret_' + tag + '" type="number" min="1" max="80" value="10">'
+      + '<label>电容等级</label><input id="sk_cap_' + tag + '" type="number" min="0" max="80" value="1">'
+      + '<label>防御技能</label><input id="sk_def_' + tag + '" type="number" min="0" max="120" value="0">'
+      + '<label>弹药</label><select id="ammo_' + tag + '"><option value="T1">T1</option><option value="T2">T2 · ×1.10</option></select>'
+      + "</div>";
+    h += '<h3>装配（每槽 2 件） <button class="sim-btn" id="fitDef_' + tag + '" title="一键填入损伤控制 + 护盾回充 + 三层维修 + 双容量改装">补齐标准防御件</button></h3>';
+    SLOTS.forEach(function (slot) {
+      for (let i = 0; i < MAX_PER_SLOT; i++) {
+        const p = slot + i + "_" + tag;
+        h += '<div class="sim-line"><label>' + SLOT_CN[slot] + (i ? " ②" : " ①") + "</label>"
+          + '<select id="eq_' + p + '">' + equipOptions(slot, (slot === "high" && i === 0) ? "t1_small_laser" : "") + "</select>"
+          + '<label style="min-width:44px">强化</label><input id="enh_' + p + '" type="number" min="0" max="20" value="0">'
+          + "</div>";
+      }
+    });
+    return h;
+  }
+  function readCfg(tag) {
+    const cfg = {
+      shipId: $("ship_" + tag).value,
+      shipEnh: num("shipEnh_" + tag, 0),
+      skills: {
+        laser: num("sk_laser_" + tag, 10), missile: num("sk_missile_" + tag, 10),
+        turret: num("sk_turret_" + tag, 10), cap: num("sk_cap_" + tag, 1),
+        def: num("sk_def_" + tag, 0)
+      },
+      ammoTier: $("ammo_" + tag).value,
+      fit: {}, enh: {}
+    };
+    SLOTS.forEach(function (slot) {
+      cfg.fit[slot] = []; cfg.enh[slot] = [];
+      for (let i = 0; i < MAX_PER_SLOT; i++) {
+        const p = slot + i + "_" + tag;
+        const id = $("eq_" + p).value;
+        if (id) { cfg.fit[slot].push(id); cfg.enh[slot].push(num("enh_" + p, 0)); }
+      }
+    });
+    return cfg;
+  }
+  function cloneCfg(c) { return JSON.parse(JSON.stringify(c)); }
+
+  // ---- 用配置造轻量 state：只替换会写的字段，其余共享只读 base ----
+  function makeState(cfg, defLv) {
+    const s = Object.assign({}, baseState);
+    s.members = [];
+    s.equipInstances = {};
+    s.nextEquipUid = 1;
+    s.ammo = [];
+    s.ammoPrefs = {};
+    s.res = Object.assign({}, baseState.res);
+    if (!s.base) s.base = {};
+    s.base = Object.assign({}, baseState.base);
+    s.base.fuel = 1e9;   // 本页只算「弹药/燃料消耗量」，不模拟燃料耗尽停火
+
+    const m = {
+      id: "sim_ship", status: "idle", destroyed: false,
+      shipId: cfg.shipId,
+      enhancementLevel: cfg.shipEnh,
+      skills: {
+        mining: 0, gas: 0, archaeology: 0, refine: 0, manufacture: 0, research: 0,
+        combatLaser: lvXp(cfg.skills.laser), missile: lvXp(cfg.skills.missile),
+        combatTurret: lvXp(cfg.skills.turret),
+        defense: lvXp(defLv === undefined ? cfg.skills.def : defLv),
+        capacitor: lvXp(cfg.skills.cap), logistics: 0
+      },
+      passion: {}, mods: { creditMult: {}, yieldMult: {}, xpMult: {}, learnMult: 1 },
+      hp: { shield: 1e9, armor: 1e9, structure: 1e9 },
+      fitted: { high: [], mid: [], low: [], rig: [] },
+      assignment: { type: "combat", nodeId: NODE_ID }
+    };
+    SLOTS.forEach(function (slot) {
+      (cfg.fit[slot] || []).forEach(function (id, i) {
+        const ref = EI.create(s, id, [], (cfg.enh[slot] || [])[i] || 0);
+        m.fitted[slot].push(ref);
+      });
+    });
+    C.AMMO_TYPES.forEach(function (ty) {
+      AS.add(s, { type: ty, tier: cfg.ammoTier, qty: 1e9 });
+    });
+    s.members = [m];
+    return { s: s, m: m };
+  }
+
+  function readEnemy() {
+    return {
+      band: num("enBand", 1),
+      faction: $("enFaction").value,
+      mode: $("enMode").value,
+      target: $("enTarget").value || "formation"
+    };
+  }
+
+  // ---- 核心：整轮 / 单编队闭式计算 ----
+  function simulate(cfg, en, defOverride) {
+    const made = makeState(cfg, defOverride);
+    const s = made.s, m = made.m;
+    const band = en.band, faction = en.faction, isRound = en.mode === "round";
+    const pool = isRound
+      ? (Pirates.BAND_FORMATION_POOLS[band] || [])
+      : [{ id: en.mode, chance: 1 }];
+    let sec = 0, hp = 0, dmg = 0, sample = null;
+    const ammo = { laser: 0, missile: 0, cannon: 0 };
+    const kills = { normal: 0, elite: 0, boss: 0 };
+
+    function addWave(compId, weight) {
+      const f = Pirates.fleetFor(band, faction, compId);
+      if (!f || !(f.totalHp > 0)) return true;
+      const P = C.prepareNode(s, NODE_ID, compId, { band: band, faction: faction, fleet: f });
+      if (!P) return false;
+      if (!sample) sample = P;
+      const o = C.waveOutcomeOfFleet(P, f, null, en.target);
+      if (!o) return false;
+      sec += weight * o.sec;
+      hp += weight * f.totalHp;
+      dmg += weight * o.net;
+      C.AMMO_TYPES.forEach(function (ty) { ammo[ty] += weight * (P.ammoRate[ty] || 0) * o.sec; });
+      (f.ships || []).forEach(function (sh) {
+        const k = (sh.kind === "elite" || sh.kind === "boss") ? sh.kind : "normal";
+        kills[k] += weight;
+      });
+      return true;
+    }
+
+    const normalWaves = isRound ? 19 : 1;
+    for (let i = 0; i < pool.length; i++) {
+      if (!addWave(pool[i].id, (pool[i].chance || 0) * normalWaves)) {
+        return { ok: false, err: "打不穿编队「" + pool[i].id + "」：无火力 / 某层打不动 / 回血抵过输出" };
+      }
+    }
+    if (isRound) {
+      if (!addWave("boss", 1)) return { ok: false, err: "打不穿 boss 波" };
+    }
+    const capLv = C.maxCapacitorLevel(s);
+    const perSec = (sample && sample.fuelPerVolley > 0)
+      ? sample.fuelPerVolley / (1 + capLv * 0.02) / C.ROUND_SEC : 0;
+    const maxHp = Ships.maxHpOf(m, s);
+    const hpTotal = maxHp.shield + maxHp.armor + maxHp.structure;
+    const clearLp = Pirates.clearLpOf(band);
+    const lp = Math.round(C.killLpOf(band, kills.elite, kills.boss)) + (isRound ? clearLp : 0);
+    return {
+      ok: true, sec: sec, hp: hp, dmg: dmg, ammo: ammo, fuel: perSec * sec,
+      kills: kills, lp: lp, clearLp: clearLp, capLv: capLv, hpTotal: hpTotal,
+      dps: sample ? Object.assign({}, sample.dpsByType) : { laser: 0, missile: 0, cannon: 0 },
+      waveSec: sample ? sample.waveSec : 0,
+      fuelPerVolley: sample ? sample.fuelPerVolley : 0,
+      rounds: isRound ? 1 : 0, band: band,
+      defLv: defOverride === undefined ? (cfg.skills.def || 1) : defOverride
+    };
+  }
+
+  // 练级门槛：保持其它配置不变，找使整轮承伤 ≤ 血池的最低 defense 等级。
+  //   逐级调用引擎闭式而非套公式，确保 defense / rig / 科研 / 船体强化任一口径变更都自动跟随。
+  function solveDefense(cfg, en) {
+    for (let L = 1; L <= 120; L++) {
+      const r = simulate(cfg, en, L);
+      if (r.ok && r.dmg <= r.hpTotal) return L;
+    }
+    return null;
+  }
+
+  // ---- 展示 ----
+  function fmtTime(sec) {
+    if (!(sec > 0) || !isFinite(sec)) return "—";
+    if (sec < 60) return sec.toFixed(2) + " 秒";
+    if (sec < 3600) return Math.floor(sec / 60) + " 分 " + (sec % 60).toFixed(1) + " 秒";
+    return (sec / 3600).toFixed(2) + " 小时";
+  }
+  function fmtAmmo(a) {
+    return C.AMMO_TYPES.filter(function (t) { return a[t] > 0; })
+      .map(function (t) { return TYPE_CN[t] + " " + Math.round(a[t]).toLocaleString(); }).join(" / ") || "无消耗";
+  }
+  function resultHTML(r, title, minDef) {
+    let h = '<div class="sim-col"><h3>' + title + "</h3>";
+    if (!r.ok) return h + '<div class="sim-err">' + esc(r.err) + "</div></div>";
+    const ratio = r.hpTotal > 0 ? r.dmg / r.hpTotal : 0;
+    const dLv = Math.floor(r.defLv);
+    const rows = [
+      ["代表单波耗时", fmtTime(r.waveSec)],
+      ["整轮耗时", fmtTime(r.sec)],
+      ["整轮敌人总血", Math.round(r.hp).toLocaleString()],
+      ["当前防御 / 血池", "defense Lv" + dLv + " · 血池 " + Math.round(r.hpTotal).toLocaleString()],
+      ["累计承伤 / 血池", Math.round(r.dmg).toLocaleString() + " / " + Math.round(r.hpTotal).toLocaleString()
+        + "（" + (r.hpTotal > 0 ? (ratio * 100).toFixed(0) : "—") + "%）"
+        + (ratio > 1 ? ' <span class="sim-warn">⚠ 撑不到整轮结束</span>' : ' <span style="color:var(--good)">可撑住</span>')],
+      ["防御练级门槛", minDef === null
+        ? '<span class="sim-warn">defense 120 级仍不足 · 需组队 / 更多减伤件</span>'
+        : (minDef <= dLv ? "Lv" + minDef + " 起可单船撑住 · <span style='color:var(--good)'>已达标</span>"
+          : "defense Lv" + minDef + " 起可单船撑住 · <span class=\"sim-warn\">还差 " + (minDef - dLv) + " 级</span>")],
+      ["弹药消耗", fmtAmmo(r.ammo)],
+      ["燃料消耗（估算）", Math.round(r.fuel).toLocaleString() + " · 每齐射 " + r.fuelPerVolley + " · 电容 Lv" + r.capLv],
+      ["分层 DPS", C.AMMO_TYPES.map(function (t) { return TYPE_CN[t] + " " + (r.dps[t] || 0).toFixed(1); }).join(" / ")],
+      ["击坠（期望）", "普通 " + r.kills.normal.toFixed(1) + " / 精英 " + r.kills.elite.toFixed(1) + " / BOSS " + r.kills.boss.toFixed(1)],
+      ["功勋 LP", r.lp + (r.rounds ? "（肃清 " + r.clearLp + " 已含）" : "（单波，无肃清）")],
+      ["LP / 分钟", r.sec > 0 ? (r.lp / r.sec * 60).toFixed(1) : "—"]
+    ];
+    rows.forEach(function (x) { h += '<div class="sim-kv"><span>' + x[0] + "</span><b>" + x[1] + "</b></div>"; });
+    return h + "</div>";
+  }
+  let lastA = null, lastB = null;
+  function render() {
+    const en = readEnemy();
+    const cfgA = readCfg("A"), cfgB = readCfg("B");
+    lastA = simulate(cfgA, en);
+    lastB = simulate(cfgB, en);
+    const minA = lastA.ok ? solveDefense(cfgA, en) : null;
+    const minB = lastB.ok ? solveDefense(cfgB, en) : null;
+    $("results").innerHTML = resultHTML(lastA, "配置 A", minA) + resultHTML(lastB, "配置 B", minB);
+    let d;
+    if (!lastA.ok || !lastB.ok) {
+      d = '<span class="sim-err">有一侧打不穿，无法比较：' + esc((!lastA.ok ? lastA.err : lastB.err)) + "</span>";
+    } else {
+      const ds = lastB.sec - lastA.sec;
+      const pct = lastA.sec > 0 ? ds / lastA.sec * 100 : 0;
+      d = "整轮耗时：B − A = <b>" + (ds >= 0 ? "+" : "−") + fmtTime(Math.abs(ds))
+        + "</b>（" + (ds > 0 ? "慢" : ds < 0 ? "快" : "相同") + " " + Math.abs(pct).toFixed(1) + "%）"
+        + " ｜ 弹药 B−A = " + C.AMMO_TYPES.map(function (t) {
+          return TYPE_CN[t] + " " + Math.round(lastB.ammo[t] - lastA.ammo[t]).toLocaleString();
+        }).join(" / ");
+    }
+    $("delta").innerHTML = d;
+    $("foot").textContent = "引擎：ROUND_SEC=" + C.ROUND_SEC + "s · MAX_WAVE=" + C.MAX_WAVE
+      + " · 当前编队池 " + (Pirates.BAND_FORMATION_POOLS[en.band] || []).length + " 组 + boss。本页只读，不调用 advance。";
+  }
+
+  // ---- 扫表 ----
+  function initSweepSelects() {
+    $("sweepSlot").innerHTML = opts(SLOTS.map(function (s) { return [s, SLOT_CN[s]]; }), "high");
+    $("sweepType").innerHTML = opts([
+      ["all", "全部"], ["weapon", "仅武器"], ["laser", "激光"], ["missile", "导弹"],
+      ["cannon", "射弹"], ["other", "非武器"]
+    ], "weapon");
+  }
+  function runSweep() {
+    const cfg = cloneCfg(readCfg($("sweepBase").value));
+    const slot = $("sweepSlot").value, filter = $("sweepType").value;
+    const en = readEnemy();
+    const t0 = performance.now();
+    const list = Eq.bySlot(slot).filter(function (e) {
+      const k = e.combat && e.combat.kind === "weapon" ? e.combat.weaponType : "other";
+      if (filter === "all") return true;
+      if (filter === "weapon") return k !== "other";
+      if (filter === "other") return k === "other";
+      return k === filter;
+    });
+    const cur = cfg.fit[slot][0] || "";
+    const rows = [];
+    list.forEach(function (e) {
+      const c2 = cloneCfg(cfg);
+      c2.fit[slot] = [e.id];
+      c2.enh[slot] = [(cfg.enh[slot] || [])[0] || 0];
+      const r = simulate(c2, en);
+      rows.push({ eq: e, r: r });
+    });
+    rows.sort(function (a, b) {
+      if (!a.r.ok) return 1;
+      if (!b.r.ok) return -1;
+      return a.r.sec - b.r.sec;
+    });
+    let h = "<thead><tr><th>#</th><th>装备</th><th>槽</th><th>Lv</th><th style='text-align:right'>整轮耗时</th>"
+      + "<th style='text-align:right'>vs 当前槽</th><th style='text-align:right'>LP/分</th><th>备注</th></tr></thead><tbody>";
+    const base = simulate(cfg, en);
+    rows.forEach(function (x, i) {
+      const isCur = x.eq.id === cur;
+      const ok = x.r.ok;
+      const delta = ok && base.ok ? (x.r.sec - base.sec) : NaN;
+      h += '<tr' + (isCur ? ' class="best"' : "") + "><td>" + (i + 1) + "</td><td>" + esc(x.eq.name) + "</td><td>"
+        + SLOT_CN[slot] + "</td><td>" + x.eq.level + "</td><td class='num'>"
+        + (ok ? fmtTime(x.r.sec) : "—") + "</td><td class='num'>"
+        + (isFinite(delta) ? (delta >= 0 ? "+" : "−") + fmtTime(Math.abs(delta)) : "—") + "</td><td class='num'>"
+        + (ok ? (x.r.lp / x.r.sec * 60).toFixed(1) : "—") + "</td><td>"
+        + (isCur ? "<b>当前</b>" : ok ? "" : '<span class="sim-warn">' + esc(x.r.err) + "</span>" ) + "</td></tr>";
+    });
+    h += "</tbody>";
+    $("sweepTable").innerHTML = h;
+    $("sweepStat").textContent = "共 " + rows.length + " 件 / 用时 " + (performance.now() - t0).toFixed(0) + "ms";
+  }
+
+  // ---- 初始化 ----
+  $("cfgA").innerHTML = configHTML("A", "配置 A");
+  $("cfgB").innerHTML = configHTML("B", "配置 B");
+  $("enBand").innerHTML = opts([1, 2, 3, 4, 5].map(function (b) { return [b, BAND_CN[b]]; }), 1);
+  $("enFaction").innerHTML = opts(Object.keys(FAC_CN).map(function (f) { return [f, FAC_CN[f]]; }), "angel");
+  const modes = [["round", "整轮期望（19 普通 + boss）"], ["boss", "仅 boss 波"]];
+  Object.keys(Pirates.COMP_KINDS).forEach(function (k) { modes.push([k, "单编队 · " + k]); });
+  $("enMode").innerHTML = opts(modes, "round");
+  $("enTarget").innerHTML = opts(C.TARGET_MODES.map(function (m) { return [m.id, m.name]; }), "formation");
+  initSweepSelects();
+  $("bootBadge").textContent = "引擎就绪";
+  $("bootBadge").style.color = "var(--good)";
+  // 标准防御件模板：与生存标定的基准配置一致（损伤控制 + 护盾回充 + 三层维修 + 双容量改装）
+  const STD_DEF = {
+    mid: ["t1_damage_control", "t1_shield_booster"],
+    low: ["t1_armor_repairer", "t1_structure_repairer"],
+    rig: ["rig_shield_capacity_i", "rig_armor_capacity_i"]
+  };
+  function fillDefense(tag) {
+    Object.keys(STD_DEF).forEach(function (slot) {
+      STD_DEF[slot].forEach(function (id, i) {
+        const sel = $("eq_" + slot + i + "_" + tag);
+        if (sel) sel.value = id;
+      });
+    });
+    render();
+  }
+  ["A", "B"].forEach(function (tag) {
+    $("fitDef_" + tag).addEventListener("click", function () { fillDefense(tag); });
+  });
+  $("runBtn").addEventListener("click", render);
+  $("sweepBtn").addEventListener("click", runSweep);
+  [ "enBand", "enFaction", "enMode", "enTarget" ].forEach(function (id) {
+    $(id).addEventListener("change", render);
+  });
+  render();
+})();
+</script>
+</body>
+</html>

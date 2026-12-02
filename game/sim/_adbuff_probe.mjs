@@ -115,7 +115,8 @@ function fresh() {
   const dup = I.grant(st, "implant_laser");
   ok("重复脑插返回 dup", dup.dup === true && dup.extractor === "small", JSON.stringify(dup));
   ok("重复脑插转 1 个小型提取剂", AB.extractors(st).small === 1, "small=" + AB.extractors(st).small);
-  ok("重复脑插不再折 200 功勋", (st.res.rep || 0) === 0, "rep=" + (st.res.rep || 0));
+  // 提取剂分支优先：不走「折功勋 200」那条路，所以 lp 应保持 0
+  ok("重复脑插走提取剂分支，不额外发功勋", (st.res.lp || 0) === 0, "lp=" + st.res.lp);
   const dup2 = I.grant(st, "implant_laser");
   ok("再来一次再 +1 小型（2）", dup2.dup === true && AB.extractors(st).small === 2);
 }

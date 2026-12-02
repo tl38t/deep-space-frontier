@@ -113,12 +113,16 @@ let f0 = null, q0 = null;
 for (const f of s.factions) { const q = f.quests.find(x => x.mode !== "dispatch"); if (q) { f0 = f; q0 = q; break; } }
 // 给足库存后交付
 s.res[q0.item] = (s.res[q0.item] || 0) + q0.qty + 10;
-const credBefore = s.res.credits, repBefore = s.res.rep;
+const credBefore = s.res.credits, repBefore = f0.rep || 0;
 const d = Engine.Faction.deliverQuest(s, f0.id, q0.id);
 ok("势力交付成功", d.ok, JSON.stringify(d));
 ok("交付后星币增加", s.res.credits > credBefore, credBefore + " -> " + s.res.credits);
-ok("交付后声望增加", s.res.rep > repBefore);
-ok("交付后任务板补新任务", f0.quests.length >= 1);
+// 2026-12-01：声望进该势力 f.rep（门槛）；功勋是独立货币 state.res.lp（付账）
+ok("交付后该势力声望增加", (f0.rep || 0) > repBefore, repBefore + " -> " + (f0.rep || 0));
+ok("交付后该单已从任务板移除", !f0.quests.some(x => x.id === q0.id));
+// 2026-12-01：补单改成「30 分钟累积」，交付时不再立刻 push 一单
+Engine.Faction.refreshFactions(s, now + 40 * 1000 + 31 * 60 * 1000);
+ok("补单周期到达后任务板补进新单", f0.quests.length >= 1, "quests=" + f0.quests.length);
 
 // 5) 移动舰基消耗燃料
 const fuelBefore = s.base.fuel;
@@ -225,12 +229,12 @@ ok("词条修正O(1):多倍率词条不增加结算耗时", traitRatio < 3, "无
   if (!def) return ok("出身亲和:缴纳rep倍率生效", false, "无该势力亲和出身");
   const m = sb.members[0];
   m.factionAffinity = target.f.id; m.affinity = def.affinity;   // 强制该成员为该势力亲和
-  const repBefore = sb.res.rep, creditsBefore = sb.res.credits;
+  const repBefore = target.f.rep || 0, creditsBefore = sb.res.credits;
   const r = Engine.Faction.deliverQuest(sb, target.f.id, target.q.id, m.id);
   const expRep = Math.round(target.q.reward.rep * def.affinity.repMult);
   const expCr = Math.round(target.q.reward.credits * def.affinity.creditMult);
-  ok("出身亲和:缴纳rep/credit倍率生效", r.ok && (sb.res.rep - repBefore) === expRep && (sb.res.credits - creditsBefore) === expCr,
-    "rep got=" + (sb.res.rep - repBefore) + "/" + expRep + " cr got=" + (sb.res.credits - creditsBefore) + "/" + expCr);
+  ok("出身亲和:缴纳rep/credit倍率生效", r.ok && ((target.f.rep || 0) - repBefore) === expRep && (sb.res.credits - creditsBefore) === expCr,
+    "rep got=" + ((target.f.rep || 0) - repBefore) + "/" + expRep + " cr got=" + (sb.res.credits - creditsBefore) + "/" + expCr);
 })();
 
 // 13) 派遣类突发任务：attemptMission 仅单次掷骰、O(1)、不踩 §14.5（无循环/无随dt增长）
@@ -738,7 +742,8 @@ ok("词条修正O(1):多倍率词条不增加结算耗时", traitRatio < 3, "无
       "no=" + (sNo.res.fe_alloy || 0).toFixed(1) + " yes=" + (sYes.res.fe_alloy || 0).toFixed(1));
   }
 
-  // 24f) 熔炼增产任务：矿材提交单出现 smeltBoost 且文案标注双倍酬劳
+  // 24f) 熔炼增产任务：矿材提交单出现 smeltBoost 且文案标注双倍星币
+  //   2026-12-02：声望改为只按难度档给，×2 只作用星币；旧断言查「双倍酬劳」已作废。
   {
     const fac = Data.Factions.FACTIONS.find(f => f.bias && f.bias.mineral > 0) || Data.Factions.FACTIONS[0];
     let boost = 0, total = 0, badDesc = 0;
@@ -748,11 +753,42 @@ ok("词条修正O(1):多倍率词条不增加结算耗时", traitRatio < 3, "无
       total++;
       if (q.smeltBoost) {
         boost++;
-        if (String(q.desc).indexOf("双倍酬劳") < 0) badDesc++;
+        if (String(q.desc).indexOf("双倍星币") < 0) badDesc++;
       }
     }
-    ok("熔炼增产:出现双倍酬劳任务", boost > 0, "boost=" + boost + "/" + total);
+    ok("熔炼增产:出现双倍星币任务", boost > 0, "boost=" + boost + "/" + total);
     ok("熔炼增产:文案标注正确", badDesc === 0, "badDesc=" + badDesc);
+  }
+
+  // 24g) 12-02 任务池扩展：图纸单已删；新增品类入池；装备/舰船为资产交付（走 faction.js 判定）
+  {
+    const kinds = new Set(Data.Factions.TEMPLATES.map(t => t.kind));
+    ok("任务池:图纸单已删除", !kinds.has("blueprint"), "kinds=" + [...kinds].join(","));
+    for (const k of ["planet", "component_high", "ammo", "fuel", "moon_ore", "equipment", "ship"]) {
+      ok("任务池:品类 " + k + " 存在", kinds.has(k), "");
+    }
+    const fac = Data.Factions.FACTIONS.find(f => f.id === "angel");
+    let seen = {}, enhance = 0, shipQ = null, equipQ = null;
+    for (let i = 0; i < 1500; i++) {
+      const q = Data.Factions.generateQuest(Core.makeRng(77000 + i), fac, 3, 30);
+      if (q.mode !== "submit") continue;
+      seen[q.kind] = (seen[q.kind] || 0) + 1;
+      if (q.enhance > 0) enhance++;
+      if (q.source === "ship" && !shipQ) shipQ = q;
+      if (q.source === "equipment" && !equipQ) equipQ = q;
+    }
+    ok("任务生成:新增品类均出单", ["planet", "component_high", "ammo", "fuel", "moon_ore", "equipment", "ship"].every(k => seen[k] > 0),
+      "seen=" + Object.keys(seen).join(","));
+    ok("任务生成:强化装备稀有单出现", enhance > 0, "enhance=" + enhance);
+    ok("任务生成:舰船/装备单标资产源", !!(shipQ && shipQ.source === "ship" && equipQ && equipQ.source === "equipment"),
+      "ship=" + (shipQ && shipQ.item) + " equip=" + (equipQ && equipQ.item));
+    // 资产交付判定：无驾驶员库存船可交、已配驾驶员不可交
+    if (shipQ) {
+      const s = { ships: [{ id: "s1", shipId: shipQ.item, memberId: null }, { id: "s2", shipId: shipQ.item, memberId: "m1" }], members: [] };
+      const stock = Engine.Faction.questStockOf(s, shipQ);
+      ok("资产交付:舰船只数库存船", stock === 1, "stock=" + stock);
+      ok("资产交付:扣除不动已配船", Engine.Faction.questSpendOf(s, shipQ) && s.ships.length === 1 && s.ships[0].id === "s2", "");
+    }
   }
 
   // ============ block25：周日（新档完整闭环 + 存档版本兼容）============
@@ -1377,8 +1413,9 @@ ok("词条修正O(1):多倍率词条不增加结算耗时", traitRatio < 3, "无
   const waveSum = ["shield", "armor", "structure"].reduce(function (a, L) {
     return a + P.fleetHpSum[L] / C.layerDps(P.dpsByType, L, null);
   }, 0);
+  // 2026-12-01：dropRep 已删（功勋改回 1 代逐杀比例 + 整轮肃清），改校 dropCredits 与波次时长。
   ok("战斗:一波时长 = 三段（盾+甲+构）之和，每段含克制",
-    !!P && P.squadDps > 0 && P.dropCredits > 0 && P.dropRep > 0 &&
+    !!P && P.squadDps > 0 && P.dropCredits > 0 &&
       Math.abs(P.waveSec - waveSum) < 1e-9 && P.waveSec < P.fleetHp / P.squadDps - 1e-9,
     P ? ("fleetHp=" + P.fleetHp + " waveSec=" + P.waveSec.toFixed(3) + "s 无克制口径=" + (P.fleetHp / P.squadDps).toFixed(3) + "s") : "null");
   ok("齐射:编队含 3 艘敌舰且带三防血量",
@@ -1516,12 +1553,25 @@ ok("词条修正O(1):多倍率词条不增加结算耗时", traitRatio < 3, "无
   //   （实测 struct 还剩 63.6）。要验「被打穿撤离」，就把 1 号成员的血量压到一触即溃，
   //   其余人保持满血撑住战报与掉落那两条断言。
   mS.hp = { shield: 0, armor: 0, structure: 25 };
-  const credB = sbS.res.credits, repB = sbS.res.rep;
+  const credB = sbS.res.credits, lpB = sbS.res.lp || 0;
   Engine.Settle.settle(sbS, now + 3600 * 1000);
   const bt = sbS.battles[raidIdOf(sbS)];
   ok("齐射:settle 后战报累计波次", !!bt && bt.waves > 0, bt ? ("waves=" + bt.waves + " waveSec=" + Number(bt.waveSec).toFixed(2)) : "no battle");
-  ok("齐射:settle 后星币/声望增加", sbS.res.credits > credB && sbS.res.rep > repB,
-    "cred +" + (sbS.res.credits - credB).toFixed(1) + " rep +" + (sbS.res.rep - repB).toFixed(1));
+  // 2026-12-01：两本账 —— 星币走悬赏、功勋（LP）走 1 代逐杀/肃清，各自独立入账
+  ok("齐射:settle 后星币增加", sbS.res.credits > credB,
+    "cred +" + (sbS.res.credits - credB).toFixed(1));
+  // ★ 2026-12-01 功勋口径对回 1 代后，本段 6~7 波未必含精英击坠 ⇒ 增量可以是 0，
+  //   所以这里断言「货币增量 ≡ 战报 rep」，不再强求 >0（强求会让探针随编队抽签偶发红）。
+  ok("齐射:功勋入账 ≡ 战报 rep（逐杀/肃清两本账一致）",
+    Math.round(sbS.res.lp || 0) - Math.round(lpB) === Math.round(bt ? (bt.rep || 0) : 0),
+    "lp +" + ((sbS.res.lp || 0) - lpB) + " / bt.rep=" + (bt ? bt.rep : "n/a"));
+  // 逐杀比率本身（1 代 combat.js:1027-1036）：band1 精英1/boss2 · band2 精英1/boss3 · band5 精英3/boss13
+  ok("功勋:killLpOf 按 clearLp 比例且保留档差（band1 1/2 · band2 1/3 · band5 3/13）",
+    C.killLpOf(1, 1, 0) === 1 && C.killLpOf(1, 0, 1) === 2 &&
+    C.killLpOf(2, 1, 0) === 1 && C.killLpOf(2, 0, 1) === 3 &&
+    C.killLpOf(5, 1, 0) === 3 && C.killLpOf(5, 0, 1) === 13 &&
+    C.killLpOf(2, 2, 1) === 5,
+    [C.killLpOf(1, 1, 1), C.killLpOf(2, 1, 1), C.killLpOf(5, 1, 1)]);
   ok("齐射:长时间战斗后成员被打穿撤离返港", mS.assignment === null && mS.hp.structure <= 0,
     "assign=" + JSON.stringify(mS.assignment) + " struct=" + mS.hp.structure);
   // 再 settle 一小步，撤离者应被 Repair.tick 拉进修复泊位
@@ -1645,15 +1695,16 @@ ok("词条修正O(1):多倍率词条不增加结算耗时", traitRatio < 3, "无
   const REQ_EQ = "angel_mining_laser";
   const bpk = Data.Equipment.bpKey(REQ_EQ);
   if (st4.ownedBlueprints.indexOf(bpk) < 0) st4.ownedBlueprints.push(bpk);
-  const rel0 = st4.factions.find(f => f.id === "angel").relation;
+  // 2026-12-01：relation(0~100) → rep（八档刻度，angel_mining_laser 门槛 = 友善 600）
+  const rel0 = st4.factions.find(f => f.id === "angel").rep || 0;
   const denied = Engine.Production.buildEquipment(st4, REQ_EQ);
-  ok("装备:势力关系不足时拒绝制造", !denied.ok && /势力关系不足/.test(denied.err || ""),
-    "relation=" + rel0 + " err=" + (denied.err || ""));
+  ok("装备:势力声望不足时拒绝制造", !denied.ok && /声望不足/.test(denied.err || ""),
+    "rep=" + rel0 + " err=" + (denied.err || ""));
 
-  // 关系达标后放行
-  st4.factions.find(f => f.id === "angel").relation = 50;
+  // 声望达标后放行
+  st4.factions.find(f => f.id === "angel").rep = 600;
   const allowed = Engine.Production.buildEquipment(st4, REQ_EQ);
-  ok("装备:关系达标后允许制造", allowed.ok === true, "relation=50 err=" + (allowed.err || "ok"));
+  ok("装备:声望达标后允许制造", allowed.ok === true, "rep=600 err=" + (allowed.err || "ok"));
 })();
 
 // ================================================================

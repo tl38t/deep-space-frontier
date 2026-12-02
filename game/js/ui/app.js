@@ -113,9 +113,10 @@
   // res.fuel 只是兼容镜像，不再作为显示值（旧档两本账开局都是 100，曾导致仓库数字永远不动）。
   function fuelOf(st) { return (st && st.base && typeof st.base.fuel === "number") ? st.base.fuel : ((st && st.res && st.res.fuel) || 0); }
 
-  // 资源 chips（HUD）—— 顶部只常驻星币与燃料，其余物资收进仓库页
+  // 资源 chips（HUD）—— 顶部常驻星币 / 燃料 / 功勋，其余物资收进仓库页
+  //   功勋（lp）2026-12-01 恢复为独立货币（买蓝图用），与「势力声望」不是一回事，必须常驻可见。
   function renderHUD() {
-    const order = ["credits", "fuel"];
+    const order = ["credits", "fuel", "lp"];
     let inner = '<span class="brand">🌌 深空星疆</span>';
     for (const k of order) {
       const meta = Data.Resources.meta(k);
@@ -900,8 +901,9 @@
       + (snap ? ' · 本轮清场 ' + snap.cleared + ' 艘' : '')
       + (bt.simmed && ((bt.hits || 0) + (bt.misses || 0)) > 0 ? ' · 本次齐射 命中 ' + bt.hits + ' / 未中 ' + bt.misses : '')
       + '</span>'
+      // 战报两本账分开显示：⛁ 星币（肃清悬赏） / 🎖 功勋（LP，买蓝图用）
       + '<span><b class="good">+' + fmt(Math.round(bt.credits || 0)) + ' ⛁</b>'
-      + '<span class="dim">　+' + fmt(Math.round(bt.rep || 0)) + ' 功勋</span>'
+      + (bt.rep ? '<span class="dim">　+' + fmt(Math.round(bt.rep)) + ' 🎖</span>' : '')
       + (bt.cargo ? '<span class="dim">　🎁 货柜 ×' + fmt(bt.cargo) + '</span>' : '')
       + '</span>'
       + '</div>';
@@ -1228,12 +1230,14 @@
       const action = status.owned ? "baseHullView:" + hull.id : "baseBlueprint:" + hull.id;
       const disabled = !status.owned && !status.available;
       const cost = Object.entries(hull.blueprintCost || {}).map(([k, v]) => resIcon(k) + " " + fmt(v)).join(" ");
-      const rel = (state.factions.find(f => f.id === hull.factionId) || {}).relation || 0;
+      const _relRep = (state.factions.find(f => f.id === hull.factionId) || {}).rep || 0;
+      const _relName = (v) => Data.Reputation ? Data.Reputation.tierName(v) : String(Math.round(v));
+      const rel = _relRep;
       html += '<button class="base-hull-card' + (current ? " current" : "") + (isViewing ? " viewing" : "") + '" style="--hull-accent:' + esc(hull.accent) + '" data-act="' + action + '"' + (disabled ? " disabled" : "") + '>'
         + '<span class="base-hull-card-faction" style="color:' + esc(faction.color) + '">' + esc(faction.name) + '</span>'
         + '<b>' + esc(hull.name) + '</b><small>' + esc(hull.tagline) + '</small>'
         + '<em>' + (status.owned ? (current ? "核心已搭载" : (isViewing ? "查看中" : "查看布局")) : status.label) + '</em>'
-        + (!status.owned ? '<small class="base-hull-cost">关系 ' + rel + '/' + hull.relationReq + (cost ? " · " + cost : " · 免费") + '</small>' : "")
+        + (!status.owned ? '<small class="base-hull-cost">声望「' + esc(_relName(rel)) + '」' + (cost ? " · " + cost : " · 免费") + '</small>' : "")
         + '</button>';
     }
     return html + '</div></section>';
@@ -2130,7 +2134,7 @@
       + '</div></div>'
       + '<div class="raid-summary-stats">'
       + '<div><span>敌方威胁</span><b>' + tier + '</b></div>'
-      + '<div><span>悬赏倍率</span><b>⛁ ×' + raid.iskMult + '</b><small>功勋 ×' + raid.repMult + '</small></div>'
+      + '<div><span>悬赏倍率</span><b>⛁ ×' + raid.iskMult + '</b><small>肃清 🎖 ×' + raid.repMult + '</small></div>'
       + '<div><span>我方编制</span><b>' + participants + ' / ' + cap + '</b></div>'
       + '</div>';
   }
@@ -2210,7 +2214,7 @@
 
     html += '<div class="ds-card">'
       + '<div class="ds-card-title">' + esc(site.name) + '<span class="ds-tier">' + esc(site.dedTier ? site.dedTier + "/10" : "") + '</span></div>'
-      + '<div class="ds-card-sub">' + site.maxWave + ' 层 · 每层 ' + (site.waveLp || 1) + ' 功勋 · 全通共 ' + fullLp + ' 功勋</div>'
+      + '<div class="ds-card-sub">' + site.maxWave + ' 层 · 每层 ' + (site.waveLp || 1) + ' 🎖 · 全通共 ' + fullLp + ' 🎖</div>'
       + '<div class="ds-card-sub">钥匙 <b>' + esc(site.ticketName || site.ticket) + '</b> ×' + have + '（保留 ' + reserve + '）</div>'
       + '<div class="ds-card-sub">稀有掉落：' + (rarities.length ? esc(rarities.map(k => resName(k)).join("、")) : "—") + '</div>'
       + (toLine ? '<div class="ds-card-sub">泰坦材料：' + esc(toLine) + '</div>' : '');
@@ -2736,8 +2740,18 @@
     return h;
   }
 
+  // 任务难度档徽章（D/C/B/A/S → 声望 10/18/30/45/65，见 data/reputation.js）
+  const DIFF_LABEL = { D: "常规", C: "进阶", B: "高价值", A: "危险", S: "极危" };
+  function diffBadge(q) {
+    const d = (q && q.difficulty) || "D";
+    return '<span class="fac-diff" data-diff="' + esc(d) + '">' + esc(d) + ' · ' + (DIFF_LABEL[d] || "常规") + '</span>';
+  }
+
   function factionMissionCard(f, q) {
-    const reward = '<div class="fac-rewards"><span>报酬</span><b>💠 ' + fmt(q.reward.credits) + '</b><b>⭐ ' + fmt(q.reward.rep) + '</b></div>';
+    // ⚠️ 2026-12-01：30 分钟 CD 已改成「补单节奏」，**不再锁交付**。
+    //   冷却只是一条「下一单还有多久」的提示，按钮永远可用（有材料/有人就能交）。
+    const F = Engine.Faction;
+    const reward = '<div class="fac-rewards"><span>报酬</span><b>💠 ' + fmt(q.reward.credits) + '</b><b>⭐ +' + fmt(q.reward.rep) + '</b></div>';
     if (q.mode === "dispatch") {
       // 派遣类突发任务：选团员 + 预测成功率 + 派遣
       const available = state.members.filter(m => !m.destroyed);
@@ -2746,7 +2760,7 @@
       const first = available[0];
       const hint = first ? Math.round(Engine.Faction.missionSuccessChance(first, q) * 100) : 0;
       return '<article class="fac-mission-card fac-mission-dispatch">'
-        + '<div class="fac-mission-top"><span class="fac-mission-type urgent">紧急派遣</span><span class="fac-mission-code">OPS / ' + esc(q.skill || "FIELD") + '</span></div>'
+        + '<div class="fac-mission-top"><span class="fac-mission-type urgent">紧急派遣</span>' + diffBadge(q) + '<span class="fac-mission-code">OPS / ' + esc(q.skill || "FIELD") + '</span></div>'
         + '<h4>' + esc(q.title || "突发委托") + '</h4>'
         + '<p>' + esc(q.desc || "派遣一名成员执行势力委托。") + '</p>'
         + '<div class="fac-mission-tools"><label>执行成员<select class="mbr-sel fac-mission-select" data-qid="' + esc(q.id) + '" data-fid="' + esc(f.id) + '">' + (opts || '<option value="">无可用成员</option>') + '</select></label>'
@@ -2754,13 +2768,20 @@
         + '<button class="sm primary" data-act="attempt:' + esc(f.id) + ':' + esc(q.id) + '"' + (first ? "" : " disabled") + '>派遣执行</button></div>'
         + reward + '</article>';
     }
-    const have = state.res[q.item] || 0;
+    const have = Engine.Faction.questStockOf ? Engine.Faction.questStockOf(state, q) : (state.res[q.item] || 0);
     const can = have >= q.qty;
     const progress = q.qty > 0 ? Math.min(100, Math.round(have / q.qty * 100)) : 0;
-    const itemName = resName(q.item);
+    const asset = q.source === "equipment" || q.source === "ship";
+    let itemName = resName(q.item);
+    if (q.source === "ship" && Data.Ships && Data.Ships.shipById) {
+      const d = Data.Ships.shipById(q.item); if (d && d.name) itemName = d.name;
+    } else if (q.source === "equipment" && Data.Equipment && Data.Equipment.byId) {
+      const d = Data.Equipment.byId(q.item); if (d && d.name) itemName = d.name;
+    }
+    const typeLabel = q.source === "ship" ? "舰船交付" : q.source === "equipment" ? "装备交付" : "物资交付";
     return '<article class="fac-mission-card fac-mission-delivery">'
-      + '<div class="fac-mission-top"><span class="fac-mission-type">物资交付</span><span class="fac-mission-code">SUPPLY / ' + esc(q.item || "CARGO") + '</span></div>'
-      + '<h4>交付 ' + esc(itemName) + '</h4>'
+      + '<div class="fac-mission-top"><span class="fac-mission-type">' + typeLabel + '</span>' + diffBadge(q) + '<span class="fac-mission-code">SUPPLY / ' + esc(q.item || "CARGO") + '</span></div>'
+      + '<h4>交付 ' + esc(itemName) + (q.enhance ? ' <span class="fac-enh-tag">+' + q.enhance + '</span>' : '') + '</h4>'
       + '<p>' + esc(q.desc || "提交指定物资以换取势力报酬。") + '</p>'
       + '<div class="fac-stock"><div><span>库存进度</span><b>' + fmt(have) + ' / ' + fmt(q.qty) + '</b></div><i><b style="width:' + progress + '%"></b></i></div>'
       + '<div class="fac-mission-bottom">' + reward + '<button class="sm primary" data-act="deliver:' + esc(f.id) + ':' + esc(q.id) + '"' + (can ? "" : " disabled") + '>交付物资</button></div>'
@@ -2768,24 +2789,34 @@
   }
 
   function viewFactionDirectory(factions) {
-    const trusted = factions.filter(f => (f.relation || 0) >= 60).length;
+    const Rep = Data.Reputation;
+    // 「关系稳固」= 尊敬及以上（sign >= 2）
+    const trusted = factions.filter(f => Rep && Rep.signOf(f.rep) >= 2).length;
     let html = '<div class="fac-grid">';
     for (const f of factions) {
       const meta = Data.Factions.factionById(f.id);
       if (!meta) continue;
       const c = meta.contact || {};
-      const relation = Math.max(0, Math.min(100, Number(f.relation) || 0));
-      const scale = meta.questGiver === false ? "静默集群" : (meta.tier === "major" ? "核心势力" : (meta.scale || "地方势力"));
+      const rep = Number(f.rep) || 0;
+      const tier = Rep ? Rep.tierOf(rep) : null;
+      const prog = Rep ? Rep.progressOf(rep) : null;
+      const pct = prog ? Math.round(prog.ratio * 100) : 100;
+      // 静默集群：不设声望、不显示声望（野怪势力，只作为战斗目标存在）
+      const noRep = meta.questGiver === false;
+      const scale = noRep ? "静默集群" : (meta.tier === "major" ? "核心势力" : (meta.scale || "地方势力"));
       const portrait = c.img
         ? '<img src="' + esc(c.img) + '" alt="" loading="lazy">'
         : '<span>◈</span>';
-      html += '<article class="fac-card' + (meta.questGiver === false ? ' hostile' : '') + '" style="--fac-color:' + esc(meta.color || "#4fc4d3") + '">'
+      const repRow = noRep
+        ? '<div class="fac-relation no-rep"><div><span>声望</span><b>不适用<small> · 无外交关系</small></b></div><i><b style="width:0%"></b></i></div>'
+        : '<div class="fac-relation"><div><span>' + esc(tier ? tier.name : "中立") + '</span><b>' + fmt(rep) + (prog ? '<small> / ' + fmt(prog.next) + '</small>' : '<small> · 已满</small>') + '</b></div><i><b style="width:' + pct + '%;background:' + esc(tier ? tier.color : "#8894a6") + '"></b></i></div>';
+      html += '<article class="fac-card' + (noRep ? ' hostile' : '') + '" style="--fac-color:' + esc(meta.color || "#4fc4d3") + '">'
         + '<div class="fac-card-signal"><span><i></i> NETWORK NODE</span><b>' + (meta.tier === "major" ? "CORE" : "LOCAL") + '</b></div>'
         + '<div class="fac-card-identity"><div class="fac-portrait">' + portrait + '</div><div class="fac-card-name"><small>' + esc(scale) + '</small><h3>' + esc(meta.name) + '</h3>'
         + (c.name ? '<span>' + esc(c.name) + (c.title ? ' / ' + esc(c.title) : '') + '</span>' : '<span>未登记联络人</span>') + '</div></div>'
         + '<p class="fac-card-blurb">' + esc(meta.blurb || "暂无势力档案。") + '</p>'
-        + '<div class="fac-relation"><div><span>关系指数</span><b>' + relation + '<small> / 100</small></b></div><i><b style="width:' + relation + '%"></b></i></div>'
-        + '<div class="fac-card-foot"><span>' + (meta.questGiver === false ? '无委托协议' : '委托协议已接入') + '</span><span class="fac-node-id">ID · ' + esc(meta.id.toUpperCase()) + '</span></div>'
+        + repRow
+        + '<div class="fac-card-foot"><span>' + (noRep ? '无委托协议' : '委托协议已接入') + '</span><span class="fac-node-id">ID · ' + esc(meta.id.toUpperCase()) + '</span></div>'
         + '</article>';
     }
     html += '</div>';
@@ -2793,14 +2824,22 @@
   }
 
   function viewFactionMissions(board, taskCount) {
-    let html = '<div class="fac-mission-intro"><div><span class="fac-kicker">CONTRACT UPLINK / ' + String(taskCount).padStart(2, "0") + ' ACTIVE</span><h3>外部委托终端</h3><p>提交物资或派遣成员完成行动，可获取星币与声望，并提升势力关系。</p></div><span class="fac-refresh">合约轮换 <b>每 6 小时</b></span></div>';
-    if (!taskCount) return html + '<div class="fac-empty">当前没有可执行委托，新的合约将在刷新周期到达后接入。</div>';
+    const F = Engine.Faction;
+    const cap = (F && F.boardCap) ? F.boardCap(state) : 1;
+    const refreshLeft = (F && F.questRefreshRemaining) ? F.questRefreshRemaining(state, Date.now()) : 3;
+    let html = '<div class="fac-mission-intro"><div><span class="fac-kicker">CONTRACT UPLINK / ' + String(taskCount).padStart(2, "0") + ' ACTIVE</span><h3>外部委托终端</h3><p>提交物资或派遣成员完成行动，可获取星币与声望，并提升该势力声望等级。刷新只重掷尚未备齐物资的单，已备齐的交物资单不受影响。</p></div><span class="fac-refresh">每 <b>30 分钟</b> 补 1 单 · 板上限 <b>' + cap + '</b> 单 · 今日刷新 <b>' + refreshLeft + '/3</b></span></div>';
+    if (!taskCount) return html + '<div class="fac-empty">当前没有可执行委托，下一单将在补单周期到达后接入。</div>';
     html += '<div class="fac-contract-grid">';
     for (const f of board) {
       const meta = Data.Factions.factionById(f.id);
       const quests = f.quests || [];
       if (!meta || !quests.length) continue;
-      html += '<section class="fac-contract-panel" style="--fac-color:' + esc(meta.color || "#4fc4d3") + '"><header><div class="fac-contract-led"></div><div><small>CONTRACT SOURCE</small><b>' + esc(meta.name) + '</b></div><span>' + quests.length + ' OPEN</span></header>'
+      const left = (F && F.cooldownLeft) ? F.cooldownLeft(state, f, Date.now()) : 0;
+      const nextTag = quests.length >= cap
+        ? '板已满'
+        : (left > 0 ? '下一单 ' + (F.cooldownText ? F.cooldownText(left) : "") : '待补单');
+      html += '<section class="fac-contract-panel" style="--fac-color:' + esc(meta.color || "#4fc4d3") + '"><header><div class="fac-contract-led"></div><div><small>CONTRACT SOURCE</small><b>' + esc(meta.name) + '</b></div><span>' + quests.length + ' / ' + cap + ' · ' + esc(nextTag) + '</span>'
+        + '<button class="fac-reroll sm" data-act="questRefresh:' + esc(f.id) + '"' + (refreshLeft > 0 ? "" : " disabled") + ' title="重掷这家势力尚未备齐物资的委托；每日 3 次全局共享，UTC+8 零点重置">刷新 · 剩 ' + refreshLeft + '</button></header>'
         + '<div class="fac-mission-stack">' + quests.map(q => factionMissionCard(f, q)).join("") + '</div></section>';
     }
     html += '</div>';
@@ -2809,7 +2848,8 @@
 
   // ============================================================
   // 势力商店（2026-11-28 实装）
-  //   设计正本：深空星疆·势力商店_设计稿.md（67 张蓝图 = 装备 27 + 增强剂 26 + 舰船 14）
+  //   设计正本：深空星疆·势力商店_设计稿.md（41 张蓝图 = 装备 27 + 舰船 14）
+  //   ★ 2026-12-01：26 张增强剂蓝图移出（1 代即不可购买，走考古 + 货柜）
   //   目录/校验/扣款全在 Engine.FactionShop（引擎单一入口），本层只负责渲染与转发点击。
   //   sansha 静默集群 14 张挂起（战斗掉落，另开一轮）：商店页只显示「已挂起」说明，不列商品。
   // ============================================================
@@ -2821,7 +2861,7 @@
     const owned = r.tone === "owned";
     const cur = FS.curMeta(it.currency);
     const tip = it.name + "\n" + it.tag + "\n" + it.desc + "\n价格：" + it.price + " " + cur.name
-      + (it.relMin ? "\n关系门槛：" + it.relMin : "") + "\n归属键：" + it.key;
+      + (it.relMin ? "\n声望门槛：" + (FS.relText ? FS.relText(it.relMin) : it.relMin) : "") + "\n归属键：" + it.key;
     return '<article class="shop-card' + (owned ? " owned" : "") + (r.tone === "lock" ? " locked" : "") + '">'
       + '<div class="shop-card-head"><b>' + esc(it.name) + '</b><span class="shop-tag">' + esc(it.tag) + '</span></div>'
       + '<p class="shop-card-desc" title="' + esc(tip) + '">' + esc(it.desc) + '</p>'
@@ -2843,8 +2883,13 @@
     if (!row) return '<div class="fac-empty">当前没有可交易的势力节点。</div>';
 
     const ownedN = (state.ownedBlueprints || []).length;
+    // 声望只做门槛（1 代「装备生产许可」等价物）；付账用功勋/星币，两本账互不干涉。
+    const curFac = (state.factions || []).find(f => f.id === shopFaction) || null;
+    const curRep = curFac ? (Number(curFac.rep) || 0) : 0;
+    const curTier = Data.Reputation ? Data.Reputation.tierOf(curRep) : null;
     let html = '<div class="fac-overview shop-overview">'
-      + '<div><small>宇宙声望</small><b>' + fmt(Number(state.res.rep) || 0) + '</b></div>'
+      + '<div><small>本势力声望</small><b>' + esc(curTier ? curTier.name : "中立") + ' · ' + fmt(curRep) + '</b></div>'
+      + '<div><small>功勋</small><b>' + fmt(Number(state.res.lp) || 0) + '</b></div>'
       + '<div><small>星币</small><b>' + fmt(Number(state.res.credits) || 0) + '</b></div>'
       + '<div><small>已解锁蓝图</small><b>' + ownedN + ' / ' + cat.total + '</b></div>'
       + '</div>';
@@ -2866,9 +2911,16 @@
 
     if (row.suspended) {
       html += '<div class="shop-note">该势力的 10 件装备蓝图与 4 艘舰船蓝图<b>暂不进商店</b>：当前不加门禁、不展示，'
-        + '未来改走战斗掉落通道（另开一轮实现）。</div>';
+        + '改走战斗掉落通道（静默集群的船身会掉自己的图纸）。</div>';
+    } else if (row.items.length === 0) {
+      // ★ 2026-12-01：增强剂蓝图移出商店后，6 家中型势力（矿工公会 / 打捞工会 / 孤星 / 深渊学会 /
+      //   赏金联盟 / 拓殖者）的货架归零 —— 它们的职能是发布委托，本就不卖蓝图。
+      html += '<div class="shop-note">该势力<b>不出售蓝图</b>，只通过任务板发布委托。'
+        + '其增强剂配方需在考古遗迹或货柜中取得。</div>';
     } else {
-      const groups = [["equip", "装备蓝图"], ["booster", "增强剂蓝图"], ["ship", "舰船蓝图"]];
+      // ★ 2026-12-01：增强剂蓝图已移出商店（1 代本就不可购买 —— 24 张在考古 boosterBlueprints，
+      //   2 张在货柜掉落）。不再渲染该分组，避免恒空占位。
+      const groups = [["equip", "装备蓝图"], ["ship", "舰船蓝图"]];
       for (const [k, label] of groups) {
         const list = row[k];
         html += '<div class="shop-group-head"><b>' + label + '</b><span>' + list.length + ' 件</span></div>';
@@ -2887,12 +2939,13 @@
     html += '<div class="shop-tips">'
       + '<span>蓝图一次性买断，解锁后可在对应车间无限制造。</span>'
       + '<span>装备蓝图受势力关系门槛约束；舰船蓝图受舰基核心等级约束。</span>'
+      + '<span>增强剂蓝图不在商店出售：24 张来自考古遗迹，2 张来自货柜掉落。</span>'
       + '</div>';
     return html;
   }
 
   function viewFactions() {
-    const factions = state.factions.map(f => ({ ...f, relation: Number(f.relation) || 0 }));
+    const factions = state.factions.map(f => ({ ...f, rep: Number(f.rep) || 0 }));
     // questGiver:false 的野怪势力显示在档案中，但不发布委托。
     const board = factions.filter(f => {
       const meta = Data.Factions.factionById(f.id);
@@ -2913,6 +2966,18 @@
     return html;
   }
 
+  // 事件文案上色（12-01）：人名固定青绿，派系名用 FACTIONS.color。返回已 esc 的 HTML 片段，
+  // 待决卡片与日报日志共用同一套，避免卡片有色、日志黑字。ctx 可为 pending 记录或 report 记录。
+  function styledEventText(text, ctx, m) {
+    let s = esc(typeof text === "string" ? text : (text == null ? "" : String(text)));
+    if (m && m.name) s = s.split(esc(m.name)).join('<span class="pe-actor">' + esc(m.name) + '</span>');
+    const D = (typeof window !== "undefined" && window.NSK && window.NSK.Data) ? window.NSK.Data : null;
+    const F = (ctx && ctx.factionId && D && D.Factions && D.Factions.factionById) ? D.Factions.factionById(ctx.factionId) : null;
+    if (F && ctx.factionName && F.color && /^#[0-9a-fA-F]{3,8}$/.test(F.color))
+      s = s.split(esc(ctx.factionName)).join('<span style="color:' + F.color + '">' + esc(ctx.factionName) + '</span>');
+    return s;
+  }
+
   // 待决事件面板：有 options / chain 的事件不自动结算，等玩家在这里选择
   function pendingEventsBlock() {
     const list = state.pendingEvents || [];
@@ -2925,20 +2990,19 @@
       const ev = N.findById(p.eventId);
       if (!ev) continue;
       const m = p.memberId ? state.members.find(x => x.id === p.memberId) : null;
+      const ip = (x) => styledEventText(N.interpolate ? N.interpolate(x, state, m, p) : x, p, m);
       html += '<div class="pe-card"><div class="pe-head"><b>' + esc(ev.title) + '</b>'
-        + (m ? '<span class="tag ghost">' + esc(m.name) + '</span>' : "")
+        + (m ? '<span class="tag ghost pe-actor">' + esc(m.name) + '</span>' : "")
         + (ev.kind === "chain" ? '<span class="tag good">任务链</span>' : "") + "</div>";
-      html += (ev.lines || []).map(l => '<div class="dim">' + esc(l) + "</div>").join("");
+      html += (ev.lines || []).map(l => '<div class="dim">' + ip(l) + "</div>").join("");
       html += '<div class="pe-opts">';
       (ev.options || []).forEach((o, i) => {
         const rq = N.checkRequire(state, m, o.require);
-        let chance = o.chance == null ? 0.6 : o.chance;
-        if (o.chanceBonus && m && m.trait && o.chanceBonus[m.trait.id]) chance += o.chanceBonus[m.trait.id];
-        chance = Math.max(0.05, Math.min(0.97, chance));
+        const chance = (N.chanceOf ? N.chanceOf(o, state, m) : 0.6);
         const chanceTxt = o.success ? ' <span class="pe-chance">' + Math.round(chance * 100) + "%</span>" : "";
         html += '<button class="sm' + (rq.ok ? "" : " disabled") + '"'
           + (rq.ok ? ' data-act="evopt:' + p.uid + ":" + i + '"' : ' disabled title="' + esc(rq.err) + '"') + ">"
-          + esc(o.label) + chanceTxt + "</button>";
+          + ip(o.label) + chanceTxt + "</button>";
         if (!rq.ok) html += '<span class="pe-lock">' + esc(rq.err) + "</span>";
       });
       html += "</div></div>";
@@ -3120,9 +3184,10 @@
     html += pendingEventsBlock();
     if (!state.reports.length) html += '<div class="dim">暂无记录。派遣成员或排产后会在此汇总。</div>';
     for (const r of state.reports) {
-      html += '<div class="panel"><div class="row"><b>' + esc(r.title) + "</b>" +
+      const rm = r.memberId ? state.members.find(x => x.id === r.memberId) : null;
+      html += '<div class="panel"><div class="row"><b>' + styledEventText(r.title, r, rm) + "</b>" +
         '<span class="dim">' + new Date(r.ts).toLocaleString("zh-CN", { hour12: false }) + "</span></div>" +
-        r.lines.map(l => '<div class="dim">· ' + esc(l) + "</div>").join("") + "</div>";
+        r.lines.map(l => '<div class="dim">· ' + styledEventText(l, r, rm) + "</div>").join("") + "</div>";
     }
     return html;
   }
@@ -3153,7 +3218,7 @@
     { id: "equip", name: "装备" },
   ];
   // 顶层资源在页首三卡展示，不重复进网格
-  const WH_TOP = ["credits", "fuel", "rep"];
+  const WH_TOP = ["credits", "fuel", "lp"];
   // 分段顺序从 WH_CATS 派生（剔除页首三卡与独立的装备段）
   const WH_ORDER = WH_CATS.map(c => c.id)
     .filter(id => id !== "all" && id !== "equip" && WH_TOP.indexOf(id) < 0);
@@ -3355,7 +3420,7 @@
       const n = arts[a.id] || 0;
       const isLp = a.category === "lp";
       const calib = a.category === "calibration";
-      const rate = calib ? "材料 · 不回收" : (isLp ? ("兑换 " + fmt(a.lpValue || 0) + " 功勋/件") : ("回收 " + fmt(a.iskValue || 0) + "⛁/件"));
+      const rate = calib ? "材料 · 不回收" : (isLp ? ("折算 " + fmt(a.lpValue || 0) + " 🎖/件") : ("回收 " + fmt(a.iskValue || 0) + "⛁/件"));
       html += '<div class="wh-item" data-cat="' + (calib ? "special" : "trade") + '">'
         + '<div class="wh-top"><span class="wh-ic">' + (calib ? "🧬" : isLp ? "📡" : "🏺") + "</span>"
         + '<span class="wh-nm">' + esc(a.name) + '</span><span class="wh-tier">' + esc(a.tier) + "</span></div>"
@@ -3370,7 +3435,7 @@
     const protos = A.protocols || {};
     const protoRows = [
       { id: "autosell", name: "自动出售文物", hint: "每次成功解析后，把普通/独特文物自动换成星币（前置：数据归档 Lv4 + 行星财政 Lv4）" },
-      { id: "autoconv", name: "自动兑换功勋信标", hint: "每次成功解析后，把功勋信标自动换成功勋（前置：数据归档 Lv5 + 行星财政 Lv4）" },
+      { id: "autoconv", name: "自动兑换功勋信标", hint: "每次成功解析后，把功勋信标自动折算成功勋（前置：数据归档 Lv5 + 行星财政 Lv4）" },
     ];
     html += '<div class="wh-note" style="margin-top:0">';
     for (const p of protoRows) {
@@ -3506,20 +3571,31 @@
       return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
     };
     const P = NSK.UI && NSK.UI.Portraits;
-    m.portraitUrl = pickPortrait(P, portraitId, rng);
+    m.portraitUrl = pickPortrait(P, portraitId, rng, m.gender);
     return m.portraitUrl;
   }
-  // 选立绘：该原型下所有「非义体」combo（v1 / reveal / v2 / v3 / v4）全进随机池，
-  // 让同一原型多张图都能被抽到（修复原 v1 优先导致 70+ 张图永久闲置的问题）。
+  // 选立绘（2026-12-01 按性别筛）：V1/reveal=年轻女性（reveal 是 V1 清凉版），V2=年长男性，V4=年轻男性。
+  // 本原型无对应性别图时：先借 pilot 原型 → 再借任意原型的同性别图 → 最后才退回本原型任意图，
+  // 保证「男/女成员不会拿到异性脸」优先于「头像必须同出身原型」。
   // 义体图（_eye/_limb）留作「已改造成员」专用，不进通用池。清单未就绪时走原兜底路径。
   // rng 由成员自身种子派生并缓存到 m.portraitUrl，保证同一 NPC 稳定不闪脸。
-  function pickPortrait(P, archId, rng) {
+  function pickPortrait(P, archId, rng, gender) {
     if (P) {
       const M = P.getManifest && P.getManifest();
       if (M) {
+        const wantFemale = gender === "female";
+        const comboOk = (combo) => {
+          if (/_eye|_limb/.test(combo)) return false;
+          return wantFemale ? /^(v1|reveal)(_|$)/.test(combo) : /^(v2|v4)(_|$)/.test(combo);
+        };
+        const keysOf = (prefix) => Object.keys(M).filter(k =>
+          k.indexOf(prefix) === 0 && comboOk(k.slice(prefix.length)) && M[k] && M[k].length);
         const prefix = archId + "/";
-        // 收集该原型全部「非义体」combo（v1/reveal/v2/v3/v4），随机抽一张
-        const keys = Object.keys(M).filter(k => {
+        let keys = keysOf(prefix);
+        if (!keys.length) keys = keysOf("pilot/");
+        if (!keys.length) keys = Object.keys(M).filter(k =>
+          comboOk(k.slice(k.indexOf("/") + 1)) && M[k] && M[k].length);
+        if (!keys.length) keys = Object.keys(M).filter(k => {
           if (k.indexOf(prefix) !== 0) return false;
           const combo = k.slice(prefix.length);
           return !/_eye|_limb/.test(combo) && M[k] && M[k].length;
@@ -3534,7 +3610,7 @@
       }
       return P.pick(archId, 0, {}, rng);
     }
-    return "assets/portraits/npc/" + archId + "/" + archId + "_v1.webp";
+    return "assets/portraits/npc/" + archId + "/" + archId + (gender === "female" ? "_v1" : "_v2") + ".webp";
   }
   function npcSkillCells(m) {
     return SKILL_KEYS.map(k => {
@@ -3914,7 +3990,8 @@
       const groupTabs = TABS.filter(t => group.tabs.includes(t.id));
       const groupActive = groupTabs.some(t => t.id === tab);
       const items = groupTabs.map(t => {
-        const dot = (t.id === "story" && storyActive) ? '<i class="tab-dot"></i>' : "";
+        const pendingDot = (t.id === "report" && (state.pendingEvents || []).length) ? '<i class="tab-dot"></i>' : "";
+        const dot = ((t.id === "story" && storyActive) || pendingDot) ? '<i class="tab-dot"></i>' : "";
         return '<div class="tab' + (t.id === tab ? " on" : "") + '" data-act="tab:' + t.id + '">' + t.name + dot + "</div>";
       }).join("");
       return '<div class="tab-group' + (groupActive ? " has-active" : "") + '"><div class="tab-group-label">' + group.name + '</div><div class="tab-group-items">' + items + "</div></div>";
@@ -4011,10 +4088,10 @@
       if (!r || !r.count) { toast("没有可回收的文物（校准基体保留）"); return; }
       closeWhDetail();
       pushReport("考古 · 一键回收文物", [
-        "共回收 " + r.count + " 件文物，获得 " + fmt(r.credits) + "⛁ 与 " + fmt(r.rep) + " 功勋。",
-        "普通/独特文物按凭证加成折算星币，功勋信标按凭证加成折算功勋；校准基体不回收。",
+        "共回收 " + r.count + " 件文物：星币 +" + fmt(r.credits) + " ⛁，功勋 +" + fmt(r.lp || 0) + " 🎖。",
+        "普通/独特文物折星币，功勋信标折功勋（均按凭证加成）；校准基体不回收。",
       ]);
-      toast("一键回收 " + r.count + " 件 · " + fmt(r.credits) + "⛁ / " + fmt(r.rep) + " 功勋");
+      toast("一键回收 " + r.count + " 件 · " + fmt(r.credits) + "⛁ / " + fmt(r.lp || 0) + "🎖");
       renderView(); return;
     }
     if (cmd === "archSell") {
@@ -4023,7 +4100,7 @@
       const art = Data.ArchaeologyContent && Data.ArchaeologyContent.artifactById(a);
       const r = A.recycleArtifact(state, a, 1);
       if (!r) { toast("背包里没有这件文物"); return; }
-      toast("回收「" + (art ? art.name : a) + "」→ " + fmt(r.qty) + (r.kind === "rep" ? " 功勋" : "⛁"));
+      toast("回收「" + (art ? art.name : a) + "」→ " + fmt(r.qty) + (r.kind === "lp" ? "🎖 功勋" : "⛁"));
       renderView(); return;
     }
     if (cmd === "npc") { openNpcDetail(a); return; }
@@ -4345,9 +4422,9 @@
       if (!rr.count) { toast("没有可兑换的战利品"); return; }
       pushReport("货柜 · 战利品兑换", [
         "共兑换 " + rr.count + " 件具名战利品。",
-        "星币 +" + fmt(rr.credits) + " ⛁（1 代 ISK ÷" + Cg.ISK_TO_CREDITS + "），功勋 +" + fmt(rr.rep) + "。",
+        "星币 +" + fmt(rr.credits) + " ⛁（1 代 ISK ÷" + Cg.ISK_TO_CREDITS + "），功勋 +" + fmt(rr.lp || 0) + " 🎖（LP 1:1）。",
       ]);
-      toast("兑换 " + rr.count + " 件：+" + fmt(rr.credits) + "⛁ / +" + fmt(rr.rep) + " 功勋");
+      toast("兑换 " + rr.count + " 件：+" + fmt(rr.credits) + "⛁ / +" + fmt(rr.lp || 0) + "🎖");
       renderView();
     }
     else if (cmd === "site_upgrade") {
@@ -4384,6 +4461,16 @@
       toast("（演示）广告位占位 · 正式版接入广告 SDK 后观看广告免费刷新");
     }
     else if (cmd === "deliver") Engine.Faction.deliverQuest(state, a, b);
+    else if (cmd === "questRefresh") {
+      // 每日 3 次按势力刷新（全局共享额度），只重掷未备齐物资的单。
+      const r = Engine.Faction.rerollFaction(state, a, Date.now());
+      const meta = Data.Factions.factionById(a);
+      toast(r.ok
+        ? "已刷新「" + (meta ? meta.name : a) + "」" + r.rerolled + " 单 · 今日剩 " + r.remaining + " 次"
+        : (r.err || "刷新失败"));
+      renderView();
+      return;
+    }
     else if (cmd === "attempt") {
       // 派遣突发任务：从对应 select 取当前选中的团员
       const sel = document.querySelector('.mbr-sel[data-qid="' + b + '"]');
@@ -4411,12 +4498,12 @@
       const ev = N.findById(p.eventId);
       if (!ev) { state.pendingEvents = list.filter(x => x.uid !== a); return; }
       const idx = parseInt(b, 10);
-      const r = N.resolveOption(state, ev, idx, p.memberId, null);
+      const r = N.resolveOption(state, ev, idx, p.memberId, null, p);
       if (!r.ok) { toast(r.err); return; }
       state.pendingEvents = list.filter(x => x.uid !== a);
       if (r.next) {
         const nxt = N.findById(r.next);
-        if (nxt) Engine.Settle.enqueuePending(state, nxt, p.memberId, Date.now());
+        if (nxt) Engine.Settle.enqueuePending(state, nxt, p.memberId, Date.now(), p);
       }
       toast((r.success === false ? "失败 · " : r.success === true ? "成功 · " : "") + r.title);
     }

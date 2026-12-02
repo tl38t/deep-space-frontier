@@ -20,10 +20,14 @@
   "use strict";
 
   // 顶层资源（HUD 常驻）
+  //   ⚠️ 2026-12-01 两套账彻底分离（1 代 core/actions.js:211 原式）：
+  //     · 声望 = 每势力独立的 state.factions[].rep（八档门槛，见 data/reputation.js），**不可花费**；
+  //     · 功勋 = 本文件顶层的 lp，**唯一用途是付蓝图的钱**（1 代 currency:lp 的等价物）。
+  //   二者互不干涉：买蓝图只扣 lp，不会让任何势力掉档。
   const TOP = {
     credits: { id: "credits", name: "星币", icon: "💠", cat: "top", desc: "军团流通货币，用于制造、招募与势力交易。" },
     fuel:    { id: "fuel",    name: "燃料", icon: "⛽", cat: "top", desc: "跃迁 / 战斗 / 考古共用的燃料池：唯一来源是「制造车间 → 燃料」用富勒烯制造，不再自动回复；无容量上限，可无限囤积。" },
-    rep:     { id: "rep",     name: "宇宙声望", icon: "⭐", cat: "top", desc: "宇宙声望，向势力交付物资累积，可在声望商店兑换奖励物品与装备。" },
+    lp:      { id: "lp",      name: "功勋", icon: "🎖", cat: "top", desc: "清剿据点与死亡空间、回收功勋信标获得；唯一用途是向势力购买蓝图。不可直接兑换制造材料。" },
   };
 
   // 矿石（节点产出，受 tier + abundance；显示名复用 EVE-IDLE 解耦名）
@@ -356,7 +360,7 @@
     return {
       credits: 20000,
       fuel: 100,
-      rep: 0,
+      lp: 0,
       fe_ore: 200, ni_ore: 120, bo_ore: 0, mx_ore: 0, no_ore: 0, zr_ore: 0, px_ore: 0,
       hy_gas: 0, he_gas: 0, crude_fullerene: 0, stable_fullerene: 0, high_purity_fullerene: 0, poly_gas: 0, ultra_pure_poly_gas: 0,
       fe_alloy: 60, ni_alloy: 40, bo_alloy: 0, mx_alloy: 0, no_alloy: 0, zr_alloy: 0, px_alloy: 0, morph_alloy: 0,
@@ -392,7 +396,7 @@
   }
 
   // 资源元信息（HUD 顺序）
-  const HUD_ORDER = ["credits", "fuel", "rep",
+  const HUD_ORDER = ["credits", "fuel", "lp",
     "fe_ore", "ni_ore", "bo_ore", "mx_ore", "no_ore", "zr_ore", "px_ore",
     "crude_fullerene", "he_gas", "stable_fullerene", "hy_gas", "high_purity_fullerene", "poly_gas", "ultra_pure_poly_gas",
     "fe_alloy", "ni_alloy", "bo_alloy", "mx_alloy", "no_alloy", "zr_alloy", "px_alloy", "morph_alloy",

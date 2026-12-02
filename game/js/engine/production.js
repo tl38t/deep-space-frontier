@@ -542,16 +542,18 @@
         ? Data.Equipment.hasBlueprint(state, equipId) : true;
       if (!okBp) return { ok: false, err: "缺少蓝图：需先解锁该装备的制造蓝图（势力商店）" };
     }
-    // 势力关系门槛（Phase 2）：1 代「势力装备生产许可 A/B/C/D/S」改为本作 relation 门槛。
-    // relation 是 0~100 的好感度（每次交付 +4），不是新造的声望数值，故复用现成字段。
+    // 势力声望门槛（Phase 2 → 2026-12-01 改刻度）：1 代「势力装备生产许可 A/B/C/D/S」
+    //   改为本作声望档门槛（600/3800/12600/25200 = 友善/尊敬/崇敬/崇拜下界）。
     if (Eq.requiresRel) {
       for (const fid in Eq.requiresRel) {
         const ent = (state.factions || []).find(x => x.id === fid);
-        const cur = ent ? (ent.relation || 0) : 0;
+        const cur = ent ? (Number(ent.rep) || 0) : 0;
         const need = Eq.requiresRel[fid];
         if (cur < need) {
           const fdef = (Data.Factions && Data.Factions.factionById) ? Data.Factions.factionById(fid) : null;
-          return { ok: false, err: "势力关系不足（" + (fdef ? fdef.name : fid) + " 需 " + need + "，当前 " + Math.round(cur) + "）" };
+          const R = (Data && Data.Reputation) ? Data.Reputation : null;
+          const nm = (v) => R ? R.tierName(v) : String(v);
+          return { ok: false, err: "势力声望不足（" + (fdef ? fdef.name : fid) + " 需「" + nm(need) + "」，当前「" + nm(cur) + "」）" };
         }
       }
     }

@@ -183,7 +183,11 @@
   }
   // 复用 EVE-IDLE 玩家曲线：xpForLevel(lv)=floor(100*1.1^(lv-1))，技能等级无上限（无 NPC 等级）。
   const LV_THRESHOLD = 100;      // （保留兼容常量；等级改用 levelOf 闭式）
-  const EVENT_INTERVAL = 25;      // 每成员活动事件 roll 间隔（秒）
+  // 2026-12-01 用户拍板：连续 1 小时同一行动才判一次，命中率 3%（≈0.72 次/天/人）。
+  // 旧值 25s 且必出（144 次/小时/人），会把待决队列（上限 5）瞬间刷爆。
+  // a.eventRoll 在 Dispatch.assign 每次派遣时归零 → 换行动自动重新计时，天然满足「连续」。
+  const EVENT_INTERVAL = 3600;    // 每成员同一行动事件 roll 间隔（秒）
+  const EVENT_HIT_CHANCE = 0.03;  // 每次判定命中率
   const MAX_EVENTS_PER_SETTLE = 4;
   const MAX_PENDING_EVENTS = 5;   // 待决事件（含选项/链式）上限：满了不再入队，防刷屏
   const MAX_OFFLINE_SECONDS = 24 * 3600; // 离线结算封顶 24h，超出不补（防数值爆炸 + 异常）
@@ -191,19 +195,109 @@
   // 精通点惰性取用（mastery.js 可能晚于本文件注册）
   function _Mastery() { return (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Mastery : null; }
 
+  // 事件内随机派系：入队时抽一次并固化，之后面板/报表/声望奖励共用同一派系。
+  function eventFactionCtx() {
+    const D = (typeof window !== "undefined" && window.NSK && window.NSK.Data) ? window.NSK.Data : null;
+    const FL = (D && D.Factions && D.Factions.FACTIONS) ? D.Factions.FACTIONS : [];
+    if (!FL.length) return { factionId: null, factionName: null };
+    const f = FL[Math.floor(Math.random() * FL.length) % FL.length];
+    return { factionId: f.id, factionName: f.name };
+  }
+
   // 待决事件入队（有 options / chain 的事件不自动结算，等玩家在日报页决策）
-  function enqueuePending(state, ev, memberId, now) {
+  // ctx（可选）：链式后续透传上一条事件已固化的派系，避免同一任务链换派系。
+  function enqueuePending(state, ev, memberId, now, ctx) {
     if (!ev) return false;
     if (!Array.isArray(state.pendingEvents)) state.pendingEvents = [];
     if (state.pendingEvents.length >= MAX_PENDING_EVENTS) return false;
     for (const p of state.pendingEvents) if (p.eventId === ev.id && p.memberId === (memberId || null)) return false;
+    const fc = (ctx && ctx.factionName) ? { factionId: ctx.factionId, factionName: ctx.factionName } : eventFactionCtx();
     state.pendingEvents.push({
       uid: "pe_" + Date.now().toString(36) + "_" + Math.floor(Math.random() * 1e6).toString(36),
       eventId: ev.id,
       memberId: memberId || null,
       queuedAt: now || Date.now(),
+      factionId: fc.factionId,
+      factionName: fc.factionName,
     });
     return true;
+  }
+
+  // ---- NPC 采矿事件辅助（2026-12-01）----
+  // 预约链：{uid,eventId,memberId,dueAt} 到期转入 pendingEvents。惰性扫描 O(n)，无定时器。
+  function processScheduledEvents(state, now) {
+    if (!state || !Array.isArray(state.scheduledEvents) || !state.scheduledEvents.length) return 0;
+    const due = state.scheduledEvents.filter(x => x && x.dueAt != null && x.dueAt <= now);
+    if (!due.length) return 0;
+    state.scheduledEvents = state.scheduledEvents.filter(x => x && (x.dueAt == null || x.dueAt > now));
+    let n = 0;
+    for (const s of due) {
+      const ev = Narrative && Narrative.findById ? Narrative.findById(s.eventId) : null;
+      if (ev && enqueuePending(state, ev, s.memberId, now, s)) n++;
+    }
+    if (n) pushReport(state, "事件后续", ["此前埋下的线索有了下文，前往「日报」页处理。"]);
+    return n;
+  }
+  function scheduleEvent(state, eventId, memberId, delaySec, ctx) {
+    if (!state || !eventId) return false;
+    if (!Array.isArray(state.scheduledEvents)) state.scheduledEvents = [];
+    state.scheduledEvents.push({
+      uid: "se_" + Date.now().toString(36) + "_" + Math.floor(Math.random() * 1e6).toString(36),
+      eventId: eventId, memberId: memberId || null,
+      dueAt: Date.now() + Math.max(1, Number(delaySec) || 3600) * 1000,
+      factionId: ctx && ctx.factionId,
+      factionName: ctx && ctx.factionName,
+    });
+    return true;
+  }
+  // 临时减益乘区：同 kind 多条连乘，clamp 0..1，惰性判活（与 chips 的 endAt 同口径）。
+  function debuffMultOf(state, m, kind, nowMs) {
+    if (!state || !m || !Array.isArray(state.debuffs) || !state.debuffs.length) return 1;
+    const now = nowMs == null ? Date.now() : nowMs;
+    let mult = 1;
+    for (const d of state.debuffs) {
+      if (!d || d.kind !== kind || d.memberId !== m.id || !(d.until > now)) continue;
+      mult *= (typeof d.mult === "number" ? d.mult : 1);
+    }
+    return Math.max(0, Math.min(1, mult));
+  }
+  function addDebuff(state, m, kind, mult, durationSec) {
+    if (!state || !m) return false;
+    if (!Array.isArray(state.debuffs)) state.debuffs = [];
+    state.debuffs.push({ kind: kind, memberId: m.id, mult: mult, until: Date.now() + Math.max(1, Number(durationSec) || 1800) * 1000 });
+    return true;
+  }
+  // 事件奖励「N 分钟开采量」：用最近一次 settle 记下的该成员每秒产量，避免重复推导 abundance/装配。
+  function grantMiningYield(state, m, minutes) {
+    if (!state || !m || !(minutes > 0)) return 0;
+    const ore = m.lastMineOre || "fe_ore";
+    const amt = (Number(m.lastMineRate) || 0) * minutes * 60;
+    if (!(amt > 0)) return 0;
+    if (!state.res) state.res = {};
+    state.res[ore] = (state.res[ore] || 0) + amt;
+    return amt;
+  }
+  // 采矿效率（1 代口径：技能 × 装配 × 舰船 × 增强剂 × 植入体 × 科研 × 广告倍率）。
+  // 与 settle 主循环共用同一套乘区；adMult 由调用方传入（主循环里是当 tick 的广告倍率）。
+  function miningEfficiencyOf(state, m, isGas, adMult) {
+    if (!m) return 0;
+    const E = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine : null;
+    const fitB = (E && E.Archaeology && E.Archaeology.fittedBonuses) ? E.Archaeology.fittedBonuses(m, state) : null;
+    let fitEff = 1;
+    if (fitB) fitEff = isGas
+      ? 1 + (fitB.gasEfficiency || 0) + (fitB.gasLaserEfficiency || 0)
+      : 1 + (fitB.miningEfficiency || 0) + (fitB.miningLaserEfficiency || 0);
+    let shipEff = 1;
+    const ship = (Data && Data.Ships && Data.Ships.shipById) ? Data.Ships.shipById(m.shipId) : null;
+    if (ship && ship.bonuses) shipEff = 1 + (isGas ? (ship.bonuses.gasLaserEfficiency || 0) : (ship.bonuses.miningLaserEfficiency || 0));
+    const bEff = (E && E.Booster && E.Booster.getEffectState) ? E.Booster.getEffectState(state) : null;
+    const bSpeed = bEff ? (isGas ? bEff.gasSpeedMultiplier : bEff.miningSpeedMultiplier) : 1;
+    const bDouble = bEff ? (isGas ? bEff.doubleGasChance : bEff.doubleMineralChance) : 0;
+    const impCollect = (E && E.Implants && E.Implants.collectMult) ? E.Implants.collectMult(state, isGas ? "gas" : "mining") : 1;
+    const impDouble = (E && E.Implants && E.Implants.doubleChanceOf) ? E.Implants.doubleChanceOf(state, isGas ? "gas" : "mining") : 0;
+    const techMining = (E && E.Tech && E.Tech.allMiningMult) ? E.Tech.allMiningMult(state) : 1;
+    return skillBonusOf(state, m, isGas ? "gas" : "mining") * fitEff * shipEff * bSpeed
+      * (1 + bDouble + impDouble) * impCollect * techMining * (adMult == null ? 1 : adMult);
   }
 
   // 复用 EVE-IDLE 玩家升级曲线；技能等级无上限（无 NPC 等级）。
@@ -509,7 +603,8 @@
         const dsRun = DS && state.dsRuns && state.dsRuns[nid];
         if (dsRun) {
           const dr = DS.advance(state, nid, dt, state.combatFocus === nid);
-          if (dr.rep) state.res.rep += dr.rep;
+          // 2026-12-01：副本肃清 LP → 功勋（1 代 currency:lp 原样），不再折星币
+          if (dr.rep) state.res.lp = (state.res.lp || 0) + dr.rep;
           writeAmmoUsage(state, dr.ammoUsed, dr.ammoTier2);
           if (dr.drops) for (const k in dr.drops) if (dr.drops[k] > 0) state.res[k] = (state.res[k] || 0) + dr.drops[k];
           let dsLayers = null;
@@ -540,9 +635,25 @@
         const legacyHp = (state.combatWaveHp && state.combatWaveHp[nid]) || 0;
         const r = Combat.advance(state, nid, dt, legacyHp, focus);
         if (state.combatWaveHp && state.combatWaveHp[nid] !== undefined) delete state.combatWaveHp[nid];
-        if (r.credits || r.rep) { state.res.credits += r.credits; state.res.rep += r.rep; }
+        if (r.credits) state.res.credits += r.credits;
+        // 2026-12-01：据点肃清 LP → 功勋（与星币分开两本账，1 代 currency:lp）
+        if (r.rep) state.res.lp = (state.res.lp || 0) + r.rep;
+        // ★ 2026-12-01 击坠声望：打谁掉谁的声望、对面涨（矩阵在 Engine.Faction.KILL_MATRIX）。
+        //   走 r.repPoints（Combat.advance 按 acc.kills × band 舰级分值算出，在线离线同口径）。
+        if (r.repPoints > 0) {
+          const Fn = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Faction : null;
+          if (Fn && Fn.applyKillRep) Fn.applyKillRep(state, r.faction, r.repPoints);
+        }
         // 弹药扣除（按弹种+档位分摊到实例栈；某弹种打空该型武器哑火，全部打空则整队撤退）
         writeAmmoUsage(state, r.ammoUsed, r.ammoTier2);
+        // ★ 2026-12-01 静默集群图纸掉落：写进 ownedBlueprints（已拥有则跳过，不刷战报）。
+        if (r.blueprintDrops && r.blueprintDrops.length) {
+          if (!Array.isArray(state.ownedBlueprints)) state.ownedBlueprints = [];
+          for (const bk of r.blueprintDrops) {
+            if (state.ownedBlueprints.indexOf(bk) >= 0) continue;
+            state.ownedBlueprints.push(bk);
+          }
+        }
         // 战术材料掉落（band N → tactic:tN）：这是 tactic 唯一获取途径，喂给对应 tier 增强剂配方。
         // 势力加密数据/深层数据（A4）也在 Combat.advance 的 drops 里一并返回，同一处入账；
         // 直接累加进 state.res（tactic:t1..t5、enc_*、deep_data_* 均已在 Resources.ALL 注册，读档安全）。
@@ -735,8 +846,12 @@
         // 1 代主树补完·系统工程/采矿学（2026-11-30）：allMining + mining + gas 三键纯加法汇总，
         //   唯一乘子 1+Σ（1 代 core/research-state.js:418 口径，科研内部绝不复利）。矿/气共用同一乘子。
         const techMining = Tech ? Tech.allMiningMult(state) : 1;
-        const y = BASE_MINE * skillBonusOf(state, m, mineKey) * abv * dt * ym * effLogi * fitEff * shipEff * bSpeed * (1 + bDouble + impDouble) * impCollect * techMining * adMult;
+        // 临时减益（碎石雨/海盗失败：采矿效率降低 20%，30min）：独立乘区，惰性判活。
+        const debuffMult = debuffMultOf(state, m, "miningEff", now);
+        const y = BASE_MINE * skillBonusOf(state, m, mineKey) * abv * dt * ym * effLogi * fitEff * shipEff * bSpeed * (1 + bDouble + impDouble) * impCollect * techMining * adMult * debuffMult;
         state.res[ore] = (state.res[ore] || 0) + y;
+        // 记下此刻每秒产量与矿种，供事件奖励「N 分钟开采量」直接兑现（O(1)，不重推 abundance）。
+        if (dt > 0) { m.lastMineRate = y / dt; m.lastMineOre = ore; }
         m.skills[mineKey] = (m.skills[mineKey] || 0) + miningXpRate(node, isGas) * dt * passionMult(m, mineKey) * xpMultOf(state, m, mineKey);
 
         // ★ 伴生矿/气 rig（1 代 miningRichChance/gasRichChance，2026-11-28 移植）
@@ -833,7 +948,7 @@
               if (res.probeBlocked) { a.exploreProgress += 1; _setFuel(state, fuelPool); break; }
               if (res.drops.credits) state.res.credits = (state.res.credits || 0) + res.drops.credits;
               if (res.drops.bp) state.res.bp = (state.res.bp || 0) + res.drops.bp;
-              if (res.drops.rep) state.res.rep = (state.res.rep || 0) + res.drops.rep;
+              if (res.drops.rep) state.res.lp = (state.res.lp || 0) + res.drops.rep;
               if (res.success) {
                 const band = ebody.band || 1;
                 // ★ S4 dataarch 科技（1 代 archExp 组）：考古经验 ×(1+Σ archExp)
@@ -909,6 +1024,9 @@
         }
       }
 
+      // 预约事件到期转待决（废弃海盗补给站-2 等）
+      processScheduledEvents(state, now);
+
       // 活动事件 roll（六类 MVP 工作 + 演训/行星开发/物流）
       if (eventBudget > 0 && Narrative && Narrative.pick) {
         a.eventRoll = a.eventRoll || 0; // 防御：assignment 未初始化时避免 NaN
@@ -920,13 +1038,14 @@
           let rollIdx = a.rollIndex || 0;
           while (rolls-- > 0 && eventBudget > 0) {
             const er = deriveRng(state, 0xA11E + mi, rollIdx++);
+            if (er() >= EVENT_HIT_CHANCE) continue; // 3% 命中门（消耗一次 rng，保持确定性）
             const ev = Narrative.pick(act, er, state, m);
             if (ev) {
               // 有 options / chain 的事件不自动结算 → 入待决队列，等玩家在日报页选择
               if (ev.options && ev.options.length) {
-                if (enqueuePending(state, ev, m.id, now)) {
-                  pushReport(state, "待决事件 · " + ev.title, [(ev.lines && ev.lines[0]) || "需要你的决策。", "前往「日报」页处理。"]);
-                }
+                // 方案 A（12-01）：命中不写「待决事件」提示日志——那笔日志点不了，和日报页顶部卡片割裂。
+                // 事件只出现在待决卡片，玩家决策后由 resolveOption 一笔写入「事件 + 选择 + 结果」。
+                enqueuePending(state, ev, m.id, now);
               } else {
                 Narrative.applyEvent(state, ev, m);
               }
@@ -1054,7 +1173,8 @@
   return {
     settle, moveBase, levelOf, skillBonus, skillLvOf, skillBonusOf, skillBuffLv, xpForLevel, XP_RATE, BASE_MINE, LV_THRESHOLD, MAX_OFFLINE_SECONDS,
     defenseCapBonus, DEFENSE_CAP_PER_LEVEL,
-    passionMult, xpMultOf, enqueuePending, MAX_PENDING_EVENTS, grantBatchXp, recipeBatchXp, BATCH_XP_RATIO,
+    passionMult, xpMultOf, enqueuePending, processScheduledEvents, scheduleEvent, MAX_PENDING_EVENTS, grantBatchXp, recipeBatchXp, BATCH_XP_RATIO,
+    debuffMultOf, addDebuff, grantMiningYield, miningEfficiencyOf, EVENT_INTERVAL, EVENT_HIT_CHANCE,
     MINING_XP_RATE, GAS_XP_RATE, miningXpRate,
     ARCH_XP_BY_BAND, archXpForBand,
     COMBAT_VOLLEY_XP, COMBAT_DEF_XP, COMBAT_INTENSITY_BY_BAND, combatIntensity, grantCombatSkillXp,

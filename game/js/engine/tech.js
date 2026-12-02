@@ -181,6 +181,9 @@
   function buildSpeedFactor(state) { return Math.max(0.1, 1 - bonusSum(state, "build")); }
   function planProdMult(state) { return 1 + bonusSum(state, "planProd"); }
   function autoRenewUnlocked(state) { return levelOf(state, "planauto") >= 1; }
+  // 势力委托板容量加成（2026-12-01）：每级 +1 单，上限由 data/reputation.js 的 BOARD_CAP_MAX 收口。
+  //   这里只返回「加多少」，基础值与上限都在数据层，避免两处各自写死数字。
+  function questSlots(state) { return bonusSum(state, "questSlot"); }
 
   // 战斗专精（2026-11-30 补全 7 节点）：1 代 COMBAT_RESEARCH_GROUPS
   //   （core/selectors.js:2457-2471）——同组纯加法汇总，唯一乘子 1+Σ，科研内部绝不复利。
@@ -432,7 +435,7 @@
     addResearchHours, hourBankOf,
     bonusSum, hitBonus, bountyMult, smeltYieldMult, manuSpeedFactor, hopReduce, fuelMult,
     allMiningMult, allMfgMult, allWeaponMult, combatExpMult, tierHpMult, repairMult,
-    reclaimBonus, buildSpeedFactor, planProdMult, autoRenewUnlocked,
+    reclaimBonus, buildSpeedFactor, planProdMult, autoRenewUnlocked, questSlots,
     researchWeaponMult, researchHpMult,
   };
 });

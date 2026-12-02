@@ -350,7 +350,7 @@
     if (!hull) return { ok: false, err: "母舰蓝图不存在" };
     if (state.base.ownedHullBlueprints.includes(hullId)) return { ok: false, err: "已拥有该蓝图" };
     const faction = (state.factions || []).find(f => f.id === hull.factionId);
-    if (!faction || faction.relation < hull.relationReq) return { ok: false, err: "势力关系不足" };
+    if (!faction || (Number(faction.rep) || 0) < hull.relationReq) return { ok: false, err: "势力声望不足" };
     if (state.base.bodyLevel < hull.bodyLevelReq) return { ok: false, err: "舰基核心等级不足" };
     const cost = hull.blueprintCost || {};
     for (const key in cost) if ((state.res[key] || 0) < cost[key]) return { ok: false, err: "星币不足" };
@@ -536,14 +536,21 @@
   function comboXpMult(state) { return comboEffectMult(state, "xp", null); }
   function comboLogisticsMult(state) { return comboEffectMult(state, "logistics", null); }
 
+  // 声望值 → 档名（唯一真源 data/reputation.js；取不到时退回数字，不让 UI 崩）
+  function relName(v) {
+    const D = (typeof window !== "undefined" && window.NSK) ? window.NSK.Data : null;
+    const R = D && D.Reputation;
+    return R ? R.tierName(Number(v) || 0) : String(Math.round(Number(v) || 0));
+  }
+
   function hullStatus(state, hull) {
     if (state.base.ownedHullBlueprints.includes(hull.id)) return { owned: true, available: true, label: state.base.hullId === hull.id ? "当前母舰" : "切换母舰" };
     const faction = (state.factions || []).find(f => f.id === hull.factionId);
-    const relation = faction ? faction.relation : 0;
+    const relation = faction ? (Number(faction.rep) || 0) : 0;
     const enoughRel = relation >= hull.relationReq;
     const enoughLevel = state.base.bodyLevel >= hull.bodyLevelReq;
     const enoughCost = Object.keys(hull.blueprintCost || {}).every(k => (state.res[k] || 0) >= hull.blueprintCost[k]);
-    const reason = !enoughRel ? "关系 " + relation + "/" + hull.relationReq
+    const reason = !enoughRel ? "需声望「" + relName(hull.relationReq) + "」（当前「" + relName(relation) + "」）"
       : !enoughLevel ? "核心需 Lv." + (hull.bodyLevelReq + 1)
       : !enoughCost ? "星币不足" : "购买蓝图";
     return { owned: false, available: enoughRel && enoughLevel && enoughCost, label: reason };

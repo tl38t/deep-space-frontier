@@ -1155,6 +1155,7 @@ img.res-img { width: 1.15em; height: 1.15em; object-fit: contain; vertical-align
 .pe-opts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; align-items: center; }
 .pe-chance { color: var(--warn); font-size: 12px; margin-left: 2px; }
 .pe-lock { color: var(--dim); font-size: 12px; }
+.pe-actor { color: #7fd8c0; }
 
 .ms-node { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-top: 1px dashed var(--line); }
 .ms-node:first-of-type { border-top: 0; }
@@ -2254,6 +2255,11 @@ img.res-img { width: 1.15em; height: 1.15em; object-fit: contain; vertical-align
 .fac-contract-panel > header small { color: #688994; font: 600 8px/1.2 var(--font-tech); letter-spacing: .1em; }
 .fac-contract-panel > header b { overflow: hidden; color: #d9ebee; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
 .fac-contract-panel > header > span { margin-left: auto; color: var(--fac-color); font: 600 8px/1 var(--font-tech); white-space: nowrap; }
+.fac-reroll { flex: 0 0 auto; padding: 4px 6px; border: 1px solid rgba(93,145,161,.32); border-radius: 3px; background: rgba(79,196,211,.08);
+  color: #a9dbe0; font: 600 9px/1 var(--font-tech); white-space: nowrap; cursor: pointer; }
+.fac-reroll:hover:not(:disabled) { border-color: var(--acc); background: rgba(79,196,211,.16); }
+.fac-reroll:active:not(:disabled) { transform: translateY(1px); }
+.fac-reroll:disabled { opacity: .38; cursor: not-allowed; }
 .fac-mission-stack { display: grid; gap: 7px; padding-top: 8px; }
 .fac-mission-card { min-width: 0; padding: 9px; border: 1px solid rgba(83,127,144,.2); border-radius: 3px; background: rgba(5,15,22,.48); }
 .fac-mission-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
@@ -2302,6 +2308,8 @@ img.res-img { width: 1.15em; height: 1.15em; object-fit: contain; vertical-align
   .fac-overview b { font-size: 10px; }
   .fac-mission-intro { align-items: flex-start; flex-direction: column; gap: 7px; }
   .fac-refresh { align-self: flex-end; }
+  .fac-contract-panel > header { flex-wrap: wrap; }
+  .fac-contract-panel > header > span { margin-left: auto; }
   .fac-mission-tools { grid-template-columns: minmax(0,1fr) auto; }
   .fac-mission-tools label { grid-column: 1 / -1; }
   .fac-mission-tools .sm { grid-column: 2; }

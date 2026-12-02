@@ -50,23 +50,23 @@
       // ===== 舰体固有特性 capitalTrait（2026-11-30，逐值照 1 代 data/ships.js:436/449/462/475/488/501）=====
       // 1 代是逐轮事件（每轮首个命中减伤 / 每轮末按甲损修甲 / 按结构缺失层数提伤）；
       // 本作 O(1) 闭式 ⇒ 见 engine/combat.js 的「舰体固有特性」段，全部按**稳态等效**折算。
-      firmament: { id:"firmament", name:"天穹级", classTier:3, bodyLevelReq:2, cost:{"capital_integrated_hull":10,"capital_power_core":8,"capital_functional_system":8}, buildTime:300, xp:450, slots:18, dodge:5, hp:{shield:4400,armor:800,structure:800}, archaeologyScanStrength:0, fuelEfficiency:0.78, bonuses:{shieldCapacity:0.3,laserDamage:0.25,hitBonus:25},
+      firmament: { id:"firmament", name:"天穹级", type:"capital", classTier:3, bodyLevelReq:2, cost:{"capital_integrated_hull":10,"capital_power_core":8,"capital_functional_system":8}, buildTime:300, xp:450, slots:18, dodge:5, hp:{shield:4400,armor:800,structure:800}, archaeologyScanStrength:0, fuelEfficiency:0.78, bonuses:{shieldCapacity:0.3,laserDamage:0.25,hitBonus:25},
         capitalTrait:{ id:"deflection_shield", name:"偏导护盾", description:"每轮敌方攻击阶段，第一个命中护盾的攻击最终伤害降低30%", shieldHits:1, reduction:0.30 } },
-      heavy_bastion: { id:"heavy_bastion", name:"重垒级", classTier:3, bodyLevelReq:2, cost:{"capital_integrated_hull":10,"capital_power_core":8,"capital_functional_system":8}, buildTime:300, xp:450, slots:18, dodge:3, hp:{shield:900,armor:4200,structure:900}, archaeologyScanStrength:0, fuelEfficiency:0.68, bonuses:{armorCapacity:0.3,missileDamage:0.25,hitBonus:25,armorRepair:0.5},
+      heavy_bastion: { id:"heavy_bastion", name:"重垒级", type:"capital", classTier:3, bodyLevelReq:2, cost:{"capital_integrated_hull":10,"capital_power_core":8,"capital_functional_system":8}, buildTime:300, xp:450, slots:18, dodge:3, hp:{shield:900,armor:4200,structure:900}, archaeologyScanStrength:0, fuelEfficiency:0.68, bonuses:{armorCapacity:0.3,missileDamage:0.25,hitBonus:25,armorRepair:0.5},
         capitalTrait:{ id:"reactive_armor", name:"应激装甲", description:"敌方攻击阶段结束后，恢复本轮装甲损失的8%，每轮最多恢复最大装甲的2%", restoreRate:0.08, maxArmorRate:0.02 } },
-      riftbreaker: { id:"riftbreaker", name:"裂界级", classTier:3, bodyLevelReq:2, cost:{"capital_integrated_hull":10,"capital_power_core":8,"capital_functional_system":8}, buildTime:300, xp:450, slots:18, dodge:7, hp:{shield:700,armor:700,structure:4600}, archaeologyScanStrength:0, fuelEfficiency:0.73, bonuses:{structureCapacity:0.3,cannonDamage:0.25,hitBonus:25,structureRepair:2,structureEmergencyRepair:1},
+      riftbreaker: { id:"riftbreaker", name:"裂界级", type:"capital", classTier:3, bodyLevelReq:2, cost:{"capital_integrated_hull":10,"capital_power_core":8,"capital_functional_system":8}, buildTime:300, xp:450, slots:18, dodge:7, hp:{shield:700,armor:700,structure:4600}, archaeologyScanStrength:0, fuelEfficiency:0.73, bonuses:{structureCapacity:0.3,cannonDamage:0.25,hitBonus:25,structureRepair:2,structureEmergencyRepair:1},
         capitalTrait:{ id:"structure_overdrive", name:"结构过载", description:"每损失10%结构，火炮最终伤害提高3%，最多7层", perLayer:0.03, maxLayers:7 } },
-      starcrown: { id:"starcrown", name:"星冕级", classTier:4, bodyLevelReq:3, cost:{"supercapital_integrated_hull":18,"supercapital_power_core":16,"supercapital_functional_system":18}, buildTime:600, xp:800, slots:22, dodge:3, hp:{shield:6200,armor:1100,structure:1100}, archaeologyScanStrength:0, fuelEfficiency:0.72, bonuses:{shieldCapacity:0.35,laserDamage:0.3,hitBonus:30},
+      starcrown: { id:"starcrown", name:"星冕级", type:"supercapital", classTier:4, bodyLevelReq:3, cost:{"supercapital_integrated_hull":18,"supercapital_power_core":16,"supercapital_functional_system":18}, buildTime:600, xp:800, slots:22, dodge:3, hp:{shield:6200,armor:1100,structure:1100}, archaeologyScanStrength:0, fuelEfficiency:0.72, bonuses:{shieldCapacity:0.35,laserDamage:0.3,hitBonus:30},
         capitalTrait:{ id:"deflection_shield", name:"强化偏导护盾", description:"每轮敌方攻击阶段，前两个命中护盾的攻击最终伤害降低30%", shieldHits:2, reduction:0.30 } },
-      eternal_fortress: { id:"eternal_fortress", name:"恒城级", classTier:4, bodyLevelReq:3, cost:{"supercapital_integrated_hull":18,"supercapital_power_core":16,"supercapital_functional_system":18}, buildTime:600, xp:800, slots:22, dodge:2, hp:{shield:1250,armor:5900,structure:1250}, archaeologyScanStrength:0, fuelEfficiency:0.62, bonuses:{armorCapacity:0.35,missileDamage:0.3,hitBonus:30,armorRepair:0.5},
+      eternal_fortress: { id:"eternal_fortress", name:"恒城级", type:"supercapital", classTier:4, bodyLevelReq:3, cost:{"supercapital_integrated_hull":18,"supercapital_power_core":16,"supercapital_functional_system":18}, buildTime:600, xp:800, slots:22, dodge:2, hp:{shield:1250,armor:5900,structure:1250}, archaeologyScanStrength:0, fuelEfficiency:0.62, bonuses:{armorCapacity:0.35,missileDamage:0.3,hitBonus:30,armorRepair:0.5},
         capitalTrait:{ id:"reactive_armor", name:"强化应激装甲", description:"敌方攻击阶段结束后，恢复本轮装甲损失的12%，每轮最多恢复最大装甲的3%", restoreRate:0.12, maxArmorRate:0.03 } },
-      arbiter: { id:"arbiter", name:"裁决级", classTier:4, bodyLevelReq:3, cost:{"supercapital_integrated_hull":18,"supercapital_power_core":16,"supercapital_functional_system":18}, buildTime:600, xp:800, slots:22, dodge:5, hp:{shield:950,armor:950,structure:6500}, archaeologyScanStrength:0, fuelEfficiency:0.67, bonuses:{structureCapacity:0.35,cannonDamage:0.3,hitBonus:30,structureRepair:2,structureEmergencyRepair:1},
+      arbiter: { id:"arbiter", name:"裁决级", type:"supercapital", classTier:4, bodyLevelReq:3, cost:{"supercapital_integrated_hull":18,"supercapital_power_core":16,"supercapital_functional_system":18}, buildTime:600, xp:800, slots:22, dodge:5, hp:{shield:950,armor:950,structure:6500}, archaeologyScanStrength:0, fuelEfficiency:0.67, bonuses:{structureCapacity:0.35,cannonDamage:0.3,hitBonus:30,structureRepair:2,structureEmergencyRepair:1},
         capitalTrait:{ id:"structure_overdrive", name:"强化结构过载", description:"每损失10%结构，火炮最终伤害提高4%，最多8层", perLayer:0.04, maxLayers:8 } },
       heron: { id:"heron", name:"觅迹级", classTier:1, bodyLevelReq:0, cost:{"integrated_hull":2,"power_core":2,"functional_system":2}, buildTime:30, xp:30, slots:6, dodge:22, hp:{shield:260,armor:80,structure:60}, archaeologyScanStrength:10, archaeologyFailureDamageReduction:0, fuelEfficiency:1 },
       tracer: { id:"tracer", name:"追迹级", classTier:1, bodyLevelReq:0, cost:{"destroyer_integrated_hull":3,"destroyer_power_core":3,"destroyer_functional_system":4}, buildTime:45, xp:60, slots:7, dodge:18, hp:{shield:430,armor:150,structure:120}, archaeologyScanStrength:25, archaeologyFailureDamageReduction:0.05, fuelEfficiency:0.95 },
       starmap: { id:"starmap", name:"星图级", classTier:2, bodyLevelReq:1, cost:{"cruiser_integrated_hull":4,"cruiser_power_core":5,"cruiser_functional_system":4}, buildTime:70, xp:100, slots:10, dodge:14, hp:{shield:780,armor:300,structure:220}, archaeologyScanStrength:50, archaeologyFailureDamageReduction:0.10, fuelEfficiency:0.9 },
       farscope: { id:"farscope", name:"远镜级", classTier:3, bodyLevelReq:2, cost:{"battleship_integrated_hull":6,"battleship_power_core":5,"battleship_functional_system":5}, buildTime:100, xp:160, slots:13, dodge:9, hp:{shield:1400,armor:600,structure:400}, archaeologyScanStrength:80, archaeologyFailureDamageReduction:0.15, fuelEfficiency:0.85 },
-      illuminator: { id:"illuminator", name:"启明级", classTier:3, bodyLevelReq:2, cost:{"capital_integrated_hull":10,"capital_power_core":8,"capital_functional_system":10}, buildTime:320, xp:500, slots:16, dodge:6, hp:{shield:2900,armor:1100,structure:800}, archaeologyScanStrength:120, archaeologyFailureDamageReduction:0.20, fuelEfficiency:0.8 },
+      illuminator: { id:"illuminator", name:"启明级", type:"archaeology_capital", classTier:3, bodyLevelReq:2, cost:{"capital_integrated_hull":10,"capital_power_core":8,"capital_functional_system":10}, buildTime:320, xp:500, slots:16, dodge:6, hp:{shield:2900,armor:1100,structure:800}, archaeologyScanStrength:120, archaeologyFailureDamageReduction:0.20, fuelEfficiency:0.8 },
 
       // ===== 工业舰（1 代 INDUSTRIAL_SHIPS × 11，忠实移植）=====
       // bonuses 仅搬运引擎真读的 3 个键：miningLaserEfficiency（采矿）/ gasLaserEfficiency（采气）/ smeltingSpeed（冶炼提速）。
@@ -82,12 +82,12 @@
       miner_battleship: { id:"miner_battleship", name:"巨像级", classTier:3, bodyLevelReq:2, cost:{"battleship_integrated_hull":6,"battleship_power_core":5,"battleship_functional_system":5}, buildTime:100, xp:160, slots:12, dodge:8, hp:{shield:1000,armor:500,structure:350}, archaeologyScanStrength:0, fuelEfficiency:0.85, bonuses:{miningLaserEfficiency:1.4} },
       gas_battleship: { id:"gas_battleship", name:"云海级", classTier:3, bodyLevelReq:2, cost:{"battleship_integrated_hull":6,"battleship_power_core":5,"battleship_functional_system":5}, buildTime:100, xp:160, slots:12, dodge:8, hp:{shield:1000,armor:500,structure:350}, archaeologyScanStrength:0, fuelEfficiency:0.85, bonuses:{gasLaserEfficiency:1.4} },
       yunjin: { id:"yunjin", name:"云津级", classTier:3, bodyLevelReq:2, cost:{"battleship_integrated_hull":7,"battleship_power_core":6,"battleship_functional_system":7}, buildTime:200, xp:280, slots:10, dodge:9, hp:{shield:1650,armor:850,structure:583}, archaeologyScanStrength:0, fuelEfficiency:0.83, bonuses:{smeltingSpeed:0.28} },
-      orca: { id:"orca", name:"山海级", classTier:3, bodyLevelReq:2, cost:{"capital_integrated_hull":10,"capital_power_core":8,"capital_functional_system":10}, buildTime:320, xp:500, slots:13, dodge:8, hp:{shield:2200,armor:1100,structure:750}, archaeologyScanStrength:0, fuelEfficiency:0.80, bonuses:{miningLaserEfficiency:1.8,gasLaserEfficiency:1.8,smeltingSpeed:0.30} },
+      orca: { id:"orca", name:"山海级", type:"industrial_capital", classTier:3, bodyLevelReq:2, cost:{"capital_integrated_hull":10,"capital_power_core":8,"capital_functional_system":10}, buildTime:320, xp:500, slots:13, dodge:8, hp:{shield:2200,armor:1100,structure:750}, archaeologyScanStrength:0, fuelEfficiency:0.80, bonuses:{miningLaserEfficiency:1.8,gasLaserEfficiency:1.8,smeltingSpeed:0.30} },
       // ===== 泰坦（④ 泰坦子系统，2026-11-10）：Lv4 深空要塞门禁；cost=3 子总成（3×3×3 总装第三阶）=====
       // 门禁：requiresTech=titan_command（8 研究节点顶点）+ 需成立军团 + 需完成星图主线（buildShip 内校验）。
       // 自带主武器/核心（P5，2026-11-29）：真值在 data/titans.js，由 scanFit 按 1 代期望口径
       // 折算进 dpsByType；换装只改下面两个 id，不改战斗引擎。
-      titan: { id:"titan", name:"渊灭级泰坦", classTier:5, bodyLevelReq:4,
+      titan: { id:"titan", name:"渊灭级泰坦", type:"titan", classTier:5, bodyLevelReq:4,
         cost:{ titan_hull_assembly:1, titan_weapon_assembly:1, titan_core_assembly:1 },
         buildTime:3600, xp:5000, slots:60, dodge:1,
         hp:{shield:50000,armor:50000,structure:50000},
@@ -287,37 +287,37 @@
     },
     {
       id: "hull_blood_oath", name: "赤誓堡垒舰", factionId: "blood", tagline: "纵向装甲 / 中轴指挥",
-      shape: "bastion", accent: "#e879a8", bodyLevelReq: 0, relationReq: 8, blueprintCost: { credits: 18000 },
+      shape: "bastion", accent: "#e879a8", bodyLevelReq: 0, relationReq: 3800, blueprintCost: { credits: 18000 },
       specialSlot: { id: "manufacture", name: "军规装配位", queue: "manufacture", speedMult: 0.88, effect: "制造耗时 -12%" },
       layout: { core:[3,3], energy:[3,2], smelt:[1,3], manufacture:[4,3], invent:[3,1], dock:[5,3], command:[2,4], habitat:[4,4], booster:[5,5], equip:[4,2] },
     },
     {
       id: "hull_mining_ark", name: "矿脉工造方舟", factionId: "mining_guild", tagline: "宽幅工业翼 / 矿冶强化",
-      shape: "ark", accent: "#b5793f", bodyLevelReq: 0, relationReq: 4, blueprintCost: { credits: 12000 },
+      shape: "ark", accent: "#b5793f", bodyLevelReq: 0, relationReq: 600, blueprintCost: { credits: 12000 },
       specialSlot: { id: "smelt", name: "深层熔炼槽", queue: "smelt", speedMult: 0.84, effect: "精炼耗时 -16%" },
       layout: { core:[3,3], energy:[3,2], smelt:[4,3], manufacture:[4,4], invent:[2,2], dock:[5,3], command:[3,4], habitat:[2,4], booster:[5,5], equip:[4,5] },
     },
     {
       id: "hull_salvage_union", name: "残骸拼接舰", factionId: "salvage_union", tagline: "非对称拼装 / 模块外露",
-      shape: "salvage", accent: "#c9772e", bodyLevelReq: 0, relationReq: 4, blueprintCost: { credits: 16000 },
+      shape: "salvage", accent: "#c9772e", bodyLevelReq: 0, relationReq: 600, blueprintCost: { credits: 16000 },
       specialSlot: { id: "manufacture", name: "回收件快装位", queue: "manufacture", speedMult: 0.90, effect: "制造耗时 -10%" },
       layout: { core:[3,3], energy:[3,2], smelt:[5,2], manufacture:[4,3], invent:[2,3], dock:[2,4], command:[3,4], habitat:[4,4], booster:[5,5], equip:[5,3] },
     },
     {
       id: "hull_lone_star", name: "孤星商队母舰", factionId: "lone_star", tagline: "紧凑货运 / 双侧生产线",
-      shape: "caravan", accent: "#d8c07a", bodyLevelReq: 0, relationReq: 8, blueprintCost: { credits: 24000 },
+      shape: "caravan", accent: "#d8c07a", bodyLevelReq: 0, relationReq: 3800, blueprintCost: { credits: 24000 },
       specialSlot: { id: "manufacture", name: "冷链货运接口", queue: "manufacture", speedMult: 0.91, effect: "制造耗时 -9%" },
       layout: { core:[3,3], energy:[3,2], smelt:[4,3], manufacture:[2,3], invent:[2,2], dock:[5,3], command:[2,4], habitat:[3,4], booster:[5,5], equip:[1,3] },
     },
     {
       id: "hull_abyssal", name: "深空研习母舰", factionId: "abyssal_inst", tagline: "环形实验区 / 发明强化",
-      shape: "research", accent: "#9b8fd0", bodyLevelReq: 1, relationReq: 12, blueprintCost: { credits: 32000 },
+      shape: "research", accent: "#9b8fd0", bodyLevelReq: 1, relationReq: 12600, blueprintCost: { credits: 32000 },
       specialSlot: { id: "invent", name: "先驱遗物实验位", queue: "invent", speedMult: 0.82, effect: "发明耗时 -18%" },
       layout: { core:[3,3], energy:[3,2], smelt:[4,3], manufacture:[3,4], invent:[2,2], dock:[2,3], command:[2,4], habitat:[4,4], booster:[5,5], equip:[3,5] },
     },
     {
       id: "hull_bounty", name: "悬赏者突击母舰", factionId: "bounty_league", tagline: "箭形舰首 / 前线总装",
-      shape: "spear", accent: "#b02a1f", bodyLevelReq: 0, relationReq: 8, blueprintCost: { credits: 20000 },
+      shape: "spear", accent: "#b02a1f", bodyLevelReq: 0, relationReq: 3800, blueprintCost: { credits: 20000 },
       specialSlot: { id: "manufacture", name: "前线换装位", queue: "manufacture", speedMult: 0.88, effect: "制造耗时 -12%" },
       layout: { core:[3,3], energy:[3,2], smelt:[4,1], manufacture:[4,2], invent:[2,3], dock:[4,3], command:[2,4], habitat:[3,4], booster:[5,5], equip:[5,2] },
     },
@@ -373,15 +373,15 @@
   // ============================================================
   const SHIP_BLUEPRINT_DEFS = {
     // —— 苍穹劫团（angel）——
-    gale:          { shipId: "gale",          factionId: "angel",  price: 60,   currency: "rep",     bodyLevelReq: 0 },
-    thunder:       { shipId: "thunder",       factionId: "angel",  price: 100,  currency: "rep",     bodyLevelReq: 1 },
-    dawnbreaker:   { shipId: "dawnbreaker",   factionId: "angel",  price: 150,  currency: "rep",     bodyLevelReq: 2 },
-    starcrown:     { shipId: "starcrown",     factionId: "angel",  price: 1000, currency: "rep",     bodyLevelReq: 3 },
+    gale:          { shipId: "gale",          factionId: "angel",  price: 60,   currency: "lp",     bodyLevelReq: 0 },
+    thunder:       { shipId: "thunder",       factionId: "angel",  price: 100,  currency: "lp",     bodyLevelReq: 1 },
+    dawnbreaker:   { shipId: "dawnbreaker",   factionId: "angel",  price: 150,  currency: "lp",     bodyLevelReq: 2 },
+    starcrown:     { shipId: "starcrown",     factionId: "angel",  price: 1000, currency: "lp",     bodyLevelReq: 3 },
     // —— 赤誓教团（blood）——
-    bloodthorn:    { shipId: "bloodthorn",    factionId: "blood",  price: 60,   currency: "rep",     bodyLevelReq: 0 },
-    crimson:       { shipId: "crimson",       factionId: "blood",  price: 100,  currency: "rep",     bodyLevelReq: 1 },
-    crimson_bastion: { shipId: "crimson_bastion", factionId: "blood", price: 150, currency: "rep",    bodyLevelReq: 2 },
-    eternal_fortress: { shipId: "eternal_fortress", factionId: "blood", price: 1000, currency: "rep", bodyLevelReq: 3 },
+    bloodthorn:    { shipId: "bloodthorn",    factionId: "blood",  price: 60,   currency: "lp",     bodyLevelReq: 0 },
+    crimson:       { shipId: "crimson",       factionId: "blood",  price: 100,  currency: "lp",     bodyLevelReq: 1 },
+    crimson_bastion: { shipId: "crimson_bastion", factionId: "blood", price: 150, currency: "lp",    bodyLevelReq: 2 },
+    eternal_fortress: { shipId: "eternal_fortress", factionId: "blood", price: 1000, currency: "lp", bodyLevelReq: 3 },
     // —— 中立（无势力归属，付星币；商店里挂在联邦拓殖公社页的「中立船坞」）——
     rifter:        { shipId: "rifter",        factionId: null,     price: 50000, currency: "credits", bodyLevelReq: 0 },
     kestrel:       { shipId: "kestrel",       factionId: null,     price: 50000, currency: "credits", bodyLevelReq: 0 },

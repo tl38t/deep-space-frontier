@@ -39,6 +39,12 @@
   function _Settle() {
     return (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Settle : null;
   }
+  function _Engine() {
+    return (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine : null;
+  }
+  function _Ships() {
+    return (typeof window !== "undefined" && window.NSK && window.NSK.Data) ? window.NSK.Data.Ships : null;
+  }
   function _Mastery() {
     return (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Mastery : null;
   }
@@ -238,16 +244,38 @@
     return out;
   }
 
-  // 按 activity 抽取（确定性 rng；纯 weight，无安全度缩放）。
-  // chainOnly 事件不进随机池（只由上一阶段成功接续）。
+  // 分档概率（2026-12-01 用户拍板）：触发后 60% 普通 / 30% 稀有 / 10% 罕见，档内等概率。
+  // 档位只是「概率层」，往数组里塞事件不会改变 60/30/10 —— 便于后续扩事件。
+  const TIERS = [["normal", 0.60], ["rare", 0.30], ["ultra", 0.10]];
+  function memberSecLevel(state, member) {
+    const a = member && member.assignment;
+    if (!a || !a.nodeId || !state || !state.starMap) return null;
+    const D = (typeof window !== "undefined" && window.NSK && window.NSK.Data) ? window.NSK.Data : null;
+    const node = (D && D.StarMap && D.StarMap.nodeById) ? D.StarMap.nodeById(state.starMap, a.nodeId) : null;
+    return node ? node.secLevel : null;
+  }
+  // 按 activity 抽取（确定性 rng）。
+  // · chainOnly 事件不进随机池（只由上一阶段成功接续）。
+  // · secLevels 白名单按成员所在星域 secLevel 过滤（低安/00 海盗事件）。
+  // · 有 tier 字段的活动走分档；无 tier 的旧活动保留纯 weight，向后兼容。
   function pick(activity, rng, state, member) {
     if (!rng) return null;
-    const pool = EVENTS.filter(e => e.activity === activity && !e.chainOnly);
+    const sec = memberSecLevel(state, member);
+    let pool = EVENTS.filter(e => e.activity === activity && !e.chainOnly
+      && (!e.secLevels || (sec && e.secLevels.indexOf(sec) >= 0)));
     if (!pool.length) return null;
-    let total = 0; for (const e of pool) total += e.weight;
-    let r = rng() * total;
-    for (const e of pool) { r -= e.weight; if (r <= 0) return e; }
-    return pool[pool.length - 1];
+    const tiered = pool.some(e => e.tier);
+    if (!tiered) {
+      let total = 0; for (const e of pool) total += e.weight;
+      let r = rng() * total;
+      for (const e of pool) { r -= e.weight; if (r <= 0) return e; }
+      return pool[pool.length - 1];
+    }
+    let r = rng(), acc = 0, tier = "ultra";
+    for (const t of TIERS) { acc += t[1]; if (r <= acc) { tier = t[0]; break; } }
+    const sub = pool.filter(e => (e.tier || "normal") === tier);
+    const use = sub.length ? sub : pool;
+    return use[Math.floor(rng() * use.length) % use.length];
   }
 
   // ---- 条件检查（词条 / 技能等级 / 库存）----
@@ -272,7 +300,82 @@
       const need = req.res.qty || 1;
       if (have < need) return { ok: false, err: "库存不足：" + req.res.k + " " + Math.floor(have) + "/" + need };
     }
+    // 2026-12-01：船型门槛。1 代 type:"industrial_capital" → 本作 ships.js 已补同名字段。
+    if (req.shipType) {
+      const S = _Ships();
+      const sh = (S && S.shipById && member) ? S.shipById(member.shipId) : null;
+      if (!sh || sh.type !== req.shipType) return { ok: false, err: "需要指定舰型（当前：" + ((sh && sh.name) || "无") + "）" };
+    }
+    // 2026-12-01「呼叫支援」：用户澄清「母舰」= 舰基。舰基位于当前星系 1 跳内（含同系 0 跳），
+    // 或同星系有成员正在战斗，二者任一成立即可。两个量都是现成接口，不新造状态。
+    if (req.baseSupport) {
+      const E = _Engine();
+      const D = (typeof window !== "undefined" && window.NSK && window.NSK.Data) ? window.NSK.Data : null;
+      const nid = member && member.assignment ? member.assignment.nodeId : null;
+      const baseNode = state && state.base ? state.base.nodeId : null;
+      const SM = D && D.StarMap;
+      const hops = (SM && SM.shortestHops && state && state.starMap && nid && baseNode)
+        ? SM.shortestHops(state.starMap, baseNode, nid) : -1;
+      const fighting = !!(E && E.Dispatch && E.Dispatch.fightingAt && nid && state)
+        ? (E.Dispatch.fightingAt(state, nid) > 0) : false;
+      if (!((hops >= 0 && hops <= 1) || fighting))
+        return { ok: false, err: "需要舰基在 1 跳以内，或同星系正在战斗" };
+    }
     return { ok: true };
+  }
+
+  // ---- 成功率（2026-12-01）：动态来源 + 凹曲线 p = 2t - t² ----
+  // t = 当前值 / 满档门槛，t<=1 时封顶 100%；低值段斜率 2/cap，高值段趋于 0。
+  // 静态 chance 仍沿用旧 clamp 0.05~0.97；动态 chanceFrom 允许精确 100%。
+  function chanceOf(opt, state, member) {
+    if (!opt) return 0;
+    let chance = opt.chance == null ? 0.6 : opt.chance;
+    const S = _Settle(), E = _Engine();
+    if (opt.chanceFrom === "miningEff") {
+      const cap = opt.chanceCap || 400;
+      const eff = (S && S.miningEfficiencyOf) ? S.miningEfficiencyOf(state, member, false) : 0;
+      const t = Math.max(0, Math.min(1, eff / cap));
+      chance = 2 * t - t * t;
+    } else if (opt.chanceFrom === "skillLevel") {
+      const lv = (E && S && S.skillLvOf) ? S.skillLvOf(state, member, opt.skill) : 0;
+      chance = Math.max(0, Math.min(1, lv / (opt.chanceCap || 80)));
+    } else if (opt.chanceFrom === "skillSum") {
+      let lv = 0;
+      for (const k of (opt.skills || [])) lv += (E && S && S.skillLvOf) ? S.skillLvOf(state, member, k) : 0;
+      chance = Math.max(0, Math.min(1, lv / (opt.chanceCap || 160)));
+    }
+    if (opt.chanceBonus && member && member.trait && opt.chanceBonus[member.trait.id]) chance += opt.chanceBonus[member.trait.id];
+    if (opt.chanceFrom) return Math.max(0, Math.min(1, chance));
+    return Math.max(0.05, Math.min(0.97, chance));
+  }
+
+  // ---- 文案占位符插值（用户细化稿里的 [触发Npc名]/[所在星系名]/[他/她]/[当前绑定船名]/[随机派系名]）----
+  function interpolate(text, state, member, evInst) {
+    if (typeof text !== "string" || text.indexOf("[") < 0) return text;
+    const D = (typeof window !== "undefined" && window.NSK && window.NSK.Data) ? window.NSK.Data : null;
+    const S = _Ships();
+    const node = (member && member.assignment && D && D.StarMap && D.StarMap.nodeById && state && state.starMap)
+      ? D.StarMap.nodeById(state.starMap, member.assignment.nodeId) : null;
+    const ship = (S && S.shipById && member) ? S.shipById(member.shipId) : null;
+    const FL = (D && D.Factions && D.Factions.FACTIONS) ? D.Factions.FACTIONS : [];
+    // 派系名在事件入队时抽一次并固化在 pending 记录上：同一事件的面板/报表/奖励永远同一个派系。
+    // 无 evInst（旧调用）才回退到每次现抽，保持向后兼容。
+    let fName = evInst && evInst.factionName;
+    if (!fName && FL.length) {
+      const f = FL[Math.floor(Math.random() * FL.length) % FL.length];
+      fName = f && f.name;
+    }
+    const rep = {
+      "[触发Npc名]": (member && member.name) || "某位矿工",
+      "[所在星系名]": (node && node.name) || "当前星系",
+      "[他/她]": (member && member.gender === "female") ? "她" : "他",
+      "[当前绑定船名]": (ship && ship.name) || "当前座舰",
+      "[随机派系名]": fName || "某派系",
+      "[派系名]": fName || "某派系",
+    };
+    let out = text;
+    for (const k in rep) out = out.split(k).join(rep[k]);
+    return out;
   }
 
   // ---- 增量应用（资源 deltas + 技能经验；技能走 passion/词条/人生目的乘区）----
@@ -294,15 +397,67 @@
     if (!member.skills) member.skills = {};
     member.skills[key] = (member.skills[key] || 0) + amount * mult;
   }
-  function applyPayload(state, payload, member) {
+  function applyPayload(state, payload, member, evInst) {
     if (!payload) return;
     applyDeltas(state, payload.deltas, member);
     if (payload.skillKey && payload.skill) applySkill(state, member, payload.skillKey, payload.skill);
+    const S = _Settle();
+    // 「额外获得 N min 开采量」：按遭遇时该成员每秒真实产量兑现，O(1)。
+    if (payload.minutesOfOre && S && S.grantMiningYield) S.grantMiningYield(state, member, payload.minutesOfOre);
+    // 驾驶经验（拔锚逃走成功）：piloting 键走统一乘区。
+    if (payload.pilotXp) applySkill(state, member, "piloting", payload.pilotXp);
+    // 燃料真值在 base.fuel，res.fuel 是镜像（store.js:447），两处同步。
+    if (payload.fuelDelta && state && state.base) {
+      const before = Number(state.base.fuel) || 0;
+      state.base.fuel = Math.max(0, before + payload.fuelDelta);
+      if (state.res) state.res.fuel = state.base.fuel;
+    }
+    // 临时减益（碎石雨 / 海盗失败：采矿效率 ×0.8，30min）。
+    if (payload.debuff && S && S.addDebuff) {
+      S.addDebuff(state, member, payload.debuff.kind || "miningEff",
+        payload.debuff.mult == null ? 0.8 : payload.debuff.mult,
+        payload.debuff.durationSec || 1800);
+    }
+    // 「舰船需维修」：按当前最大三防的给定比例扣血，交给已有 Repair 回路（不新建机制）。
+    if (payload.damageFrac && member && member.hp) {
+      const Ships = _Ships();
+      const max = (Ships && Ships.maxHpOf) ? Ships.maxHpOf(member) : null;
+      for (const layer of ["shield", "armor", "structure"]) {
+        const full = max ? (max[layer] || 0) : (Number(member.hp[layer]) || 0);
+        member.hp[layer] = Math.max(0, (Number(member.hp[layer]) || 0) - full * payload.damageFrac);
+      }
+    }
+    // 派系声望（老矿工遗物）：state.factions[].rep，走加法并与 reputation 档位表同源。
+    if (payload.repFaction && payload.repAmount && state && Array.isArray(state.factions)) {
+      const f = payload.repFaction === "random"
+        ? (state.factions.find(x => x.id === (evInst && evInst.factionId))
+            || state.factions[Math.floor(Math.random() * state.factions.length) % state.factions.length])
+        : state.factions.find(x => x.id === payload.repFaction);
+      if (f) f.rep = (Number(f.rep) || 0) + payload.repAmount;
+    }
+    // 「随机高级矿石 ×N」：二~四阶矿石等概率抽一种（bo/mx/no/zr/px）。
+    if (payload.randomAdvancedOre) {
+      const ORES = ["bo_ore", "mx_ore", "no_ore", "zr_ore", "px_ore"];
+      const k = ORES[Math.floor(Math.random() * ORES.length) % ORES.length];
+      applyDeltas(state, { [k]: payload.randomAdvancedOre }, member);
+    }
+    // 「随机驱逐舰组件 ×N」：three 独立键等概率抽一种，给 N 个（用户 12-01 拍板）。
+    if (payload.randomComp) {
+      const KEYS = ["destroyer_integrated_hull", "destroyer_power_core", "destroyer_functional_system"];
+      const k = KEYS[Math.floor(Math.random() * KEYS.length) % KEYS.length];
+      applyDeltas(state, { [k]: payload.randomComp }, member);
+    }
+    // 预约后续（废弃海盗补给站-2：1 小时后触发）。
+    if (payload.scheduleNext && S && S.scheduleEvent) {
+      S.scheduleEvent(state, payload.scheduleNext.eventId, member && member.id, payload.scheduleNext.delaySec || 3600, evInst);
+    }
   }
 
-  function pushReport(state, title, lines) {
+  // ctx（可选）：事件实例的 factionId/factionName/memberId，让日报日志也能按派系色/人名色渲染。
+  function pushReport(state, title, lines, ctx) {
     if (!state || !Array.isArray(state.reports) || !title) return;
-    state.reports.unshift({ ts: Date.now(), title: title, lines: lines || [] });
+    state.reports.unshift({ ts: Date.now(), title: title, lines: lines || [],
+      factionId: ctx && ctx.factionId, factionName: ctx && ctx.factionName, memberId: ctx && ctx.memberId });
     if (state.reports.length > 30) state.reports.length = 30;
   }
 
@@ -316,7 +471,8 @@
 
   // ---- 选项结算（玩家决策后调用）----
   // 返回 { ok, success?, next?, title, lines, err? }
-  function resolveOption(state, ev, optIdx, memberId, rng) {
+  // evInst（可选）：来自 pendingEvents 的记录，携带入队时固化的 factionId/factionName。
+  function resolveOption(state, ev, optIdx, memberId, rng, evInst) {
     if (!ev || !Array.isArray(ev.options)) return { ok: false, err: "事件无选项" };
     const opt = ev.options[optIdx];
     if (!opt) return { ok: false, err: "选项不存在" };
@@ -327,9 +483,7 @@
 
     let payload, success = null, title = ev.title, lines = ev.lines || [];
     if (opt.success || opt.fail) {
-      let chance = opt.chance == null ? 0.6 : opt.chance;
-      if (opt.chanceBonus && member && member.trait && opt.chanceBonus[member.trait.id]) chance += opt.chanceBonus[member.trait.id];
-      chance = Math.max(0.05, Math.min(0.97, chance));
+      const chance = chanceOf(opt, state, member);
       const roll = (typeof rng === "function" ? rng() : Math.random());
       success = roll < chance;
       payload = success ? opt.success : opt.fail;
@@ -341,19 +495,42 @@
       title = payload.title || ev.title;
       lines = payload.lines || lines;
     }
-    applyPayload(state, payload, member);
-    pushReport(state, title, lines);
+    applyPayload(state, payload, member, evInst);
+    // 链后置 delaySec：不立即返回 next，改为预约到点入队（废弃海盗补给站-2）。
+    if (ev.kind === "chain" && ev.chain && ev.chain.delaySec && success !== false && ev.chain.next) {
+      const S = _Settle();
+      if (S && S.scheduleEvent) S.scheduleEvent(state, ev.chain.next, member && member.id, ev.chain.delaySec, evInst);
+      lines = (lines || []).concat(["一小时后再回来看看。"]);
+    }
+    title = interpolate(title, state, member, evInst);
+    lines = (lines || []).map(l => interpolate(l, state, member, evInst));
+    // 方案 A：一笔到底——标题是事件名（payload.title 已含），正文首行记你的选择，后面是结果。
+    if (opt.label) lines = ["你的选择：" + interpolate(opt.label, state, member, evInst)].concat(lines);
+    pushReport(state, title, lines, { factionId: evInst && evInst.factionId, factionName: evInst && evInst.factionName, memberId: member && member.id });
 
     // 精通点：完成一次事件决策 +1（离散发点，非 tick）
     const M = _Mastery();
     if (M && M.award) M.award(state, 1, "event");
 
-    const next = (ev.kind === "chain" && ev.chain && success) ? (ev.chain.next || null) : null;
+    const delayed = !!(ev.kind === "chain" && ev.chain && ev.chain.delaySec);
+    const next = (!delayed && ev.kind === "chain" && ev.chain && success) ? (ev.chain.next || null) : null;
     return { ok: true, success: success, next: next, title: title, lines: lines };
+  }
+
+  // 后注册事件（如 2026-12-01 采矿专项）：只追加，不改动既有 id/权重。
+  function registerEvents(list) {
+    if (!Array.isArray(list)) return 0;
+    let n = 0;
+    for (const e of list) {
+      if (!e || !e.id || BY_ID[e.id]) continue;
+      EVENTS.push(e); BY_ID[e.id] = e; n++;
+    }
+    return n;
   }
 
   return {
     EVENTS, pick, applyEvent, resolveOption, applyDeltas, applySkill,
     checkRequire, findById, byActivity, countsByActivity,
+    chanceOf, interpolate, registerEvents, TIERS,
   };
 });

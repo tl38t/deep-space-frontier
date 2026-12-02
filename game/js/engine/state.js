@@ -36,11 +36,14 @@
     }
 
     // 势力任务板（每势力 1 个初始任务）
+    //   2026-12-01：relation(0~100) → rep（该势力独立声望，八档见 data/reputation.js）；
+    //   lastMissionAt 是「补单计时器」，每 30 分钟补 1 单、最多囤到板容量（科技「委托席位」）。
+    //   静默集群 questGiver:false —— 不发任务、不上任务板、不记声望（纯野怪）。
     const factions = Data.Factions.FACTIONS.map(f => ({
       id: f.id,
-      relation: 0,
-      quests: [Data.Factions.generateQuest(rng, f, 1)],
-      nextRefreshAt: now + 6 * 3600 * 1000, // 6 小时后刷新
+      rep: 0,             // 势力声望：只做门槛（八档），**不可花费**；付账走全局 state.res.lp（功勋）
+      lastMissionAt: 0,
+      quests: f.questGiver === false ? [] : [Data.Factions.generateQuest(rng, f, 1, 1)],
     }));
     const baseIdentity = Data.Ships.createInitialBase();
 
@@ -146,6 +149,8 @@
       battles: {},              // 剿匪战报累计：nodeId → {waves,credits,rep,lastTs,waveSec,progress,squadDps,...}
       ships: [],               // {id, shipId, name, status:'idle'|'mission', nodeId}
       factions: factions,
+      // 每日委托刷新额度（2026-12-02）：全局共享 3 次/天，UTC+8 零点按 date 自动归零。
+      questRefresh: { date: "", used: 0 },
       reports: [
         { ts: now, title: "序章 · 拓荒启航", lines: [
           "边疆拓荒协议已激活，唯一舰基核心「" + baseIdentity.coreId + "」上线运行。",
@@ -158,6 +163,8 @@
       sites: {},                       // 行星采集设施（EVE 式收菜）：bodyId → {nodeId, level, buffer}，见 engine/sites.js
       mastery: { points: 0, earned: 0, spent: 0, nodes: {} }, // 精通点与全局强化（见 engine/mastery.js）
       pendingEvents: [],               // 待决事件（含 options / chain）→ 玩家在「日报」页决策
+      scheduledEvents: [],             // 预约事件：[{uid,eventId,memberId,dueAt}]，到点转 pendingEvents（废弃海盗补给站-2）
+      debuffs: [],                     // 临时减益：[{kind,memberId,mult,until}]，惰性判活，见 settle.debuffMultOf
       counters: { builtShips: 0, doneJobs: 0, recruited: 6, delivered: 0 },
       // 蓝图所有权（1 代同义，见 data/equipment.js bpKey）："equipment:<id>" 为装备，
       // 裸 shipId 为舰船。一次性解锁，解锁后该装备可无限制造。
@@ -369,6 +376,8 @@
 
   // usedNames（可选）：名册已有名字数组，用于同团去重（makeName 会就地追加本次结果）
   function makeMember(Data, rng, nodeId, usedNames) {
+    // 先随机性别（用户 12-01 拍板）：名字池（Data.Names 的 *F）与立绘（v1/reveal=女，v2/v4=男）都据此挑选。
+    const gender = rng() < 0.5 ? "female" : "male";
     const pid = Data.Names.PERSONALITIES[Math.floor(rng() * Data.Names.PERSONALITIES.length)].id;
     const pool = originPool(Data);
     const origin = pool[Math.floor(rng() * pool.length)];
@@ -393,12 +402,15 @@
     const shipId = rng() < 0.34 ? "raylight" : "rifter";
     // 上限含防御技能容量：招募期成员尚未落库，用临时对象喂 maxHpOf（skills 已过 clampSkills 钳制）
     const hp = Data.Ships.maxHpOf({ shipId: shipId, enhancementLevel: 0, skills: skills });
+    const name = Data.Names.makeName(rng, {
+      childhood: bs.childhood ? bs.childhood.id : null,  // 出身决定命名制度（中文/罗马/西/法/德/日/部落/无籍代号）
+      used: usedNames,
+      gender: gender,                                    // 按性别选名字池
+    });
     return {
       id: "m_" + Date.now().toString(36) + "_" + Math.floor(rng() * 1e6).toString(36),
-      name: Data.Names.makeName(rng, {
-        childhood: bs.childhood ? bs.childhood.id : null,  // 出身决定命名制度（中文/罗马/西/法/德/日/部落/无籍代号）
-        used: usedNames,
-      }),
+      name: name,
+      gender: gender,                                   // "male" | "female"：名字/立绘/文案 [他/她] 同源
       personalityId: pid,
       origin: origin,                               // 招募来源（星域/势力/人才市场）
       skills: skills,                              // 经验累加器（升级通道）
