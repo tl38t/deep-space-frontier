@@ -1234,6 +1234,7 @@ img.res-img { width: 1.15em; height: 1.15em; object-fit: contain; vertical-align
 /* 舰影：轮廓细线在 18px 高度下几乎看不见，必须加粗描边 + 加深填充 */
 .fc-glyph { flex: 0 0 auto; height: 20px; width: 40px; fill: none; stroke: #8fd4e2; stroke-width: 2; stroke-linejoin: round; }
 .fc-glyph.t1 { width: 32px; } .fc-glyph.t2 { width: 40px; } .fc-glyph.t3 { width: 48px; } .fc-glyph.t4 { width: 56px; }
+.fc-glyph.t5 { width: 64px; } .fc-glyph.t6 { width: 72px; } .fc-glyph.t7 { width: 80px; }
 .fc-glyph .fc-hull { fill: rgba(86,196,214,.34); stroke: inherit; }
 .fc-glyph .fc-thr { fill: rgba(150,232,244,.72); stroke: none; }
 .fc-glyph .fc-dot { fill: #cff6ff; stroke: none; }

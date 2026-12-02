@@ -48,15 +48,23 @@
 
   // ---- 数据源查询 ----
   function regionDefs() { return (Data && Data.StarMap && Data.StarMap.REGION_DEFS) || []; }
+  // 人生目的的 targetTier 沿用旧 2..4 目标代码（存档字段，不迁移、不改值），
+  // 映射到 7 档舰级：2→巡洋(3)、3→战列(4)、4→超级旗舰(6)；与拆档前取到的第一艘一致。
+  function goalClassOf(tier) { return ({ 2: 3, 3: 4, 4: 6 })[tier] || tier; }
   function shipIdAtTier(tier) {
-    const S = (Data && Data.Ships && Data.Ships.SHIPS) || {};
-    for (const k of Object.keys(S)) if (S[k].classTier === tier) return k;
-    let best = null;
-    for (const k of Object.keys(S)) if (!best || S[k].classTier > S[best].classTier) best = k;
+    const Ships = (Data && Data.Ships) || null;
+    if (!Ships || !Ships.shipClassOf) return null;
+    const cls = goalClassOf(tier);
+    for (const k of Object.keys(Ships.SHIPS || {})) if (Ships.shipClassOf(k) === cls) return k;
+    let best = null, bestCls = 0;
+    for (const k of Object.keys(Ships.SHIPS || {})) {
+      const c = Ships.shipClassOf(k);
+      if (c > bestCls) { bestCls = c; best = k; }
+    }
     return best;
   }
   function shipNameAtTier(tier) { const id = shipIdAtTier(tier); const S = (Data && Data.Ships && Data.Ships.SHIPS) || {}; return id ? S[id].name : "未知舰"; }
-  function shipTierOf(shipId) { const S = (Data && Data.Ships && Data.Ships.SHIPS) || {}; return (shipId && S[shipId]) ? S[shipId].classTier : 1; }
+  function shipTierOf(shipId) { const S = (Data && Data.Ships) || null; return (S && S.shipClassOf) ? S.shipClassOf(shipId) : 1; }
   function giftPool() {
     const R = (Data && Data.Resources) || null;
     if (!R || !R.ALL) return [];
@@ -71,7 +79,7 @@
     const regs = regionDefs();
     const reg = regs.length ? regs[Math.floor(rng() * regs.length)] : { name: "未知星域" };
     const regIdx = regs.indexOf(reg);
-    const tier = 2 + Math.floor(rng() * 3); // 2..4（铁卫级 → 星渊泰坦档）
+    const tier = 2 + Math.floor(rng() * 3); // 旧目标代码 2..4（巡洋 → 战列 → 超级旗舰），映射见 goalClassOf
     const pool = giftPool();
     const item = pool.length ? pool[Math.floor(rng() * pool.length)] : "fe_alloy";
     const giveCredits = rng() < 0.5;

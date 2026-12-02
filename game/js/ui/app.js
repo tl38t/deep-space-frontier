@@ -792,7 +792,7 @@
       + '</div>';
 
     // ★ 2026-11-27 P1b 索敌模式（1 代 capital-combat.js CAPITAL_TARGETING_MODES）
-    //   门禁对回 1 代「只有旗舰才能设索敌」→ 本作映射为「队内最高 classTier >= 3（战列/旗舰档）」。
+    //   门禁对回 1 代「只有旗舰才能设索敌」→ 本作映射为「队内最高舰级 >= 4（战列及以上）」。
     //   未解锁时不显示按钮列（只给一行说明），避免玩家点了没反应。
     const TMODES = (Engine.Combat && Engine.Combat.TARGET_MODES) || [];
     if (TMODES.length) {
@@ -1826,7 +1826,7 @@
 
   // 俯视舰影（纯装饰，无语义）：tier 越大体量越大
   function shipGlyph(tier) {
-    const t = Math.max(1, Math.min(4, tier || 1));
+    const t = Math.max(1, Math.min(7, tier || 1));
     return '<svg class="fc-glyph t' + t + '" viewBox="0 0 68 28" aria-hidden="true">'
       + '<path class="fc-hull" d="M12 14 L28 6.5 L64 11.6 L64 16.4 L28 21.5 Z" />'
       + '<rect class="fc-thr" x="4" y="11.4" width="7" height="5.2" rx="1.8" />'
@@ -1897,7 +1897,7 @@
     for (const r of list) {
       const lost = r.status === "lost";
       const dmg = fleetShipDamaged(r);
-      const tierCn = ["", "护卫/驱逐", "巡洋/战巡", "战列/旗舰", "超级旗舰"][r.tier] || "舰船";
+      const tierCn = (Data.Ships.SHIP_CLASS_CN && Data.Ships.SHIP_CLASS_CN[r.tier]) || "舰船";
       let tag = lost ? '<span class="tag bad">已损失</span>'
         : r.owner ? '<span class="tag good">在役</span>' : '<span class="tag">库存</span>';
       if (!lost && r.owner && r.owner.status === "repairing") tag += '<span class="tag warn">维修中</span>';
@@ -1906,7 +1906,7 @@
       html += '<article class="fleet-card t' + r.tier + (lost ? " lost" : "") + (dmg && !lost ? " dmg" : "") + '">'
         + '<div class="fc-head">' + shipGlyph(r.tier)
         + '<div class="fc-id"><b>' + esc(r.def ? r.def.name : r.name) + '</b>'
-        + '<small>' + esc(r.label) + ' · T' + r.tier + ' · ' + esc(tierCn)
+        + '<small>' + esc(r.label) + ' · ' + esc(tierCn)
         + (r.enhancementLevel > 0 ? ' · <b class="fc-enh">+' + r.enhancementLevel + '</b>' : '')
         + '</small></div>'
         + '<div class="fc-tags">' + tag + '</div></div>';
@@ -1989,7 +1989,7 @@
     el.innerHTML = '<div class="wh-detail fleet-pick">'
       + '<button class="whd-x" data-whclose="1" title="关闭" aria-label="关闭">✕</button>'
       + '<div class="fp-head"><span class="fp-kicker">FLEET ASSIGNMENT / 舰船配属</span>'
-      + '<h3>' + esc(ship.name) + ' <small>' + esc(ship.label) + " · T" + ship.tier + "</small></h3>"
+      + '<h3>' + esc(ship.name) + ' <small>' + esc(ship.label) + " · " + esc((Data.Ships.SHIP_CLASS_CN && Data.Ships.SHIP_CLASS_CN[ship.tier]) || "舰船") + "</small></h3>"
       + '<p>选择接收这艘舰船的成员。若对方已在驾驶另一艘舰，两舰将对调，对方的旧舰回库存。</p></div>'
       + '<div class="fp-list">' + rows + "</div>"
       + '<div class="fp-foot">换乘后三防按<b>当前损伤比例</b>迁移到新舰上限（不会自动修满）；'
@@ -3696,6 +3696,7 @@
     const pers = Data.Names.personalityById(m.personalityId);
     const ship = Data.Ships.shipById(m.shipId);
     const shipName = ship ? ship.name : "—";
+    const shipClass = ship ? Data.Ships.shipClassName(m.shipId) : "";
     const statusLabel = m.destroyed ? "阵亡" : m.assignment ? jobName(m.assignment.type) : "待命";
     const statusClass = m.destroyed ? "bad" : m.assignment ? "good" : "idle";
     const hpMax = Data.Ships.maxHpOf(m);
@@ -3750,7 +3751,7 @@
       + '<div class="npc-fact"><span>人格倾向</span><b>' + esc(pers.name) + '</b></div>'
       + '<div class="npc-fact"><span>招募来源</span><b>' + esc(m.origin || "未登记") + '</b></div>'
       + '<div class="npc-fact"><span>当前任务</span><b>' + esc(assignmentLabel) + '</b></div>'
-      + '<div class="npc-fact"><span>绑定舰船</span><b>' + esc(shipName) + (ship && ship.classTier ? ' · T' + ship.classTier : '') + '</b></div>'
+      + '<div class="npc-fact"><span>绑定舰船</span><b>' + esc(shipName) + (shipClass ? ' · ' + esc(shipClass) : '') + '</b></div>'
       + '<div class="npc-fact wide"><span>势力倾向</span><b>' + affinityText + '</b></div>'
       + '</div>'
       + '<div class="npc-biography">'
@@ -3764,7 +3765,7 @@
       + '<section class="npc-panel-section"><div class="npc-section-head"><span>技能矩阵</span><small>SKILL MATRIX · 成长经验</small></div>'
       + '<div class="npc-skill-grid">' + npcSkillCells(m) + '</div></section>'
       + '<section class="npc-panel-section npc-vitals-section"><div class="npc-section-head"><span>舰体状态</span><small>HULL INTEGRITY</small></div>'
-      + '<div class="npc-ship-label"><b>' + esc(shipName) + '</b><span>' + (ship && ship.classTier ? 'CLASS T' + ship.classTier : '舰船型号未知') + '</span></div>'
+      + '<div class="npc-ship-label"><b>' + esc(shipName) + '</b><span>' + (shipClass ? esc(shipClass) : '舰船型号未知') + '</span></div>'
       + '<div class="npc-vitals">' + npcVitalRows(m, hpMax) + '</div>'
       + memberRepairStatusLine(m)
       + '</section>'
@@ -3830,6 +3831,7 @@
     const pers = Data.Names.personalityById(m.personalityId);
     const ship = Data.Ships.shipById(m.shipId);
     const shipName = ship ? ship.name : "—";
+    const shipClass = ship ? Data.Ships.shipClassName(m.shipId) : "";
     const bs = m.backstory || {};
     const skCells = SKILL_KEYS.map(k => {
       const lv = Engine.Settle.levelOf(m.skills[k]);
@@ -3859,7 +3861,7 @@
       + '<div class="rc-quote">“' + esc(pers.line) + '”</div>'
       + '<div class="rc-facts">'
       + '<div class="rc-fact"><span>人格倾向</span><b>' + esc(pers.name) + '</b></div>'
-      + '<div class="rc-fact"><span>绑定舰船</span><b>' + esc(shipName) + '</b></div>'
+      + '<div class="rc-fact"><span>绑定舰船</span><b>' + esc(shipName) + (shipClass ? ' · ' + esc(shipClass) : '') + '</b></div>'
       + '<div class="rc-fact wide"><span>势力倾向</span><b>' + esc(affinityText) + '</b></div>'
       + '</div>'
       + '</div></div>'

@@ -15,6 +15,8 @@
  *   band3 低安  → lv40 normal + lv45 elite
  *   band4 深空  → lv60 normal + lv65 elite
  *   band5 0.0   → lv80 normal + lv82 elite
+ * ★ 2026-12-02 追加 band6（lv90/92/99 深域超旗）与 band7（lv110 泰坦 boss），
+ *   逐值搬自 1 代 ENEMY_DATABASE；普通星图据点仍封顶 band5。
  *
  * 三势力的三防分布是 1 代的原生设计，天然对应三种武器克制：
  *   苍穹劫团 护盾厚（220/88/55）  → 激光（克护盾）好用
@@ -47,6 +49,11 @@
         3: { id: "strike_cruiser",    name: "苍穹劫团突击巡洋舰",   level: 40, kind: "normal", hp: { shield: 1800, armor: 720,  structure: 450   }, hit: 145, dodge: 55, baseDamage: 310,  iskDrop: 1000 },
         4: { id: "siege_battleship",  name: "苍穹劫团攻城战列舰",   level: 60, kind: "normal", hp: { shield: 5400, armor: 2160, structure: 1350  }, hit: 170, dodge: 45, baseDamage: 930,  iskDrop: 2000 },
         5: { id: "frontier_capital",  name: "苍穹劫团边疆旗舰",     level: 80, kind: "normal", hp: { shield: 15000, armor: 6000, structure: 3750 }, hit: 310, dodge: 65, baseDamage: 1800, iskDrop: 4000 },
+        // ---- band6 超旗 / band7 泰坦（2026-12-02 搬入，1 代 combat.js ENEMY_DATABASE 逐值照搬）----
+        // 来源：band6 = 1 代 lv90 深渊超级旗舰（angel_deep_domain.enemyPool.normal）
+        //       band7 = 1 代 lv110 亡灵统御者的护航（precursor_abyss_echo.enemyPool.normal，同为 abyssal_supercapital）
+        6: { id: "abyssal_supercapital", name: "苍穹劫团深渊超级旗舰", level: 90, kind: "normal", hp: { shield: 27000, armor: 10800, structure: 6750 }, hit: 380, dodge: 75, baseDamage: 2900, iskDrop: 8000 },
+        7: { id: "abyssal_supercapital", name: "苍穹劫团深渊超级旗舰", level: 90, kind: "normal", hp: { shield: 27000, armor: 10800, structure: 6750 }, hit: 380, dodge: 75, baseDamage: 2900, iskDrop: 8000 },
       },
       elite: {
         1: { id: "raider",            name: "苍穹劫团突击舰",       level: 10, kind: "elite",  hp: { shield: 550,   armor: 220,   structure: 110   }, hit: 130, dodge: 40, baseDamage: 59,   iskDrop: 1500 },
@@ -56,6 +63,9 @@
         // ★ P1b：auraDamage 是 1 代原值（data/combat.js 该条目带 auraDamage:1.3）。
         //   在场时其余敌舰伤害 ×1.3（自身不吃）。P0 搬数据时漏了这一字段，P1b 补。
         5: { id: "frontier_commander", name: "苍穹劫团边疆指挥舰",  level: 82, kind: "elite",  hp: { shield: 37500, armor: 15000, structure: 9375  }, hit: 320, dodge: 68, baseDamage: 1800, auraDamage: 1.3, iskDrop: 12000 },
+        // band6 = 1 代 lv92 深渊指挥舰（angel_deep_domain.enemyPool.elite）；band7 沿用同一 elite 作 10/10 护航
+        6: { id: "abyssal_commander", name: "苍穹劫团深渊指挥舰", level: 92, kind: "elite", hp: { shield: 67500, armor: 27000, structure: 16875 }, hit: 380, dodge: 75, baseDamage: 2900, auraDamage: 1.3, iskDrop: 20000 },
+        7: { id: "abyssal_commander", name: "苍穹劫团深渊指挥舰", level: 92, kind: "elite", hp: { shield: 67500, armor: 27000, structure: 16875 }, hit: 380, dodge: 75, baseDamage: 2900, auraDamage: 1.3, iskDrop: 20000 },
       },
       // ★ 2026-11-27 P0：boss 档（1 代 ENEMY_DATABASE 逐值照搬）。第 20 波强制出现，不参与抽签。
       //   对照 1 代据点→boss：lv1 高安=commander(lv20) / lv20 边境=hunter_commander(lv30) /
@@ -67,6 +77,11 @@
         3: { id: "fleet_commander",      name: "苍穹劫团舰队指挥官", level: 50, kind: "boss", hp: { shield: 14040, armor: 630,   structure: 270   }, hit: 235, dodge: 85, baseDamage: 990,  iskDrop: 8000  },
         4: { id: "war_master",           name: "苍穹劫团战争主宰",   level: 70, kind: "boss", hp: { shield: 42120, armor: 1890,  structure: 810   }, hit: 270, dodge: 70, baseDamage: 2970, iskDrop: 16000 },
         5: { id: "outer_reach_overseer", name: "苍穹劫团外环督军",   level: 90, kind: "boss", hp: { shield: 117000, armor: 5250, structure: 2250  }, hit: 400, dodge: 85, baseDamage: 5700, iskDrop: 32000 },
+        // band6 = 1 代 lv99 苍穹劫团深域战争领主（deep_domain_overlord）
+        6: { id: "deep_domain_overlord", name: "苍穹劫团深域战争领主", level: 99, kind: "boss", hp: { shield: 210600, armor: 9450, structure: 4050 }, hit: 480, dodge: 95, baseDamage: 9000, iskDrop: 64000 },
+        // band7 = 1 代 lv110 亡灵统御者（deathspace_10_overlord，10/10 深渊回响终局 boss = 泰坦模型）
+        //   ★ 特殊字段 bossHealPct/bossHealEvery/enrageMul/enrageAt/repairSuppr 已在 SPECIAL_FIELDS 登记，fleetFor 会透传。
+        7: { id: "deathspace_10_overlord", name: "亡灵统御者", level: 110, kind: "boss", hp: { shield: 2400000, armor: 1800000, structure: 1800000 }, hit: 480, dodge: 95, baseDamage: 45000, bossHealPct: 0.04, bossHealEvery: 5, enrageMul: 1.5, enrageAt: 0.3, repairSuppr: 0.4, iskDrop: 200000 },
       },
     },
     blood: {
@@ -77,6 +92,9 @@
         3: { id: "sermon_cruiser",    name: "赤誓教团布道巡洋舰",   level: 40, kind: "normal", hp: { shield: 702,  armor: 1755,  structure: 439   }, hit: 155, dodge: 50, baseDamage: 280,  iskDrop: 1000 },
         4: { id: "iron_battleship",   name: "赤誓教团铁律战列舰",   level: 60, kind: "normal", hp: { shield: 2106, armor: 5265,  structure: 1317  }, hit: 180, dodge: 40, baseDamage: 840,  iskDrop: 2000 },
         5: { id: "covenant_capital",  name: "赤誓教团圣约旗舰",     level: 80, kind: "normal", hp: { shield: 5850, armor: 14625, structure: 3656  }, hit: 320, dodge: 60, baseDamage: 1620, iskDrop: 4000 },
+        // band6 = 1 代 lv90 深渊超级旗舰；band7 = 1 代 10/10 先驱编队的 normal（跨势力共用）
+        6: { id: "abyssal_blood_supercapital", name: "赤誓教团深渊超级旗舰", level: 90, kind: "normal", hp: { shield: 10530, armor: 26325, structure: 6581 }, hit: 390, dodge: 70, baseDamage: 2610, iskDrop: 8000 },
+        7: { id: "abyssal_supercapital", name: "苍穹劫团深渊超级旗舰", level: 90, kind: "normal", hp: { shield: 27000, armor: 10800, structure: 6750 }, hit: 380, dodge: 75, baseDamage: 2900, iskDrop: 8000 },
       },
       elite: {
         1: { id: "priest",            name: "赤誓教团祭司",         level: 10, kind: "elite",  hp: { shield: 220,  armor: 550,   structure: 110   }, hit: 140, dodge: 35, baseDamage: 66,   iskDrop: 1500 },
@@ -84,6 +102,9 @@
         3: { id: "sacrament_cruiser", name: "赤誓教团圣礼巡洋舰",   level: 45, kind: "elite",  hp: { shield: 1580, armor: 4037,  structure: 878   }, hit: 190, dodge: 65, baseDamage: 420,  iskDrop: 3000 },
         4: { id: "apostle_battleship", name: "赤誓教团使徒战列舰",  level: 65, kind: "elite",  hp: { shield: 4740, armor: 12111, structure: 2634  }, hit: 220, dodge: 55, baseDamage: 1260, iskDrop: 6000 },
         5: { id: "covenant_commander", name: "赤誓教团圣约指挥舰",  level: 82, kind: "elite",  hp: { shield: 14625, armor: 36563, structure: 9141 }, hit: 330, dodge: 63, baseDamage: 1620, auraDamage: 1.3, iskDrop: 12000 },
+        // band6 = 1 代 lv92 深渊指挥舰；band7 = 1 代 10/10 先驱编队的 elite（跨势力共用）
+        6: { id: "abyssal_blood_commander", name: "赤誓教团深渊指挥舰", level: 92, kind: "elite", hp: { shield: 26325, armor: 65813, structure: 16453 }, hit: 390, dodge: 70, baseDamage: 2610, auraDamage: 1.3, iskDrop: 20000 },
+        7: { id: "abyssal_commander", name: "苍穹劫团深渊指挥舰", level: 92, kind: "elite", hp: { shield: 67500, armor: 27000, structure: 16875 }, hit: 380, dodge: 75, baseDamage: 2900, auraDamage: 1.3, iskDrop: 20000 },
       },
       boss: {
         1: { id: "cardinal",                name: "赤誓教团主教",       level: 20, kind: "boss", hp: { shield: 65,     armor: 1853,  structure: 32    }, hit: 170, dodge: 45, baseDamage: 96,   iskDrop: 4000  },
@@ -91,6 +112,10 @@
         3: { id: "blood_archon",            name: "赤誓教团鲜血执政官", level: 50, kind: "boss", hp: { shield: 614,    armor: 13689, structure: 263   }, hit: 245, dodge: 80, baseDamage: 840,  iskDrop: 8000  },
         4: { id: "blood_sovereign",         name: "赤誓教团鲜血君王",   level: 70, kind: "boss", hp: { shield: 1842,   armor: 41067, structure: 789   }, hit: 280, dodge: 65, baseDamage: 2570, iskDrop: 16000 },
         5: { id: "outer_reliquary_overseer", name: "赤誓教团外环圣主",  level: 90, kind: "boss", hp: { shield: 5119,   armor: 114075, structure: 2194 }, hit: 410, dodge: 80, baseDamage: 5130, iskDrop: 32000 },
+        // band6 = 1 代 lv99 赤誓教团深域大君（deep_reliquary_overlord）
+        6: { id: "deep_reliquary_overlord", name: "赤誓教团深域大君", level: 99, kind: "boss", hp: { shield: 9214, armor: 205335, structure: 3949 }, hit: 490, dodge: 90, baseDamage: 8100, iskDrop: 64000 },
+        // band7 = 1 代 lv110 亡灵统御者（10/10 先驱跨势力 boss，三家同值）
+        7: { id: "deathspace_10_overlord", name: "亡灵统御者", level: 110, kind: "boss", hp: { shield: 2400000, armor: 1800000, structure: 1800000 }, hit: 480, dodge: 95, baseDamage: 45000, bossHealPct: 0.04, bossHealEvery: 5, enrageMul: 1.5, enrageAt: 0.3, repairSuppr: 0.4, iskDrop: 200000 },
       },
     },
     sansha: {
@@ -101,6 +126,9 @@
         3: { id: "assimilation_cruiser",    name: "静默集群同化巡洋舰", level: 40, kind: "normal", hp: { shield: 720,   armor: 450,   structure: 1800  }, hit: 135, dodge: 60, baseDamage: 250,  iskDrop: 1000 },
         4: { id: "command_battleship",      name: "静默集群指令战列舰", level: 60, kind: "normal", hp: { shield: 2160,  armor: 1350,  structure: 5400  }, hit: 160, dodge: 50, baseDamage: 750,  iskDrop: 2000 },
         5: { id: "nexus_capital",           name: "静默集群枢纽旗舰",   level: 80, kind: "normal", hp: { shield: 6000,  armor: 3750,  structure: 15000 }, hit: 300, dodge: 70, baseDamage: 1440, iskDrop: 4000 },
+        // band6 = 1 代 lv90 深渊超级旗舰；band7 = 1 代 10/10 先驱编队的 normal（跨势力共用）
+        6: { id: "abyssal_nexus_supercapital", name: "静默集群深渊超级旗舰", level: 90, kind: "normal", hp: { shield: 10800, armor: 6750, structure: 27000 }, hit: 370, dodge: 80, baseDamage: 2320, iskDrop: 8000 },
+        7: { id: "abyssal_supercapital", name: "苍穹劫团深渊超级旗舰", level: 90, kind: "normal", hp: { shield: 27000, armor: 10800, structure: 6750 }, hit: 380, dodge: 75, baseDamage: 2900, iskDrop: 8000 },
       },
       elite: {
         1: { id: "sentinel",                name: "静默集群哨兵",       level: 10, kind: "elite",  hp: { shield: 220,   armor: 110,   structure: 550   }, hit: 120, dodge: 45, baseDamage: 63,   iskDrop: 1500 },
@@ -108,6 +136,9 @@
         3: { id: "dominion_cruiser",        name: "静默集群统御巡洋舰", level: 45, kind: "elite",  hp: { shield: 1620,  armor: 900,   structure: 4140  }, hit: 170, dodge: 75, baseDamage: 375,  iskDrop: 3000 },
         4: { id: "domination_battleship",   name: "静默集群支配战列舰", level: 65, kind: "elite",  hp: { shield: 4860,  armor: 2700,  structure: 12420 }, hit: 200, dodge: 65, baseDamage: 1125, iskDrop: 6000 },
         5: { id: "nexus_commander",         name: "静默集群枢纽指挥舰", level: 82, kind: "elite",  hp: { shield: 15000, armor: 9375,  structure: 37500 }, hit: 310, dodge: 73, baseDamage: 1440, auraDamage: 1.3, iskDrop: 12000 },
+        // band6 = 1 代 lv92 深渊指挥舰；band7 = 1 代 10/10 先驱编队的 elite（跨势力共用）
+        6: { id: "abyssal_nexus_commander", name: "静默集群深渊指挥舰", level: 92, kind: "elite", hp: { shield: 27000, armor: 16875, structure: 67500 }, hit: 370, dodge: 80, baseDamage: 2320, auraDamage: 1.3, iskDrop: 20000 },
+        7: { id: "abyssal_commander", name: "苍穹劫团深渊指挥舰", level: 92, kind: "elite", hp: { shield: 67500, armor: 27000, structure: 16875 }, hit: 380, dodge: 75, baseDamage: 2900, auraDamage: 1.3, iskDrop: 20000 },
       },
       boss: {
         1: { id: "overlord",             name: "静默集群领主",     level: 20, kind: "boss", hp: { shield: 65,    armor: 32,    structure: 1853  }, hit: 150, dodge: 55, baseDamage: 96,   iskDrop: 4000  },
@@ -115,6 +146,10 @@
         3: { id: "nexus_overlord",       name: "静默集群枢纽领主", level: 50, kind: "boss", hp: { shield: 630,   armor: 270,   structure: 14040 }, hit: 225, dodge: 90, baseDamage: 801,  iskDrop: 8000  },
         4: { id: "matrix_overlord",      name: "静默集群矩阵领主", level: 70, kind: "boss", hp: { shield: 1890,  armor: 810,   structure: 42120 }, hit: 260, dodge: 75, baseDamage: 2550, iskDrop: 16000 },
         5: { id: "outer_array_overseer", name: "静默集群外环主脑", level: 90, kind: "boss", hp: { shield: 5250,  armor: 2250,  structure: 117000 }, hit: 390, dodge: 90, baseDamage: 4560, iskDrop: 32000 },
+        // band6 = 1 代 lv99 静默集群深域主宰（deep_nexus_overlord）
+        6: { id: "deep_nexus_overlord", name: "静默集群深域主宰", level: 99, kind: "boss", hp: { shield: 9450, armor: 4050, structure: 210600 }, hit: 470, dodge: 100, baseDamage: 7200, iskDrop: 64000 },
+        // band7 = 1 代 lv110 亡灵统御者（10/10 先驱跨势力 boss，三家同值）
+        7: { id: "deathspace_10_overlord", name: "亡灵统御者", level: 110, kind: "boss", hp: { shield: 2400000, armor: 1800000, structure: 1800000 }, hit: 480, dodge: 95, baseDamage: 45000, bossHealPct: 0.04, bossHealEvery: 5, enrageMul: 1.5, enrageAt: 0.3, repairSuppr: 0.4, iskDrop: 200000 },
       },
     },
   };
@@ -129,6 +164,8 @@
     3: ["normal", "normal", "elite"],
     4: ["normal", "normal", "elite"],
     5: ["normal", "normal", "elite"],
+    6: ["normal", "normal", "elite"],
+    7: ["normal", "normal", "elite"],
   };
 
   // ★ 2026-11-27 P0：band → 编队池（1 代 js/data/combat.js:95-131 的 COMBAT_FORMATION_POOLS 逐值照搬）
@@ -167,6 +204,16 @@
          { id: "3_normal",         normal: 3, elite: 0, chance: 0.25 },
          { id: "2_normal_1_elite", normal: 2, elite: 1, chance: 0.35 },
          { id: "3_normal_1_elite", normal: 3, elite: 1, chance: 0.25 } ],
+    // ---- 2026-12-02 搬入：1 代 deepnull 池原值（1 代 combat.js:126，逐值照搬）----
+    //   用于 band6 深域 / band7 10/10 终局；普通星带仍只到 band5，不会抽到这两档。
+    6: [ { id: "2_normal",         normal: 2, elite: 0, chance: 0.10 },
+         { id: "3_normal",         normal: 3, elite: 0, chance: 0.20 },
+         { id: "2_normal_1_elite", normal: 2, elite: 1, chance: 0.35 },
+         { id: "3_normal_1_elite", normal: 3, elite: 1, chance: 0.35 } ],
+    7: [ { id: "2_normal",         normal: 2, elite: 0, chance: 0.10 },
+         { id: "3_normal",         normal: 3, elite: 0, chance: 0.20 },
+         { id: "2_normal_1_elite", normal: 2, elite: 1, chance: 0.35 },
+         { id: "3_normal_1_elite", normal: 3, elite: 1, chance: 0.35 } ],
   };
 
   // compId → 舰种序列。顺序沿用 1 代 buildCombatWave：先普通、后精英。
@@ -180,14 +227,14 @@
   // BOSS 波 = 1 个 boss + bossEscortCount 个 normal 护航（1 代 combat.js:321）。
   // 1 代仅「0.0 深层」lv90 据点 bossEscortCount=2，其余全为 1；
   // 本作 band5 对应 1 代「0.0 外环」⇒ 1。
-  const BOSS_ESCORT = { 1: 1, 2: 1, 3: 1, 4: 1, 5: 1 };
+  const BOSS_ESCORT = { 1: 1, 2: 1, 3: 1, 4: 1, 5: 1, 6: 2, 7: 2 };
 
   // ★ 2026-11-27 P2：整轮肃清功勋（1 代 data/combat.js 每个据点的 clearLp 字段，
   //   `systems/combat.js:1374-1380` 在 wave >= maxWave 时按 clearLp 发 currency:lp）。
   //   1 代按据点**等级**给 7 档真值：lv1→3 / lv20→6 / lv40→10 / lv60→15 / lv80→25 / lv90→30 / 先驱→40。
   //   本作据点强度只由 band 决定（没有 1 代那套 level 字段），故按 band 取前五档；
   //   band5 对应 1 代 lv80（lv90/先驱 属死亡空间外围，本作暂无）。
-  const CLEAR_LP_BY_BAND = { 1: 3, 2: 6, 3: 10, 4: 15, 5: 25 };
+  const CLEAR_LP_BY_BAND = { 1: 3, 2: 6, 3: 10, 4: 15, 5: 25, 6: 30, 7: 40 };
   function clearLpOf(band) { return CLEAR_LP_BY_BAND[clampBand(band)] || 0; }
 
   // 该 band 的一轮波数（一轮 = 19 普通波 + 1 boss 波，1 代 maxWave=20）
@@ -236,11 +283,15 @@
     return { compId: "boss", normal: BOSS_ESCORT[b] || 1, elite: 0, boss: 1 };
   }
 
-  const BAND_TITLE = { 1: "游猎编队", 2: "劫掠编队", 3: "猎杀编队", 4: "深空战团", 5: "旗舰战团" };
+  const BAND_TITLE = { 1: "游猎编队", 2: "劫掠编队", 3: "猎杀编队", 4: "深空战团", 5: "旗舰战团", 6: "深域战团", 7: "终局编队" };
 
+  // ★ 2026-12-02：上限 5→7。1 代 band6（深域王庭 lv90/92/99）与 band7（10/10 深渊回响 lv110 泰坦 boss）
+  //   敌舰已逐值搬入 SHIPS；clampBand 若仍封顶 5，fleetFor(6/7) 会被静默压回 band5 —— 搬了也取不到。
+  //   ⚠️ 星图据点 band 仍由 raids.js 封顶 5；band6/7 当前只有死亡空间 10/10 数据（入口未开）与
+  //   势力击杀任务的门禁上限会用到，不在普通星带出现。
   function clampBand(band) {
     const b = Math.round(Number(band) || 1);
-    return Math.min(5, Math.max(1, b));
+    return Math.min(7, Math.max(1, b));
   }
 
   function totalOf(hp) { return (hp.shield || 0) + (hp.armor || 0) + (hp.structure || 0); }
@@ -417,8 +468,9 @@
   //     band4 = lv60~lv70  → 战列舰
   //     band5 = lv80~lv90  → 旗舰
   //   所以「一艘敌舰值多少声望」= REP_BY_CLASS[band]，不必逐条目建表。
-  //   ⚠️ 槽位 6（超级旗舰 0.03）/ 7（泰坦 0.05）本作**没有敌方单位** —— 玩家泰坦是
-  //      data/titans.js 里的自组装舰，不是敌人。两档先落值，等以后做泰坦 boss 才启用。
+  //   ✅ 2026-12-02：槽位 6（超级旗舰 0.03）/ 7（泰坦 0.05）敌方单位已搬入 ——
+  //      band6 = 1 代 lv90/92/99 深域战团；band7 = 1 代 lv110 亡灵统御者（10/10 泰坦模型 boss）。
+  //      ⚠️ 玩家泰坦仍是 data/titans.js 的自组装舰，与敌方 band7 是两套数据，勿混。
   const REP_BY_CLASS = { 1: 0.005, 2: 0.01, 3: 0.015, 4: 0.02, 5: 0.025, 6: 0.03, 7: 0.05 };
   const CLASS_CN = { 1: "护卫舰", 2: "驱逐舰", 3: "巡洋舰", 4: "战列舰", 5: "旗舰", 6: "超级旗舰", 7: "泰坦" };
   function repPerKill(band) { return REP_BY_CLASS[clampBand(band)] || 0; }

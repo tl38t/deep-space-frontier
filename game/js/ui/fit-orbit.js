@@ -44,7 +44,6 @@
   const SLOT_TYPES = ["high", "mid", "low", "rig"];
   const SLOT_CN = { high: "高槽", mid: "中槽", low: "低槽", rig: "改装件" };
   const SLOT_GLYPH = { high: "⚡", mid: "🛡", low: "⚙", rig: "🔮" };
-  const TIER_CN = ["", "护卫 / 驱逐", "巡洋 / 战巡", "战列 / 旗舰", "超级旗舰"];
   // 装备分类图标：本作没有 1 代的 ITEM_ICONS 表（那是逐件 emoji 映射），
   // 按 cat + combat.kind 归并成一套够用的字形。
   const CAT_GLYPH = {
@@ -176,7 +175,10 @@
 
   function subText(display) {
     const parts = [];
-    if (display.def) parts.push("T" + display.def.classTier + " · " + (TIER_CN[display.def.classTier] || "舰船"));
+    if (display.def) {
+      const S = D().Ships;
+      parts.push(S && S.shipClassName ? S.shipClassName(display.def.id) : "舰船");
+    }
     parts.push("驾驶者 " + display.member.name);
     parts.push("已装 " + display.filled + " / " + display.total + " 槽");
     return parts.join(" · ");

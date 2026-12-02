@@ -1166,7 +1166,7 @@
   function shipCards() {
     const st = state();
     const durMult = Base().queueDurationMultiplier(st, "manufacture");
-    const ships = Object.values(Data().Ships.SHIPS).sort((a, b) => a.classTier - b.classTier || a.bodyLevelReq - b.bodyLevelReq);
+    const ships = Object.values(Data().Ships.SHIPS).sort((a, b) => Data().Ships.shipClassOf(a.id) - Data().Ships.shipClassOf(b.id) || a.bodyLevelReq - b.bodyLevelReq);
     return ships.map(function (s) {
       const adjDur = Math.round(s.buildTime * durMult);
       return recipeCardHTML(s.id, s.name, 1, "", adjDur + "s / 艘");

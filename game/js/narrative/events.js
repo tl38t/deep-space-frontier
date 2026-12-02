@@ -546,7 +546,9 @@
       ]);
     }
     // 链后置 delaySec：不立即返回 next，改为预约到点入队（废弃海盗补给站-2）。
-    if (ev.kind === "chain" && ev.chain && ev.chain.delaySec && success !== false && ev.chain.next) {
+    // ⚠️ 必须由选项显式声明 chainNext 才预约：否则同一事件的「路过 / 拆建筑」也会引出后续
+    //    （success 对无骰选项是 null，`success !== false` 拦不住，2026-12-02 修）。
+    if (ev.kind === "chain" && ev.chain && ev.chain.delaySec && ev.chain.next && opt.chainNext && success !== false) {
       const S = _Settle();
       if (S && S.scheduleEvent) S.scheduleEvent(state, ev.chain.next, member && member.id, ev.chain.delaySec, evInst);
       lines = (lines || []).concat(["一小时后再回来看看。"]);

@@ -1,5 +1,5 @@
 // Phase 3 提取脚本（2026-11-10）：从 1 代 ships.js 生成 33 艘战斗/考古舰的 SHIPS + SLOT_LAYOUT
-// 忠实平移：hp/dodge/slots/cost/classTier/bodyLevelReq/buildTime/xp/fuelEfficiency
+// 忠实平移：hp/dodge/slots/cost/bodyLevelReq/buildTime/xp/fuelEfficiency（舰级运行时派生）
 // 不搬 bonuses/capitalTrait/counterFaction（留作舰船特性接线专项）
 import fs from "fs";
 import { createRequire } from "module";
@@ -16,14 +16,15 @@ const IND = SD.INDUSTRIAL_SHIPS;      // 11 工业（本轮暂缓）
 
 const compIds = new Set(DEEP.COMPONENT.map(r => r.out));
 
-// 1 代 type 字符串 → 深空 classTier(1-4) / bodyLevelReq(0-3)
+// 1 代 type 字符串 → 深空 7 档舰级 / bodyLevelReq(0-3)。
+// 2026-12-02：不再产出 classTier 字段；运行时由 Data.Ships.shipClassOf 从 cost 键名派生。
 const typeMap = {
-  frigate:{ct:1,bl:0}, destroyer:{ct:1,bl:0},
-  cruiser:{ct:2,bl:1}, battleship:{ct:3,bl:2},
-  capital:{ct:3,bl:2}, supercapital:{ct:4,bl:3},
-  archaeology_frigate:{ct:1,bl:0}, archaeology_destroyer:{ct:1,bl:0},
-  archaeology_cruiser:{ct:2,bl:1}, archaeology_battleship:{ct:3,bl:2},
-  archaeology_capital:{ct:3,bl:2},
+  frigate:{cls:1,bl:0}, destroyer:{cls:2,bl:0},
+  cruiser:{cls:3,bl:1}, battleship:{cls:4,bl:2},
+  capital:{cls:5,bl:2}, supercapital:{cls:6,bl:3},
+  archaeology_frigate:{cls:1,bl:0}, archaeology_destroyer:{cls:2,bl:0},
+  archaeology_cruiser:{cls:3,bl:1}, archaeology_battleship:{cls:4,bl:2},
+  archaeology_capital:{cls:5,bl:2},
 };
 
 function asmOf(id){ return ASM.find(r => r.shipId === id); }
@@ -44,7 +45,7 @@ function emit(id, tbl, isArch) {
   const hp = tbl.hp || {shield:100,armor:100,structure:100};
   const scan = isArch ? ((tbl.bonuses && tbl.bonuses.archaeologyScanStrength) || 0) : 0;
   ships[id] = {
-    id, name: tbl.name, classTier: t.ct, bodyLevelReq: t.bl,
+    id, name: tbl.name, bodyLevelReq: t.bl,
     cost, buildTime: a.time, xp: a.xp, slots: total, dodge: tbl.dodge,
     hp: { shield: hp.shield, armor: hp.armor, structure: hp.structure },
     archaeologyScanStrength: scan, fuelEfficiency: tbl.fuelEfficiency,
@@ -57,10 +58,9 @@ for (const id in ARCH) emit(id, ARCH[id], true);
 
 // 自校验
 const ids = Object.keys(ships);
-let ctOk = true, blOk = true;
+let blOk = true;
 for (const id of ids) {
   const s = ships[id];
-  if (s.classTier < 1 || s.classTier > 4) { ctOk = false; problems.push("ct-range:" + id); }
   if (s.bodyLevelReq < 0 || s.bodyLevelReq > 3) { blOk = false; problems.push("bl-range:" + id); }
   const lay = slotLayout[id];
   const sum = lay.high + lay.mid + lay.low + lay.rig;
@@ -70,7 +70,7 @@ for (const id of ids) {
 // 生成 SHIPS 字面量块
 const shipLines = ids.map(id => {
   const s = ships[id];
-  return `    ${id}: { id:"${id}", name:"${s.name}", classTier:${s.classTier}, bodyLevelReq:${s.bodyLevelReq}, cost:${JSON.stringify(s.cost)}, buildTime:${s.buildTime}, xp:${s.xp}, slots:${s.slots}, dodge:${s.dodge}, hp:{shield:${s.hp.shield},armor:${s.hp.armor},structure:${s.hp.structure}}, archaeologyScanStrength:${s.archaeologyScanStrength}, fuelEfficiency:${s.fuelEfficiency} },`;
+  return `    ${id}: { id:"${id}", name:"${s.name}", bodyLevelReq:${s.bodyLevelReq}, cost:${JSON.stringify(s.cost)}, buildTime:${s.buildTime}, xp:${s.xp}, slots:${s.slots}, dodge:${s.dodge}, hp:{shield:${s.hp.shield},armor:${s.hp.armor},structure:${s.hp.structure}}, archaeologyScanStrength:${s.archaeologyScanStrength}, fuelEfficiency:${s.fuelEfficiency} },`;
 }).join("\n");
 const slotLines = ids.map(id => {
   const l = slotLayout[id];
@@ -86,7 +86,7 @@ fs.writeFileSync("D:/深空星疆：商业与战争/game/sim/_phase3_slot_block.
 console.log("=== Phase 3 提取校验 ===");
 console.log("combat(STARTER):", Object.keys(STARTER).length, " arch(ARCH):", Object.keys(ARCH).length, " industrial(暂缓):", Object.keys(IND).length);
 console.log("生成 SHIPS 数:", ids.length, " (期望 33)");
-console.log("classTier 范围 1-4:", ctOk, " bodyLevelReq 范围 0-3:", blOk);
+console.log("舰级由 shipClassOf 派生（脚本不写字段）; bodyLevelReq 范围 0-3:", blOk);
 console.log("component id 全部有效:", !problems.some(p => p.startsWith("bad-cost-key")));
 console.log("问题:", problems.length ? problems.join(" | ") : "无");
 console.log("样例 rookie_corvette:", JSON.stringify(ships.rookie_corvette));

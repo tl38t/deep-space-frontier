@@ -184,7 +184,7 @@
       options: [
         { label: "呃，还是工作比较重要。", dels: { title: "废弃海盗补给站 · 路过", lines: ["无事发生。"] } },
         { label: "拆掉可见建筑吧。", dels: { deltas: { fe_alloy: 300 }, fuelDelta: -100, title: "废弃海盗补给站 · 拆解", lines: ["消耗燃料 100，获取基础铁材（标准钛材）300。"] } },
-        { label: "来都来了，进去看看吧。", dels: { title: "废弃海盗补给站 · 深入", lines: ["一小时后触发后续事件。"] } },
+        { label: "来都来了，进去看看吧。", chainNext: true, dels: { title: "废弃海盗补给站 · 深入", lines: ["一小时后触发后续事件。"] } },
       ],
     },
     {

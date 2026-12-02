@@ -115,10 +115,22 @@
     { kind: "moon_ore", source: "res", items: ["ga_moon", "pt_moon", "hf_moon", "os_moon", "pm_moon", "rb_moon"], baseQty: 20 },
     // 装备：T1/T3/T5 各取一件代表（本作装备池 214 件，只挑通用无特殊来源的）
     { kind: "equipment", source: "equipment", items: ["t1_small_laser", "t3_mining_laser", "t5_mining_laser"], baseQty: 1 },
-    // 舰船：1 代星图外环/中环同款，本作均有对应 shipId
+    // 舰船：1 代星图外环（6 艘，全护卫）/ 中环（5 艘，全巡洋）同款 —— 本作均有对应 shipId。
+    //   2026-12-02 补 T3（用户拍板「b」）：战列 10 + 旗舰 5 全部可造舰入池。
+    //   1 代内环无船单，故超级旗舰 3 艘 / 泰坦 1 艘仍不入池。
+    //   门禁自洽：ship 模板只在 tierHint≥3（state.base.bodyLevel≥2）出单，
+    //   而这 15 艘的 bodyLevelReq 全部 = 2，玩家此刻刚好能造，不会出现交不起的单。
+    //   蓝图例外：dawnbreaker / crimson_bastion 需势力商店 150 LP 蓝图；其余 13 艘无蓝图门禁。
     { kind: "ship", source: "ship", items: [
+      // —— 1 代外环 6（全护卫，含矿/气/考古船）——
       "rookie_corvette", "rifter", "kestrel", "atron", "miner_frigate", "gas_frigate",
+      // —— 1 代中环 5（全巡洋，含矿/气船）——
       "dawnlight", "warfalcon", "stormblade", "miner_cruiser", "gas_cruiser",
+      // —— 战列 10（舰级 4）——
+      "sunlance", "fortfalcon", "thunderblade", "dawnbreaker", "crimson_bastion",
+      "spectre_frame", "farscope", "miner_battleship", "gas_battleship", "yunjin",
+      // —— 旗舰 5（舰级 5）——
+      "firmament", "heavy_bastion", "riftbreaker", "illuminator", "orca",
     ], baseQty: 1 },
   ];
   // 强化装备稀有单门槛（1 代星图唯一实例 = +5；+3/+4 为本作扩展梯度，待标定）
@@ -228,9 +240,21 @@
   // 弹药/燃料取本作配方（1 代无对应任务品类，按公式和量纲照搬）。
   const AMMO_RECIPE = { ammo_laser: { level: 1, time: 15 }, ammo_missile: { level: 1, time: 15 }, ammo_cannon: { level: 1, time: 15 } };
   const FUEL_RECIPE = { fuel: { level: 1, time: 15 } };
-  // 舰船按「建造所需部件耗时之和」作 standardTimeSec（1 代星图试炼交舰船，无建设点公式；
-  //   这里沿用同一 rewardPoints 公式，输入用本作真实建造工时，等级取船体档位）。
-  const SHIP_TIER_LEVEL = { 1: 1, 2: 20, 3: 55, 4: 85, 5: 100 };
+  // 舰船按「建造所需部件耗时之和」作 standardTimeSec（1 代星图试炼交舰船，无建设点公式）。
+  //   ⚠️ 2026-12-02 起船单**不再**套用 rewardPointsOf（见 SHIP_CREDITS_PER_SEC）；本表只保留
+  //   buildTimeOf 的 level 输出，供探针/诊断读，不参与船单定价。
+  const SHIP_CLASS_LEVEL = { 1: 1, 2: 1, 3: 20, 4: 55, 5: 55, 6: 85, 7: 100 };
+  // 船单单价（星币 / 组件工时秒）。2026-12-02 新增，**取代**「船单套用 rewardPointsOf」。
+  //   为什么必须换：rewardPointsOf 的 time 项是 clampNum(sec/900, 0, 1) —— 1 代拿它算
+  //   「批量资源」（矿单 baseQty 40 × 15 秒 = 600 秒，逼近 900 但不过顶）。船单 qty=1、
+  //   单件组件工时 123~8400 秒，除护卫外全部撞 900 秒天花板：
+  //   实测 S 档启程级(123s)=1.00 万 vs 山海级(8400s)=1.24 万，68 倍工时差只换 24% 奖励。
+  //   推导：T1 启程级 123 秒的现值逐档除 123 得单价 ⇒ T1 船单奖励**逐值不变（零回归）**，
+  //   T2/T3 随真实工时线性上升。现值（1 代公式，effort=0.1447）：D 800 / C 2000 / B 4000
+  //   / A 6400 / S 10000。
+  //   结果：T2 曙光级(1181s) S=9.60 万；T3 天穹级(8040s) S=65.4 万；T3 山海级(8400s) S=68.3 万。
+  //   ⚠️ 提议值，待标定。改这张表会同时改变 T1/T2/T3 全部船单奖励。
+  const SHIP_CREDITS_PER_SEC = { D: 800 / 123, C: 2000 / 123, B: 4000 / 123, A: 6400 / 123, S: 10000 / 123 };
   function clampNum(v, a, b) { return Math.max(a, Math.min(b, v)); }
   function valueByLevel(level) { return Math.min(100, Math.round(12 + Math.sqrt(Math.max(1, level) / 90) * 88)); }
 
@@ -269,7 +293,9 @@
       // 舰船：等级取船体档位，工时取建造部件耗时之和（数据层缓存于 buildTimeOf）
       const N = (typeof window !== "undefined" && window.NSK && window.NSK.Data) ? window.NSK.Data : null;
       const built = buildTimeOf(itemId, N);
-      level = built.level; baseTime = built.time;
+      // ⚠️ 2026-12-02：船单**提前返回**，不再走下面统一的 rewardPointsOf（原因见 SHIP_CREDITS_PER_SEC 注释）。
+      //   built.time 在 node 探针里若未挂 Data.Recipes 会降级为 123 秒 —— 探针断言请先挂全 Data。
+      return Math.max(1, Math.round(built.time * (SHIP_CREDITS_PER_SEC[tier] || SHIP_CREDITS_PER_SEC.D) * q));
     } else {
       const t = clampNum(itemTier(itemId), 1, 4);
       level = TIER_LEVEL[t - 1];
@@ -310,8 +336,8 @@
     if (!S || !ES || !Ch || !S.shipById || !S.shipBuildCost) return 0;
     const ship = S.shipById(shipId);
     if (!ship) return 0;
-    const tier = ship.classTier || 1;
-    const creditsBase = ({ 1: 50000, 2: 200000, 3: 600000, 4: 1000000, 5: 2000000 })[tier] || 50000;
+    const cls = S.shipClassOf(shipId);
+    const creditsBase = ({ 1: 50000, 2: 50000, 3: 200000, 4: 600000, 5: 600000, 6: 1000000, 7: 2000000 })[cls] || 50000;
     const req = ES.reqOf(shipId);
     let total = 0;
     for (let L = 0; L < targetLevel; L++) {
@@ -337,9 +363,8 @@
     if (_shipBuildCache[shipId]) return _shipBuildCache[shipId];
     let level = 1, time = 123;
     if (N && N.Ships && N.Recipes && N.Ships.shipBuildCost) {
-      const def = N.Ships.shipById ? N.Ships.shipById(shipId) : null;
-      const cls = (def && def.classTier) || 1;
-      level = SHIP_TIER_LEVEL[cls] || SHIP_TIER_LEVEL[1];
+      const cls = N.Ships.shipClassOf ? N.Ships.shipClassOf(shipId) : 1;
+      level = SHIP_CLASS_LEVEL[cls] || SHIP_CLASS_LEVEL[1];
       const cost = N.Ships.shipBuildCost(shipId) || {};
       let sum = 0;
       for (const k in cost) {

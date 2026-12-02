@@ -118,13 +118,15 @@
   }
 
   // 派遣任务成功率（O(1)，§14.5 红线无关，因只在玩家派遣时算一次）：
-  // = 技能等级 + 绑定舰船档位(classTier) + 出身/经历（该势力突发任务成功率加值）。
+  // = 技能等级 + 绑定舰船舰级 + 出身/经历（该势力突发任务成功率加值）。
   function missionSuccessChance(member, quest) {
     if (!member || !quest) return 0;
     const skillLv = Settle ? Settle.levelOf(member.skills[quest.skill] || 0) : 1;
-    const ship = Data && Data.Ships ? Data.Ships.shipById(member.shipId) : null;
-    const shipTier = ship ? (ship.classTier || 1) : 1;          // 绑定舰船装备（档位 1~4）
-    let chance = 0.30 + skillLv * 0.025 + (shipTier - 1) * 0.07; // 技能 + 舰船
+    const S = Data && Data.Ships ? Data.Ships : null;
+    const cls = S && S.shipClassOf ? S.shipClassOf(member.shipId) : 1;
+    // 零回归映射：旧 classTier 1/2/3/4/5 → 新舰级 1-2/3/4-5/6/7；加成逐值不变（最高 +0.28）。
+    const legacyTier = ({ 1: 1, 2: 1, 3: 2, 4: 3, 5: 3, 6: 4, 7: 5 })[cls] || 1;
+    let chance = 0.30 + skillLv * 0.025 + (legacyTier - 1) * 0.07; // 技能 + 舰船
     if (member.factionAffinity === quest.factionId && member.affinity) chance += (member.affinity.urgentSuccess || 0); // 出身对该势力突发任务加值
     return Math.max(0.05, Math.min(0.97, chance));
   }

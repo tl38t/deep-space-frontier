@@ -333,7 +333,7 @@
       const D0 = _Data();
       const TIT = (typeof window !== "undefined" && window.NSK && window.NSK.Data) ? window.NSK.Data.Titans : null;
       const shipDef = (D0 && D0.Ships && D0.Ships.shipById && m && m.shipId) ? D0.Ships.shipById(m.shipId) : null;
-      if (TIT && shipDef && (shipDef.id === "titan" || shipDef.classTier >= 5)) {
+      if (TIT && shipDef && (shipDef.id === "titan" || (D0.Ships.shipClassOf && D0.Ships.shipClassOf(m.shipId) >= 7))) {
         const w = TIT.weaponById(shipDef.titanWeapon || TIT.DEFAULT_WEAPON);
         const core = TIT.coreById(shipDef.titanCore || TIT.DEFAULT_CORE);
         if (w) {
@@ -546,15 +546,15 @@
 
     // 我方闪避（对回 1 代 getCombatPlayerDodgeFromState：ship.dodge + piloting 等级）：
     // 取参战成员「舰船闪避 + 驾驶等级」均值（1 代 piloting 每级 +1 闪避，selectors.js:2619）。
-    // ★ P1b：顺带取队内最高 classTier —— 索敌模式解锁门禁（1 代 capital-only 的本作映射）。
+    // ★ P1b：顺带取队内最高舰级 —— 索敌模式解锁门禁（1 代 capital-only 的本作映射）。
     let dodgeSum = 0, maxTier = 0;
     for (const m of members) {
       const shp = (Data.Ships && Data.Ships.shipById) ? Data.Ships.shipById(m.shipId) : null;
       const shipDodge = (shp && typeof shp.dodge === "number") ? shp.dodge : 20;
       const pilotLv = Settle.skillLvOf(state, m, "piloting");   // 驾驶：每级 +1 闪避（含潜能芯片 +5）
       dodgeSum += shipDodge + pilotLv;
-      const tier = (shp && Number(shp.classTier)) || 1;
-      if (tier > maxTier) maxTier = tier;
+      const cls = (Data.Ships && Data.Ships.shipClassOf) ? Data.Ships.shipClassOf(m.shipId) : 1;
+      if (cls > maxTier) maxTier = cls;
     }
     const playerDodge = cnt > 0 ? dodgeSum / cnt : 20;
 
@@ -638,7 +638,7 @@
       emergencyRepair: emergencyRepairSum,
       incomingDps: incomingDps,
 
-      // ★ P1b：索敌模式门禁（1 代 capital-only 的本作映射：队内最高 classTier >= 3）
+      // ★ P1b：索敌模式门禁（1 代 capital-only 的本作映射：队内最高舰级 >= 4，即战列及以上）
       targetTier: maxTier,
       targetUnlocked: maxTier >= TARGET_UNLOCK_TIER,
 
@@ -673,7 +673,7 @@
   //   type 字段，改为「船体数据带 capitalTrait」—— data/ships.js 已逐值照搬 6 艘
   //   （天穹/重垒/裂界 + 星冕/恒城/裁决）。泰坦未搬 hull 选择系统，故暂不给。
   // 小队聚合：本作是「队伍聚合血池」（没有单一一艘「本舰」），多艘旗舰的特性
-  //   **不叠加**，同一条按强度取最优（与 P1b 索敌门禁「取队内最高 classTier」同源）。
+  //   **不叠加**，同一条按强度取最优（与 P1b 索敌门禁「取队内最高舰级」同源）。
   // ================================================================
   const CAPITAL_TRAIT_IDS = ["deflection_shield", "reactive_armor", "structure_overdrive"];
 
@@ -1019,9 +1019,10 @@
   // ----------------------------------------------------------------
   // 1 代门禁：只有旗舰 / 超旗 / 泰坦（type = capital | supercapital | titan）能设索敌模式，
   //   其余船一律「按编队顺序」（`capital-combat.js:45 if (!isCapitalCombatShip) return living[0]`）。
-  // 本作是**小队聚合**（没有单一一艘「本舰」）⇒ 映射为「队内最高 classTier >= 3」解锁。
-  //   本作 classTier：3 = 战列/旗舰档（天穹/重垒/裂界/启明/山海），4 = 超级旗舰档（星冕/恒城/裁决），
-  //   5 = 泰坦（渊灭级）⇒ 正好对齐 1 代 capital / supercapital / titan 三级。
+  // 本作是**小队聚合**（没有单一一艘「本舰」）⇒ 映射为「队内最高舰级 >= 4（战列）」解锁。
+  //   7 档舰级：4 = 战列、5 = 旗舰（天穹/重垒/裂界/启明/山海）、6 = 超级旗舰（星冕/恒城/裁决）、
+  //   7 = 泰坦（渊灭级）⇒ 正好对齐 1 代 capital / supercapital / titan 三级。
+  //   拆档前 classTier>=3 等价于舰级>=4（旧 3 档含战列+旗舰），门禁行为零回归。
   // ⚠️ 这是本作对 1 代「本舰是旗舰」门禁的**唯一映射**，不是 1 代原式（本作无「本舰」概念）。
   // ================================================================
   const TARGET_MODES = [
@@ -1032,7 +1033,7 @@
     { id: "lowest_hp",      name: "优先最低生命", desc: "先打剩余总血最少的，快速减员" },
     { id: "highest_hp",     name: "优先最高生命", desc: "先啃最硬的，配 AOE 时避免溢出浪费" },
   ];
-  const TARGET_UNLOCK_TIER = 3;
+  const TARGET_UNLOCK_TIER = 4; // 舰级 4 = 战列（拆档前 classTier 3 = 战列+旗舰，等价）
   const KIND_OF_CODE = { n: "normal", e: "elite", b: "boss" };
 
   function normalizeTargetMode(mode) {
@@ -1047,21 +1048,21 @@
     return TARGET_MODES[0].name;
   }
 
-  // 该节点当前的索敌模式。未解锁（队内无 classTier>=3 的船）→ 强制按编队顺序并忽略存档值。
+  // 该节点当前的索敌模式。未解锁（队内无舰级>=4 的船）→ 强制按编队顺序并忽略存档值。
   function targetModeOf(state, nodeId, unlocked) {
     if (!unlocked) return "formation";
     const raw = (state && state.combatTargeting) ? state.combatTargeting[nodeId] : "";
     return normalizeTargetMode(raw);
   }
 
-  // 门禁判定：该据点参战成员里最高 classTier 是否够 Tier 3（战列/旗舰档）。
+  // 门禁判定：该据点参战成员里最高舰级是否 >= 4（战列及以上）。
   // 与 prepareNode 里的 maxTier 同口径（同一个成员过滤条件），但不需要跑完整装配扫描 —— UI 点击时用。
   function targetUnlockedFor(state, nodeId) {
     for (const m of ((state && state.members) || [])) {
       if (!m || m.destroyed || !m.assignment) continue;
       if (m.assignment.type !== "combat" || m.assignment.nodeId !== nodeId) continue;
-      const shp = (Data.Ships && Data.Ships.shipById) ? Data.Ships.shipById(m.shipId) : null;
-      if (((shp && Number(shp.classTier)) || 1) >= TARGET_UNLOCK_TIER) return true;
+      const cls = (Data.Ships && Data.Ships.shipClassOf) ? Data.Ships.shipClassOf(m.shipId) : 1;
+      if (cls >= TARGET_UNLOCK_TIER) return true;
     }
     return false;
   }
@@ -1798,7 +1799,7 @@
     const stKey = (siteOverride && siteOverride.stateKey) || nodeId;
     const ens = ensureEnemies(state, stKey, P.fleet, wHp);
     const enemies = ens.list;
-    // ★ P1b：索敌模式（队内无 classTier>=3 的船 → 强制按编队顺序，与 1 代 capital-only 同规则）
+    // ★ P1b：索敌模式（队内无舰级>=4 的船 → 强制按编队顺序，与 1 代 capital-only 同规则）
     const tMode = targetModeOf(state, nodeId, P.targetUnlocked);
     let nextEnemies = enemies;
     let killed = [];

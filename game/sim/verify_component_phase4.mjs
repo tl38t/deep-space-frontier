@@ -68,7 +68,7 @@ for (const id of Object.keys(expect)) {
 }
 const rifter = Data.Ships.shipById("rifter");
 const heron = Data.Ships.shipById("heron");
-if (!rifter || rifter.classTier !== 1) { deadOk = false; deadDetail += " rifter回退"; }
+if (!rifter || Data.Ships.shipClassOf("rifter") !== 1) { deadOk = false; deadDetail += " rifter回退"; }
 if (!heron || heron.archaeologyScanStrength !== 10) { deadOk = false; deadDetail += " heron回退"; }
 ok("③ 未搬舰队键 + 既有 33 舰未回退", deadOk, deadDetail || "all-good");
 // 普通战斗/考古舰不得携带工业键（mining/gas/smelting/fleet/pump）——保证 shipEff 对其退化为 1+0=1

@@ -49,13 +49,13 @@
   // 材料曲线：指数 N(L)=2^floor(L/5)（用户选定「最陡硬核墙」）。
   function N(L) { return Math.pow(2, Math.floor(normalizeLevel(L) / 5)); }
 
-  // 需求刻度（小刻度，避免「永远拿不到加成」死区）：护卫/驱逐1、巡洋/战列巡洋2、战列/旗舰3、
-  //   超级旗舰4、泰坦6（泰坦更高门槛）。直接由 ship.classTier 派生。
+  // 需求刻度（小刻度，避免「永远拿不到加成」死区）：护卫/驱逐1、巡洋2、战列/旗舰3、
+  //   超级旗舰4、泰坦6（泰坦更高门槛）。由 7 档舰级派生，逐值对齐拆档前的 classTier。
+  const REQ_BY_CLASS = { 1: 1, 2: 1, 3: 2, 4: 3, 5: 3, 6: 4, 7: 6 };
   function reqOf(shipId) {
     const Ships = (typeof window !== "undefined" && window.NSK && window.NSK.Data) ? window.NSK.Data.Ships : null;
-    const s = Ships ? Ships.shipById(shipId) : null;
-    const t = s ? (s.classTier || 1) : 1;
-    return t >= 5 ? 6 : t;
+    const cls = Ships ? Ships.shipClassOf(shipId) : 0;
+    return REQ_BY_CLASS[cls] || 1;
   }
 
   // 成员某技能等级（经验→等级，无封顶，复用 Settle.levelOf；Settle 晚注册则惰性取用）
@@ -68,7 +68,7 @@
 
   // 升到 L→L+1 的单次成本（强化「每次尝试」=升一级，失败照扣）。返回资源键→数量 的 dict。
   //   · 三件套组件：ship.cost 全部键 × N(L)（与造船同源，随等级指数递增）
-  //   · 星币：按 classTier 基础 × N(L)（提议值，待标定）
+  //   · 星币：按舰级基础 × N(L)（提议值，待标定；7 档表逐值对齐拆档前 classTier）
   //   · 泰坦舰额外料：星骸钛晶×2 / 相位铱核×1 × N(L)（虫洞事件产出，暂挂虫洞）
   function getCost(state, member, shipId, L) {
     L = normalizeLevel(L);
@@ -81,10 +81,10 @@
     // 强化报价必须同源，否则 L0 强化漏掉这批料。
     const buildCost = Ships.shipBuildCost ? Ships.shipBuildCost(shipId) : ship.cost;
     for (const k in (buildCost || {})) cost[k] = (buildCost[k] || 0) * n;
-    const tier = ship.classTier || 1;
-    const creditsBase = ({ 1: 50000, 2: 200000, 3: 600000, 4: 1000000, 5: 2000000 })[tier] || 50000;
+    const cls = Ships ? Ships.shipClassOf(shipId) : 1;
+    const creditsBase = ({ 1: 50000, 2: 50000, 3: 200000, 4: 600000, 5: 600000, 6: 1000000, 7: 2000000 })[cls] || 50000;
     cost.credits = creditsBase * n;
-    if (tier >= 5) {
+    if (cls >= 7) {
       cost.star_corpse_titanium = (cost.star_corpse_titanium || 0) + 2 * n;
       cost.phase_iridium_core = (cost.phase_iridium_core || 0) + 1 * n;
     }

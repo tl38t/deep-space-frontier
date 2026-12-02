@@ -23,14 +23,14 @@
 
   const REPAIR_TIME_BASE = 180; // 驱逐级基准 180s（3min）
 
-  // 各舰级修复时长倍率：按舰种层级(classTier 1-4)派生，覆盖全部具名舰
-  // （原按 7 个抽象 id 字面量查表，替换 44 舰后失效）。映射：
-  //   T1(护卫/驱逐)=1.0 / T2(巡洋)=1.5 / T3(战列/旗舰)=3.0 / T4(超级旗舰)=5.0
-  //   注：原战列2.5/旗舰3.5 在 4 级 classTier 下合并为 T3=3.0，属待标定微调。
+  // 各舰级修复时长倍率：2026-12-02 拆回 7 档，复原被 5 档合并掉的原意
+  //   （战列 2.5 / 旗舰 3.5 原在 classTier 3 下被合并成 3.0）。
+  //   护卫 1.0 / 驱逐 1.0 / 巡洋 1.5 / 战列 2.5 / 旗舰 3.5 / 超级旗舰 5.0 / 泰坦 8.0。
+  const REPAIR_MULT_BY_CLASS = { 1: 1.0, 2: 1.0, 3: 1.5, 4: 2.5, 5: 3.5, 6: 5.0, 7: 8.0 };
   function classMultOf(shipId) {
-    const s = (Data && Data.Ships) ? Data.Ships.shipById(shipId) : null;
-    const ct = s ? s.classTier : 1;
-    return ({ 1: 1.0, 2: 1.5, 3: 3.0, 4: 5.0, 5: 8.0 })[ct] || 1.0;
+    const S = (Data && Data.Ships) ? Data.Ships : null;
+    const cls = S && S.shipClassOf ? S.shipClassOf(shipId) : 1;
+    return REPAIR_MULT_BY_CLASS[cls] || 1.0;
   }
 
   // 修复时长。第二参 state 用于「泊位驻舱」加速（2026-11-01 技能体系）：

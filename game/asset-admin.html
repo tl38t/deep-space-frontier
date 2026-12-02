@@ -150,8 +150,8 @@
 <script src="js/data/asset-prompts.js?v=6"></script>
 <!-- 事件文案：只读加载真实事件库（events.js 需先于 mining-events.js，后者靠 registerEvents 并入）
      版本戳与 index.html 保持一致，主游戏 bump 时需同步这两行。 -->
-<script src="js/narrative/events.js?v=25"></script>
-<script src="js/narrative/mining-events.js?v=4"></script>
+<script src="js/narrative/events.js?v=26"></script>
+<script src="js/narrative/mining-events.js?v=5"></script>
 <script src="assets/portraits/npc/manifest.js?v=3"></script>
 <script>
 (function(){
@@ -1610,6 +1610,7 @@
         const p = o.dels || {};
         L.push("   - 结果：" + evPayloadText(p) + (p.lines ? "　‖ " + p.lines.join(" / ") : ""));
       }
+      if (o.chainNext) L.push("   - 预约后续：" + ((ev.chain && ev.chain.next) || "（未声明 next）") + "（" + Math.round((((ev.chain && ev.chain.delaySec) || 3600)) / 60) + " 分钟后触发）");
       L.push("");
     });
     return L.join("\n");
@@ -1673,6 +1674,7 @@
       "| `randomComp` | 随机驱逐舰组件 ×N |",
       "| `randomAdvancedOre` | 随机高级矿石 ×N |",
       "| `scheduleNext` | 预约后续 `{eventId, delaySec}`（链式事件用） |",
+      "| `chainNext` | **选项级**：只有选了它才触发 `event.chain.next` 的后续（同一事件的其他选项不触发） |",
       "| `title` / `lines` | 结算后写进日报的标题与正文 |",
       "",
       "## 五、写作约束",
@@ -1844,6 +1846,11 @@
               + '<div><b>失败</b>：' + esc(evResultText(o.fail)) + '</div>';
         } else {
           res = esc(evResultText(o.dels));
+        }
+        if (o.chainNext) {
+          res += '<div style="color:var(--muted);font-size:12px">预约后续：'
+            + esc((ev.chain && ev.chain.next) || "（未声明 next）") + '（'
+            + Math.round((((ev.chain && ev.chain.delaySec) || 3600)) / 60) + ' 分钟后）</div>';
         }
         h += '<tr><td><b>' + esc(o.label) + '</b></td>'
           + '<td>' + (rq ? esc(rq) : '<span style="color:var(--muted)">—</span>') + '</td>'

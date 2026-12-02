@@ -56,8 +56,9 @@ iframe{position:absolute;left:-9999px;top:0;width:1280px;height:2000px;border:0}
     var SH = D.Ships, A = null, T = null;
     for (var id in SH.SHIPS) {
       var s = SH.SHIPS[id];
-      if (!A && (s.requiresTech == null) && (s.classTier >= 1 && s.classTier <= 4)) A = id;
-      if (!T && (s.classTier >= 5)) T = id;
+      var cls = SH.shipClassOf(id);
+      if (!A && (s.requiresTech == null) && (cls >= 1 && cls <= 6)) A = id;
+      if (!T && (cls === 7)) T = id;
     }
     return { A: A, T: T };
   }

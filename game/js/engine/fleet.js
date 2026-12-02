@@ -248,7 +248,7 @@
       for (const slot of SLOTS) used[slot] = fitted && Array.isArray(fitted[slot]) ? fitted[slot].length : 0;
       out.push({
         id: s.id, shipId: s.shipId, name: s.name || (def ? def.name : s.shipId),
-        label: label(s.id), tier: def ? def.classTier : 1, def: def,
+        label: label(s.id), tier: def ? Data.Ships.shipClassOf(s.shipId) : 1, def: def,
         status: s.status || "idle", owner: owner,
         enhancementLevel: Number(s.enhancementLevel) || 0,
         hp: owner ? owner.hp : (mx ? { shield: mx.shield, armor: mx.armor, structure: mx.structure } : null),
