@@ -41,7 +41,7 @@
         "说回富矿小行星的事情，要不要就这样稳定开采外层的矿石？还是放弃外层矿石，直接钻入核心，寻找可能存在的更高纯度的矿石？",
       ],
       options: [
-        { label: "稳妥起见……", dels: { minutesOfOre: 10, title: "富矿小行星 · 稳妥开采", lines: ["外层矿石稳定入账，相当于额外 10 分钟开采量。"] } },
+        { label: "稳妥起见……", dels: { minutesOfOre: 10, minutesBonus: { trait: "vein_guide", mult: 1.15 }, title: "富矿小行星 · 稳妥开采", lines: ["外层矿石稳定入账，相当于额外 10 分钟开采量。"] } },
         { label: "钻入核心！", chanceFrom: "miningEff", chanceCap: 400,
           success: { minutesOfOre: 60, title: "富矿小行星 · 直取核心", lines: ["核心纯度远超预期，额外获得 60 分钟开采量的矿石。"] },
           fail: { title: "富矿小行星 · 核心品位不及预期", lines: ["钻探落空，外层矿石也已散失。"] } },
@@ -62,6 +62,8 @@
           fail: { debuff: { kind: "miningEff", mult: 0.8, durationSec: 1800 }, damageFrac: 0.25, title: "碎石雨 · 船体受损", lines: ["大型碎块击中船体，舰船需维修，且[触发Npc名]获得 30min 的采矿效率降低 20%。"] } },
         { label: "此事平平无奇（要求使用工业旗舰）", require: INDUSTRIAL,
           dels: { title: "碎石雨 · 不值一提", lines: ["工业旗舰的护盾把碎石雨挡了个干净，无事发生。"] } },
+        { label: "护盾功率最大！（要求词条·铁壁）", require: { trait: "iron_wall" },
+          dels: { title: "碎石雨 · 硬顶", lines: ["护盾推到最大功率，大型碎块全数弹开，无事发生。"] } },
       ],
     },
     {
@@ -90,7 +92,7 @@
           success: { pilotXp: 10000, title: "宇宙海盗 · 甩脱追兵", lines: ["成功无视发生，额外获得 10000 驾驶经验。"] },
           fail: { debuff: { kind: "miningEff", mult: 0, durationSec: 1200 }, title: "宇宙海盗 · 被堵住了", lines: ["扣除 20min 采矿所得（停收，不扣库存）。"] } },
         { label: "用采矿激光反击！（要求激光等级 60 以上）", require: { skill: "combatLaser", min: 60 },
-          chanceFrom: "skillSum", skills: ["combatLaser", "mining"], chanceCap: 160,
+          chanceFrom: "skillSum", skills: ["combatLaser", "mining"], chanceCap: 160, backstoryBonus: { fleet_brat: 0.3 },
           success: { deltas: { credits: 30000 }, title: "宇宙海盗 · 激光退敌", lines: ["成功获取星币 30000。"] },
           fail: { debuff: { kind: "miningEff", mult: 0, durationSec: 1200 }, title: "宇宙海盗 · 反击失利", lines: ["扣除 20min 采矿所得（停收，不扣库存）。"] } },
         { label: "哦？（要求使用工业旗舰）", require: INDUSTRIAL,
@@ -109,6 +111,8 @@
       options: [
         { label: "通知[派系名]", dels: { repFaction: "random", repAmount: 60, title: "老矿工的遗物 · 物归原主", lines: ["获得[派系名] 60 声望。"] } },
         { label: "拆解船只，拿走能用的东西", dels: { randomComp: 5, title: "老矿工的遗物 · 拆解", lines: ["获取随机驱逐舰组件 x5。"] } },
+        { label: "能拿走的全拿走（要求出身·拾荒遗孤）", require: { backstory: "salvage_waif" },
+          dels: { randomComp: 5, deltas: { cargo_S: 5 }, title: "老矿工的遗物 · 一件不留", lines: ["连舱壁里的线束都没放过：随机驱逐舰组件 x5，货柜 S x5。"] } },
       ],
     },
 
@@ -122,7 +126,7 @@
         "高纯富矿小行星相对于普通富矿小行星，区别不仅在于其纯度比起普通小行星会高出100%~140%，更在于其核心几乎肯定存在更稀有的矿物。要不要就这样稳定开采外层的矿石？还是放弃外层矿石，直接钻入核心，寻找可能存在的更高纯度的矿石？",
       ],
       options: [
-        { label: "稳妥起见……", dels: { minutesOfOre: 30, title: "高纯富矿 · 稳妥开采", lines: ["100% 额外获得 30min 开采量的矿石。"] } },
+        { label: "稳妥起见……", dels: { minutesOfOre: 30, minutesBonus: { trait: "vein_guide", mult: 1.15 }, title: "高纯富矿 · 稳妥开采", lines: ["100% 额外获得 30min 开采量的矿石。"] } },
         { label: "钻入核心！", chanceFrom: "miningEff", chanceCap: 600,
           success: { minutesOfOre: 30, randomAdvancedOre: 15, title: "高纯富矿 · 直取核心", lines: ["额外获得 30min 开采量的矿石 + 15min 开采量的随机高级矿石。"] },
           fail: { title: "高纯富矿 · 钻探落空", lines: ["核心崩解，外层矿石也没能留下。"] } },
@@ -141,7 +145,7 @@
           success: { pilotXp: 100000, title: "低安海盗 · 甩脱追兵", lines: ["成功无视发生，额外获得 100000 驾驶经验。"] },
           fail: { debuff: { kind: "miningEff", mult: 0, durationSec: 1200 }, title: "低安海盗 · 被堵住了", lines: ["扣除 20min 采矿所得（停收，不扣库存）。"] } },
         { label: "用采矿激光反击！（要求激光等级 60 以上）", require: { skill: "combatLaser", min: 60 },
-          chanceFrom: "skillSum", skills: ["combatLaser", "mining"], chanceCap: 200,
+          chanceFrom: "skillSum", skills: ["combatLaser", "mining"], chanceCap: 200, backstoryBonus: { fleet_brat: 0.3 },
           success: { deltas: { credits: 30000 }, title: "低安海盗 · 激光退敌", lines: ["成功获取星币 30000。"] },
           fail: { debuff: { kind: "miningEff", mult: 0, durationSec: 1200 }, title: "低安海盗 · 反击失利", lines: ["扣除 20min 采矿所得（停收，不扣库存）。"] } },
         { label: "哦？（要求使用工业旗舰）", require: INDUSTRIAL,

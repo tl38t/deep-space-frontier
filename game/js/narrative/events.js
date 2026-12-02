@@ -278,12 +278,31 @@
     return use[Math.floor(rng() * use.length) % use.length];
   }
 
-  // ---- 条件检查（词条 / 技能等级 / 库存）----
+  // 门槛报错要把 id 翻成中文名（2026-12-02）：玩家不该在按钮提示里看到 vein_guide 这种内部键。
+  function traitNameOf(id) {
+    const E = _Engine();
+    const T = (E && E.State && E.State.TRAIT_DEFS) ? E.State.TRAIT_DEFS : null;
+    if (T) for (const t of T) if (t.id === id && t.trait && t.trait.name) return t.trait.name;
+    return id;
+  }
+  function backstoryNameOf(id) {
+    const E = _Engine();
+    const B = (E && E.State && E.State.BACKSTORY_DEFS) ? E.State.BACKSTORY_DEFS : null;
+    if (B) for (const b of B) if (b.id === id && b.title) return b.title;
+    return id;
+  }
+
+  // ---- 条件检查（词条 / 出身 / 技能等级 / 库存 / 舰型 / 舰基支援）----
   function checkRequire(state, member, req) {
     if (!req) return { ok: true };
     if (req.trait) {
       const tid = member && member.trait ? member.trait.id : null;
-      if (tid !== req.trait) return { ok: false, err: "需要词条「" + req.trait + "」" };
+      if (tid !== req.trait) return { ok: false, err: "需要词条「" + traitNameOf(req.trait) + "」" };
+    }
+    // 2026-12-02：出身门槛（childhood.id）。与经历词条(trait)是两套槽位，互不替代。
+    if (req.backstory) {
+      const bid = (member && member.backstory && member.backstory.childhood) ? member.backstory.childhood.id : null;
+      if (bid !== req.backstory) return { ok: false, err: "需要出身「" + backstoryNameOf(req.backstory) + "」" };
     }
     if (req.skill) {
       const mink = req.min == null ? 1 : req.min;
@@ -345,6 +364,11 @@
       chance = Math.max(0, Math.min(1, lv / (opt.chanceCap || 160)));
     }
     if (opt.chanceBonus && member && member.trait && opt.chanceBonus[member.trait.id]) chance += opt.chanceBonus[member.trait.id];
+    // 2026-12-02：出身加成（childhood.id）。与 chanceBonus 同口径——绝对加值（0.3 = +30 个百分点）。
+    if (opt.backstoryBonus && member && member.backstory && member.backstory.childhood) {
+      const bv = opt.backstoryBonus[member.backstory.childhood.id];
+      if (bv) chance += bv;
+    }
     if (opt.chanceFrom) return Math.max(0, Math.min(1, chance));
     return Math.max(0.05, Math.min(0.97, chance));
   }
@@ -397,13 +421,27 @@
     if (!member.skills) member.skills = {};
     member.skills[key] = (member.skills[key] || 0) + amount * mult;
   }
+  // 一笔开采量的词条/出身乘区（minutesBonus: { trait?: id, backstory?: id, mult: 1.15 }）。
+  // 未命中返回 1，命中返回 mult；resolveOption 用它决定是否追加一行「加成已计入」的说明。
+  function minutesBonusMultOf(payload, member) {
+    const b = payload && payload.minutesBonus;
+    if (!b || !member) return 1;
+    const tid = member.trait && member.trait.id;
+    const bid = member.backstory && member.backstory.childhood && member.backstory.childhood.id;
+    const hit = (b.trait && b.trait === tid) || (b.backstory && b.backstory === bid);
+    return hit ? (Number(b.mult) || 1) : 1;
+  }
+
   function applyPayload(state, payload, member, evInst) {
     if (!payload) return;
     applyDeltas(state, payload.deltas, member);
     if (payload.skillKey && payload.skill) applySkill(state, member, payload.skillKey, payload.skill);
     const S = _Settle();
     // 「额外获得 N min 开采量」：按遭遇时该成员每秒真实产量兑现，O(1)。
-    if (payload.minutesOfOre && S && S.grantMiningYield) S.grantMiningYield(state, member, payload.minutesOfOre);
+    // minutesBonus（2026-12-02）：词条/出身对该笔开采量的乘区，矿脉直觉 = ×1.15。
+    if (payload.minutesOfOre && S && S.grantMiningYield) {
+      S.grantMiningYield(state, member, payload.minutesOfOre * minutesBonusMultOf(payload, member));
+    }
     // 驾驶经验（拔锚逃走成功）：piloting 键走统一乘区。
     if (payload.pilotXp) applySkill(state, member, "piloting", payload.pilotXp);
     // 燃料真值在 base.fuel，res.fuel 是镜像（store.js:447），两处同步。
@@ -496,6 +534,17 @@
       lines = payload.lines || lines;
     }
     applyPayload(state, payload, member, evInst);
+    // 词条/出身把一笔开采量放大了：在结果正文里明说，否则玩家看到「10 分钟」却到账更多会以为算错。
+    const mbMult = minutesBonusMultOf(payload, member);
+    if (payload.minutesOfOre && mbMult > 1) {
+      const who = payload.minutesBonus && payload.minutesBonus.trait
+        ? traitNameOf(payload.minutesBonus.trait)
+        : backstoryNameOf(payload.minutesBonus && payload.minutesBonus.backstory);
+      lines = (lines || []).concat([
+        "（" + who + "：本次开采量 ×" + mbMult.toFixed(2) + " 已计入，实际相当于 "
+        + (payload.minutesOfOre * mbMult).toFixed(1) + " 分钟产量。）",
+      ]);
+    }
     // 链后置 delaySec：不立即返回 next，改为预约到点入队（废弃海盗补给站-2）。
     if (ev.kind === "chain" && ev.chain && ev.chain.delaySec && success !== false && ev.chain.next) {
       const S = _Settle();

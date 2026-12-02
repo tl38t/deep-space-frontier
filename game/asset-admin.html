@@ -105,7 +105,7 @@
 <body>
 <header>
   <h1>深空星疆 · 资产后台</h1>
-  <span class="sub">可视化编辑 势力 / 人物词条 / 出身 / 性格 / 生图 Prompt</span>
+  <span class="sub">可视化编辑 势力 / 人物词条 / 出身 / 性格 / 生图 Prompt / NPC 事件文案</span>
   <span class="spacer"></span>
   <button class="btn ghost" id="btnReset">重置草稿（读回代码原值）</button>
   <button class="btn" id="btnExport">导出 / 回写代码</button>
@@ -118,6 +118,7 @@
   <button data-tab="backstory">出身设定</button>
   <button data-tab="personality">性格语音</button>
   <button data-tab="art">美术生图 Prompt</button>
+  <button data-tab="events">NPC 事件文案</button>
 </div>
 
 <div class="wrap">
@@ -127,6 +128,7 @@
   <div id="tab-backstory" class="tabpane" style="display:none"></div>
   <div id="tab-personality" class="tabpane" style="display:none"></div>
   <div id="tab-art" class="tabpane" style="display:none"></div>
+  <div id="tab-events" class="tabpane" style="display:none"></div>
 </div>
 
 <!-- 导出弹窗 -->
@@ -146,6 +148,10 @@
 <script src="js/engine/state.js"></script>
 <script src="js/data/names.js"></script>
 <script src="js/data/asset-prompts.js?v=6"></script>
+<!-- 事件文案：只读加载真实事件库（events.js 需先于 mining-events.js，后者靠 registerEvents 并入）
+     版本戳与 index.html 保持一致，主游戏 bump 时需同步这两行。 -->
+<script src="js/narrative/events.js?v=24"></script>
+<script src="js/narrative/mining-events.js?v=3"></script>
 <script src="assets/portraits/npc/manifest.js?v=3"></script>
 <script>
 (function(){
@@ -1520,6 +1526,338 @@
     if(currentPane==="overview") renderOverview();
   }
 
+  // ---------- NPC 事件文案（只读；供 GPT 仿写） ----------
+  const EV_TIER_NAME = { normal: "普通", rare: "稀有", ultra: "罕见" };
+  const EV_TIER_PCT  = { normal: "60%", rare: "30%", ultra: "10%" };
+  const EV_ACT_NAME  = { mine: "采矿", explore: "探索", combat: "战斗", refine: "精炼",
+    manufacture: "制造", invent: "发明", train: "演训", logistics: "物流" };
+
+  function evTierLabel(t){
+    return t ? ((EV_TIER_NAME[t] || t) + " " + (EV_TIER_PCT[t] || "")).trim() : "未分档（按 weight 抽）";
+  }
+  function evTierPill(t){
+    const cls = t === "ultra" ? "pill major" : t === "rare" ? "pill quest" : "pill minor";
+    return '<span class="' + cls + '">' + esc(evTierLabel(t)) + "</span>";
+  }
+  function evChanceText(o){
+    if (!o) return "";
+    if (o.chanceFrom === "miningEff") return "凹曲线 p=2t−t²，t=采矿效率/" + (o.chanceCap || 400) + "，达标 100%";
+    if (o.chanceFrom === "skillLevel") return "线性 " + (o.skill || "?") + " 等级/" + (o.chanceCap || 80) + "，达标 100%";
+    if (o.chanceFrom === "skillSum") return "线性 (" + (o.skills || []).join(" + ") + ") 等级和/" + (o.chanceCap || 160) + "，达标 100%";
+    if (o.success || o.fail) return "固定 " + Math.round((o.chance == null ? 0.6 : o.chance) * 100) + "%";
+    return "无骰（直接结算）";
+  }
+  function evRequireText(req){
+    if (!req) return "";
+    const a = [];
+    // 门槛里的 id 一律翻成中文名（2026-12-02）：后台是给写文案的人看的，不该出现 vein_guide / salvage_waif。
+    const ST = (N.Engine && N.Engine.State) || {};
+    const nameOf = function(arr, id){
+      for (const x of (arr || [])) if (x.id === id) return (x.trait && x.trait.name) || x.title || id;
+      return id;
+    };
+    if (req.skill) a.push("技能 " + req.skill + " ≥ " + (req.min == null ? 1 : req.min));
+    if (req.trait) a.push("词条 " + nameOf(ST.TRAIT_DEFS, req.trait));
+    if (req.backstory) a.push("出身 " + nameOf(ST.BACKSTORY_DEFS, req.backstory));
+    if (req.res) a.push("库存 " + req.res.k + " ≥ " + (req.res.qty || 1));
+    if (req.shipType) a.push("舰型 " + req.shipType);
+    if (req.baseSupport) a.push("舰基 ≤1 跳 或 同星系交战");
+    return a.join("，");
+  }
+  function evPayloadText(p){
+    if (!p) return "";
+    const a = [];
+    if (p.deltas) for (const k in p.deltas) a.push(k + " " + (p.deltas[k] > 0 ? "+" : "") + p.deltas[k]);
+    if (p.minutesOfOre) a.push("额外 " + p.minutesOfOre + " 分钟开采量");
+    if (p.pilotXp) a.push("驾驶经验 +" + p.pilotXp);
+    if (p.skillKey && p.skill) a.push(p.skillKey + " 经验 +" + p.skill);
+    if (p.fuelDelta) a.push("燃料 " + p.fuelDelta);
+    if (p.debuff) a.push("减益 " + (p.debuff.kind || "miningEff") + " ×" + (p.debuff.mult == null ? 0.8 : p.debuff.mult)
+      + " / " + Math.round((p.debuff.durationSec || 1800) / 60) + " 分钟");
+    if (p.damageFrac) a.push("扣血 " + Math.round(p.damageFrac * 100) + "%（三防各一层）");
+    if (p.repFaction) a.push("声望 " + (p.repFaction === "random" ? "随机派系" : p.repFaction) + " +" + p.repAmount);
+    if (p.randomComp) a.push("随机驱逐舰组件 ×" + p.randomComp);
+    if (p.randomAdvancedOre) a.push("随机高级矿石 ×" + p.randomAdvancedOre);
+    if (p.scheduleNext) a.push("预约 " + p.scheduleNext.eventId + "（" + Math.round((p.scheduleNext.delaySec || 3600) / 60) + " 分钟后）");
+    return a.join("；") || "无";
+  }
+
+  function evMarkdownOne(ev){
+    const L = [];
+    L.push("### " + ev.title + "　`" + ev.id + "`");
+    L.push("");
+    L.push("- 活动：" + (EV_ACT_NAME[ev.activity] || ev.activity) + "（" + ev.activity + "）");
+    L.push("- 档位：" + evTierLabel(ev.tier) + (ev.chainOnly ? "　※ 仅链式触发，不进随机池" : ""));
+    if (ev.secLevels) L.push("- 星域白名单：" + ev.secLevels.join(" / "));
+    if (ev.kind) L.push("- kind：" + ev.kind + (ev.chain && ev.chain.next ? "，后续 " + ev.chain.next : ""));
+    L.push("");
+    L.push("**正文**");
+    L.push("");
+    (ev.lines || []).forEach(function(l){ L.push(l); L.push(""); });
+    L.push("**选项**");
+    L.push("");
+    (ev.options || []).forEach(function(o, i){
+      L.push((i + 1) + ". **" + o.label + "**");
+      const rq = evRequireText(o.require);
+      if (rq) L.push("   - 门槛：" + rq);
+      L.push("   - 成功率：" + evChanceText(o));
+      if (o.success || o.fail) {
+        L.push("   - 成功：" + (o.success ? evPayloadText(o.success) : "无")
+          + (o.success && o.success.lines ? "　‖ " + o.success.lines.join(" / ") : ""));
+        L.push("   - 失败：" + (o.fail ? evPayloadText(o.fail) : "无")
+          + (o.fail && o.fail.lines ? "　‖ " + o.fail.lines.join(" / ") : ""));
+      } else {
+        const p = o.dels || {};
+        L.push("   - 结果：" + evPayloadText(p) + (p.lines ? "　‖ " + p.lines.join(" / ") : ""));
+      }
+      L.push("");
+    });
+    return L.join("\n");
+  }
+
+  function evSchemaDoc(){
+    return [
+      "# 深空星疆 · NPC 事件仿写规范",
+      "",
+      "你是中文科幻文案作者。请按下面的数据结构与写作约束，产出**可直接粘贴进代码的事件对象**。",
+      "",
+      "## 一、一个事件 = 一个 JS 对象",
+      "",
+      "```js",
+      "{",
+      '  id: "mine_xxx",            // 全局唯一，采矿事件用 mine_ 前缀',
+      '  activity: "mine",          // 活动：mine / explore / combat / refine / manufacture / invent / train / logistics',
+      '  tier: "normal",            // normal 普通 60% / rare 稀有 30% / ultra 罕见 10%（档内等概率）',
+      "  weight: 1,                 // 有 tier 时不参与抽取，固定写 1",
+      '  title: "事件名",            // 4~8 字，不要带书名号',
+      '  lines: ["正文第一段", "正文第二段"],   // 2~5 段，全角标点',
+      "  options: [ /* 1~3 个选项 */ ]",
+      "}",
+      "```",
+      "",
+      "## 二、正文占位符（原样写进 lines，运行时替换）",
+      "",
+      "| 占位符 | 替换为 |",
+      "| --- | --- |",
+      "| `[触发Npc名]` | 触发本次事件的成员名 |",
+      "| `[所在星系名]` | 成员当前所在星系 |",
+      "| `[他/她]` | 按成员性别替换 |",
+      "| `[当前绑定船名]` | 成员当前座舰名 |",
+      "| `[派系名]` / `[随机派系名]` | 本次事件固化的派系（同一事件内前后一致） |",
+      "",
+      "## 三、选项字段",
+      "",
+      "| 字段 | 说明 |",
+      "| --- | --- |",
+      "| `label` | 按钮文案。有门槛时在末尾加「（要求…）」 |",
+      "| `require` | 门槛：`{skill,min}` 技能等级 / `{trait}` 词条 / `{res:{k,qty}}` 库存 / `{shipType:\"industrial_capital\"}` 舰型 / `{baseSupport:true}` 舰基≤1跳或同星系交战 |",
+      "| `chanceFrom` | 动态成功率来源：`\"miningEff\"`（采矿效率，凹曲线）/ `\"skillLevel\"`（单技能等级）/ `\"skillSum\"`（多技能等级和） |",
+      "| `chanceCap` | 达成 100% 的门槛值（miningEff 用 400 或 600） |",
+      "| `skill` / `skills` | chanceFrom 需要读取的技能键 |",
+      "| `chance` | 无 chanceFrom 时的固定成功率（0~1，默认 0.6，被夹到 5%~97%） |",
+      "| `success` / `fail` | 掷骰成功 / 失败各自的结果对象（字段见下） |",
+      "| `dels` | 不掷骰、直接结算时的结果对象 |",
+      "",
+      "## 四、结果对象可用的键（success / fail / dels 通用）",
+      "",
+      "| 键 | 效果 |",
+      "| --- | --- |",
+      "| `deltas` | 资源增减，如 `{credits:30000}`、`{fe_alloy:300}`、`{credits:-50000}` |",
+      "| `minutesOfOre` | 额外 N 分钟开采量（按该成员真实每秒产量兑现） |",
+      "| `pilotXp` | 驾驶经验 +N |",
+      "| `skillKey` + `skill` | 指定技能经验 +N |",
+      "| `fuelDelta` | 燃料 ±N（扣到 0 为止） |",
+      "| `debuff` | 临时减益 `{kind:\"miningEff\", mult:0.8, durationSec:1800}`；mult 设 0 表示停收 |",
+      "| `damageFrac` | 舰船三防各扣当前上限的该比例（如 0.25 = 需维修） |",
+      "| `repFaction` + `repAmount` | 声望；`repFaction:\"random\"` 表示本事件的派系 |",
+      "| `randomComp` | 随机驱逐舰组件 ×N |",
+      "| `randomAdvancedOre` | 随机高级矿石 ×N |",
+      "| `scheduleNext` | 预约后续 `{eventId, delaySec}`（链式事件用） |",
+      "| `title` / `lines` | 结算后写进日报的标题与正文 |",
+      "",
+      "## 五、写作约束",
+      "",
+      "1. 正文一律用 `[触发Npc名]` 作主语，**不要写具体人名**；需要时用 `[他/她]`。",
+      "2. 段落节奏：现象/意外 → 细节与背景 → 把抉择摆到玩家面前并提问。每段 60~180 字。",
+      "3. 每个选项都必须有真实代价或收益，禁止用「无事发生」凑数；风险选项要写清失败后果。",
+      "4. 档位与强度匹配：普通＝日常小赚小亏；稀有＝明显收益或明显风险；罕见＝独占强奖励或强风险。",
+      "5. 门槛只能用现有技能键：mining / piloting / combatLaser / defense 等，不要发明新技能。",
+      "6. 不要重复下方样本的主题与 id；同一主题不要换个说法再写一遍。",
+      "7. 只输出 JS 数组（`[ {…}, {…} ]`），不要解释、不要 Markdown 围栏之外的内容。",
+      "",
+      "## 六、仿写任务",
+      "",
+      "请补写 6 条采矿事件：普通 3 条、稀有 2 条、罕见 1 条。id 自拟（`mine_` 前缀），按上面的对象结构输出。",
+      "以下是现有事件全文，作为文风与强度的参照（不要改写它们）：",
+      "",
+    ].join("\n");
+  }
+
+  function evAllMarkdown(EV){
+    const parts = [evSchemaDoc()];
+    ["normal", "rare", "ultra"].forEach(function(t){
+      const sub = EV.filter(function(e){ return (e.tier || "") === t; });
+      if (!sub.length) return;
+      parts.push("");
+      parts.push("---");
+      parts.push("");
+      parts.push("## " + (EV_TIER_NAME[t] || t) + "档（触发后 " + (EV_TIER_PCT[t] || "") + "）");
+      parts.push("");
+      sub.forEach(function(e){ parts.push(evMarkdownOne(e)); });
+    });
+    const rest = EV.filter(function(e){ return !e.tier; });
+    if (rest.length) {
+      parts.push("");
+      parts.push("## 未分档（按 weight 抽取）");
+      parts.push("");
+      rest.forEach(function(e){ parts.push(evMarkdownOne(e)); });
+    }
+    return parts.join("\n");
+  }
+
+  function evCopy(text, msg){
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.style.position = "fixed"; ta.style.left = "-9999px"; ta.style.top = "0";
+    document.body.appendChild(ta);
+    ta.focus(); ta.select();
+    let ok = false;
+    try { ok = document.execCommand("copy"); } catch (e) { ok = false; }
+    document.body.removeChild(ta);
+    if (ok) { toast(msg || "已复制"); return; }
+    if (navigator.clipboard) {
+      navigator.clipboard.writeText(text).then(function(){ toast(msg || "已复制"); })
+        .catch(function(){ toast("复制失败，请手动全选复制"); });
+    } else toast("复制失败，请手动全选复制");
+  }
+
+  let evActivity = "mine";
+  function renderEvents(){
+    const p = document.getElementById("tab-events");
+    const ALL = (N.Narrative && Array.isArray(N.Narrative.EVENTS)) ? N.Narrative.EVENTS : [];
+    const acts = [];
+    ALL.forEach(function(e){ if (acts.indexOf(e.activity) < 0) acts.push(e.activity); });
+    if (acts.indexOf(evActivity) < 0) evActivity = acts.indexOf("mine") >= 0 ? "mine" : (acts[0] || "mine");
+    // 事件库是全活动的；仿写包与统计只取当前活动，避免探索/战斗事件混进采矿稿。
+    const EV = ALL.filter(function(e){ return e.activity === evActivity; });
+    const mdAll = evAllMarkdown(EV);
+    const mdMap = {};
+    EV.forEach(function(e){ mdMap[e.id] = evMarkdownOne(e); });
+
+    const pool = EV.filter(function(e){ return !e.chainOnly; });
+    const byTier = { normal: 0, rare: 0, ultra: 0 };
+    let untiered = 0;
+    pool.forEach(function(e){ if (byTier[e.tier] != null) byTier[e.tier]++; else untiered++; });
+
+    let h = '<div class="card"><h2>活动</h2>'
+      + '<div class="hint">事件库按 activity 分组。当前活动决定下面的统计、事件列表与仿写包内容；切到别的活动可复用同一套规范。</div>'
+      + '<div class="row-actions"><select id="evActSel" style="max-width:260px">'
+      + acts.map(function(a){
+          return '<option value="' + esc(a) + '"' + (a === evActivity ? " selected" : "") + '>'
+            + esc((EV_ACT_NAME[a] || a) + "（" + a + "）") + '</option>';
+        }).join("")
+      + '</select></div></div>';
+
+    h += '<div class="counts">'
+      + '<div class="stat"><div class="n">' + EV.length + '</div><div class="l">' + esc(EV_ACT_NAME[evActivity] || evActivity) + '事件总数</div></div>'
+      + '<div class="stat"><div class="n">' + byTier.normal + '</div><div class="l">普通 60%</div></div>'
+      + '<div class="stat"><div class="n">' + byTier.rare + '</div><div class="l">稀有 30%</div></div>'
+      + '<div class="stat"><div class="n">' + byTier.ultra + '</div><div class="l">罕见 10%</div></div>'
+      + '<div class="stat"><div class="n">' + untiered + '</div><div class="l">未分档（旧事件）</div></div>'
+      + '<div class="stat"><div class="n">' + (EV.length - pool.length) + '</div><div class="l">链式专属</div></div>'
+      + '</div>';
+
+    h += '<div class="card"><h2>仿写包（直接复制给 GPT）</h2>'
+      + '<div class="hint">内容 = 数据结构规范 + 占位符 + 结果键 + 写作约束 + 仿写任务 + 全部现有事件全文。整段复制粘贴给模型即可；产出的 JS 数组粘回 <span class="mono">js/narrative/mining-events.js</span> 的 <span class="mono">EVENTS</span> 里，并给 <span class="mono">index.html</span> 的 <span class="mono">mining-events.js?v=</span> 加一。</div>'
+      + '<div class="row-actions">'
+      + '<button class="btn" id="evCopyAll">复制全部（规范 + 事件）</button>'
+      + '<button class="btn ghost" id="evCopySchema">只复制规范</button>'
+      + '<span class="pill">' + mdAll.length.toLocaleString("en-US") + ' 字符</span>'
+      + '</div>'
+      + '<div class="copybox" style="margin-top:10px"><textarea id="evAllBox" readonly rows="10"></textarea></div>'
+      + '</div>';
+
+    h += '<div class="card"><h2>现有事件（只读，来源 narrative/events.js + mining-events.js）</h2>'
+      + '<div class="hint">正文保留占位符原文，不做插值——插值只在游戏运行时发生。按档位分组，档内顺序即抽取池顺序。</div></div>';
+
+    ["normal", "rare", "ultra"].forEach(function(t){
+      const sub = EV.filter(function(e){ return (e.tier || "") === t; });
+      if (!sub.length) return;
+      h += '<div class="card"><h2>' + evTierPill(t) + ' <span style="font-weight:600">' + (EV_TIER_NAME[t] || t) + '档</span>'
+        + ' <span class="pill">' + sub.length + ' 条 · 档内各 ' + Math.round(100 / sub.length) + '%</span></h2>';
+      sub.forEach(function(e){ h += evCardHtml(e, mdMap); });
+      h += '</div>';
+    });
+    const rest = EV.filter(function(e){ return !e.tier; });
+    if (rest.length) {
+      h += '<div class="card"><h2>未分档（按 weight 抽取）</h2>';
+      rest.forEach(function(e){ h += evCardHtml(e, mdMap); });
+      h += '</div>';
+    }
+
+    p.innerHTML = h;
+    const box = document.getElementById("evAllBox");
+    if (box) box.value = mdAll;
+    document.getElementById("evCopyAll").addEventListener("click", function(){ evCopy(mdAll, "已复制仿写包（" + EV.length + " 条事件）"); });
+    document.getElementById("evCopySchema").addEventListener("click", function(){ evCopy(evSchemaDoc(), "已复制仿写规范"); });
+    const sel = document.getElementById("evActSel");
+    if (sel) sel.addEventListener("change", function(){ evActivity = sel.value; renderEvents(); });
+    p.querySelectorAll("[data-copy-ev]").forEach(function(b){
+      b.addEventListener("click", function(){
+        const id = b.dataset.copyEv;
+        evCopy(mdMap[id] || "", "已复制：" + id);
+      });
+    });
+  }
+
+  // 没有实质结算的分支（如「有惊无险」）只显示文案摘要，避免表格里出现孤零零的「无」。
+  function evResultText(p){
+    if (!p) return "仅文案";
+    const t = evPayloadText(p);
+    if (t && t !== "无") return t;
+    if (p.lines && p.lines.length) {
+      const s = p.lines.join(" / ");
+      return "仅文案：" + (s.length > 34 ? s.slice(0, 34) + "…" : s);
+    }
+    return "仅文案";
+  }
+
+  function evCardHtml(ev, mdMap){
+    const sec = ev.secLevels ? ' <span class="pill">限 ' + esc(ev.secLevels.join(" / ")) + '</span>' : "";
+    const ch = ev.chainOnly ? ' <span class="pill major">仅链式</span>' : "";
+    let h = '<div style="border-top:1px solid var(--line);padding:10px 0 4px;margin-top:8px">'
+      + '<div style="display:flex;gap:8px;align-items:baseline;flex-wrap:wrap;margin-bottom:4px">'
+      + '<b>' + esc(ev.title) + '</b>'
+      + '<span class="mono" style="color:var(--muted)">' + esc(ev.id) + '</span>'
+      + evTierPill(ev.tier) + sec + ch
+      + '<span class="spacer" style="flex:1"></span>'
+      + '<button class="btn sm ghost" data-copy-ev="' + esc(ev.id) + '">复制本条</button>'
+      + '</div>';
+    h += (ev.lines || []).map(function(l){ return '<div style="color:var(--muted);font-size:12.5px;margin:3px 0">' + esc(l) + '</div>'; }).join("");
+    if (ev.options && ev.options.length) {
+      h += '<table style="margin-top:8px"><thead><tr><th style="width:26%">选项</th><th style="width:22%">门槛</th><th style="width:20%">成功率</th><th>结果</th></tr></thead><tbody>';
+      ev.options.forEach(function(o){
+        const rq = evRequireText(o.require);
+        let res;
+        if (o.success || o.fail) {
+          res = '<div><b>成功</b>：' + esc(evResultText(o.success)) + '</div>'
+              + '<div><b>失败</b>：' + esc(evResultText(o.fail)) + '</div>';
+        } else {
+          res = esc(evResultText(o.dels));
+        }
+        h += '<tr><td><b>' + esc(o.label) + '</b></td>'
+          + '<td>' + (rq ? esc(rq) : '<span style="color:var(--muted)">—</span>') + '</td>'
+          + '<td>' + esc(evChanceText(o)) + '</td>'
+          + '<td>' + res + '</td></tr>';
+      });
+      h += '</tbody></table>';
+    } else {
+      h += '<div style="color:var(--muted);font-size:12px;margin-top:6px">无选项（命中即自动结算）</div>';
+    }
+    h += '</div>';
+    return h;
+  }
+
   // ---------- 导出 ----------
   function jsLiteral(arr){ return "const X = " + JSON.stringify(arr,null,2) + ";"; }
   function exportPanel(){
@@ -1563,6 +1901,7 @@
     else if(name==="backstory") renderBackstories();
     else if(name==="personality") renderPersonalities();
     else if(name==="art") renderArt();
+    else if(name==="events") renderEvents();
     paneRenderedOnce[name]=true;
   }
   document.querySelectorAll("#tabbar button").forEach(b=>b.addEventListener("click",()=>{
@@ -1584,7 +1923,7 @@
   const _h=(location.hash||"").replace("#","");
   let _startPane="overview", _startArt=null;
   if(_h.indexOf("art:")===0){ _startPane="art"; _startArt=_h.slice(4); }
-  else if(["overview","factions","traits","backstory","personality","art"].includes(_h)) _startPane=_h;
+  else if(["overview","factions","traits","backstory","personality","art","events"].includes(_h)) _startPane=_h;
   if(_startArt && ["contact","npc","aug","guide"].includes(_startArt)) artSub=_startArt;
 
   // 同步提示条：明确告诉用户「后台条数比代码少」是被自动补回来的
