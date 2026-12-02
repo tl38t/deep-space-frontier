@@ -275,6 +275,21 @@
       }
     } catch (e) { /* 实例表迁移失败不阻断读档 */ }
     const Ships = (typeof window !== "undefined" && window.NSK && window.NSK.Data) ? window.NSK.Data.Ships : null;
+    // 舰船强化改挂船实例（2026-12-02，幂等）：成员级 enhancementLevel → 其驾驶船的 enhancementLevel。
+    //   真源改为 state.ships[i].enhancementLevel（对齐 1 代 instance.enhancementLevel）；
+    //   先跑 Fleet.ensure 保证每人有船且 shipUid 有效，再搬迁，避免旧档等级白丢；
+    //   搬完 delete 成员字段，杜绝两本账。必须早于下面 maxHpOf 的调用，否则读档首帧按 0 级算上限。
+    try {
+      const FleetMod = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Fleet : null;
+      if (FleetMod && FleetMod.ensure) FleetMod.ensure(s);
+      for (const m of s.members) {
+        if (typeof m.enhancementLevel === "number" && m.enhancementLevel > 0) {
+          const ship = (Array.isArray(s.ships) ? s.ships : []).find(x => x && x.id === m.shipUid);
+          if (ship && !(Number(ship.enhancementLevel) > 0)) ship.enhancementLevel = Math.floor(m.enhancementLevel);
+        }
+        delete m.enhancementLevel;
+      }
+    } catch (e) { /* 迁移失败不阻断读档 */ }
     // 伴生矿/气 rig 掷骰计数器（1 代 miningRichChance/gasRichChance）：旧档幂等补 0，不升版本。
     if (typeof s.richCounter !== "number" || !isFinite(s.richCounter) || s.richCounter < 0) s.richCounter = 0;
     for (const m of s.members) {
@@ -309,10 +324,12 @@
         const hp = Ships ? (Ships.maxHpOf ? Ships.maxHpOf(m) : Ships.maxHp(m.shipId)) : { shield: 100, armor: 100, structure: 100 };
         m.hp = { shield: hp.shield, armor: hp.armor, structure: hp.structure };
       }
-      // 舰船装配（2026-10-31）：旧档成员补 fitted/enhancementLevel，避免 UI 读 undefined
+      // 舰船装配（2026-10-31）：旧档成员补 fitted，避免 UI 读 undefined
+      //   ⚠️ enhancementLevel 已于 2026-12-02 迁到船实例（见上方迁移块）。
+      //   这里**不删**成员字段：万一 Fleet 未加载导致迁移没跑，保留原值比丢等级安全
+      //   （读点已全部改走 Ships.enhLevelOf，残留字段不会被误读）。
       if (!m.fitted || typeof m.fitted !== "object") m.fitted = { high: [], mid: [], low: [], rig: [] };
       for (const slot of ["high", "mid", "low", "rig"]) if (!Array.isArray(m.fitted[slot])) m.fitted[slot] = [];
-      if (typeof m.enhancementLevel !== "number") m.enhancementLevel = 0;
       // 装配槽数不得超过该舰槽位布局（防御手改/旧档越界）；溢出按 1 代「越界回收」退回库存
       if (Ships && Ships.slotLayout) {
         const layout = Ships.slotLayout(m.shipId);

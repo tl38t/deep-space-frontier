@@ -1096,6 +1096,9 @@
     const members = st.members || [];
     if (!members.length) return '<div class="wb-empty">名册为空，先到「招募」征募成员。</div>';
     const eqMode = cur.enhMode === "equip";
+    // 强化等级挂在船实例上（2026-12-02）：界面显示「这艘船的强化等级」，不是成员等级。
+    const shipInstOf = (mm) => (st.ships || []).find(x => x && x.id === mm.shipUid) || null;
+    const enhOf = (mm) => { const si = shipInstOf(mm); return si ? (Math.max(0, Math.floor(Number(si.enhancementLevel) || 0))) : 0; };
     let h = '<div class="wb-tabs wb-enh-mode">'
       + '<span class="wb-tab' + (eqMode ? '' : ' on') + '" data-act="workbench:enhmode:ship">强化舰船</span>'
       + '<span class="wb-tab' + (eqMode ? ' on' : '') + '" data-act="workbench:enhmode:equip">强化装备</span>'
@@ -1109,7 +1112,7 @@
       const dis = busy ? ' dis' : '';
       h += '<button class="wb-recipe' + sel + dis + '" data-act="workbench:enhsel:' + m.id + '">'
         + '<div class="wb-r1">' + CTX.esc(m.name) + ' · ' + (ship ? CTX.esc(ship.name) : '?')
-        + ' <span class="dim">强化 Lv' + (m.enhancementLevel || 0) + '</span></div>'
+        + ' <span class="dim">强化 Lv' + enhOf(m) + '</span></div>'
         + '<div class="wb-r2">' + (busy ? '出勤/维修中，不可强化' : '点击选择') + '</div>'
         + '</button>';
     }
@@ -1119,11 +1122,19 @@
       h += equipEnhanceDetail(st, m);
     } else if (m) {
       const ES = (window.NSK && window.NSK.Engine) ? window.NSK.Engine.ShipEnhancement : null;
-      const ship = Data().Ships.shipById(m.shipId);
-      const curL = m.enhancementLevel || 0;
-      const prev = ES ? ES.getPreview(st, m, m.shipId, curL) : null;
+      const shipInst = shipInstOf(m);
+      if (!shipInst) {
+        h += '<div class="wb-note">该成员尚未配属舰船，无法强化。请先到舰队页配属。</div>';
+        return h;
+      }
+      const shipId = shipInst.shipId;
+      const ship = Data().Ships.shipById(shipId);
+      const curL = enhOf(m);
+      const prev = ES ? ES.getPreview(st, m, shipId, curL) : null;
       h += '<div class="wb-enh-detail">';
-      h += '<div class="wb-sec">强化 ' + CTX.esc(m.name) + ' 的 ' + (ship ? CTX.esc(ship.name) : '') + '：Lv' + curL + ' → Lv' + (curL + 1) + '</div>';
+      h += '<div class="wb-sec">强化「' + (ship ? CTX.esc(ship.name) : '') + '」'
+        + (window.NSK.Engine.Fleet ? '（' + window.NSK.Engine.Fleet.label(shipInst.id) + '）' : '')
+        + '：Lv' + curL + ' → Lv' + (curL + 1) + '</div>';
       if (prev) {
         const cost = prev.cost || {};
         const costHtml = Object.keys(cost).map(k => CTX.resIcon(k) + CTX.resName(k) + ' ×' + cost[k]).join(' ');

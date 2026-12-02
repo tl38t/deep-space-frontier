@@ -282,8 +282,53 @@
       : tplKind;
     // 强化稀有单：1 代没有强化品任务，用固定点数先例（1 代 tacticalTier×(amount/5)）的思路，
     //   按门槛档位 × 星币汇率加成，提议值待标定。
+    //   ⚠️ 舰船强化单实际走 shipEnhanceRewardOf（按沉没成本定价），不走这里；本分支只服务装备单。
     const enhBonus = 1 + Math.max(0, Number(enhance) || 0) * 0.5;
     return Math.max(1, Math.round(rewardPointsOf(tier, material, timeSec, category) * CREDITS_PER_POINT * enhBonus));
+  }
+
+  // ================================================================
+  // 舰船强化单定价（2026-12-02 用户拍板「保留但大幅提价」）
+  // ----------------------------------------------------------------
+  // 为什么不能用材料价值公式：船强化的真实成本是「星币硬烧」——
+  //   单次成本 = 造船料×1 + 星币基数(T1 5万/T2 20万/T3 60万/T4 100万/T5 200万)×N(L)，N(L)=2^floor(L/5)；
+  //   成功率随等级下降（制造 Lv20：38/29/24/20/17%），且**失败料照扣、等级不变**。
+  //   故 0→+5 期望 21.1 次 ≈ T1 船 105.6 万星币，而旧公式只给 2 万 → 差 51 倍，无人承接。
+  // 1 代没有价格锚可抄：星图那条 `+5 精炼泵`换的是试炼进度，不是钱（legion-starmap-pure.html:74）。
+  // ⇒ 本作做成可再生星币单，必须覆盖沉没成本。定价 = 期望沉没星币 × 难度系数。
+  //   · 基准制造技能取 Lv20（中等玩家）；玩家技能更高则净赚，更低则亏——这正是「技能换收益」。
+  //   · 难度系数下限必须 ≥1.0：0.85 会让 D 档单的酬劳低于沉没成本（51.6 万沉没只给 43.9 万），
+  //     那种单没人接，等于白占任务板。D 档保本、S 档溢价 45%。
+  const ENH_BASELINE_ENG = 20;
+  const ENH_DIFF_MULT = { D: 1.00, C: 1.05, B: 1.10, A: 1.25, S: 1.45 };
+  // 期望沉没星币（只算 credits 部分；材料是自产，另行计入溢价空间）。
+  function shipEnhSunkCost(shipId, targetLevel) {
+    const N = (typeof window !== "undefined" && window.NSK) ? window.NSK : null;
+    const D = N && N.Data ? N.Data : null;
+    const E = N && N.Engine ? N.Engine : null;
+    const S = D && D.Ships, ES = E && E.ShipEnhancement, Ch = E && E.EnhancementChance;
+    if (!S || !ES || !Ch || !S.shipById || !S.shipBuildCost) return 0;
+    const ship = S.shipById(shipId);
+    if (!ship) return 0;
+    const tier = ship.classTier || 1;
+    const creditsBase = ({ 1: 50000, 2: 200000, 3: 600000, 4: 1000000, 5: 2000000 })[tier] || 50000;
+    const req = ES.reqOf(shipId);
+    let total = 0;
+    for (let L = 0; L < targetLevel; L++) {
+      const n = ES.N(L);
+      const p = Math.max(0.05, Ch.chance(ENH_BASELINE_ENG, req, L) || 0.05);
+      total += creditsBase * n * (1 / p);
+    }
+    return total;
+  }
+  function shipEnhanceRewardOf(shipId, targetLevel, difficulty, qty) {
+    const lv = Math.max(0, Number(targetLevel) || 0);
+    if (lv <= 0) return 0;
+    const sunk = shipEnhSunkCost(shipId, lv);
+    if (!sunk) return 0;
+    const mult = ENH_DIFF_MULT[difficulty] || 1;
+    // 向上取整：D 档系数 1.0 时不能让四舍五入把酬劳压到沉没成本以下（那单就没人接了）
+    return Math.max(1, Math.ceil(sunk * mult * Math.max(1, Number(qty) || 1)));
   }
 
   // 舰船建造工时（部件配方 dur × 数量之和），带缓存；node 探针的 NSK.Data 上没挂 Ships/Recipes 时降级常量。
@@ -382,15 +427,22 @@
     // 熔炼增产任务：矿材类提交任务有概率标记 smeltBoost → 星币 ×2（声望只由难度档给，不随行情浮动）
     const smeltBoost = tpl.kind === "mineral" && rng() < 0.6;
     const boostMult = smeltBoost ? 2 : 1;
-    // 强化装备稀有单：tierHint≥3 的提交模板，10% 概率改为 +3~+5 门槛单
-    //   （1 代星图唯一实例是 +5；+3/+4 为本作扩展梯度，待标定）。
+    // 强化资产稀有单：tierHint≥3 的装备/舰船提交模板，10% 概率改为 +3~+5 门槛单。
+    //   · 1 代星图生效配置里船单全是 +0，唯一强化单是装备 +5（legion-starmap-pure.html:67-74）；
+    //     API 本身支持 reqShip(minEnhancement)（legion-starmap-trial.js:1489），
+    //     本作 2026-12-02 把强化等级搬回船实例后，船单也具备可判定的强化字段，故一并对齐。
+    //   · +3/+4 为梯度扩展，待标定。
     let enhance = 0;
-    if (tpl.kind === "equipment" && tierHint >= 3 && rng() < 0.10) {
+    if ((tpl.kind === "equipment" || tpl.kind === "ship") && tierHint >= 3 && rng() < 0.10) {
       enhance = ENHANCE_TIERS[Math.floor(rng() * ENHANCE_TIERS.length)];
     }
     const reward = {
-      // 1 代建设点公式：确定性点数（含类别倍率）× 汇率。熔炼增产的 ×2 是本作既有活动，保留。
-      credits: creditsOf(difficulty, tpl.kind, item, qty, enhance) * boostMult,
+      // 舰船强化单：按「强化沉没成本 × 难度系数」定价（见 shipEnhanceRewardOf 注释），
+      //   因为它的真实成本是星币硬烧 + 失败料照扣，材料价值公式会低估 50 倍。
+      // 其余品类：1 代建设点公式（含类别倍率）× 汇率；熔炼增产的 ×2 只作用于矿材单。
+      credits: (tpl.kind === "ship" && enhance > 0)
+        ? shipEnhanceRewardOf(item, enhance, difficulty, qty)
+        : creditsOf(difficulty, tpl.kind, item, qty, enhance) * boostMult,
       // 声望只由难度档给，熔炼增产的双倍只作用于星币（声望是关系凭证，不该被行情放大）
       rep: repOfTier(difficulty),
     };
@@ -429,5 +481,5 @@
     return id;
   }
 
-  return { FACTIONS, factionById, generateQuest, TEMPLATES, ENHANCE_TIERS };
+  return { FACTIONS, factionById, generateQuest, TEMPLATES, ENHANCE_TIERS, shipEnhSunkCost, shipEnhanceRewardOf };
 });

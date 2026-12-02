@@ -472,7 +472,7 @@
     for (const m of (state.members || [])) {
       if (!m || m.destroyed || !m.hp) continue;
       const cap = Ships.maxHpOf(m, state);   // 含 rig 谐振容量（1 代 priority50 乘区）
-      const base = Ships.maxHp(m.shipId, m.enhancementLevel);   // 不含技能容量的旧上限 = 满血判据
+      const base = Ships.maxHp(m.shipId, Ships.enhLevelOf ? Ships.enhLevelOf(state, m) : 0);   // 不含技能容量的旧上限 = 满血判据
       for (const k of ["shield", "armor", "structure"]) {
         const c = cap[k] || 0;
         const b = base[k] || 0;

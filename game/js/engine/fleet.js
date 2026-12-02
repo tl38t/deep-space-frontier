@@ -65,6 +65,9 @@
       status: "idle",
       nodeId: (state && state.base) ? state.base.nodeId : null,
       memberId: memberId || null,
+      // 舰船强化等级（2026-12-02）：单一真源在船实例上，对齐 1 代 actions.js:1913
+      // `instance.enhancementLevel`。成员不再持有该字段——换船不会把等级带走。
+      enhancementLevel: 0,
     };
   }
 
@@ -75,7 +78,13 @@
     if (!Array.isArray(state.ships)) state.ships = [];
     const members = Array.isArray(state.members) ? state.members : [];
     const byId = {};
-    for (const s of state.ships) if (s && s.id) byId[s.id] = s;
+    for (const s of state.ships) {
+      if (!s || !s.id) continue;
+      byId[s.id] = s;
+      // 强化等级补 0（含库存船）：船是独立资产，库存船同样可以有强化等级
+      if (typeof s.enhancementLevel !== "number" || !isFinite(s.enhancementLevel) || s.enhancementLevel < 0) s.enhancementLevel = 0;
+      else s.enhancementLevel = Math.floor(s.enhancementLevel);
+    }
 
     for (const m of members) {
       if (!m.shipId) m.shipId = "rookie_corvette";
@@ -97,6 +106,13 @@
       if (m.destroyed) ship.status = "lost";
       else if (ship.status === "lost") ship.status = "idle";
       m.shipUid = ship.id;
+      // 旧档迁移（2026-12-02，幂等）：成员级强化等级搬到其驾驶的船上，随后删除成员字段。
+      // 只在成员字段存在时动作；搬过一次后字段消失，再调 ensure 不会重复累加。
+      if (typeof m.enhancementLevel === "number" && m.enhancementLevel > 0
+          && !(Number(ship.enhancementLevel) > 0)) {
+        ship.enhancementLevel = Math.floor(m.enhancementLevel);
+      }
+      delete m.enhancementLevel;
     }
 
     // 孤儿船：主人在名册里已不存在（被解雇）→ 收回库存，别让船跟着幽灵绑定
@@ -110,9 +126,11 @@
   }
 
   // ---- 三防按损伤比例迁移到新船上限 ----
-  function carryHp(m, oldShipId) {
-    const from = maxHp(oldShipId, m.enhancementLevel);
-    const to = maxHp(m.shipId, m.enhancementLevel);
+  // 强化等级挂在船实例上（2026-12-02），换船时取「旧船等级 → 新船等级」分别算上限，
+  // 等级本身不跟着人走（1 代 instance.enhancementLevel 口径）。
+  function carryHp(m, oldShipId, oldLvl, newShipId, newLvl) {
+    const from = maxHp(oldShipId, oldLvl || 0);
+    const to = maxHp(newShipId != null ? newShipId : oldShipId, newLvl || 0);
     const ratio = (k) => (from[k] > 0 ? Math.max(0, Math.min(1, (m.hp[k] || 0) / from[k])) : 1);
     const r = { shield: ratio("shield"), armor: ratio("armor"), structure: ratio("structure") };
     m.hp = {
@@ -166,6 +184,9 @@
     const prev = target.memberId ? (state.members || []).find(x => x.id === target.memberId) : null;
     const oldShipId = m.shipId;
     const prevOldShipId = prev && prev.id !== m.id ? prev.shipId : null;
+    // 强化等级跟着船走（2026-12-02）：记录两艘船各自的等级，迁移 hp 时各取各的上限。
+    const myLvl = myShip ? (Number(myShip.enhancementLevel) || 0) : 0;
+    const tgtLvl = Number(target.enhancementLevel) || 0;
 
     // 1) 重排归属
     target.memberId = m.id;
@@ -181,10 +202,11 @@
     target.nodeId = state.base ? state.base.nodeId : target.nodeId;
 
     // 2) 三防按比例迁移 + 槽位溢出回收（先迁移 hp 再回收装备，顺序无关但都要做）
-    carryHp(m, oldShipId);
+    carryHp(m, oldShipId, myLvl, m.shipId, tgtLvl);
     reclaimOverflow(state, m);
     if (prev && prev.id !== m.id && prevOldShipId) {
-      carryHp(prev, prevOldShipId);
+      // 交换：prev 接手 myShip（用 myLvl）；若 prev 被踢回库存（无新船）则沿用 target 等级。
+      carryHp(prev, prevOldShipId, tgtLvl, prev.shipId, prev.shipUid ? myLvl : tgtLvl);
       reclaimOverflow(state, prev);
     }
     return {
@@ -206,7 +228,7 @@
     }
     for (const m of (state.members || [])) {
       if (m.destroyed || !m.hp) continue;
-      const mx = maxHp(m.shipId, m.enhancementLevel);
+      const mx = maxHp(m.shipId, Data.Ships.enhLevelOf(state, m));
       if (m.hp.shield < mx.shield || m.hp.armor < mx.armor || m.hp.structure < mx.structure) damaged++;
     }
     return { total: list.length, crewed: crewed, stock: stock, lost: lost, damaged: damaged };
@@ -219,7 +241,7 @@
     for (const s of shipsOf(state)) {
       const def = Data.Ships.shipById(s.shipId) || null;
       const owner = s.memberId ? ((state.members || []).find(x => x.id === s.memberId) || null) : null;
-      const mx = def ? maxHp(s.shipId, owner ? owner.enhancementLevel : 0) : null;
+      const mx = def ? maxHp(s.shipId, s.enhancementLevel) : null;
       const layout = Data.Ships.slotLayout(s.shipId);
       const fitted = owner && owner.fitted ? owner.fitted : null;
       const used = {};
@@ -228,6 +250,7 @@
         id: s.id, shipId: s.shipId, name: s.name || (def ? def.name : s.shipId),
         label: label(s.id), tier: def ? def.classTier : 1, def: def,
         status: s.status || "idle", owner: owner,
+        enhancementLevel: Number(s.enhancementLevel) || 0,
         hp: owner ? owner.hp : (mx ? { shield: mx.shield, armor: mx.armor, structure: mx.structure } : null),
         max: mx, layout: layout, used: used,
         fittedCount: used.high + used.mid + used.low + used.rig,
@@ -249,6 +272,16 @@
     return shipsOf(state).filter(s => !s.memberId && s.status !== "lost");
   }
 
+  // 成员当前驾驶的船实例 / 该船强化等级（2026-12-02 单一真源 = 船实例）
+  function shipOf(state, member) {
+    ensure(state);
+    return Data.Ships.shipInstanceOf(state, member);
+  }
+  function enhLevelOf(state, member) {
+    if (!state || !Data || !Data.Ships) return 0;
+    return Data.Ships.enhLevelOf(state, member);
+  }
+
   // 可接收舰船的成员（给「配属」选择器用）
   function assignableMembers(state) {
     return (state.members || []).filter(m => !m.destroyed && !BUSY_STATUS[m.status]);
@@ -257,6 +290,6 @@
   return {
     SLOTS, BUSY_STATUS,
     ensure, assign, summary, rows, stockShips, assignableMembers,
-    label, newShip, maxHp,
+    label, newShip, maxHp, shipOf, enhLevelOf,
   };
 });

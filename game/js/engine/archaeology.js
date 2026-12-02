@@ -87,7 +87,9 @@
       const shipCfg = Data && Data.Ships ? Data.Ships.shipById(m.shipId) : null;
       shipScan = (shipCfg && (shipCfg.archaeologyScanStrength || (shipCfg.bonuses && shipCfg.bonuses.archaeologyScanStrength))) || 0;
       if (ShipEnh) {
-        const enh = ShipEnh.getBonuses(m.shipId, m.enhancementLevel || 0);
+        // 2026-12-02：强化等级从船实例读（Ships.enhLevelOf），成员字段已作废
+        const enhLvl = (Data && Data.Ships && Data.Ships.enhLevelOf) ? Data.Ships.enhLevelOf(s, m) : 0;
+        const enh = ShipEnh.getBonuses(m.shipId, enhLvl);
         shipMul = (enh && enh.archaeologyScanMultiplier) || 1;
       }
     }

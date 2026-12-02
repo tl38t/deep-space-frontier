@@ -255,9 +255,11 @@
     const _D = _Data();
     const _shipDef = (_D && _D.Ships && _D.Ships.shipById && m.shipId) ? _D.Ships.shipById(m.shipId) : null;
     const shipB = (_shipDef && _shipDef.bonuses) || {};
-    // ② 强化系统：成员舰船强化等级的伤害倍率（damageMultiplier）。惰性取 ShipEnhancement（晚注册安全）。
+    // ② 强化系统：船实例强化等级的伤害倍率（damageMultiplier）。惰性取 ShipEnhancement（晚注册安全）。
+    //   2026-12-02：等级改从船实例读（Ships.enhLevelOf），成员字段已作废。
     const SE = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.ShipEnhancement : null;
-    const enhDmg = (SE && m && m.enhancementLevel) ? SE.getBonuses(m.shipId, m.enhancementLevel).damageMultiplier : 1;
+    const _enhLvl = (_D && _D.Ships && _D.Ships.enhLevelOf) ? _D.Ships.enhLevelOf(state, m) : 0;
+    const enhDmg = (SE && _enhLvl > 0) ? SE.getBonuses(m.shipId, _enhLvl).damageMultiplier : 1;
     const slots = ["high", "mid", "low", "rig"];
     const EI = (typeof window !== "undefined" && window.NSK && window.NSK.Core)
       ? window.NSK.Core.EquipInstances : null;

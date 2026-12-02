@@ -433,6 +433,23 @@
       structure: s.hp.structure * (1 + (b.structureCapacity || 0)) * (1 + c) * (1 + (rc.structureCapacityPercent || 0)) * sp("structure") * ip("structure") * enh,
     };
   }
+  // ---- 成员的舰船实例 / 强化等级（2026-12-02 单一真源改为船实例）----
+  // 背景：本作 2026-11-10 舰船强化首版把等级存在成员身上（m.enhancementLevel），
+  //   导致「换船把强化等级带过去」——低阶船练级、高阶船白嫖，且库存船没有强化属性，
+  //   交付/拆解都无法表达「这艘是 +N」。1 代挂在船实例（actions.js:1900/1913
+  //   instance.enhancementLevel、selectors.js:522、legion-starmap-trial.js:1489），
+  //   故此处把真源搬回 state.ships[i].enhancementLevel，成员侧字段作废（见 store.js 迁移）。
+  function shipInstanceOf(state, member) {
+    if (!state || !member || !member.shipUid || !Array.isArray(state.ships)) return null;
+    for (const s of state.ships) if (s && s.id === member.shipUid) return s;
+    return null;
+  }
+  // 成员当前驾驶船的强化等级；无船视为 0（招募期临时对象、无 state 的 UI 快照同此）。
+  function enhLevelOf(state, member) {
+    const s = shipInstanceOf(state, member);
+    return s ? Math.max(0, Math.floor(Number(s.enhancementLevel) || 0)) : 0;
+  }
+
   // 成员级三围上限：maxHp + 防御技能容量 + rig 谐振容量。
   //   可选 state：有则读装配 rig 的 *CapacityPercent（1 代 rig 容量走 priority50 独立乘区）；
   //   无 state（招募期临时对象、UI 快照）时退化为零加成，行为与改造前完全一致。
@@ -457,7 +474,7 @@
       armor: T.researchHpMult(state, "armor"),
       structure: T.researchHpMult(state, "structure"),
     } : null;
-    return maxHp(m.shipId, m.enhancementLevel, bonus, rigCap, (function () {
+    return maxHp(m.shipId, enhLevelOf(state, m), bonus, rigCap, (function () {
       // 植入体三围乘区（1 代 getImplantBonuses().hpCap，账号级全船生效）
       const I = (eng && eng.Implants) ? eng.Implants : null;
       if (!I || !state) return null;
@@ -501,7 +518,8 @@
     return out;
   }
 
-  return { SHIPS, BODY_LEVELS, bodyLevelPlan, canBuildAt, shipsAtLevel, shipById, maxHp, maxHpOf, upgradeCost, ENERGY_OUTPUT,
+  return { SHIPS, BODY_LEVELS, bodyLevelPlan, canBuildAt, shipsAtLevel, shipById, maxHp, maxHpOf,
+    shipInstanceOf, enhLevelOf, upgradeCost, ENERGY_OUTPUT,
     SHIP_MATERIAL_COST, shipMaterialCost, shipBuildCost,
     SHIP_BLUEPRINT_DEFS, shipBlueprintDef, shipNeedsBlueprint,
     SLOT_LAYOUT, slotLayout, totalSlots,

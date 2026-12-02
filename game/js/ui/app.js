@@ -1906,7 +1906,9 @@
       html += '<article class="fleet-card t' + r.tier + (lost ? " lost" : "") + (dmg && !lost ? " dmg" : "") + '">'
         + '<div class="fc-head">' + shipGlyph(r.tier)
         + '<div class="fc-id"><b>' + esc(r.def ? r.def.name : r.name) + '</b>'
-        + '<small>' + esc(r.label) + ' · T' + r.tier + ' · ' + esc(tierCn) + '</small></div>'
+        + '<small>' + esc(r.label) + ' · T' + r.tier + ' · ' + esc(tierCn)
+        + (r.enhancementLevel > 0 ? ' · <b class="fc-enh">+' + r.enhancementLevel + '</b>' : '')
+        + '</small></div>'
         + '<div class="fc-tags">' + tag + '</div></div>';
 
       // 三防：有主 → 真实值；库存/损失 → 满值灰显（让玩家看到这艘船的上限）
@@ -2779,12 +2781,15 @@
       const d = Data.Equipment.byId(q.item); if (d && d.name) itemName = d.name;
     }
     const typeLabel = q.source === "ship" ? "舰船交付" : q.source === "equipment" ? "装备交付" : "物资交付";
+    // 资产类任务（船/装备）的库存口径是「可交付实例数」，不是资源数量，文案与单位随之区分
+    const actLabel = q.source === "ship" ? "交付舰船" : q.source === "equipment" ? "交付装备" : "交付物资";
+    const unit = q.source === "ship" ? " 艘" : q.source === "equipment" ? " 件" : "";
     return '<article class="fac-mission-card fac-mission-delivery">'
       + '<div class="fac-mission-top"><span class="fac-mission-type">' + typeLabel + '</span>' + diffBadge(q) + '<span class="fac-mission-code">SUPPLY / ' + esc(q.item || "CARGO") + '</span></div>'
       + '<h4>交付 ' + esc(itemName) + (q.enhance ? ' <span class="fac-enh-tag">+' + q.enhance + '</span>' : '') + '</h4>'
       + '<p>' + esc(q.desc || "提交指定物资以换取势力报酬。") + '</p>'
-      + '<div class="fac-stock"><div><span>库存进度</span><b>' + fmt(have) + ' / ' + fmt(q.qty) + '</b></div><i><b style="width:' + progress + '%"></b></i></div>'
-      + '<div class="fac-mission-bottom">' + reward + '<button class="sm primary" data-act="deliver:' + esc(f.id) + ':' + esc(q.id) + '"' + (can ? "" : " disabled") + '>交付物资</button></div>'
+      + '<div class="fac-stock"><div><span>' + (asset ? "可交付" : "库存进度") + '</span><b>' + fmt(have) + ' / ' + fmt(q.qty) + unit + '</b></div><i><b style="width:' + progress + '%"></b></i></div>'
+      + '<div class="fac-mission-bottom">' + reward + '<button class="sm primary" data-act="deliver:' + esc(f.id) + ':' + esc(q.id) + '"' + (can ? "" : " disabled") + '>' + actLabel + '</button></div>'
       + '</article>';
   }
 

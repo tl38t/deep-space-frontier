@@ -758,7 +758,13 @@
     if (m.status === "dispatched" || m.status === "traveling" || m.status === "repairing")
       return { ok: false, err: "成员正在出勤/维修，回港后才能强化" };
     const Ship = Data.Ships;
-    const ship = Ship.shipById(m.shipId);
+    // 2026-12-02：强化对象是「成员驾驶的那艘船」（船实例），不是成员本人。
+    //   等级挂在 state.ships[i].enhancementLevel（1 代 instance.enhancementLevel 口径），
+    //   换船不会把等级带走，库存船也保留自己的等级。
+    const shipInst = Ship.shipInstanceOf ? Ship.shipInstanceOf(state, m) : null;
+    if (!shipInst) return { ok: false, err: "该成员尚未配属舰船" };
+    const shipId = shipInst.shipId;
+    const ship = Ship.shipById(shipId);
     if (!ship) return { ok: false, err: "舰船不存在" };
     if (ship.requiresTech != null && techLevelOf(state, ship.requiresTech) < 1)
       return { ok: false, err: "需先完成科技「" + techNameOf(ship.requiresTech) + "」" };
@@ -766,16 +772,16 @@
     if (manufactureUsed(state) >= plan.manufacture) return { ok: false, err: "总装船坞槽位已满（需升级舰基）" };
     const ES = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.ShipEnhancement : null;
     if (!ES) return { ok: false, err: "强化系统未就绪" };
-    const curL = m.enhancementLevel || 0;
-    const cost = ES.getCost(state, m, m.shipId, curL); // 升到 curL+1 的成本
+    const curL = Math.max(0, Math.floor(Number(shipInst.enhancementLevel) || 0));
+    const cost = ES.getCost(state, m, shipId, curL); // 升到 curL+1 的成本
     if (!canAfford(state.res, cost)) return { ok: false, err: "材料/星币/泰坦料不足" };
     spend(state.res, cost);
     const Base = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Base : null;
     const durationMult = Base && Base.queueDurationMultiplier ? Base.queueDurationMultiplier(state, "manufacture") : 1;
     const dur = 30 * durationMult; // 短耗时（提议 30s，待标定）：与造船同构但快得多
     const q = state.base.industry.enhanceQueue || (state.base.industry.enhanceQueue = []);
-    q.push({ memberId: memberId, shipId: m.shipId, level: curL, fromLevel: curL, toLevel: curL + 1, repeat: repeat || 1, dur: dur, startedAt: Date.now(), done: 0 });
-    return { ok: true, fromLevel: curL, toLevel: curL + 1 };
+    q.push({ memberId: memberId, shipUid: shipInst.id, shipId: shipId, level: curL, fromLevel: curL, toLevel: curL + 1, repeat: repeat || 1, dur: dur, startedAt: Date.now(), done: 0 });
+    return { ok: true, fromLevel: curL, toLevel: curL + 1, shipUid: shipInst.id };
   }
 
   // 结算强化队列：到点掷骰（确定性 rng，在线/离线一致），成功升级并放大 HP、给 manufacture 经验；失败等级不变（料已扣）。
@@ -799,13 +805,20 @@
         const elapsed = (now - it.startedAt) / 1000;
         if (elapsed < effDur(it)) break;
         const m = (state.members || []).find(x => x.id === it.memberId);
-        const ship = Data.Ships.shipById(it.shipId);
-        if (!m || !ship) { keep = false; break; } // 成员/舰船丢失：丢弃该项（零副作用）
+        // 强化对象是船实例（2026-12-02）：优先按队列项的 shipUid 定位；
+        //   旧档在途队列项没有 shipUid 时，退化为「执行者当前驾驶的船」。
+        const shipInst = it.shipUid
+          ? (state.ships || []).find(x => x && x.id === it.shipUid) || null
+          : (m && Data.Ships.shipInstanceOf ? Data.Ships.shipInstanceOf(state, m) : null);
+        if (!m || !shipInst) { keep = false; break; } // 成员/舰船丢失：丢弃该项（零副作用）
+        const shipId = shipInst.shipId;
+        const ship = Data.Ships.shipById(shipId);
+        if (!ship) { keep = false; break; }
         const ES = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.ShipEnhancement : null;
         const Ch = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.EnhancementChance : null;
         if (!ES || !Ch) { keep = false; break; }
-        const curL = it.level;
-        const req = ES.reqOf(it.shipId);
+        const curL = Math.max(0, Math.floor(Number(shipInst.enhancementLevel) || 0));
+        const req = ES.reqOf(shipId);
         const eng = ES.memberSkillLevel(m, "manufacture");
         const pc = Ch.chance(eng, req, curL);
         // 确定性掷骰：seed 由 rngSeed + startedAt + 已完成次数 派生（与 processQueue 双击骰同口径，在线离线一致）
@@ -813,12 +826,15 @@
         const rng = Core.makeRng(seed);
         const ok = rng() < pc;
         if (ok) {
-          const oldMult = ES.getBonuses(it.shipId, curL).hpMultiplier;
-          const newMult = ES.getBonuses(it.shipId, curL + 1).hpMultiplier;
+          const oldMult = ES.getBonuses(shipId, curL).hpMultiplier;
+          const newMult = ES.getBonuses(shipId, curL + 1).hpMultiplier;
           const ratio = oldMult > 0 ? newMult / oldMult : 1;
-          // HP 上限随强化放大（本作 m.hp 满血即上限，故直接按比例放大当前值）
-          m.hp.shield *= ratio; m.hp.armor *= ratio; m.hp.structure *= ratio;
-          m.enhancementLevel = curL + 1;
+          shipInst.enhancementLevel = curL + 1;
+          // HP 上限随「船」的强化放大：只放大这艘船当前驾驶员的 hp（库存船无人可放大）。
+          // 执行强化的成员未必是驾驶员（将来允许给库存船强化时），故按 shipInst.memberId 反查。
+          const pilot = shipInst.memberId
+            ? (state.members || []).find(x => x.id === shipInst.memberId) || null : null;
+          if (pilot && pilot.hp) { pilot.hp.shield *= ratio; pilot.hp.armor *= ratio; pilot.hp.structure *= ratio; }
           it.level = curL + 1;
           // 总装坞制造经验（与 buildShip 同口径）：发给驻舱者，走 manufacture 技能
           const Sx = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Settle : null;
@@ -829,15 +845,15 @@
               Sx.grantBatchXp(state, w.member, w.skill, xpAmt);
             }
           }
-          log.push({ memberId: m.id, shipId: it.shipId, level: curL + 1, ok: true });
+          log.push({ memberId: m.id, shipUid: shipInst.id, shipId: shipId, level: curL + 1, ok: true });
         } else {
-          log.push({ memberId: m.id, shipId: it.shipId, level: curL, ok: false }); // 失败：等级不变、料已扣
+          log.push({ memberId: m.id, shipUid: shipInst.id, shipId: shipId, level: curL, ok: false }); // 失败：等级不变、料已扣
         }
         it.done += 1;
         if (it.done >= it.repeat) { keep = false; break; }
         it.startedAt += effDur(it) * 1000;
         // 续批扣下一级成本（失败照扣：同级也扣；成功则扣已晋级后的下一级）
-        const nextCost = ES.getCost(state, m, it.shipId, it.level);
+        const nextCost = ES.getCost(state, m, shipId, Math.max(0, Math.floor(Number(shipInst.enhancementLevel) || 0)));
         if (!canAfford(state.res, nextCost)) { keep = false; break; }
         spend(state.res, nextCost);
       }

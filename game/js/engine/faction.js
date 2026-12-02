@@ -245,7 +245,10 @@
     }
     if (src === "ship") {
       if (!Array.isArray(state.ships)) return 0;
-      return state.ships.filter(s => s && !s.memberId && s.shipId === q.item && !shipHasFitted(state, s)).length;
+      const need = Math.max(0, Number(q.enhance) || 0);
+      return state.ships.filter(s => s && !s.memberId && s.shipId === q.item
+        && !shipHasFitted(state, s)
+        && (!need || (Number(s.enhancementLevel) || 0) >= need)).length;
     }
     return Math.max(0, Number(state.res && state.res[q.item]) || 0);
   }
@@ -277,7 +280,13 @@
       return true;
     }
     if (src === "ship") {
-      const picked = state.ships.filter(s => s && !s.memberId && s.shipId === q.item && !shipHasFitted(state, s)).slice(0, qty);
+      const need = Math.max(0, Number(q.enhance) || 0);
+      const picked = state.ships
+        .filter(s => s && !s.memberId && s.shipId === q.item && !shipHasFitted(state, s)
+          && (!need || (Number(s.enhancementLevel) || 0) >= need))
+        // 按强化等级从低到高扣，保护高强化船（1 代 legion-starmap-trial.js:1506 同口径）
+        .sort((a, b) => (Number(a.enhancementLevel) || 0) - (Number(b.enhancementLevel) || 0))
+        .slice(0, qty);
       if (picked.length < qty) return false;
       const ids = new Set(picked.map(s => s.id));
       state.ships = state.ships.filter(s => !ids.has(s.id));

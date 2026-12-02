@@ -401,7 +401,7 @@
     // 替换 7 抽象桩为具名舰后，默认落到 rookie_corvette(启程级)/raylight(雷光级 T1 驱逐)
     const shipId = rng() < 0.34 ? "raylight" : "rifter";
     // 上限含防御技能容量：招募期成员尚未落库，用临时对象喂 maxHpOf（skills 已过 clampSkills 钳制）
-    const hp = Data.Ships.maxHpOf({ shipId: shipId, enhancementLevel: 0, skills: skills });
+    const hp = Data.Ships.maxHpOf({ shipId: shipId, skills: skills });
     const name = Data.Names.makeName(rng, {
       childhood: bs.childhood ? bs.childhood.id : null,  // 出身决定命名制度（中文/罗马/西/法/德/日/部落/无籍代号）
       used: usedNames,
@@ -425,7 +425,8 @@
       shipId: shipId,                              // 绑定舰船（EVE-IDLE 解耦名）
       hp: { shield: hp.shield, armor: hp.armor, structure: hp.structure }, // 上限 = 舰船三防
       fitted: { high: [], mid: [], low: [], rig: [] }, // 舰船装配：各槽存实例 uid（eq_<N>），实例本体在 state.equipInstances
-      enhancementLevel: 0,                         // 舰船强化等级（每 5 级一档加成）
+      // ⚠️ 舰船强化等级不在成员上（2026-12-02 起）：真源 = state.ships[i].enhancementLevel，
+      //    成员在 Fleet.ensure 里拿到船之后才有「当前驾驶船的强化等级」。见 Data.Ships.enhLevelOf。
       destroyed: false,
       wage: 0,                                     // 星币/周期（初值占位，平衡数值待定）
       merit: 0,                                    // 个人功勋（晋升/薪资档，映射待定）

@@ -1069,7 +1069,8 @@ ok("词条修正O(1):多倍率词条不增加结算耗时", traitRatio < 3, "无
   const D = Data.Archaeology;
   function mkMember(archLvl, opts) {
     const xp = 1000 * (Math.pow(1.1, archLvl - 1) - 1);
-    const m = { name: "T" + archLvl, skills: { archaeology: xp }, passion: {}, shipId: "heron", enhancementLevel: 0, fitted: { high: [], mid: [], low: [], rig: [] } };
+    // ⚠️ 强化等级不在成员上（2026-12-02 起挂船实例），此处不再设 enhancementLevel
+    const m = { name: "T" + archLvl, skills: { archaeology: xp }, passion: {}, shipId: "heron", fitted: { high: [], mid: [], low: [], rig: [] } };
     if (opts) Object.assign(m, opts);
     const max = Data.Ships.maxHp(m.shipId);
     m.hp = { shield: max.shield, armor: max.armor, structure: max.structure };
@@ -1097,9 +1098,22 @@ ok("词条修正O(1):多倍率词条不增加结算耗时", traitRatio < 3, "无
   ok("考古:装配扫描仪提升成功率", A.successChance(withAna, dr, "cache") > A.successChance(base, dr, "cache"));
 
   // 22d) 舰船强化提升扫描强度（archaeologyScanMultiplier 作用于舰船基础扫描）
+  //   2026-12-02：强化等级改挂船实例（state.ships[i].enhancementLevel），成员字段作废，
+  //   故这里构造最小 state.ships 供 Data.Ships.enhLevelOf 读取。
   const noEnh = mkMember(10, { shipId: "heron" });
-  const enh = mkMember(10, { shipId: "heron", enhancementLevel: 20 });
-  ok("考古:舰船强化(20级)提升扫描强度", A.scanStrength(enh) > A.scanStrength(noEnh), "noEnh=" + A.scanStrength(noEnh).toFixed(2) + " enh=" + A.scanStrength(enh).toFixed(2));
+  const enh = mkMember(10, { shipId: "heron" });
+  noEnh.id = "m_no"; enh.id = "m_enh";
+  noEnh.shipUid = "s_no"; enh.shipUid = "s_enh";
+  const enhState = {
+    members: [noEnh, enh],
+    ships: [
+      { id: "s_no", shipId: "heron", memberId: noEnh.id, enhancementLevel: 0 },
+      { id: "s_enh", shipId: "heron", memberId: enh.id, enhancementLevel: 20 },
+    ],
+  };
+  const scanNo = A.scanStrength(noEnh, null, enhState);
+  const scanEnh = A.scanStrength(enh, null, enhState);
+  ok("考古:舰船强化(20级)提升扫描强度", scanEnh > scanNo, "noEnh=" + scanNo.toFixed(2) + " enh=" + scanEnh.toFixed(2));
 
   // 22e) 派遣 focus 写入 assignment
   const sb2 = Engine.State.defaultState(now, Data);
