@@ -113,14 +113,18 @@
     { kind: "ammo",     source: "res", items: ["ammo_laser", "ammo_missile", "ammo_cannon"], baseQty: 200 },
     { kind: "fuel",     source: "res", items: ["fuel"], baseQty: 200 },
     { kind: "moon_ore", source: "res", items: ["ga_moon", "pt_moon", "hf_moon", "os_moon", "pm_moon", "rb_moon"], baseQty: 20 },
-    // 装备：T1/T3/T5 各取一件代表（本作装备池 214 件，只挑通用无特殊来源的）
-    { kind: "equipment", source: "equipment", items: ["t1_small_laser", "t3_mining_laser", "t5_mining_laser"], baseQty: 1 },
+    // 装备：2026-12-03 起不再用 3 件代表，改为 equipCatalog() 全集（按制造等级定档，见 EQUIP_TIER_BY_LEVEL）。
+    //   items 留空 = 由 equipCatalog 动态供给；传了 allowEquip 白名单则只在该白名单里抽。
+    { kind: "equipment", source: "equipment", items: [], baseQty: 1 },
+    // 增强剂：2026-12-03 新增。items 留空 = 由 boosterCatalog() 动态供给（常规 17 张）。
+    { kind: "booster", source: "booster", items: [], baseQty: 1 },
     // 舰船：1 代星图外环（6 艘，全护卫）/ 中环（5 艘，全巡洋）同款 —— 本作均有对应 shipId。
     //   2026-12-02 补 T3（用户拍板「b」）：战列 10 + 旗舰 5 全部可造舰入池。
     //   1 代内环无船单，故超级旗舰 3 艘 / 泰坦 1 艘仍不入池。
-    //   门禁自洽：ship 模板只在 tierHint≥3（state.base.bodyLevel≥2）出单，
-    //   而这 15 艘的 bodyLevelReq 全部 = 2，玩家此刻刚好能造，不会出现交不起的单。
-    //   蓝图例外：dawnbreaker / crimson_bastion 需势力商店 150 LP 蓝图；其余 13 艘无蓝图门禁。
+    //   ⚠️ 2026-12-03 用户拍板：本数组只是「候选全集」，实际出单还要过 Engine.Faction.buildableShipIds 白名单
+    //     （蓝图 → 核心等级 → 科技/军团/主线，与 production.buildShip 同序），且强化单走同一门禁。
+    //     26 艘里有 7 艘需蓝图：rifter / kestrel / atron / miner_frigate / gas_frigate（中立 5 万星币）、
+    //     dawnbreaker / crimson_bastion（150 LP）——玩家没买蓝图就不会刷出这些单。
     { kind: "ship", source: "ship", items: [
       // —— 1 代外环 6（全护卫，含矿/气/考古船）——
       "rookie_corvette", "rifter", "kestrel", "atron", "miner_frigate", "gas_frigate",
@@ -133,8 +137,175 @@
       "firmament", "heavy_bastion", "riftbreaker", "illuminator", "orca",
     ], baseQty: 1 },
   ];
+  // ================================================================
+  // 交付数量随难度档放大（2026-12-03 用户拍板：难度必须影响「任务内容」，不只影响钱）
+  // ----------------------------------------------------------------
+  // 倍数直接取声望档位比 10 : 18 : 30 : 45 : 65，以 D=1 归一化 ⇒ 1 / 1.8 / 3 / 4.5 / 6.5。
+  //   · 只作用于「资源类」批量单（矿/矿材/部件/气体/行星/弹药/燃料/月矿）；
+  //     装备、舰船、增强剂是「按件计价的资产」，数量本身已是 1 件，放大无意义
+  //     （船按舰级定档、装备按制造等级定档、增强剂按配方等级定档）。
+  //   · 星币只按 **√倍数** 放大（D 1 / C 1.34 / B 1.73 / A 2.12 / S 2.55），不 1:1 同步：
+  //     1 代 rewardPointsOf 的时间项 clamp(sec/900, 0, 1) 会吃掉超量部分（矿单 40 单位已 600 秒），
+  //     若钱完全不放大，S 档会变成「交 6.5 倍货拿同样的钱」的亏本单；若 1:1 放大则双重放大，
+  //     实测整体委托收入涨 4.3 倍（高技能段）。取 √ ⇒ S 档价 = D 的 2.55 倍、单位价 = 0.39 倍（批量折扣），
+  //     整体通胀压回 1.4~2.0 倍（用户 12-03 拍板「倍数压一压」）。
+  //     做法 = 先用「基准量」走 1 代公式得价，再乘 √倍数（基准量与 1 代 qty 语义一致）。
+  const QTY_MULT_BY_TIER = Object.freeze({ D: 1, C: 1.8, B: 3, A: 4.5, S: 6.5 });
+  // 按件计价的资产类：不参与「难度档数量放大」
+  //   · 增强剂**不看本表**：每单固定随机 20~50 瓶，档位只决定声望基准（见 questRepOf），
+  //     星币/声望都按瓶数相对 20 等比放大（见 generateQuest 的 booster 分支）。
+  const QTY_SCALED_KINDS = Object.freeze({
+    ore: 1, mineral: 1, component: 1, component_high: 1, gas: 1,
+    planet: 1, ammo: 1, fuel: 1, moon_ore: 1,
+  });
+
+  // 船单难度档 = 舰级（2026-12-03 用户拍板）：护卫/驱逐 D、巡洋 C、战列 B、旗舰/超旗 A、泰坦 S。
+  //   · 船单 qty 恒为 1，无法用数量体现难度，故改由「造多大的一条船」决定档位。
+  //   · 泰坦（舰级 7）目前无交付单（池内最高旗舰），此档为防御性预留。
+  const SHIP_TIER_BY_CLASS = Object.freeze({ 1: "D", 2: "D", 3: "C", 4: "B", 5: "A", 6: "A", 7: "S" });
+
+  // 装备单难度档 = 装备制造等级（2026-12-03 用户拍板，与船单「档位 = 舰级」同构）。
+  //   · 旧状：装备单只出 3 件代表（t1_small_laser / t3 / t5），档位却由技能随机决定
+  //     ⇒ 同一件小型激光炮 I 在 D 档 800、S 档 10000，交的东西与风险完全一样，差 12.5 倍（实测）。
+  //   · 新状：先抽装备、再由它的制造等级定档，交旗舰装备才叫 S 档，名实相符。
+  //   · 分层与制造门禁对齐（production.equipGateLevel：Lv1-20 核心1 / 21-40 核心2 / 41-60 核心3 / 61+ 核心4）。
+  const EQUIP_TIER_BY_LEVEL = function (lv) {
+    const l = Number(lv) || 1;
+    return l <= 10 ? "D" : l <= 25 ? "C" : l <= 45 ? "B" : l <= 65 ? "A" : "S";
+  };
+  // 装备候选全集：可造、不含考古文物（`art:` 前缀是 rig 改装件的校准基体，1 代 RIG_TIER_META.calib）。
+  //   · requiresBlueprint 的件仍留在全集里，最终由 Engine.Faction.buildableEquipIds 按
+  //     「是否已拥有该装备蓝图（state.ownedBlueprints 的 `equipment:<id>` 键）+ 核心等级」过滤。
+  //   · 这里只做数据层筛，不读存档（与 TEMPLATES 的定位一致）。
+  function equipCatalog() {
+    const N = (typeof window !== "undefined" && window.NSK && window.NSK.Data) ? window.NSK.Data : null;
+    const E = N && N.Equipment;
+    if (!E) return [];
+    const all = E.ALL || E.EQUIPMENT;
+    if (!all) return [];
+    const arr = Array.isArray(all) ? all : Object.keys(all).map(k => all[k]);
+    const out = [];
+    for (const d of arr) {
+      if (!d || !d.id) continue;
+      const cost = d.cost || {};
+      let art = false;
+      for (const k in cost) { if (k.indexOf("art:") === 0) { art = true; break; } }
+      if (art) continue;
+      out.push(d.id);
+    }
+    return out;
+  }
+  // 从装备白名单里取「当前难度档」那一层的件。
+  //   · 为什么先定档再抽件：若先抽件再按等级覆档，出单比例会被各层池子大小决定
+  //     （实测 S 层 40 件 → S 档装备单占 41%，声望刷爆）；先定档则档位分布仍由技能段决定（1 代 chooseTier 同源）。
+  //   · 该层在玩家白名单里为空（造不出）时，向「档位距离最近」的可用层靠一档，并把实际档位回写给 difficulty。
+  function equipPoolForTier(ids, tier, setTier) {
+    if (!Array.isArray(ids) || !ids.length) return [];
+    const N = (typeof window !== "undefined" && window.NSK && window.NSK.Data) ? window.NSK.Data : null;
+    const E = N && N.Equipment;
+    if (!E || !E.byId) return [];
+    const tiers = ["D", "C", "B", "A", "S"];
+    const byTier = { D: [], C: [], B: [], A: [], S: [] };
+    for (const id of ids) {
+      const d = E.byId(id);
+      if (!d) continue;
+      byTier[EQUIP_TIER_BY_LEVEL(d.level)].push(id);
+    }
+    const idx = Math.max(0, tiers.indexOf(tier));
+    let best = -1, bestDist = 99;
+    for (let i = 0; i < tiers.length; i++) {
+      if (!byTier[tiers[i]].length) continue;
+      const dist = Math.abs(i - idx);
+      if (dist < bestDist) { bestDist = dist; best = i; }
+    }
+    if (best < 0) return [];
+    if (typeof setTier === "function") setTier(tiers[best]);
+    return byTier[tiers[best]];
+  }
+
+  // ================================================================
+  // 增强剂（增幅剂 / booster）交付单 —— 2026-12-03 用户拍板新增
+  // ----------------------------------------------------------------
+  // 1 代无增强剂交付先例（增强剂在 1 代是自用 buff，不进任务目录），本作扩展。
+  //   · 池子：只收「材料全是行星产物 + 气体」的常规配方（17 张）。
+  //     其余 46 张要 special: 前缀的战术材料（tactic:tN，战斗掉落），会让单子卡在打不到的料上。
+  //   · 档位：配方（蓝图）等级分层，与装备单（按制造等级）、船单（按舰级）同一套「档位 = 制造难度」逻辑。
+  //   · 价格：1 代公式对增强剂没有类别倍率（装备 ×4、矿材 ×2），用户拍板补 ×1.5。
+  //   · 瓶数：**每单随机 20–50 瓶，与难度档无关**（2026-12-03 六次拍板，最终口径）。
+  //     难度档决定「20 瓶对应的声望」（D10/C18/B30/A45/S65），不决定瓶数；
+  //     瓶数纯粹按 qty/20 等比放大星币与声望（50 瓶 = 20 瓶的 2.5 倍）。
+  //     ⚠️ 不再乘 QTY_MULT_BY_TIER（那是资源类批量单口径），也不再走 √ 价格折扣。
+  //     用户拍板理由：产增强剂简单，故每单多瓶、单价低；「一瓶给那么多声望」已由
+  //     「20 瓶 = 档位基础声望 ×1」解决，声望不再跳到装备/舰船那档倍率。
+  const BOOSTER_CREDITS_MULT = 1.5;
+  const BOOSTER_QTY_MIN = 20;
+  const BOOSTER_QTY_MAX = 50;
+  function boosterRecipes() {
+    return (typeof window !== "undefined" && window.BOOSTER_RECIPES) ? window.BOOSTER_RECIPES : [];
+  }
+  function boosterRecipeOf(itemId) {
+    const id = String(itemId || "").replace(/^booster:/, "");
+    const list = boosterRecipes();
+    for (const r of list) if (r && r.id === id) return r;
+    return null;
+  }
+  function boosterCatalog() {
+    const out = [];
+    for (const r of boosterRecipes()) {
+      if (!r || !r.id) continue;
+      const cost = r.cost || {};
+      let special = false;
+      for (const k in cost) { if (k.indexOf("special:") === 0) { special = true; break; } }
+      if (special) continue;
+      out.push("booster:" + r.id);
+    }
+    return out;
+  }
+  // 与 equipPoolForTier 同策：先按 rollTier 定档，再在同档配方里抽；该档无可造件时取最近可用档。
+  function boosterPoolForTier(ids, tier, setTier) {
+    if (!Array.isArray(ids) || !ids.length) return [];
+    const tiers = ["D", "C", "B", "A", "S"];
+    const byTier = { D: [], C: [], B: [], A: [], S: [] };
+    for (const id of ids) {
+      const r = boosterRecipeOf(id);
+      if (!r) continue;
+      byTier[EQUIP_TIER_BY_LEVEL(r.level)].push(id);
+    }
+    const idx = Math.max(0, tiers.indexOf(tier));
+    let best = -1, bestDist = 99;
+    for (let i = 0; i < tiers.length; i++) {
+      if (!byTier[tiers[i]].length) continue;
+      const dist = Math.abs(i - idx);
+      if (dist < bestDist) { bestDist = dist; best = i; }
+    }
+    if (best < 0) return [];
+    if (typeof setTier === "function") setTier(tiers[best]);
+    return byTier[tiers[best]];
+  }
+
+
   // 强化装备稀有单门槛（1 代星图唯一实例 = +5；+3/+4 为本作扩展梯度，待标定）
   const ENHANCE_TIERS = [3, 4, 5];
+  // 强化资产单声望倍率（2026-12-02 用户拍板：星币不提价，改用「发布方声望」补偿强化投入）。
+  //   · 归属仍是发布任务的势力（grantAndRefresh 给 f.rep），装备/船自身的 faction 字段不参与。
+  //   · 1 代无强化单额外声望先例（星图 +5 精炼泵换试炼进度、联盟任务只给建设点），本作为扩展。
+  //   · 倍率乘在难度档 10/18/30/45/65 上，+0 单 ×1 不受影响；与星币定价完全解耦。
+  const ENH_REP_MULT = { 3: 1.5, 4: 2, 5: 3 };
+  // 交付类声望倍率（2026-12-02 用户拍板，替代原先「全品类同档」）。
+  //   · 1 代建设点类别倍率是 1/2/4；本作用户下调为 1/2/2.5，故不照搬 4。
+  //   · 矿/气/行星/弹药/燃料/月矿仍 ×1；派遣单无物资，也走 ×1。
+  //   · 舰船单独按舰级给倍率（见 SHIP_REP_MULT），不再叠这里的品类倍率。
+  const REP_MULT_BY_KIND = {
+    ore: 1, gas: 1, planet: 1, ammo: 1, fuel: 1, moon_ore: 1,
+    mineral: 2, component: 2.5, component_high: 2.5, equipment: 2.5,
+    // 增强剂（2026-12-03 六次拍板）：20 瓶 = 档位基础声望（D10/C18/B30/A45/S65），
+    //   故品类倍率退为 1，瓶数等比放大部分在 questRepOf 里按 qty/20 算（不在此表）。
+    booster: 1,
+  };
+  // 舰船交付声望倍率：用户给的 6 档（护卫/驱逐/巡洋/战列/旗舰/超级旗舰）。
+  //   ⚠️ 泰坦（舰级 7）不做交付任务：TEMPLATES 的 ship 池不含泰坦，这里也不设 7 档；
+  //   若将来误入池，防御性按超旗上限 20 处理，绝不新增泰坦任务。
+  const SHIP_REP_MULT = { 1: 2.5, 2: 4, 3: 6, 4: 9, 5: 13, 6: 20 };
 
   function factionById(id) { return FACTIONS.find(f => f.id === id) || null; }
 
@@ -148,6 +319,14 @@
     }
     return null;
   }
+  // 配方数据双环境解析：浏览器走 NSK.Data，node 探针走同目录 require。
+  function recipesApi() {
+    if (typeof window !== "undefined" && window.NSK && window.NSK.Data && window.NSK.Data.Recipes) return window.NSK.Data.Recipes;
+    if (typeof module !== "undefined" && module.exports && typeof require === "function") {
+      try { return require("./recipes.js"); } catch (e) { return null; }
+    }
+    return null;
+  }
   // 抽任务难度档（1 代 chooseTier：按该势力相关技能的等级上限加权，<20 / <50 / ≥50 三段）
   function rollTier(rng, skillLv) {
     const R = repApi();
@@ -157,6 +336,37 @@
   function repOfTier(tier) {
     const R = repApi();
     return R ? R.repOfTier(tier) : 10;
+  }
+  // 舰船数据双环境解析（浏览器走 NSK.Data，node 探针走同目录 require）。
+  function shipDataApi() {
+    if (typeof window !== "undefined" && window.NSK && window.NSK.Data && window.NSK.Data.Ships) return window.NSK.Data.Ships;
+    if (typeof module !== "undefined" && module.exports && typeof require === "function") {
+      try { return require("./ships.js"); } catch (e) { return null; }
+    }
+    return null;
+  }
+  // 海盗数据双环境解析（击杀任务取敌舰赏金 / 舰级中文名）。
+  function piratesDataApi() {
+    if (typeof window !== "undefined" && window.NSK && window.NSK.Data && window.NSK.Data.Pirates) return window.NSK.Data.Pirates;
+    if (typeof module !== "undefined" && module.exports && typeof require === "function") {
+      try { return require("./pirates.js"); } catch (e) { return null; }
+    }
+    return null;
+  }
+  // 任务声望唯一出口：难度档 × 品类/舰级倍率 × 强化倍率。
+  // 舰船用舰级表（不再叠品类倍率），其余走品类表；派遣单无 kind 走 ×1。
+  // 增强剂（12-03 六次拍板）：20 瓶 = 该档基础声望（D10/C18/B30/A45/S65），
+  //   实际瓶数按 qty/20 等比放大（50 瓶 = ×2.5）；星币在同口径下等比，故单价不随瓶数变。
+  function questRepOf(kind, item, difficulty, enhance, qty) {
+    let mult = REP_MULT_BY_KIND[kind] || 1;
+    if (kind === "ship") {
+      const S = shipDataApi();
+      const cls = (S && S.shipClassOf) ? S.shipClassOf(item) : 1;
+      mult = SHIP_REP_MULT[cls] || SHIP_REP_MULT[6]; // 无泰坦单，越界按超旗封顶
+    }
+    const boost = (kind === "booster")
+      ? Math.max(1, Number(qty) || BOOSTER_QTY_MIN) / BOOSTER_QTY_MIN : 1;
+    return Math.max(1, Math.round(repOfTier(difficulty) * mult * (ENH_REP_MULT[enhance] || 1) * boost));
   }
 
   // 派遣任务（突发任务）可指向的技能 + 任务标题（成功率按该技能等级，§13.7）
@@ -185,6 +395,35 @@
     const m = R && R.meta ? R.meta(id) : null;
     // component / blueprint 无 tier：按最顶级（1 代 ship-component / equipment 的 ×4 语义）处理。
     return (m && m.tier) || 4;
+  }
+
+  // ================================================================
+  // 资源交付单的「可产出门禁」（2026-12-03，对齐 1 代 eligible() 的职责）
+  // ----------------------------------------------------------------
+  // 1 代 alliance-task-model.js:45-48 用 skillLevel(state, item.skill) >= item.requiredLevel
+  // 保证不会派发玩家还产不出的材料。本作此前只抄了 chooseTier（按技能抽难度档），漏了这一步，
+  // 导致新档能抽到需核心 Lv4（bodyLevelReq 3）才能炼的 px_alloy（= 1 代超噬矿）。
+  // ⚠️ 1 代的 requiredLevel 是「该材料的生产门槛」；本作同一职责的真值是 Recipes.SMELT.bodyLevelReq，
+  //    不能照搬 1 代的 refining level —— 本作精炼在舰基端跑、无成员技能门禁，照搬会凭空砍掉
+  //    ni/bo 等新档本来就能炼的材料。矿石/气体/月矿/行星产物在本作无硬门槛（越级稀缺可采 /
+  //    星图 trialOpen 管阶段），高舰种部件与装备/舰船另有 tierHint + 可造白名单，故这里不重复加。
+  // ================================================================
+  function resourceCatalog() {
+    const out = [], seen = Object.create(null);
+    for (const t of TEMPLATES) {
+      if (t.source !== "res") continue;
+      for (const id of t.items) if (!seen[id]) { seen[id] = 1; out.push(id); }
+    }
+    return out;
+  }
+  function resourceRequirementOf(id, kind) {
+    const R = (typeof window !== "undefined" && window.NSK.Data) ? window.NSK.Data.Resources : null;
+    const m = R && R.meta ? R.meta(id) : null;
+    const cat = (m && m.cat) || kind;
+    if (cat !== "mineral") return {}; // 其余品类无本作生产硬门槛，保持原行为
+    const Recipes = recipesApi();
+    const r = Recipes && Recipes.SMELT ? Recipes.SMELT.find(x => x.out === id) : null;
+    return r ? { bodyLevel: Number(r.bodyLevelReq) || 0 } : {};
   }
 
   // ================================================================
@@ -254,6 +493,9 @@
   //   / A 6400 / S 10000。
   //   结果：T2 曙光级(1181s) S=9.60 万；T3 天穹级(8040s) S=65.4 万；T3 山海级(8400s) S=68.3 万。
   //   ⚠️ 提议值，待标定。改这张表会同时改变 T1/T2/T3 全部船单奖励。
+  // ⚠️ 2026-12-03 起：船单档位改由舰级决定，**只有 S 项（10000/123）还参与定价**——
+  //   档位若再参与价格，护卫（D）= 800、巡洋（C）= 1.92 万，均低于造舰料钱，成废单。
+  //   D/C/B/A 四项保留仅为对照与探针基线，改它们不再影响船单价格。
   const SHIP_CREDITS_PER_SEC = { D: 800 / 123, C: 2000 / 123, B: 4000 / 123, A: 6400 / 123, S: 10000 / 123 };
   function clampNum(v, a, b) { return Math.max(a, Math.min(b, v)); }
   function valueByLevel(level) { return Math.min(100, Math.round(12 + Math.sqrt(Math.max(1, level) / 90) * 88)); }
@@ -289,13 +531,21 @@
       const N = (typeof window !== "undefined" && window.NSK && window.NSK.Data) ? window.NSK.Data : null;
       const def = (N && N.Equipment && N.Equipment.byId) ? N.Equipment.byId(itemId) : null;
       level = (def && def.level) || 1; baseTime = (def && def.time) || 18;
+    } else if (tplKind === "booster") {
+      // 增强剂：等级/工时取 1 代配方（boosters.js 的 level/time），价格另乘 BOOSTER_CREDITS_MULT。
+      const r = boosterRecipeOf(itemId);
+      level = (r && r.level) || 1; baseTime = (r && r.time) || 20;
     } else if (tplKind === "ship") {
       // 舰船：等级取船体档位，工时取建造部件耗时之和（数据层缓存于 buildTimeOf）
       const N = (typeof window !== "undefined" && window.NSK && window.NSK.Data) ? window.NSK.Data : null;
       const built = buildTimeOf(itemId, N);
       // ⚠️ 2026-12-02：船单**提前返回**，不再走下面统一的 rewardPointsOf（原因见 SHIP_CREDITS_PER_SEC 注释）。
       //   built.time 在 node 探针里若未挂 Data.Recipes 会降级为 123 秒 —— 探针断言请先挂全 Data。
-      return Math.max(1, Math.round(built.time * (SHIP_CREDITS_PER_SEC[tier] || SHIP_CREDITS_PER_SEC.D) * q));
+      // ⚠️ 2026-12-03：船单价格与难度档**解耦**，统一用工时单价 SHIP_CREDITS_PER_SEC.S（= 10000/123 星币/秒）。
+      //   原因：档位改由舰级决定后，若仍按档位单价查表，护卫（D 档）= 800 星币 / 巡洋（C 档）= 1.92 万，
+      //   造一条船的料钱都不止这个数，直接成废单。改法 = 让「造多大的船」只由工时体现价格、
+      //   「档位」只管声望与徽章；数值与 12-02 拍板的 S 档线性定价逐值一致（不新造价格体系）。
+      return Math.max(1, Math.round(built.time * SHIP_CREDITS_PER_SEC.S * q));
     } else {
       const t = clampNum(itemTier(itemId), 1, 4);
       level = TIER_LEVEL[t - 1];
@@ -310,7 +560,9 @@
     //   按门槛档位 × 星币汇率加成，提议值待标定。
     //   ⚠️ 舰船强化单实际走 shipEnhanceRewardOf（按沉没成本定价），不走这里；本分支只服务装备单。
     const enhBonus = 1 + Math.max(0, Number(enhance) || 0) * 0.5;
-    return Math.max(1, Math.round(rewardPointsOf(tier, material, timeSec, category) * CREDITS_PER_POINT * enhBonus));
+    // 增强剂：1 代公式无类别倍率，用户 12-03 拍板补 ×1.5（装备 ×4、矿材 ×2 同属该类倍率）。
+    const kindMult = tplKind === "booster" ? BOOSTER_CREDITS_MULT : 1;
+    return Math.max(1, Math.round(rewardPointsOf(tier, material, timeSec, category) * CREDITS_PER_POINT * enhBonus * kindMult));
   }
 
   // ================================================================
@@ -387,23 +639,40 @@
   //   · 强化装备稀有单单独按 ENHANCE_CHANCE 抽，不占模板权重。
   const EXTRA_KIND_WEIGHT = {
     planet: 3, component_high: 2, ammo: 2, fuel: 2, moon_ore: 2,
-    equipment: 1.5, ship: 1,
+    // 舰船单调稀（2026-12-02 用户拍板）：原 1 → 0.25，约 4× 稀有；
+    // 声望倍率抬高后必须压出率，否则「交船刷声望」会挤掉整条工业链任务。
+    equipment: 1.5, ship: 0.25,
+    // 增强剂（2026-12-03）：与装备同权重；数量档位都放开后不宜太肥。
+    booster: 1.5,
   };
   // 无 bias 的大型势力（苍穹/赤誓）：1 代是均衡链，不能因为新增品类就把旧四类挤掉。
   //   给一套「接近等权」的缺省表（旧四类权重略高，因 1 代本就以矿材/部件为主）。
   const BALANCED_KIND_WEIGHT = {
     ore: 3, mineral: 3, component: 2.5, gas: 2,
     planet: 2, component_high: 1.5, ammo: 1.5, fuel: 1.5, moon_ore: 1.5,
-    equipment: 1, ship: 0.8,
+    equipment: 1, ship: 0.2, booster: 1,
   };
-  function weightedTpl(rng, faction, tierHint, allowEnhance) {
+  // 资源模板的可交物品：传入白名单时只留玩家可产出的 id（1 代 eligible 口径）。
+  function itemsForTpl(t, allowRes) {
+    if (!allowRes || t.source !== "res") return t.items;
+    return t.items.filter(id => allowRes.indexOf(id) >= 0);
+  }
+  function weightedTpl(rng, faction, tierHint, allowEnhance, skipShip, skipEquip, skipBooster, allowRes) {
     const bias = faction && faction.bias;
     const pool = [];
     for (const t of TEMPLATES) {
       let w = bias
         ? (bias[t.kind] !== undefined ? bias[t.kind] : (EXTRA_KIND_WEIGHT[t.kind] || 0))
         : (BALANCED_KIND_WEIGHT[t.kind] || 0);
-      if ((t.kind === "component_high" || t.kind === "equipment" || t.kind === "ship") && tierHint < 3) w = 0;
+      if ((t.kind === "component_high" || t.kind === "equipment" || t.kind === "booster" || t.kind === "ship") && tierHint < 3) w = 0;
+      // 船单可造门禁：白名单为空时整类船单不出（避免刷出玩家造不出来的船）。
+      if (skipShip && t.kind === "ship") w = 0;
+      // 装备可造门禁（2026-12-03）：白名单为空时整类装备单不出，避免刷出核心等级/蓝图不够的件。
+      if (skipEquip && t.kind === "equipment") w = 0;
+      // 增强剂门禁：白名单为空（全是需蓝图但没买）时整类不出。
+      if (skipBooster && t.kind === "booster") w = 0;
+      // 资源门禁（2026-12-03）：整类物品全被过滤掉时该类不出，避免权重空耗。
+      if (w > 0 && t.source === "res" && allowRes && !itemsForTpl(t, allowRes).length) w = 0;
       if (w > 0) pool.push([t, w]);
     }
     if (!pool.length) return null;
@@ -414,14 +683,82 @@
     return pool[pool.length - 1][0];
   }
 
-  // 生成一个任务（确定性 rng）。派遣概率按势力 dispatchChance（缺省 0.34），其余为「提交类」。
+  // ================================================================
+  // 战斗（击杀）任务 —— 2026-12-03 用户拍板的本作扩展（1 代无先例）。
+  //   · A 口径：按舰种/band 出击杀单，不指定具体敌舰型号；band 即舰级 1~7。
+  //   · 数量统一 qty=40，前后期靠 band 区分，不递减。
+  //   · 门禁：按玩家拥有过的「最高船级」抽 band，上限 min(船级, 7)（见 faction.js 的 highestShipClass）。
+  //   · 报酬：星币 = 该 band 普通敌舰赏金(iskDrop) × qty × 难度系数；声望只给任务份 repOfTier（击杀过程那点零头不补）。
+  //   · 进度由战斗结算按 r.band 累加（settle.js → Faction.recordKillProgress），刷新保留有进度的单。
+  // ================================================================
+  const KILL_QTY = 40;
+  const KILL_CHANCE = 0.22;                    // 提交/派遣之外的第三类占比（提议值待标定）
+  const KILL_CREDIT_MULT = { D: 1.0, C: 1.15, B: 1.3, A: 1.5, S: 1.7 };
+  const KILL_BAND_CAP = 7;
+  // 玩家可打架的 band：星图据点封顶 5；band6/7 敌舰虽已搬入，但入口（死亡空间 10/10）未开。
+  //   → 抽单上限取 min(玩家最高船级, KILL_FIGHTABLE_BAND)，杜绝刷出打不到的死单。
+  const KILL_FIGHTABLE_BAND = 5;
+  function killCreditsOf(band, difficulty) {
+    const P = piratesDataApi();
+    let isk = 0;
+    if (P && P.fleetFor) {
+      const fl = P.fleetFor(band, "angel");
+      const normal = fl && fl.ships && fl.ships.find(s => s.kind === "normal");
+      isk = (normal && normal.iskDrop) || 0;
+    }
+    return Math.max(1, Math.round(isk * KILL_QTY * (KILL_CREDIT_MULT[difficulty] || 1)));
+  }
+  // targetBand：从 1..min(maxShipClass, cap) 里按权重抽，越高档越稀有（近似 1 代的档位梯度）。
+  function rollKillBand(rng, maxShipClass) {
+    const cap = Math.min(KILL_BAND_CAP, Math.max(1, Number(maxShipClass) || 1), KILL_FIGHTABLE_BAND);
+    const weights = [];
+    let total = 0;
+    for (let b = 1; b <= cap; b++) { const w = Math.max(1, 6 - b); weights.push(w); total += w; }
+    let r = rng() * total;
+    for (let i = 0; i < weights.length; i++) { r -= weights[i]; if (r <= 0) return i + 1; }
+    return 1;
+  }
+  function makeKillQuest(rng, faction, difficulty, maxShipClass) {
+    const band = rollKillBand(rng, maxShipClass);
+    const P = piratesDataApi();
+    const cls = (P && P.CLASS_CN && P.CLASS_CN[band]) ? P.CLASS_CN[band] : ("舰级 " + band);
+    return {
+      id: "q_" + Date.now().toString(36) + "_" + Math.floor(rng() * 1e6).toString(36),
+      factionId: faction.id,
+      mode: "kill",
+      kind: "kill",
+      band: band,
+      qty: KILL_QTY,
+      progress: 0,
+      difficulty: difficulty,
+      reward: {
+        credits: killCreditsOf(band, difficulty),
+        // 双份声望的「任务份」：只给难度档 10~65，品类倍率 ×1（战斗过程那份由 applyKillRep 单独发）。
+        rep: questRepOf("kill", band, difficulty, 0),
+      },
+      desc: faction.name + " 悬赏击沉 " + cls + " " + KILL_QTY + " 艘，在据点战斗中累计击坠即可领取酬劳。",
+    };
+  }
+
+  // 生成一个任务（确定性 rng）。三类：击杀(kill) / 派遣(dispatch) / 提交(submit)。
   // tier 越高，越可能要部件/图纸、奖励越肥；有 bias 的势力按权重挑提交类型。
   // skillLv（第 4 参，可选）：该势力相关技能的等级上限，决定难度档抽取权重（1 代 chooseTier）。
+  // maxShipClass（第 5 参，可选）：玩家拥有过的最高船级，用于击杀单门禁；缺省 1。
+  // allowShips（第 6 参，可选）：玩家当前「造得出来」的舰船 id 白名单（Engine.Faction.buildableShipIds 算出）。
+  //   2026-12-03 用户拍板：交付船单（含强化单）一律按「玩家能造的船」门禁，不刷造不出来的船。
+  // allowEquip（第 7 参，可选）：玩家当前「造得出来」的装备 id 白名单（Engine.Faction.buildableEquipIds 算出）。
+  //   2026-12-03 用户拍板：装备单档位改由装备制造等级决定（EQUIP_TIER_BY_LEVEL），同时按可造门禁过滤。
+  //   传 null/undefined = 不限制（走 equipCatalog 全集，供探针与旧调用）；传空数组 = 整类不出。
   //   ⚠️ 2026-12-01：声望改由难度档决定（D/C/B/A/S → 10/18/30/45/65），不再按数量算；
   //   数量只影响星币。难度档同时是 UI 徽章与「任务值不值得做」的唯一判断依据。
-  function generateQuest(rng, faction, tierHint, skillLv) {
+  // allowBoost（第 8 参，可选）：增强剂可造白名单（Engine.Faction.buildableBoosterIds）。
+  //   2026-12-03 用户拍板新增增强剂交付单：档位=配方等级、价格 ×1.5、数量随档放大。
+  function generateQuest(rng, faction, tierHint, skillLv, maxShipClass, allowShips, allowEquip, allowBoost, allowRes) {
+    let difficulty = rollTier(rng, skillLv);
+    // 抽取顺序固定：先难度档 → 再判定是否击杀单（消耗 1 次 rng）→ 派遣/提交。
+    // ⚠️ 新增击杀判定会多消耗一次 rng，同种子序列整体位移；钉桩探针需按新序列重基线。
+    if (rng() < KILL_CHANCE) return makeKillQuest(rng, faction, difficulty, maxShipClass);
     const isDispatch = rng() < ((faction && faction.dispatchChance) || 0.34);
-    const difficulty = rollTier(rng, skillLv);
     if (isDispatch) {
       const skill = DISPATCH_SKILLS[Math.floor(rng() * DISPATCH_SKILLS.length)];
       const reward = {
@@ -439,7 +776,20 @@
         desc: faction.name + " 发布「" + (DISPATCH_TITLE[skill] || "突发") + "」：需派遣擅长「" + (DISPATCH_SKILL_CN[skill] || "综合") + "」的团员执行（成功率按技能+舰船+出身）。",
       };
     }
-    let tpl = weightedTpl(rng, faction, tierHint, true);
+    // 船单可造门禁（2026-12-03）：白名单与船模板求交，交为空则整类船单不出。
+    //   白名单判据与造舰入口 production.buildShip 同序（蓝图 → 核心等级 → 科技/军团/主线），见 Engine.Faction.buildableShipIds。
+    const shipTpl = TEMPLATES.find(t => t.kind === "ship") || null;
+    const allow = Array.isArray(allowShips) ? allowShips : null;
+    const shipPool = (allow && shipTpl)
+      ? shipTpl.items.filter(sid => allow.indexOf(sid) >= 0)
+      : (shipTpl ? shipTpl.items : []);
+    // 装备可造门禁（2026-12-03）：与船单同构。allowEquip 未传则不限制（走全集，探针/旧调用）。
+    const allowEq = Array.isArray(allowEquip) ? allowEquip : null;
+    const equipPool = (allowEq && allowEq.length) ? allowEq : (allowEq ? [] : equipCatalog());
+    // 增强剂可造门禁（2026-12-03）：同一套语义。
+    const allowBo = Array.isArray(allowBoost) ? allowBoost : null;
+    const boostPool = (allowBo && allowBo.length) ? allowBo : (allowBo ? [] : boosterCatalog());
+    let tpl = weightedTpl(rng, faction, tierHint, true, !!(allow && !shipPool.length), !!(allowEq && !equipPool.length), !!(allowBo && !boostPool.length), allowRes);
     if (!tpl) {
       // 兜底：tierHint 低时只在基础四类里抽（高阶部件/装备/舰船需 tierHint≥3）。
       const roll = rng();
@@ -447,11 +797,29 @@
       else if (tierHint >= 2 && roll > 0.25) tpl = TEMPLATES[1 + Math.floor(rng() * 2)];
       else tpl = TEMPLATES[Math.floor(rng() * 2)]; // 矿石/矿材
     }
-    const item = tpl.items[Math.floor(rng() * tpl.items.length)];
-    const qty = tpl.baseQty + Math.floor(rng() * tpl.baseQty);
-    // 熔炼增产任务：矿材类提交任务有概率标记 smeltBoost → 星币 ×2（声望只由难度档给，不随行情浮动）
-    const smeltBoost = tpl.kind === "mineral" && rng() < 0.6;
-    const boostMult = smeltBoost ? 2 : 1;
+    // 船单按可造白名单抽具体船（含强化单同门禁）；装备单在「同档池」里抽；资源单在可产白名单里抽；其它照旧。
+    let itemPool = itemsForTpl(tpl, allowRes);
+    if (tpl.kind === "ship" && allow && shipPool.length) itemPool = shipPool;
+    else if (tpl.kind === "equipment") itemPool = equipPoolForTier(equipPool, difficulty, function (t) { difficulty = t; });
+    else if (tpl.kind === "booster") itemPool = boosterPoolForTier(boostPool, difficulty, function (t) { difficulty = t; });
+    if (!itemPool || !itemPool.length) { tpl = TEMPLATES[0]; itemPool = itemsForTpl(tpl, allowRes); } // 兜底：白名单异常不崩
+    if (!itemPool || !itemPool.length) { tpl = TEMPLATES[0]; itemPool = tpl.items; } // 终极兜底：保持旧行为，绝不返回空池
+    const item = itemPool[Math.floor(rng() * itemPool.length)];
+    // 船单：档位由舰级决定，不用 rollTier 的随机结果（上面那次 rng 消耗保留，序列不变）。
+    if (tpl.kind === "ship") {
+      const S = (typeof window !== "undefined" && window.NSK && window.NSK.Data) ? window.NSK.Data.Ships : null;
+      const cls = (S && S.shipClassOf) ? S.shipClassOf(item) : 0;
+      if (cls && SHIP_TIER_BY_CLASS[cls]) difficulty = SHIP_TIER_BY_CLASS[cls];
+    }
+    // 基准量 = 1 代口径的随机批量；资源类再按难度档放大（资产类恒 1，mult=1）。
+    //   ⚠️ 这一行照常消耗一次 rng（即使增强剂不用它），保持抽取序列可复现。
+    const baseQty = tpl.baseQty + Math.floor(rng() * tpl.baseQty);
+    const qtyMult = QTY_SCALED_KINDS[tpl.kind] ? (QTY_MULT_BY_TIER[difficulty] || 1) : 1;
+    // 增强剂：瓶数 = 每单随机 20~50，与难度档无关（2026-12-03 六次拍板）。
+    //   上面 baseQty 那次 rng 消耗保留，这里只取增强剂自己的瓶数随机。
+    const qty = (tpl.kind === "booster")
+      ? BOOSTER_QTY_MIN + Math.floor(rng() * (BOOSTER_QTY_MAX - BOOSTER_QTY_MIN + 1))
+      : Math.max(1, Math.round(baseQty * qtyMult));
     // 强化资产稀有单：tierHint≥3 的装备/舰船提交模板，10% 概率改为 +3~+5 门槛单。
     //   · 1 代星图生效配置里船单全是 +0，唯一强化单是装备 +5（legion-starmap-pure.html:67-74）；
     //     API 本身支持 reqShip(minEnhancement)（legion-starmap-trial.js:1489），
@@ -464,14 +832,25 @@
     const reward = {
       // 舰船强化单：按「强化沉没成本 × 难度系数」定价（见 shipEnhanceRewardOf 注释），
       //   因为它的真实成本是星币硬烧 + 失败料照扣，材料价值公式会低估 50 倍。
-      // 其余品类：1 代建设点公式（含类别倍率）× 汇率；熔炼增产的 ×2 只作用于矿材单。
+      // 其余品类：1 代建设点公式（含类别倍率）× 汇率（矿材单已含 1 代 refining ×2，不再叠本作自创倍增）。
+      //   ⚠️ 2026-12-03：公式吃「基准量」（1 代口径），再乘难度档数量倍数的 **平方根**。
+      //     为什么是 √ 而不是 1:1：数量与价格同时 ×6.5 会双重放大，实测整体委托收入涨 4.3 倍（高技能段）；
+      //     取 √ 后 S 档价格 = D 的 2.55 倍、单位价 = D 的 0.39 倍（批量折扣），
+      //     既保留「难度影响内容」，又把整体通胀压回 1.4~2.0 倍（用户 12-03 拍板）。
+      // 增强剂：1 代公式的 timeSec 有 clamp(sec/900, 0, 1)，整批算价会被 20 瓶一次打满
+      //   （实测 20 瓶传奇与 1 瓶同价 4,800），等于「交 20 瓶拿 1 瓶的钱」。
+      //   故改为**单瓶价 × 瓶数**（严格等比）：20 瓶拿 20 份、50 瓶拿 50 份，单价不随瓶数变，
+      //   也不叠资源类那套 √ 批量折扣（增强剂瓶数不随难度档放大，难度只定单瓶价与声望基准）。
       credits: (tpl.kind === "ship" && enhance > 0)
         ? shipEnhanceRewardOf(item, enhance, difficulty, qty)
-        : creditsOf(difficulty, tpl.kind, item, qty, enhance) * boostMult,
-      // 声望只由难度档给，熔炼增产的双倍只作用于星币（声望是关系凭证，不该被行情放大）
-      rep: repOfTier(difficulty),
+        : (tpl.kind === "booster")
+          ? Math.max(1, Math.round(creditsOf(difficulty, "booster", item, 1, enhance) * qty))
+          : Math.max(1, Math.round(creditsOf(difficulty, tpl.kind, item, baseQty, enhance) * Math.sqrt(qtyMult))),
+      // 声望 = 难度档 × 品类/舰级倍率 × 强化倍率（唯一出口 questRepOf），进发布方 f.rep。
+      //   增强剂按 qty 等比（20 瓶 = 该档基础声望），其余品类 qty 不参与。
+      rep: questRepOf(tpl.kind, item, difficulty, enhance, qty),
     };
-    const label = (tpl.kind === "equipment" || tpl.kind === "ship")
+    const label = (tpl.kind === "equipment" || tpl.kind === "ship" || tpl.kind === "booster")
       ? ((typeof window !== "undefined" && window.NSK && window.NSK.Data)
         ? assetName(tpl.kind, item) : item)
       : itemName(item);
@@ -484,12 +863,12 @@
       item: item,
       qty: qty,
       enhance: enhance,
-      smeltBoost: smeltBoost,
       difficulty: difficulty,
       reward: reward,
-      desc: faction.name + " 需要 " + qty + " 单位「" + label + "」"
-        + (enhance ? "（强化 +" + enhance + " 以上）" : "") + "，交付以换取酬劳。"
-        + (smeltBoost ? "（熔炼增产 · 双倍星币）" : ""),
+      desc: faction.name + " 需要 " + qty
+        + (tpl.kind === "ship" ? " 艘" : tpl.kind === "equipment" ? " 件" : tpl.kind === "booster" ? " 瓶" : " 单位")
+        + "「" + label + "」"
+        + (enhance ? "（强化 +" + enhance + " 以上）" : "") + "，交付以换取酬劳。",
     };
   }
 
@@ -503,8 +882,22 @@
     if (kind === "equipment" && N.Equipment && N.Equipment.byId) {
       const d = N.Equipment.byId(id); return d ? d.name : id;
     }
+    if (kind === "booster" && N.Resources && N.Resources.meta) {
+      const m = N.Resources.meta(id); return (m && m.name) ? m.name : id;
+    }
     return id;
   }
 
-  return { FACTIONS, factionById, generateQuest, TEMPLATES, ENHANCE_TIERS, shipEnhSunkCost, shipEnhanceRewardOf };
+  return { FACTIONS, factionById, generateQuest, TEMPLATES, ENHANCE_TIERS,
+    REP_MULT_BY_KIND, SHIP_REP_MULT, questRepOf,
+    // 难度档 → 数量/船级/装备等级 → 档位（2026-12-03）
+    QTY_MULT_BY_TIER, SHIP_TIER_BY_CLASS, EQUIP_TIER_BY_LEVEL, equipCatalog,
+    // 资源交付单可产出门禁（2026-12-03，对齐 1 代 eligible）
+    resourceCatalog, resourceRequirementOf,
+    // 增强剂交付单（2026-12-03）
+    BOOSTER_CREDITS_MULT, BOOSTER_QTY_MIN, BOOSTER_QTY_MAX, boosterCatalog, boosterRecipeOf,
+    // 击杀任务常量/工具（引擎判定与探针共用唯一口径）
+    KILL_QTY, KILL_CHANCE, KILL_CREDIT_MULT, KILL_BAND_CAP, KILL_FIGHTABLE_BAND,
+    killCreditsOf, rollKillBand,
+    shipEnhSunkCost, shipEnhanceRewardOf };
 });

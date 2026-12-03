@@ -198,8 +198,6 @@
   function toggleActivityDrawer() { if ($actDrawer.classList.contains("show")) hideActivityDrawer(); else openActivityDrawer(); }
 
   // ---------- 各视图 ----------
-  function catColor(c) { return { top: "#d4a843", ore: "#4fb0ff", gas: "#4fd0c0", mineral: "#e8b45a", planet: "#6cc07a", moon_ore: "#a8bccc", component: "#9b8cff", ammo: "#e0854e", tactic: "#d65f9a", booster: "#8fb8f0", blueprint: "#5ad1a0", other: "#8b96b8" }[c] || "#8b96b8"; }
-
   function viewStarMap() {
     const map = state.starMap;
     // 视图指纹只跟「当前节点 / 已探明数」走。燃料有 HUD 实时显示，不放进指纹，
@@ -1195,6 +1193,8 @@
     const it = q[0];
     const recipe = it && recipes ? recipes.find(r => r.id === it.recipeId) : null;
     if (!it) return { count: 0, label: "待命", progress: 0, detail: "暂无排产" };
+    // 精炼停摆期间进度条自动冻结：停摆秒数已由 Production.applyStallOf 剪进 it.startedAt，
+    // 这里直接读 startedAt 就是「作业时钟」，不需要再额外扣。
     const p = Core.clamp((Date.now() - it.startedAt) / 1000 / it.dur, 0, 1);
     // 制造车间（equip）队列项存的是装备 id / 探针 id / 燃料配方 id，没有 Recipes 通用表，逐一查对应数据表
     let label;
@@ -2749,11 +2749,96 @@
     return '<span class="fac-diff" data-diff="' + esc(d) + '">' + esc(d) + ' · ' + (DIFF_LABEL[d] || "常规") + '</span>';
   }
 
+  // ---- 通用二次确认弹窗（2026-12-03）----
+  //   用于「放弃委托 / 刷新委托」这类会作废进度或消耗额度的动作。
+  //   视觉复用仓库详情弹层的 .wh-detail-mask / .wh-detail，不另起一套皮。
+  let confirmEl = null;
+  function closeConfirm() { if (confirmEl) { confirmEl.remove(); confirmEl = null; } }
+  // 派系名标签：正文/标题里出现势力名时用该势力自己的颜色上色（颜色取自 data/factions.js 的 color）。
+  //   只对已转义的势力名上色，标题其余文字仍走 esc，避免拼接注入。
+  //   深底可读性兜底：极暗的派系色（如悬赏者同盟 #b02a1f）按比例向白混合到最低亮度，色相不变。
+  function facColorReadable(hex) {
+    const c = String(hex || "").replace("#", "");
+    if (c.length !== 6) return hex;
+    const r = parseInt(c.slice(0, 2), 16), g = parseInt(c.slice(2, 4), 16), b = parseInt(c.slice(4, 6), 16);
+    if (!isFinite(r) || !isFinite(g) || !isFinite(b)) return hex;
+    const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+    const MIN_LUM = 0.45;
+    if (lum >= MIN_LUM) return hex;
+    const t = (MIN_LUM - lum) / (1 - lum);
+    const mix = (v) => Math.round(v + (255 - v) * t);
+    const hx = (v) => ("0" + v.toString(16)).slice(-2);
+    return "#" + hx(mix(r)) + hx(mix(g)) + hx(mix(b));
+  }
+  function facNameTag(meta, id) {
+    const name = esc((meta && meta.name) || id || "");
+    const color = meta ? facColorReadable(meta.color) : "";
+    return '<b class="fac-name"' + (color ? ' style="color:' + esc(color) + '"' : '')
+      + '>' + name + '</b>';
+  }
+
+  function confirmBox(opts) {
+    closeConfirm();
+    const o = opts || {};
+    const lines = Array.isArray(o.lines) ? o.lines : [];
+    const el = document.createElement("div");
+    el.className = "wh-detail-mask";
+    el.innerHTML = '<div class="wh-detail cfm-box">'
+      + '<button class="whd-x" data-cfmclose="1" title="关闭" aria-label="关闭">✕</button>'
+      + '<div class="cfm-head"><span class="cfm-kicker">' + esc(o.kicker || "CONFIRM / 确认") + '</span>'
+      + '<h3' + (o.danger ? ' class="danger"' : '') + '>'
+      + (o.titleHtml ? o.titleHtml : esc(o.title || "确认执行？")) + '</h3></div>'
+      + (lines.length ? '<ul class="cfm-lines">'
+        + lines.map(t => '<li>' + ((t && typeof t === "object") ? (t.html || "") : esc(t)) + '</li>').join("")
+        + '</ul>' : '')
+      + '<div class="cfm-acts">'
+      + '<button class="sm" data-cfmclose="1">取消</button>'
+      + '<button class="sm primary" data-cfmok="1">' + esc(o.okText || "确认") + '</button>'
+      + '</div></div>';
+    el.addEventListener("click", function (ev) {
+      if (ev.target.closest("[data-cfmok]")) {
+        closeConfirm();
+        if (typeof o.onOk === "function") o.onOk();
+        return;
+      }
+      if (ev.target.closest("[data-cfmclose]")) { closeConfirm(); return; }
+      if (!ev.target.closest(".wh-detail")) closeConfirm();
+    });
+    el.addEventListener("keydown", function (ev) { if (ev.key === "Escape") closeConfirm(); });
+    document.body.appendChild(el);
+    confirmEl = el;
+    const okBtn = el.querySelector("[data-cfmok]");
+    if (okBtn) okBtn.focus();
+  }
+
+  // 「放弃」按钮（三类委托共用）：已完成待领取的悬赏不允许放弃，避免误点丢奖励。
+  function abandonButton(f, q) {
+    const done = q.mode === "kill" && Engine.Faction.killQuestReady(q);
+    return '<button class="sm fac-abandon" data-act="abandon:' + esc(f.id) + ':' + esc(q.id) + '"'
+      + (done ? " disabled" : "")
+      + ' title="' + (done ? "悬赏已完成，请先领取奖励" : "放弃这张委托；该势力进入 30 分钟补单冷却") + '">放弃</button>';
+  }
+
   function factionMissionCard(f, q) {
     // ⚠️ 2026-12-01：30 分钟 CD 已改成「补单节奏」，**不再锁交付**。
     //   冷却只是一条「下一单还有多久」的提示，按钮永远可用（有材料/有人就能交）。
     const F = Engine.Faction;
     const reward = '<div class="fac-rewards"><span>报酬</span><b>💠 ' + fmt(q.reward.credits) + '</b><b>⭐ +' + fmt(q.reward.rep) + '</b></div>';
+    if (q.mode === "kill") {
+      // 击杀任务：按 band 累计击坠进度，进度满可领取；不扣库存、不受冷却（不显示 30 分钟提示）。
+      const P = Data.Pirates;
+      const cls = (P && P.CLASS_CN && P.CLASS_CN[q.band]) ? P.CLASS_CN[q.band] : ("舰级 " + q.band);
+      const done = Math.min(q.qty, Math.max(0, Number(q.progress) || 0));
+      const ready = F.killQuestReady(q);
+      const pct = q.qty > 0 ? Math.min(100, Math.round(done / q.qty * 100)) : 0;
+      return '<article class="fac-mission-card fac-mission-kill">'
+        + '<div class="fac-mission-top"><span class="fac-mission-type urgent">击杀悬赏</span>' + diffBadge(q) + '<span class="fac-mission-code">BOUNTY / ' + esc(cls) + '</span></div>'
+        + '<h4>击沉 ' + esc(cls) + ' × ' + fmt(q.qty) + '</h4>'
+        + '<p>' + esc(q.desc || "在据点战斗中累计击坠指定舰级的敌舰。") + '</p>'
+        + '<div class="fac-stock"><div><span>击坠进度</span><b>' + fmt(done) + ' / ' + fmt(q.qty) + ' 艘</b></div><i><b style="width:' + pct + '%"></b></i></div>'
+        + '<div class="fac-mission-bottom">' + reward + '<button class="sm primary" data-act="deliver:' + esc(f.id) + ':' + esc(q.id) + '"' + (ready ? "" : " disabled") + '>领取悬赏</button>' + abandonButton(f, q) + '</div>'
+        + '</article>';
+    }
     if (q.mode === "dispatch") {
       // 派遣类突发任务：选团员 + 预测成功率 + 派遣
       const available = state.members.filter(m => !m.destroyed);
@@ -2768,7 +2853,7 @@
         + '<div class="fac-mission-tools"><label>执行成员<select class="mbr-sel fac-mission-select" data-qid="' + esc(q.id) + '" data-fid="' + esc(f.id) + '">' + (opts || '<option value="">无可用成员</option>') + '</select></label>'
         + '<div class="fac-chance"><span>预估成功率</span><b id="chance_' + esc(q.id) + '">' + hint + '%</b></div>'
         + '<button class="sm primary" data-act="attempt:' + esc(f.id) + ':' + esc(q.id) + '"' + (first ? "" : " disabled") + '>派遣执行</button></div>'
-        + reward + '</article>';
+        + '<div class="fac-mission-bottom">' + reward + abandonButton(f, q) + '</div></article>';
     }
     const have = Engine.Faction.questStockOf ? Engine.Faction.questStockOf(state, q) : (state.res[q.item] || 0);
     const can = have >= q.qty;
@@ -2780,16 +2865,16 @@
     } else if (q.source === "equipment" && Data.Equipment && Data.Equipment.byId) {
       const d = Data.Equipment.byId(q.item); if (d && d.name) itemName = d.name;
     }
-    const typeLabel = q.source === "ship" ? "舰船交付" : q.source === "equipment" ? "装备交付" : "物资交付";
+    const typeLabel = q.source === "ship" ? "舰船交付" : q.source === "equipment" ? "装备交付" : q.source === "booster" ? "增强剂交付" : "物资交付";
     // 资产类任务（船/装备）的库存口径是「可交付实例数」，不是资源数量，文案与单位随之区分
-    const actLabel = q.source === "ship" ? "交付舰船" : q.source === "equipment" ? "交付装备" : "交付物资";
-    const unit = q.source === "ship" ? " 艘" : q.source === "equipment" ? " 件" : "";
+    const actLabel = q.source === "ship" ? "交付舰船" : q.source === "equipment" ? "交付装备" : q.source === "booster" ? "交付增强剂" : "交付物资";
+    const unit = q.source === "ship" ? " 艘" : q.source === "equipment" ? " 件" : q.source === "booster" ? " 瓶" : "";
     return '<article class="fac-mission-card fac-mission-delivery">'
       + '<div class="fac-mission-top"><span class="fac-mission-type">' + typeLabel + '</span>' + diffBadge(q) + '<span class="fac-mission-code">SUPPLY / ' + esc(q.item || "CARGO") + '</span></div>'
       + '<h4>交付 ' + esc(itemName) + (q.enhance ? ' <span class="fac-enh-tag">+' + q.enhance + '</span>' : '') + '</h4>'
       + '<p>' + esc(q.desc || "提交指定物资以换取势力报酬。") + '</p>'
       + '<div class="fac-stock"><div><span>' + (asset ? "可交付" : "库存进度") + '</span><b>' + fmt(have) + ' / ' + fmt(q.qty) + unit + '</b></div><i><b style="width:' + progress + '%"></b></i></div>'
-      + '<div class="fac-mission-bottom">' + reward + '<button class="sm primary" data-act="deliver:' + esc(f.id) + ':' + esc(q.id) + '"' + (can ? "" : " disabled") + '>' + actLabel + '</button></div>'
+      + '<div class="fac-mission-bottom">' + reward + '<button class="sm primary" data-act="deliver:' + esc(f.id) + ':' + esc(q.id) + '"' + (can ? "" : " disabled") + '>' + actLabel + '</button>' + abandonButton(f, q) + '</div>'
       + '</article>';
   }
 
@@ -2832,7 +2917,7 @@
     const F = Engine.Faction;
     const cap = (F && F.boardCap) ? F.boardCap(state) : 1;
     const refreshLeft = (F && F.questRefreshRemaining) ? F.questRefreshRemaining(state, Date.now()) : 3;
-    let html = '<div class="fac-mission-intro"><div><span class="fac-kicker">CONTRACT UPLINK / ' + String(taskCount).padStart(2, "0") + ' ACTIVE</span><h3>外部委托终端</h3><p>提交物资或派遣成员完成行动，可获取星币与声望，并提升该势力声望等级。刷新只重掷尚未备齐物资的单，已备齐的交物资单不受影响。</p></div><span class="fac-refresh">每 <b>30 分钟</b> 补 1 单 · 板上限 <b>' + cap + '</b> 单 · 今日刷新 <b>' + refreshLeft + '/3</b></span></div>';
+    let html = '<div class="fac-mission-intro"><div><span class="fac-kicker">CONTRACT UPLINK / ' + String(taskCount).padStart(2, "0") + ' ACTIVE</span><h3>外部委托终端</h3><p>提交物资或派遣成员完成行动，可获取星币与声望，并提升该势力声望等级。刷新只重掷尚未备齐物资的单，已备齐的物资单与已开打的悬赏不受影响；放弃单张委托会让该势力进入 30 分钟补单冷却。</p></div><span class="fac-refresh">每 <b>30 分钟</b> 补 1 单 · 板上限 <b>' + cap + '</b> 单 · 今日刷新 <b>' + refreshLeft + '/3</b></span></div>';
     if (!taskCount) return html + '<div class="fac-empty">当前没有可执行委托，下一单将在补单周期到达后接入。</div>';
     html += '<div class="fac-contract-grid">';
     for (const f of board) {
@@ -2844,7 +2929,7 @@
         ? '板已满'
         : (left > 0 ? '下一单 ' + (F.cooldownText ? F.cooldownText(left) : "") : '待补单');
       html += '<section class="fac-contract-panel" style="--fac-color:' + esc(meta.color || "#4fc4d3") + '"><header><div class="fac-contract-led"></div><div><small>CONTRACT SOURCE</small><b>' + esc(meta.name) + '</b></div><span>' + quests.length + ' / ' + cap + ' · ' + esc(nextTag) + '</span>'
-        + '<button class="fac-reroll sm" data-act="questRefresh:' + esc(f.id) + '"' + (refreshLeft > 0 ? "" : " disabled") + ' title="重掷这家势力尚未备齐物资的委托；每日 3 次全局共享，UTC+8 零点重置">刷新 · 剩 ' + refreshLeft + '</button></header>'
+        + '<button class="fac-reroll sm" data-act="questRefresh:' + esc(f.id) + '"' + (refreshLeft > 0 ? "" : " disabled") + ' title="重掷这家势力尚未备齐物资的委托；每日 3 次全局共享，UTC+8 零点重置。点击后会先弹出确认框。">刷新 · 剩 ' + refreshLeft + '</button></header>'
         + '<div class="fac-mission-stack">' + quests.map(q => factionMissionCard(f, q)).join("") + '</div></section>';
     }
     html += '</div>';
@@ -2971,8 +3056,28 @@
     return html;
   }
 
+  // 获得物品名上色（12-02）：资源名按长度降序一次性替换，长的优先（如「驱逐舰综合舰体组件」
+  // 先于「组件」命中），只收 ≥2 字避免短词误伤。缓存随资源表 fingerprint 失效。
+  let _lootRx = null, _lootFp = "";
+  function lootPattern() {
+    const A = Data && Data.Resources && Data.Resources.ALL;
+    if (!A) return null;
+    const fp = Object.keys(A).length + ":" + Object.keys(A).join(",");
+    if (_lootRx && _lootFp === fp) return _lootRx;
+    const names = [];
+    for (const k in A) {
+      const n = A[k] && A[k].name;
+      if (typeof n === "string" && n.length >= 2 && names.indexOf(n) < 0) names.push(n);
+    }
+    names.sort((a, b) => b.length - a.length);
+    _lootRx = names.length ? new RegExp(names.map(w => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|"), "g") : null;
+    _lootFp = fp;
+    return _lootRx;
+  }
+
   // 事件文案上色（12-01）：人名固定青绿，派系名用 FACTIONS.color。返回已 esc 的 HTML 片段，
   // 待决卡片与日报日志共用同一套，避免卡片有色、日志黑字。ctx 可为 pending 记录或 report 记录。
+  // 12-02 加：资源/物品名单独上色（pe-loot），让人名、派系、物品三类信息一眼可分。
   function styledEventText(text, ctx, m) {
     let s = esc(typeof text === "string" ? text : (text == null ? "" : String(text)));
     if (m && m.name) s = s.split(esc(m.name)).join('<span class="pe-actor">' + esc(m.name) + '</span>');
@@ -2980,6 +3085,9 @@
     const F = (ctx && ctx.factionId && D && D.Factions && D.Factions.factionById) ? D.Factions.factionById(ctx.factionId) : null;
     if (F && ctx.factionName && F.color && /^#[0-9a-fA-F]{3,8}$/.test(F.color))
       s = s.split(esc(ctx.factionName)).join('<span style="color:' + F.color + '">' + esc(ctx.factionName) + '</span>');
+    // 物品名最后替换：已插入的 <span class="pe-actor"> 等标签是 ASCII，中文物品名不会命中。
+    const rx = lootPattern();
+    if (rx) { rx.lastIndex = 0; s = s.replace(rx, w => '<span class="pe-loot">' + w + '</span>'); }
     return s;
   }
 
@@ -3215,6 +3323,7 @@
     { id: "tactic", name: "战术材料" },
     { id: "booster", name: "增强剂" },
     { id: "special", name: "特殊物资" },
+    { id: "cosmic", name: "宇宙奇珍" },
     { id: "consumable", name: "消耗品" },
     { id: "blueprint", name: "图纸" },
     { id: "cargo", name: "货柜" },
@@ -3323,7 +3432,7 @@
 
     // 分段标签（带各类条目数）；tactic/booster/other 无存量时不占位，避免一排 0
     const catCount = (id) => id === "all" ? totalKinds + eqInv.length : (id === "equip" ? eqInv.length : (groups[id] || []).length);
-    const WH_COND = { tactic: 1, booster: 1, special: 1, consumable: 1, trade: 1, other: 1 };
+    const WH_COND = { tactic: 1, booster: 1, special: 1, cosmic: 1, consumable: 1, trade: 1, other: 1 };
     html += '<div class="seg-tabs">';
     for (const c of WH_CATS) {
       const n = catCount(c.id);
@@ -3393,7 +3502,7 @@
         const nm = e ? e.name : k;
         const slotCN = e ? ({ high: "高槽", mid: "中槽", low: "低槽", rig: "改装件" }[e.slot] || e.slot) : "";
         const bonuses = e ? Object.keys(e.bonuses || {}).map(bk => (Data.Equipment.BONUS_LABELS[bk] || bk)).join("·") : "";
-        html += '<div class="wh-item">'
+        html += '<div class="wh-item click" data-act="whinfo:equip:' + k + '" title="' + esc(nm + " · 持有 ×" + v) + '">'
           + '<div class="wh-top"><span class="wh-ic">🔧</span>'
           + '<span class="wh-nm">' + esc(nm) + '</span></div>'
           + '<div class="wh-q">×' + v + ' <small>' + slotCN + (bonuses ? " · " + bonuses : "") + '</small></div></div>';
@@ -3471,37 +3580,481 @@
     return html;
   }
 
-  // ---------- 仓库卡片点击详情（对齐 EVE-IDLE cargo 卡点开） ----------
-  let whDetailEl = null;
+  // ---------- 货柜出率明细（1 代 shell-render.js:2003 cargoDropRateSectionHTML 的数据部分） ----------
+  // 数据源唯一：Engine.Cargo.infoOf → lib/eveidle/data/cargo.js getCargoDropInfo
+  //   （该文件与 1 代 js/data/cargo.js 逐字节一致，diff 0 行）。
+  // ⚠️ 禁止在这里另写一句「能出什么」的自创文案：1 代本来就是结构化展开（奖池权重 + 蓝图清单
+  //    + T1~T4 每项具体名称与数量区间），一句话 desc 表达不了，也会与真实开箱对不上。
+  const CARGO_KIND_ICON = { resource: "📦", ammo: "🔫", loot: "💰", implant: "🧠", blueprint: "📜" };
+  const CARGO_TIER_LABEL = { T1: "T1 保底", T2: "T2 矿物/弹药", T3: "T3 战利品", T4: "T4 脑插", BP: "蓝图" };
+  // 出率面板的条目缓存（对应 1 代 shell-render.js 的 currentCargoContentItems / currentCargoBlueprintItems）：
+  // 面板 HTML 里只写索引，点击时回这张表取原始条目（id 是 1 代命名空间，如 mineral:三钛合金）。
+  let cargoItemsCache = [];
+  let cargoBpsCache = [];
+  function cargoRateHtml(resKey) {
+    const E = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) || null;
+    const C = E && E.Cargo;
+    if (!C || !C.infoOf) return "";
+    const size = String(resKey).replace(/^cargo_/, "");
+    let info = null;
+    try { info = C.infoOf(size, state); } catch (e) { info = null; }
+    if (!info) return "";
+    cargoItemsCache = [];
+    cargoBpsCache = [];
+    const W = info.tierWeights || {};
+    let total = 0;
+    for (const t in W) total += Number(W[t]) || 0;
+    if (!(total > 0)) total = 1;
+    // 权重：T4=0 时直接标「不出」，不加任何口语注解（1 代原样式）
+    const chips = ["T1", "T2", "T3", "T4", "BP"].map(function (t) {
+      const w = Number(W[t]) || 0;
+      const pct = w <= 0 ? "不出" : ((w / total) * 100).toFixed(w >= 0.1 ? 1 : 2) + "%";
+      return '<span class="whd-cg-chip' + (w <= 0 ? " zero" : "") + '">'
+        + esc(CARGO_TIER_LABEL[t] || t) + " " + pct + "</span>";
+    }).join("");
+    const bps = (info.blueprints || []).map(function (b) {
+      const bi = cargoBpsCache.push({ id: b.id, name: b.name }) - 1;
+      return '<span class="whd-cg-item bp" data-cgbp="' + bi + '">📜 ' + esc(b.name) + "</span>";
+    }).join("");
+    const blocks = ["T1", "T2", "T3", "T4"].map(function (t) {
+      const arr = (info.content && info.content[t]) || [];
+      if (!arr.length) return "";
+      const items = arr.map(function (it) {
+        const ci = cargoItemsCache.push({ id: it.id, name: it.name, kind: it.kind, qtyText: it.qtyText, sizeLabel: info.sizeLabel, tier: t }) - 1;
+        return '<span class="whd-cg-item" data-cgitem="' + ci + '">' + (CARGO_KIND_ICON[it.kind] || "📦") + " " + esc(it.name)
+          + (it.qtyText ? ' <i class="whd-cg-qty">' + esc(it.qtyText) + "</i>" : "") + "</span>";
+      }).join("");
+      return '<div class="whd-cg-tier"><div class="whd-cg-tlabel">' + esc(CARGO_TIER_LABEL[t] || t)
+        + '</div><div class="whd-cg-items">' + items + "</div></div>";
+    }).join("");
+    return '<div class="whd-cargo">'
+      + '<div class="whd-cg-sec"><div class="whd-cg-title">货柜出率（' + esc(info.sizeLabel || size) + '）· 奖池权重</div>'
+      + '<div class="whd-cg-chips">' + chips + "</div></div>"
+      + (bps ? '<div class="whd-cg-sec"><div class="whd-cg-title">可能掉落的蓝图</div><div class="whd-cg-items">' + bps + "</div></div>" : "")
+      + blocks
+      + "</div>";
+  }
+
+  // ---------- 仓库卡片点击详情 ----------
+  // 1 代点任何物品都弹同一个 openItemDetailModal；本作收口到 wi-card + 同一构造器 itemOf。
+  // 旧 .wh-detail 物品卡已删除；.wh-detail 外壳仍是 NPC / 招募 / 确认 / 配属等弹窗的共享皮，保留。
   function openWhDetail(key) {
-    closeWhDetail();
-    const m = Data.Resources.meta(key); if (!m) return;
-    const qty = archStock(state, key) || (state.res && state.res[key]) || 0;
-    const catName = WH_CAT_NAME[m.cat] || "其他";
-    const accent = catColor(m.cat);
-    const fromName = m.from ? (Data.Resources.meta(m.from) ? Data.Resources.meta(m.from).name : m.from) : null;
+    const d = itemOf(key);
+    if (d) openCargoItemCard(d);
+  }
+  // 兼容旧调用点（切页 / 一键回收 / 卡内跳转）
+  function closeWhDetail() { closeItemCard(); }
+
+  // ---------- 货柜条目 → 物品卡（照 1 代 shell-render.js:1825 cargoContentDescriptor + :2072 openItemDetailModal） ----------
+  // 1 代点出率面板里任一 entry / 蓝图会弹通用物品卡：**物品介绍 / 出产位置（可跳转）/ 可制造·可用途**。
+  // 本作此前把出率面板做成纯静态文字，点了没反应 —— 玩家看不到「这东西拿去干什么」。
+  // 数据一律取本作真值，禁自创文案：
+  //   · 条目 id 是 1 代命名空间（mineral:三钛合金 / planetary:重金属 / special:战术残液 …），
+  //     经 Engine.Cargo.ID_MAP 换成本作资源键后读 Data.Resources.meta（desc 现成可复用）；
+  //   · 脑插走 Data.Implants.byId；装备蓝图走 Data.Equipment.byId，直接展示「造出来的成品」；
+  //   · 出产位置见 WI_SOURCE（本作页签口径：采集在「星系」、精炼/制造/增强剂在「舰基」、战斗掉落看「星图」）；
+  //   · 「可制造 / 可用途」由配方表反查（1 代 js/systems/combat-drop-craft.js getMaterialCraftables 同构），
+  //     扫 SMELT / COMPONENT / FUEL / EQUIPMENT.cost / SHIPS.cost —— 改表即自动跟着变，不另写一份文案。
+  const WI_TAB_NAME = { starmap: "星图", system: "星系", base: "舰基", warehouse: "仓库", archaeology: "考古", factions: "势力", tech: "科技" };
+  const WI_SOURCE = {
+    ore:        { tab: "system",      label: "星系 · 小行星带",   hint: "在星系页点小行星带，派遣成员采矿" },
+    gas:        { tab: "system",      label: "星系 · 气云",       hint: "在星系页点气云，派遣成员采气" },
+    moon_ore:   { tab: "system",      label: "星系 · 月岩区",     hint: "在星系页点月岩区，派遣成员开采月矿" },
+    planet:     { tab: "system",      label: "星系 · 行星",       hint: "在星系页部署行星采集装置" },
+    mineral:    { tab: "base",        label: "舰基 · 精炼环",     hint: "点舰基页的精炼环，把矿石炼成矿材" },
+    component:  { tab: "base",        label: "舰基 · 总装船坞",   hint: "点舰基页的总装船坞制造部件" },
+    ammo:       { tab: "base",        label: "舰基 · 总装船坞",   hint: "点舰基页的总装船坞制造弹药" },
+    tactic:     { tab: "base",        label: "舰基 · 反应实验室", hint: "战术材料由反应实验室与高阶配方消耗" },
+    booster:    { tab: "base",        label: "舰基 · 反应实验室", hint: "点舰基页的反应实验室制造瓶身" },
+    consumable: { tab: "base",        label: "舰基 · 制造车间",   hint: "燃料与探针由制造车间产出" },
+    special:    { tab: "starmap",     label: "星图 · 战斗与考古", hint: "清剿据点、死亡空间与考古掉落" },
+    trade:      { tab: "archaeology", label: "考古 · 遗址回收",   hint: "考古遗址与文物回收产出" },
+    cargo:      { tab: "starmap",     label: "星图 · 战斗",       hint: "击坠海盗按敌人档位掉落" },
+  };
+  const WI_SLOT_CN = { high: "高槽", mid: "中槽", low: "低槽", rig: "改装件" };
+
+  // 该资源能造什么：扫四张真值表反查（本作版 getMaterialCraftables）
+  function craftUsageOf(key) {
+    const out = [];
+    const seen = Object.create(null);
+    const add = function (name, type, qty, gate, id, reqBp) {
+      const k = type + "|" + name;
+      if (seen[k]) return;
+      seen[k] = 1;
+      out.push({ name: name, type: type, qty: qty, gate: gate || "", id: id || null, reqBp: !!reqBp });
+    };
+    const R = Data.Recipes || {};
+    (R.SMELT || []).forEach(function (r) {
+      const q = (r.in && r.in[key]) || 0;
+      if (!(q > 0)) return;
+      add(resName(r.out), "精炼", q);
+    });
+    (R.COMPONENT || []).forEach(function (r) {
+      const q = (r.in && r.in[key]) || 0;
+      if (!(q > 0)) return;
+      add(r.cat === "ammo" ? resName(r.out) : (r.name || resName(r.out)), r.cat === "ammo" ? "弹药" : "部件", q);
+    });
+    // 燃料制造走独立的 Recipes.FUEL（production.enqueueFuel），此前漏扫导致富勒烯卡看不到燃料用途
+    (R.FUEL || []).forEach(function (r) {
+      const q = (r.in && r.in[key]) || 0;
+      if (!(q > 0)) return;
+      add(r.name || resName(r.out), "燃料", q, r.level ? "Lv" + r.level : "");
+    });
+    const Eq = Data.Equipment;
+    (Eq && Eq.all ? Eq.all() : []).forEach(function (e) {
+      const q = (e.cost && e.cost[key]) || 0;
+      if (!(q > 0)) return;
+      add(e.name, "装备", q, e.level ? "Lv" + e.level : "", e.id, !!e.requiresBlueprint);
+    });
+    const ships = (Data.Ships && Data.Ships.SHIPS) || {};
+    Object.keys(ships).forEach(function (id) {
+      const sp = ships[id];
+      const q = (sp.cost && sp.cost[key]) || 0;
+      if (!(q > 0)) return;
+      add(sp.name, "舰船", q);
+    });
+    return out;
+  }
+
+  // ---------- 统一物品构造器（1 代 openItemDetailModal 的唯一 item 出口） ----------
+  // 所有入口（仓库卡 / 货柜出率条目 / 蓝图 / 开箱结果）都走这里，杜绝第二套真值。
+  // ref 形式：
+  //   string                      本作资源键（fe_alloy / cargo_S / art:xxx / booster:xxx / blueprint:xxx）
+  //   {id, kind, name, qtyText}   货柜池条目（id 是 1 代命名空间，经 ID_MAP 换成本作键）
+  //   {equipId}                   库存装备 / 组件（state.equipment 计数池）
+  function qtyOf(key) {
+    if (key === "fuel") return fuelOf(state);
+    return archStock(state, key) || ((state.res && state.res[key]) || 0);
+  }
+  function itemOf(ref) {
+    if (!ref) return null;
+    const E = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) || null;
+    const ID_MAP = (E && E.Cargo && E.Cargo.ID_MAP) || {};
+    const isStr = typeof ref === "string";
+    const rawId = isStr ? ref : String(ref.id || "");
+    const d = {
+      name: rawId, icon: "📦", catName: "物资", cat: null, desc: "",
+      src: WI_SOURCE.special, usage: null, qty: "", quantity: 0, product: null,
+      key: null, equipId: null, cargoSize: null, artId: null, result: null,
+    };
+
+    // A. 装备 / 组件：本作制造成品走 state.equipment 计数池，1 代「组件拆解」亦归此池
+    if (!isStr && ref.equipId) {
+      const eq = (Data.Equipment && Data.Equipment.byId) ? Data.Equipment.byId(ref.equipId) : null;
+      if (!eq) return null;
+      const n = ((state.equipment && state.equipment[ref.equipId]) || 0);
+      d.name = eq.name;
+      d.icon = "🔧";
+      d.catName = "装备 / 组件";
+      d.cat = "equip";
+      d.equipId = ref.equipId;
+      d.desc = "舰基总装船坞制造的成品，可装配到舰船；不再需要时可按冶炼回收率拆解返还材料。";
+      d.src = WI_SOURCE.component;
+      d.qty = "×" + fmt(n);
+      d.quantity = n;
+      return d;
+    }
+
+    // B. 蓝图 / 增强剂蓝图 → 「造出来的成品」卡（1 代 openBlueprintProductModal 同构）
+    if (rawId.indexOf("blueprint:") === 0 || rawId.indexOf("booster:") === 0) {
+      const lines = [];
+      if (rawId.indexOf("blueprint:") === 0) {
+        const eqId = rawId.slice("blueprint:".length);
+        const eq = (Data.Equipment && Data.Equipment.byId) ? Data.Equipment.byId(eqId) : null;
+        if (eq) {
+          lines.push(["槽位", WI_SLOT_CN[eq.slot] || eq.slot || "—"]);
+          if (eq.level) lines.push(["制造门禁", "Lv" + eq.level]);
+          if (eq.cost) lines.push(["制造材料", Object.keys(eq.cost).map(function (k) { return resName(k) + " ×" + eq.cost[k]; }).join("　")]);
+          if (eq.bonuses) {
+            // 只列加成名（数值口径在 fit-orbit.js 的 ABS_BONUS_KEYS 里，UI 再写一份会分裂）
+            const names = Object.keys(eq.bonuses).map(function (k) { return Data.Equipment.BONUS_LABELS[k] || k; });
+            if (names.length) lines.push(["装备加成", names.join("　")]);
+          }
+        }
+        d.name = eq ? eq.name : String((ref && ref.name) || "").replace(/蓝图$/u, "");
+        d.icon = "📜";
+        d.catName = "装备蓝图";
+        d.desc = "货柜掉落的装备生产许可蓝图。持有后解锁该装备的制造许可，到舰基页的制造车间即可造出成品。";
+        d.src = { tab: "factions", label: "势力 · 蓝图商店", hint: "蓝图主要用功勋在势力商店买断，货柜与考古也会直接掉" };
+      } else {
+        const bid = rawId.replace(/^booster:/, "");
+        const rec = (typeof window !== "undefined" && window.BOOSTER_ITEMS) ? (window.BOOSTER_ITEMS[bid] || null) : null;
+        if (rec) lines.push(["瓶身效果", rec.description || "—"]);
+        d.name = rec ? rec.name : String((ref && ref.name) || "").replace(/蓝图$/u, "");
+        d.icon = "🧪";
+        d.catName = "增强剂蓝图";
+        d.desc = "货柜掉落的增强剂生产许可蓝图。持有后可在舰基页的反应实验室制造对应瓶身。";
+        d.src = { tab: "base", label: "舰基 · 反应实验室", hint: "点舰基页的反应实验室制造瓶身" };
+      }
+      d.product = lines;
+      return d;
+    }
+
+    // C. 本作资源键（仓库卡直接传字符串；货柜条目先经 ID_MAP 换键）
+    const key = isStr ? rawId : (ID_MAP[rawId] || null);
+    const meta = key ? Data.Resources.meta(key) : null;
+    const kind = (!isStr && ref.kind) || "resource";
+    if (key && meta) {
+      d.key = key;
+      d.name = (!isStr && ref.name) ? ref.name : meta.name;
+      d.icon = isStr ? resIcon(key) : (CARGO_KIND_ICON[kind] || resIcon(key));
+      d.catName = WH_CAT_NAME[meta.cat] || "物资";
+      d.cat = meta.cat;
+      d.desc = meta.desc || "";
+      d.src = WI_SOURCE[meta.cat] || WI_SOURCE.special;
+      d.usage = craftUsageOf(key);
+      d.qty = (!isStr && ref.qtyText) ? ref.qtyText : ("×" + fmt(qtyOf(key)));
+      d.quantity = qtyOf(key);
+      if (meta.cat === "cargo") d.cargoSize = key.replace(/^cargo_/, "");
+      if (key.indexOf("art:") === 0) d.artId = key.slice(4);
+      return d;
+    }
+
+    // D. 货柜池里没映射到本作资源的条目：按 kind 兜底（弹药 / 战利品 / 脑插）
+    d.icon = CARGO_KIND_ICON[kind] || "📦";
+    d.name = (!isStr && ref.name) ? ref.name : rawId;
+    d.qty = (!isStr && ref.qtyText) ? ref.qtyText : "";
+    if (kind === "ammo") {
+      d.catName = "弹药";
+      d.desc = "弹药。由舰基页的总装船坞制造，装配到武器后供战斗消耗；同型号按 T1 / T2 分档，T2 有独立伤害与命中乘区。";
+      d.src = WI_SOURCE.ammo;
+    } else if (kind === "loot" || kind === "isk" || kind === "lp") {
+      d.icon = "💰";
+      d.catName = "战利品";
+      d.desc = "具名战利品。开箱后进入战利品栏，可在仓库一键兑换为星币或功勋，不占制造材料位。";
+      d.src = WI_SOURCE.special;
+    } else if (kind === "implant") {
+      const imp = (Data.Implants && Data.Implants.byId) ? Data.Implants.byId(rawId) : null;
+      d.icon = (imp && imp.icon) || "🧠";
+      d.name = (imp && imp.name) || d.name;
+      d.catName = "脑插";
+      // 1 代 IMPLANT_DB.desc 是不带句号的短语，按有无句末标点补分隔，避免粘连
+      const base = (imp && imp.desc) ? String(imp.desc).trim() : "神经植入体";
+      const sep = /[。！？.!?]$/.test(base) ? "　" : "。";
+      d.desc = base + sep + "装备后提供被动增益，同款重复获得会折算为小型提取剂。";
+      d.src = WI_SOURCE.special;
+    }
+    return d;
+  }
+
+  let itemCardEl = null;
+  function closeItemCard() { if (itemCardEl) { itemCardEl.remove(); itemCardEl = null; } }
+
+  // 开箱统一入口：仓库页按钮 / 卡内开箱都走这里（聚合日志 + 结果卡复用 wi-card）
+  function doCargoOpen(size, count) {
+    const Cg = Engine.Cargo;
+    if (!Cg || !Cg.openMany) { toast("货柜模块未加载"); return; }
+    const cnt = Math.max(1, Math.floor(Number(count) || 1));
+    const rr = Cg.openMany(state, size, cnt, Math.random);
+    if (!rr || !rr.opened) { toast("没有可开的 " + size + " 货柜"); return; }
+    // 按「资源名」聚合，避免同一批开出 5 条同名行
+    const agg = {}; const order = []; let bpCount = 0;
+    for (const g of (rr.rolls || [])) {
+      if (!g) continue;
+      if (g.blueprint) bpCount++;
+      const key = (g.resKey || g.id || "?") + "|" + (g.name || "");
+      if (!(key in agg)) { agg[key] = { name: g.name || g.id || "?", qty: 0, note: g.note || "", bp: !!g.blueprint }; order.push(key); }
+      agg[key].qty += (Number(g.qty) || 1);
+    }
+    const lines = [];
+    for (const key of order) {
+      const it = agg[key];
+      lines.push((it.bp ? "📘 " : "") + it.name + " ×" + fmt(it.qty) + (it.note ? "（" + it.note + "）" : ""));
+    }
+    if (!lines.length) lines.push("箱内只有残渣，没有可入库的东西。");
+    pushReport("货柜 · 开启 " + rr.opened + " 个 " + size + " 型", lines);
+    toast("开了 " + rr.opened + " 个货柜，得 " + order.length + " 种物品" + (bpCount ? "（含 " + bpCount + " 张蓝图）" : ""));
+    const d = itemOf("cargo_" + size);
+    if (d) {
+      d.name = size + " 型货柜 · 开启结果";
+      d.catName = "开箱结果";
+      d.desc = "本次开启 " + rr.opened + " 个 " + size + " 型货柜，获得 " + order.length + " 种物品。";
+      d.usage = null;
+      d.cargoSize = null;   // 结果卡不再嵌出率面板，避免递归点开
+      d.qty = "开 " + rr.opened + " 个";
+      d.result = lines;
+      openCargoItemCard(d);
+    }
+    renderView();
+  }
+
+  function openCargoItemCard(d) {
+    if (!d) return;
+    closeItemCard();
+    let usageHtml = "";
+    if (d.usage) {
+      if (d.usage.length) {
+        // 照银河奶牛：按用途类型分组，条目紧凑单行全列，靠卡片自身滚动；不再 top10 + 「另有 N 项」
+        const ug = Object.create(null);
+        const ugOrder = [];
+        for (const u of d.usage) {
+          if (!ug[u.type]) { ug[u.type] = []; ugOrder.push(u.type); }
+          ug[u.type].push(u);
+        }
+        const rows = ugOrder.map(function (type) {
+          const items = ug[type].map(function (u) {
+            let bp = "⚪", bpCls = "free", bpTitle = "无需蓝图";
+            if (u.reqBp) {
+              const ok = (Data.Equipment && Data.Equipment.hasBlueprint)
+                ? Data.Equipment.hasBlueprint(state, u.id) : true;
+              bp = ok ? "✅" : "🔒";
+              bpCls = ok ? "unlocked" : "locked";
+              bpTitle = ok ? "已解锁" : "未解锁";
+            }
+            const title = u.name + (u.gate ? " · " + u.gate : "") + " · " + bpTitle;
+            return '<div class="wi-use-row" title="' + esc(title) + '">'
+              + '<span class="wi-use-nm">' + esc(u.name) + "</span>"
+              + '<span class="wi-use-qt">×' + fmt(u.qty) + "</span>"
+              + (u.gate ? '<span class="wi-use-gt">' + esc(u.gate) + "</span>" : "")
+              + '<span class="wi-use-bp ' + bpCls + '">' + bp + "</span></div>";
+          }).join("");
+          return '<div class="wi-use-grp">' + esc(type) + " · " + ug[type].length + "</div>" + items;
+        }).join("");
+        usageHtml = '<div class="wi-sec"><div class="wi-sec-t">可制造 / 可用途 · ' + d.usage.length
+          + ' 项</div><div class="wi-use">' + rows + "</div></div>";
+      } else {
+        usageHtml = '<div class="wi-sec"><div class="wi-sec-t">可制造 / 可用途</div><div class="wi-empty">当前版本没有配方消耗它。</div></div>';
+      }
+    }
+    let productHtml = "";
+    if (d.product && d.product.length) {
+      productHtml = '<div class="wi-sec"><div class="wi-sec-t">造出来的成品</div><div class="wi-prod">'
+        + d.product.map(function (p) {
+          return '<div class="wi-prod-row"><span>' + esc(p[0]) + "</span><b>" + esc(p[1]) + "</b></div>";
+        }).join("") + "</div></div>";
+    }
+    // 出产位置是「如何获得」的唯一真值（hint + 跳转），卡片只保留这一块，放在用途上方
+    const srcHtml = '<div class="wi-sec"><div class="wi-sec-t">出产位置</div>' +
+      '<div class="wi-src"><b>' + esc(d.src.label) + "</b><span>" + esc(d.src.hint) + "</span>" +
+      '<button class="wi-jump" data-wijump="' + esc(d.src.tab) + '">跳转至「' + esc(WI_TAB_NAME[d.src.tab] || d.src.tab) + "」页面</button>" +
+      "</div></div>";
+    let resultHtml = "";
+    if (d.result && d.result.length) {
+      resultHtml = '<div class="wi-sec"><div class="wi-sec-t">开启结果</div><div class="wi-result">'
+        + d.result.map(function (l) { return '<div class="wi-result-row">' + esc(l) + "</div>"; }).join("")
+        + "</div></div>";
+    }
+    // 组件拆解：引擎接口齐全（recoverRate / dismantlePreview / dismantleEquipment），只缺 UI
+    let dismantleHtml = "";
+    if (d.equipId && d.quantity > 0 && Engine.Production && Engine.Production.dismantlePreview) {
+      const pv = Engine.Production.dismantlePreview(state, d.equipId, 1);
+      const back = Object.keys(pv.back || {}).map(function (k) { return resName(k) + " ×" + fmt(pv.back[k]); }).join("、") || "无返还";
+      dismantleHtml = '<div class="wi-sec"><div class="wi-sec-t">拆解</div>'
+        + '<div class="wi-desc">按冶炼回收率（' + (pv.rate * 100).toFixed(1) + '%）归还制造该组件所消耗的材料。拆解后组件消失，不可恢复。</div>'
+        + '<div class="wi-back">可回收：' + esc(back) + "</div>"
+        + '<button class="wi-act danger" data-widismantle="' + esc(d.equipId) + '">🗑 拆解此组件 ×1</button></div>';
+    }
+    // 货柜卡内开箱：数量输入 + 揭晓 / 全部打开，与仓库页开箱按钮共用 doCargoOpen
+    let openHtml = "";
+    if (d.cargoSize && d.quantity > 0) {
+      openHtml = '<div class="wi-sec"><div class="wi-sec-t">开箱</div>'
+        + '<div class="wi-open-row"><span class="wi-qty-label">开箱数量</span>'
+        + '<button class="wi-qbtn" data-wiqty="-1" type="button" aria-label="减少">−</button>'
+        + '<input class="wi-qinput" type="number" min="1" max="' + d.quantity + '" value="1" data-wiinput="' + esc(d.cargoSize) + '">'
+        + '<button class="wi-qbtn" data-wiqty="1" type="button" aria-label="增加">＋</button>'
+        + '<span class="wi-have">/ 持有 ' + fmt(d.quantity) + " 个</span></div>"
+        + '<div class="wi-open-acts"><button class="wi-act primary" data-wiopen="' + esc(d.cargoSize) + '">📦 开箱揭晓内容</button>'
+        + '<button class="wi-act" data-wiopenall="' + esc(d.cargoSize) + '">全部打开（' + fmt(d.quantity) + '）</button></div></div>';
+    }
+    const rateHtml = d.cargoSize ? cargoRateHtml("cargo_" + d.cargoSize) : "";
+    // 贸易品单件回收：复用 archSell 的 Engine.Archaeology.recycleArtifact，校准基体不回收
+    let recycleHtml = "";
+    if (d.artId) {
+      const AC = Data.ArchaeologyContent;
+      const art = AC && AC.artifactById ? AC.artifactById(d.artId) : null;
+      if (art && art.category !== "calibration") {
+        recycleHtml = '<div class="wi-sec"><button class="wi-act primary" data-wirecycle="' + esc(d.artId) + '">♻ 回收此物品（换'
+          + (art.category === "lp" ? "功勋" : "星币") + "）</button></div>";
+      }
+    }
     const el = document.createElement("div");
-    el.className = "wh-detail-mask";
+    el.className = "wi-mask";
     el.innerHTML =
-      '<div class="wh-detail">' +
-        '<button class="whd-x" data-whclose="1" title="关闭">✕</button>' +
-        '<div class="whd-head">' +
-          '<div class="whd-ic" style="border-color:' + accent + ';box-shadow:0 0 18px ' + accent + '55">' + resIcon(key) + "</div>" +
-          '<div class="whd-t"><div class="whd-name">' + esc(m.name) + "</div>" +
-            '<div class="whd-cat" style="color:' + accent + '">' + catName + (m.tier ? " · T" + m.tier : "") + "</div></div>" +
-        "</div>" +
-        '<div class="whd-qty"><span>当前持有</span><b>' + fmt(qty) + "</b></div>" +
-        (fromName ? '<div class="whd-line"><span>提炼自</span><b>' + esc(fromName) + "</b></div>" : "") +
-        '<div class="whd-desc">' + esc(m.desc || "仓库中的一类物资。交付势力、排产、派遣产出都会实时反映在此。") + "</div>" +
+      '<div class="wi-card">' +
+        '<button class="wi-x" data-wiclose="1" title="关闭">✕</button>' +
+        '<div class="wi-head"><div class="wi-ic">' + d.icon + "</div>" +
+          '<div class="wi-tt"><div class="wi-nm">' + esc(d.name) + "</div>" +
+            '<div class="wi-cat">' + esc(d.catName) + (d.qty ? " · " + esc(d.qty) : "") + "</div></div></div>" +
+        '<div class="wi-sec"><div class="wi-sec-t">物品介绍</div><div class="wi-desc">' + esc(d.desc || "货柜开启可能获得的物品。") + "</div></div>" +
+        // 顺序：介绍 → 出产位置 → 用途（主体，银河奶牛式，配方再多也不用先拉过来源区）
+        srcHtml + usageHtml + resultHtml + productHtml +
+        dismantleHtml + openHtml + rateHtml + recycleHtml +
       "</div>";
     el.addEventListener("click", function (ev) {
-      if (ev.target.closest(".wh-detail") && !ev.target.closest("[data-whclose]")) return;
-      closeWhDetail();
+      if (ev.target.closest("[data-wiclose]")) { closeItemCard(); return; }
+      const j = ev.target.closest("[data-wijump]");
+      if (j) {
+        const t = j.getAttribute("data-wijump");
+        closeItemCard();
+        if (t) {
+          const Wb = (window.NSK && window.NSK.UI) ? NSK.UI.Workbench : null;
+          if (Wb && Wb.close) Wb.close();
+          tab = t; renderTabs(); renderView();
+        }
+        return;
+      }
+      const q = ev.target.closest("[data-wiqty]");
+      if (q) {
+        const input = el.querySelector("[data-wiinput]");
+        if (input) {
+          const max = Math.max(1, Number(input.max) || 1);
+          input.value = String(Math.min(max, Math.max(1, (Number(input.value) || 1) + Number(q.getAttribute("data-wiqty")))));
+        }
+        return;
+      }
+      const dis = ev.target.closest("[data-widismantle]");
+      if (dis) {
+        const P = Engine.Production;
+        if (!P || !P.dismantleEquipment) { toast("生产模块未加载"); return; }
+        const r = P.dismantleEquipment(state, dis.getAttribute("data-widismantle"), 1);
+        if (!r.ok) { toast(r.err || "拆解失败"); return; }
+        const back = Object.keys(r.back || {}).map(function (k) { return resName(k) + " ×" + fmt(r.back[k]); }).join("、") || "无返还";
+        closeItemCard();
+        pushReport("仓库 · 拆解 " + r.name, ["回收率 " + (r.rate * 100).toFixed(1) + "%", "返还：" + back]);
+        toast("拆解完成 · " + back);
+        renderView(); return;
+      }
+      const op = ev.target.closest("[data-wiopen]");
+      const opall = ev.target.closest("[data-wiopenall]");
+      if (op || opall) {
+        const input = el.querySelector("[data-wiinput]");
+        const tgt = op || opall;
+        const n = opall
+          ? Math.max(1, Number(opall.getAttribute("data-wiopenall")) || 1)
+          : Math.max(1, Number(input && input.value) || 1);
+        doCargoOpen(tgt.getAttribute(op ? "data-wiopen" : "data-wiopenall"), n);
+        return;
+      }
+      const rc = ev.target.closest("[data-wirecycle]");
+      if (rc) {
+        const A = Engine.Archaeology;
+        if (!A || !A.recycleArtifact) { toast("考古模块未加载"); return; }
+        const id = rc.getAttribute("data-wirecycle");
+        const r = A.recycleArtifact(state, id, 1);
+        if (!r) { toast("背包里没有这件文物"); return; }
+        const art = Data.ArchaeologyContent && Data.ArchaeologyContent.artifactById ? Data.ArchaeologyContent.artifactById(id) : null;
+        closeItemCard();
+        toast("回收「" + (art ? art.name : id) + "」→ " + fmt(r.qty) + (r.kind === "lp" ? "🎖 功勋" : "⛁"));
+        renderView(); return;
+      }
+      // 卡内货柜出率条目 / 蓝图 → 再开一张物品卡（1 代同款）
+      const ci = ev.target.closest("[data-cgitem]");
+      if (ci) {
+        const x = cargoItemsCache[Number(ci.getAttribute("data-cgitem"))];
+        if (x) openCargoItemCard(itemOf(x));
+        return;
+      }
+      const bi = ev.target.closest("[data-cgbp]");
+      if (bi) {
+        const x = cargoBpsCache[Number(bi.getAttribute("data-cgbp"))];
+        if (x) openCargoItemCard(itemOf(x.id));
+        return;
+      }
+      if (!ev.target.closest(".wi-card")) closeItemCard();
     });
     document.body.appendChild(el);
-    whDetailEl = el;
+    itemCardEl = el;
   }
-  function closeWhDetail() { if (whDetailEl) { whDetailEl.remove(); whDetailEl = null; } }
 
   // ---------- NPC 人生目的系统（⑤）：卡片目的条 + 详情弹层 ----------
   function npcGoals(m) { return (m && m.goals) || []; }
@@ -4087,7 +4640,11 @@
       renderView(); return;
     }
     // 考古条目键自带冒号（art:xxx / probe:xxx / voucher:xxx），不能用 split()[1] 截断
-    if (cmd === "whinfo") { openWhDetail(act.slice(7)); return; }
+    if (cmd === "whinfo") {
+      const ref = act.slice(7);
+      openWhDetail(ref.indexOf("equip:") === 0 ? { equipId: ref.slice(6) } : ref);
+      return;
+    }
     if (cmd === "archRecycle") {
       const A = Engine.Archaeology;
       if (!A) { toast("考古引擎未加载"); return; }
@@ -4395,32 +4952,7 @@
       renderView();
     }
     else if (cmd === "cargoOpen") {
-      const Cg = Engine.Cargo;
-      if (!Cg || !Cg.openMany) { toast("货柜模块未加载"); return; }
-      const size = a;
-      const cnt = Math.max(1, Math.floor(Number(b) || 1));
-      const rr = Cg.openMany(state, size, cnt, Math.random);
-      if (!rr || !rr.opened) { toast("没有可开的 " + size + " 货柜"); return; }
-      // 按「资源名」聚合，避免同一批开出 5 条同名行
-      const agg = {};
-      const order = [];
-      let bpCount = 0;
-      for (const g of (rr.rolls || [])) {
-        if (!g) continue;
-        if (g.blueprint) bpCount++;
-        const key = (g.resKey || g.id || "?") + "|" + (g.name || "");
-        if (!(key in agg)) { agg[key] = { name: g.name || g.id || "?", qty: 0, note: g.note || "", bp: !!g.blueprint }; order.push(key); }
-        agg[key].qty += (Number(g.qty) || 1);
-      }
-      const lines = [];
-      for (const key of order) {
-        const it = agg[key];
-        lines.push((it.bp ? "📘 " : "") + it.name + " ×" + fmt(it.qty) + (it.note ? "（" + it.note + "）" : ""));
-      }
-      if (!lines.length) lines.push("箱内只有残渣，没有可入库的东西。");
-      pushReport("货柜 · 开启 " + rr.opened + " 个 " + size + " 型", lines);
-      toast("开了 " + rr.opened + " 个货柜，得 " + order.length + " 种物品" + (bpCount ? "（含 " + bpCount + " 张蓝图）" : ""));
-      renderView();
+      doCargoOpen(a, b);
     }
     else if (cmd === "cargoSell") {
       const Cg = Engine.Cargo;
@@ -4469,13 +5001,55 @@
     }
     else if (cmd === "deliver") Engine.Faction.deliverQuest(state, a, b);
     else if (cmd === "questRefresh") {
-      // 每日 3 次按势力刷新（全局共享额度），只重掷未备齐物资的单。
-      const r = Engine.Faction.rerollFaction(state, a, Date.now());
+      // 每日 3 次按势力刷新（全局共享额度），只重掷未备齐物资的单；点按钮先弹确认框。
       const meta = Data.Factions.factionById(a);
-      toast(r.ok
-        ? "已刷新「" + (meta ? meta.name : a) + "」" + r.rerolled + " 单 · 今日剩 " + r.remaining + " 次"
-        : (r.err || "刷新失败"));
-      renderView();
+      const facName = meta ? meta.name : a;
+      const pv = Engine.Faction.rerollPreview ? Engine.Faction.rerollPreview(state, a, Date.now()) : null;
+      if (!pv || !pv.ok) { toast((pv && pv.err) || "刷新失败"); return; }
+      if (pv.remaining <= 0) { toast("今日刷新次数已用完（每日 3 次）"); return; }
+      if (pv.rerollable <= 0) { toast("没有可刷新的委托（已备齐物资 / 已开打的单会保留）"); return; }
+      // 文案只两行：作废 + 重新抽取；派系名按该派系自己的颜色显示。
+      const nameTag = facNameTag(meta, a);
+      const rl = ["该任务将作废", { html: "「" + nameTag + "」任务将重新抽取" }];
+      confirmBox({
+        kicker: "CONTRACT REROLL / 刷新委托",
+        titleHtml: "刷新「" + nameTag + "」的委托？",
+        lines: rl,
+        okText: "确认刷新",
+        onOk: function () {
+          const r = Engine.Faction.rerollFaction(state, a, Date.now());
+          toast(r.ok
+            ? "已刷新「" + facName + "」" + r.rerolled + " 单 · 今日剩 " + r.remaining + " 次"
+            : (r.err || "刷新失败"));
+          renderView();
+        },
+      });
+      return;
+    }
+    else if (cmd === "abandon") {
+      // 放弃单张委托：先弹确认框，说明作废的进度与 30 分钟补单冷却，确认后才真的移除。
+      const f = Engine.Faction.findFaction(state, a);
+      const meta = Data.Factions.factionById(a);
+      const facName = meta ? meta.name : a;
+      const q = (f && Array.isArray(f.quests)) ? f.quests.find(x => x && x.id === b) : null;
+      if (!q) { toast("任务不存在"); return; }
+      if (q.mode === "kill" && Engine.Faction.killQuestReady(q)) { toast("该悬赏已完成，请先领取奖励"); return; }
+      const nameTag = facNameTag(meta, a);
+      const lines = ["该任务将作废", { html: "「" + nameTag + "」任务将直接进入冷却" }];
+      confirmBox({
+        kicker: "CONTRACT ABANDON / 放弃委托",
+        titleHtml: "放弃「" + nameTag + "」的委托？",
+        lines: lines,
+        okText: "确认放弃",
+        danger: true,
+        onOk: function () {
+          const r = Engine.Faction.abandonQuest(state, a, b, Date.now());
+          toast(r.ok
+            ? "已放弃委托 · 「" + facName + "」30 分钟后补下一单"
+            : (r.err || "放弃失败"));
+          renderView();
+        },
+      });
       return;
     }
     else if (cmd === "attempt") {
@@ -4503,7 +5077,11 @@
       const p = list.find(x => x.uid === a);
       if (!N || !p) return;
       const ev = N.findById(p.eventId);
-      if (!ev) { state.pendingEvents = list.filter(x => x.uid !== a); return; }
+      if (!ev) {
+        state.pendingEvents = list.filter(x => x.uid !== a);
+        if (Persistence) Persistence.save(state); else Core.save(state);
+        return;
+      }
       const idx = parseInt(b, 10);
       const r = N.resolveOption(state, ev, idx, p.memberId, null, p);
       if (!r.ok) { toast(r.err); return; }
@@ -4512,6 +5090,10 @@
         const nxt = N.findById(r.next);
         if (nxt) Engine.Settle.enqueuePending(state, nxt, p.memberId, Date.now(), p);
       }
+      // 事件结算立即落档（12-03）：选项会写入 debuff（如 smeltSpeed 停摆）与资源变动，
+      // 只靠自动存档的话，点完就关页面可能把这次结算整个丢掉（debuff 不落盘 = 停摆白给）。
+      // 存档失败不阻断 UI 反馈：结算已经在内存生效，下次自动存档会补上。
+      try { if (Persistence) Persistence.save(state); else Core.save(state); } catch (e) { /* 落档失败不影响本次结算 */ }
       toast((r.success === false ? "失败 · " : r.success === true ? "成功 · " : "") + r.title);
     }
     else if (cmd === "mastery") {

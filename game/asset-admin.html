@@ -150,8 +150,8 @@
 <script src="js/data/asset-prompts.js?v=6"></script>
 <!-- 事件文案：只读加载真实事件库（events.js 需先于 mining-events.js，后者靠 registerEvents 并入）
      版本戳与 index.html 保持一致，主游戏 bump 时需同步这两行。 -->
-<script src="js/narrative/events.js?v=26"></script>
-<script src="js/narrative/mining-events.js?v=5"></script>
+<script src="js/narrative/events.js?v=33"></script>
+<script src="js/narrative/mining-events.js?v=24"></script>
 <script src="assets/portraits/npc/manifest.js?v=3"></script>
 <script>
 (function(){
@@ -1529,7 +1529,7 @@
   // ---------- NPC 事件文案（只读；供 GPT 仿写） ----------
   const EV_TIER_NAME = { normal: "普通", rare: "稀有", ultra: "罕见" };
   const EV_TIER_PCT  = { normal: "60%", rare: "30%", ultra: "10%" };
-  const EV_ACT_NAME  = { mine: "采矿", explore: "探索", combat: "战斗", refine: "精炼",
+  const EV_ACT_NAME  = { mine: "采矿", gas: "采气", explore: "探索", combat: "战斗", refine: "精炼",
     manufacture: "制造", invent: "发明", train: "演训", logistics: "物流" };
 
   function evTierLabel(t){
@@ -1571,6 +1571,7 @@
     if (p.minutesOfOre) a.push("额外 " + p.minutesOfOre + " 分钟开采量");
     if (p.pilotXp) a.push("驾驶经验 +" + p.pilotXp);
     if (p.skillKey && p.skill) a.push(p.skillKey + " 经验 +" + p.skill);
+    if (p.techHoursSec) a.push("科研工时 +" + Math.round(p.techHoursSec / 60) + " 分钟");
     if (p.fuelDelta) a.push("燃料 " + p.fuelDelta);
     if (p.debuff) a.push("减益 " + (p.debuff.kind || "miningEff") + " ×" + (p.debuff.mult == null ? 0.8 : p.debuff.mult)
       + " / " + Math.round((p.debuff.durationSec || 1800) / 60) + " 分钟");
@@ -1578,6 +1579,8 @@
     if (p.repFaction) a.push("声望 " + (p.repFaction === "random" ? "随机派系" : p.repFaction) + " +" + p.repAmount);
     if (p.randomComp) a.push("随机驱逐舰组件 ×" + p.randomComp);
     if (p.randomAdvancedOre) a.push("随机高级矿石 ×" + p.randomAdvancedOre);
+    if (p.randomCargo) a.push("随机货柜 ×" + p.randomCargo);
+    if (p.randomAlloy) a.push("随机矿材 ×" + p.randomAlloy);
     if (p.scheduleNext) a.push("预约 " + p.scheduleNext.eventId + "（" + Math.round((p.scheduleNext.delaySec || 3600) / 60) + " 分钟后）");
     return a.join("；") || "无";
   }
@@ -1626,10 +1629,14 @@
       "",
       "```js",
       "{",
-      '  id: "mine_xxx",            // 全局唯一，采矿事件用 mine_ 前缀',
-      '  activity: "mine",          // 活动：mine / explore / combat / refine / manufacture / invent / train / logistics',
+      '  id: "gas_xxx",             // 全局唯一，采气事件用 gas_ 前缀（采矿用 mine_）',
+      '  activity: "gas",           // 活动：gas 采气 / mine 采矿 / explore / combat / refine / manufacture / invent / train / logistics',
+      '  //   · mine / gas 由派遣采矿成员触发（同一采矿派遣按目标矿种自动分池），必须写 tier。',
+      '  //   · refine / manufacture / invent 由驻舱成员触发（精炼环 / 总装船坞·制造车间 / 科研舱·反应实验室）。',
+      '  //     这三个池的历史事件都没有 tier、走 weight 加权 —— 不要给它们加 tier：',
+      '  //     pick() 是「池内只要有一条带 tier 就整池切分档模式」，加了会让老事件的 weight 全部失效、变成等概率。',
       '  tier: "normal",            // normal 普通 60% / rare 稀有 30% / ultra 罕见 10%（档内等概率）',
-      "  weight: 1,                 // 有 tier 时不参与抽取，固定写 1",
+      "  weight: 1,                 // 有 tier 时不参与抽取（固定写 1）；无 tier 的池（refine/manufacture/invent）按 weight 加权",
       '  title: "事件名",            // 4~8 字，不要带书名号',
       '  lines: ["正文第一段", "正文第二段"],   // 2~5 段，全角标点',
       "  options: [ /* 1~3 个选项 */ ]",
@@ -1666,13 +1673,16 @@
       "| `deltas` | 资源增减，如 `{credits:30000}`、`{fe_alloy:300}`、`{credits:-50000}` |",
       "| `minutesOfOre` | 额外 N 分钟开采量（按该成员真实每秒产量兑现） |",
       "| `pilotXp` | 驾驶经验 +N |",
-      "| `skillKey` + `skill` | 指定技能经验 +N |",
+      "| `skillKey` + `skill` | 指定技能经验 +N（技能键：mining/gas/archaeology/refine/manufacture/research/invent 用 research/combatLaser/combatTurret/missile/defense/capacitor/piloting） |",
+      "| `techHoursSec` | 科研工时 +N **秒**（如 3600 = 1 小时，进科研工时银行，下次研究抵扣） |",
       "| `fuelDelta` | 燃料 ±N（扣到 0 为止） |",
-      "| `debuff` | 临时减益 `{kind:\"miningEff\", mult:0.8, durationSec:1800}`；mult 设 0 表示停收 |",
+      "| `debuff` | 临时减益 `{kind:\"miningEff\", mult:0.8, durationSec:1800}`；mult 设 0 表示停收。**精炼减速用 `kind:\"smeltSpeed\", mult:0`**（接下来 N 分钟精炼停摆，等价采矿停收）；**精炼加速用 `kind:\"smeltBoost\", mult:1.5`**（N 秒内精炼环效率 +50%，mult 是效率倍率） |",
       "| `damageFrac` | 舰船三防各扣当前上限的该比例（如 0.25 = 需维修） |",
       "| `repFaction` + `repAmount` | 声望；`repFaction:\"random\"` 表示本事件的派系 |",
-      "| `randomComp` | 随机驱逐舰组件 ×N |",
-      "| `randomAdvancedOre` | 随机高级矿石 ×N |",
+      "| `randomComp` | 随机驱逐舰组件 ×N（结算抽一种，日报文案里的「随机驱逐舰组件」会自动替换成抽到的具体名称） |",
+      "| `randomAdvancedOre` | 随机高级矿石 ×N（同上，文案里的「随机高级矿石」自动替换成抽到的具体矿石名） |",
+      "| `randomCargo` | 随机货柜 ×N（S/M/L/XL 按 45/30/17/8 权重抽一档，文案里的「随机货柜」自动替换成「货柜 L」这种具体尺寸） |",
+      "| `randomAlloy` | 随机矿材 ×N（矿材**第 2~4 档**：银镍合金 / 同位复材 / 晶格聚合物，等概率抽一种；文案里的「随机矿材」自动替换成抽到的具体名称。⚠️ 矿材没有 tier 字段，档位是显式名单，别写成按 tier 过滤） |",
       "| `scheduleNext` | 预约后续 `{eventId, delaySec}`（链式事件用） |",
       "| `chainNext` | **选项级**：只有选了它才触发 `event.chain.next` 的后续（同一事件的其他选项不触发） |",
       "| `title` / `lines` | 结算后写进日报的标题与正文 |",
@@ -1681,11 +1691,13 @@
       "",
       "1. 正文一律用 `[触发Npc名]` 作主语，**不要写具体人名**；需要时用 `[他/她]`。",
       "2. 段落节奏：现象/意外 → 细节与背景 → 把抉择摆到玩家面前并提问。每段 60~180 字。",
-      "3. 每个选项都必须有真实代价或收益，禁止用「无事发生」凑数；风险选项要写清失败后果。",
+      "3. 每个选项都必须有真实代价或收益，禁止用「无事发生」凑数；**但风险选项的成功分支可以是「无事发生」**（代价在失败分支），此时 success 也必须写 `title` + `lines`，否则日报会把事件正文再贴一遍。",
       "4. 档位与强度匹配：普通＝日常小赚小亏；稀有＝明显收益或明显风险；罕见＝独占强奖励或强风险。",
       "5. 门槛只能用现有技能键：mining / piloting / combatLaser / defense 等，不要发明新技能。",
       "6. 不要重复下方样本的主题与 id；同一主题不要换个说法再写一遍。",
       "7. 只输出 JS 数组（`[ {…}, {…} ]`），不要解释、不要 Markdown 围栏之外的内容。",
+      "8. 驻舱三池（refine / manufacture / invent）是批次作业：**代价用停摆** —— 精炼写 `debuff:{kind:\"smeltSpeed\", mult:0, durationSec:900}` = 接下来 15 分钟不产出（与采矿「停收，不扣库存」同一出口，由 production.js 在 elapsed 侧扣时间窗）。**奖励用超频** —— 精炼写 `debuff:{kind:\"smeltBoost\", mult:1.5, durationSec:3600}` = 接下来 1 小时精炼环效率 +50%（mult 是**效率倍率**：1.3 = +30%、2 = 翻倍；写成 0.5 就变成「效率砍一半」的减速）。**不要扣库存资源，也不要扣星币**。风险分支成功 = 无事发生；词条/门槛分支可给一笔技能经验（千位数，几十点等于没给：Lv30 升一级要 14863 xp）。",
+      "9. **字段归属铁律**（写错会静默失效，不报错）：① 选项一旦带 `success` / `fail`，结算只读那两个对象，**顶层 `deltas` / `skillKey` 一个字都不会读** —— 赌注、成本必须分别写进 `success` 和 `fail`；② 技能经验必须写成**选项或分支顶层的** `skillKey` + `skill`，**不能包进 `deltas`**（`deltas` 会把每个键当资源写进 `state.res`，经验拿不到还会污染存档）；③ 花钱类选项用 `require:{res:{k:\"credits\", qty:N}}` 卡住本金 —— 资源不会被扣成负数，没有门槛时穷玩家等于零成本白赌。",
       "",
       "## 六、仿写任务",
       "",

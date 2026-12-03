@@ -95,6 +95,88 @@
 
   // 全团技能等级上限（难度档抽取权重用，1 代 chooseTier 的 skillCeiling）。
   //   O(成员 × 12)，20 人规模 = 240 次取值，每 6 小时刷新时才调一次，不在 tick 里。
+  // 玩家拥有过的最高船级（击杀任务门禁，2026-12-03）。
+  //   取当前船坞 state.ships 里每艘船的舰级最大值；舰级口径唯一走 Data.Ships.shipClassOf。
+  //   门禁上限 7（泰坦），但实际抽单还受 Data.Factions.KILL_FIGHTABLE_BAND 限制（入口未开）。
+  function highestShipClass(state) {
+    const S = Data && Data.Ships;
+    let best = 1;
+    for (const s of (state && state.ships) || []) {
+      const cls = (S && S.shipClassOf && s && s.shipId) ? S.shipClassOf(s.shipId) : 1;
+      if (cls > best) best = cls;
+    }
+    return Math.min(7, best);
+  }
+
+  // 玩家当前「造得出来」的舰船 id 白名单（2026-12-03 用户拍板：交付船单按可造门禁）。
+  //   判据与造舰入口 production.buildShip 同序：
+  //     ① 蓝图（SHIP_BLUEPRINT_DEFS 里的 14 艘必须在 state.ownedBlueprints 里）
+  //     ② 核心等级（bodyLevelReq ≤ state.base.bodyLevel）
+  //     ③ requiresTech / requiresAlliance / requiresStarMap（泰坦等终局舰）
+  //   返回全量白名单，数据层只与船模板求交，不关心具体条目。
+  function buildableShipIds(state) {
+    const S = (Data && Data.Ships) ? Data.Ships : null;
+    if (!S || !S.SHIPS) return [];
+    const lv = Number(state && state.base && state.base.bodyLevel) || 0;
+    const bps = (state && Array.isArray(state.ownedBlueprints)) ? state.ownedBlueprints : [];
+    const techs = (state && state.tech && state.tech.levels) ? state.tech.levels : {};
+    const legionOk = !!(state && state.legion && state.legion.formed);
+    const mapOk = !!(state && state.starMapDone);
+    const out = [];
+    for (const id of Object.keys(S.SHIPS)) {
+      const d = S.SHIPS[id];
+      if (!d) continue;
+      if (S.canBuildAt && !S.canBuildAt(id, lv)) continue;
+      if (S.shipNeedsBlueprint && S.shipNeedsBlueprint(id) && bps.indexOf(id) < 0) continue;
+      if (d.requiresTech != null && (Number(techs[d.requiresTech]) || 0) < 1) continue;
+      if (d.requiresAlliance && !legionOk) continue;
+      if (d.requiresStarMap && !mapOk) continue;
+      out.push(id);
+    }
+    return out;
+  }
+
+  // 装备可造白名单（2026-12-03）：与 buildableShipIds 同构，供装备交付单门禁。
+  //   · 数据候选来自 Data.Factions.equipCatalog()（已剔除吃考古文物的 rig 改装件）；
+  //   · 核心等级门禁与 production.buildEquipment 同源（equipGateLevel，取不到时按同一公式复算）；
+  //   · requiresBlueprint 的件要 state.ownedBlueprints 里有 `equipment:<id>` 才放行（设计稿第 78 行键格式）。
+  function buildableEquipIds(state) {
+    const F = Data && Data.Factions;
+    if (!F || !F.equipCatalog) return [];
+    const ids = F.equipCatalog();
+    const lv = Number(state && state.base && state.base.bodyLevel) || 0;
+    const bps = (state && Array.isArray(state.ownedBlueprints)) ? state.ownedBlueprints : [];
+    const Prod = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Production : null;
+    const gateOf = (Prod && Prod.equipGateLevel) ? Prod.equipGateLevel : function (l) { return Math.min(3, Math.floor((Number(l) - 1) / 20)); };
+    const E = Data.Equipment;
+    const out = [];
+    for (const id of ids) {
+      const d = (E && E.byId) ? E.byId(id) : null;
+      if (!d) continue;
+      if (d.requiresBlueprint && bps.indexOf("equipment:" + id) < 0) continue;
+      if (lv < gateOf(d.level)) continue;
+      out.push(id);
+    }
+    return out;
+  }
+
+  // 增强剂可造白名单（2026-12-03）：与装备同构 —— 常规配方全集（boosterCatalog 已剔除战术材料），
+  //   再按 state.ownedBlueprints 的 `booster:<id>` 过滤 requiresBlueprint 的配方。
+  function buildableBoosterIds(state) {
+    const F = Data && Data.Factions;
+    if (!F || !F.boosterCatalog) return [];
+    const ids = F.boosterCatalog();
+    const bps = (state && Array.isArray(state.ownedBlueprints)) ? state.ownedBlueprints : [];
+    const out = [];
+    for (const id of ids) {
+      const r = (F.boosterRecipeOf) ? F.boosterRecipeOf(id) : null;
+      if (!r) continue;
+      if (r.requiresBlueprint && bps.indexOf(id) < 0) continue;
+      out.push(id);
+    }
+    return out;
+  }
+
   function bestSkillLv(state) {
     let best = 1;
     for (const m of (state.members || [])) {
@@ -105,6 +187,24 @@
       }
     }
     return best;
+  }
+
+  // 资源交付单可产白名单（2026-12-03）：与 buildableShipIds/EquipIds 同构的第三道门禁。
+  //   · 候选来自 Data.Factions.resourceCatalog()（TEMPLATES 里 source:"res" 的全集）；
+  //   · 门槛由 Data.Factions.resourceRequirementOf() 给出（本作生产真值 Recipes.SMELT.bodyLevelReq）；
+  //   · 数据层缺失时返回 null = 不设门禁（旧探针/无 Data 环境不回归）。
+  function buildableResourceIds(state) {
+    const F = Data && Data.Factions;
+    if (!F || !F.resourceCatalog || !F.resourceRequirementOf) return null;
+    const ids = F.resourceCatalog();
+    const lv = Number(state && state.base && state.base.bodyLevel) || 0;
+    const out = [];
+    for (const id of ids) {
+      const req = F.resourceRequirementOf(id);
+      if (req.bodyLevel != null && lv < req.bodyLevel) continue;
+      out.push(id);
+    }
+    return out;
   }
 
   // 取名册中对某势力亲和最高的成员（用于「缴纳任务」自动享受声望/收入加成，§13.7）
@@ -178,6 +278,32 @@
     return Math.max(0, dailyRefreshCap() - questRefreshUsed(state, atTime));
   }
 
+  // 刷新时是否保留该单 —— rerollFaction 与 rerollPreview 共用的唯一判据。
+  //   保留：①已备齐物资的提交单（玩家攒好货，换掉等于白攒）
+  //        ②已有击坠进度的击杀单（打了一半，换掉等于白打）
+  function questKeptOnReroll(state, q) {
+    if (!q) return false;
+    const readySubmit = q.mode === "submit" && q.item
+      && questStockOf(state, q) >= (Number(q.qty) || 0);
+    const inProgressKill = q.mode === "kill" && (Number(q.progress) || 0) > 0;
+    return !!(readySubmit || inProgressKill);
+  }
+
+  // 刷新预览（UI 弹窗用）：这次刷新会换掉几单、保留几单、今日还剩几次。
+  function rerollPreview(state, factionId, atTime) {
+    const f = findFaction(state, factionId);
+    if (!f) return { ok: false, err: "势力不存在", rerollable: 0, kept: 0, remaining: 0 };
+    const quests = Array.isArray(f.quests) ? f.quests : [];
+    let kept = 0;
+    for (const q of quests) if (questKeptOnReroll(state, q)) kept++;
+    return {
+      ok: true, rerollable: quests.length - kept, kept: kept,
+      remaining: questRefreshRemaining(state, atTime),
+      // ready = 现在点刷新真的会生效（有可换的单 + 还有额度），UI 只认这一个标志
+      ready: (quests.length - kept) > 0 && questRefreshRemaining(state, atTime) > 0,
+    };
+  }
+
   function rerollFaction(state, factionId, atTime) {
     const t = now_(atTime);
     const f = findFaction(state, factionId);
@@ -187,19 +313,20 @@
     if (!Array.isArray(f.quests) || !f.quests.length) return { ok: false, err: "当前没有可刷新委托" };
     if (questRefreshRemaining(state, t) <= 0) return { ok: false, err: "今日刷新次数已用完（每日 3 次）" };
 
-    // 已备齐物资的提交单不动；派遣单无物资可备，一律重掷。
+    // 已备齐物资的提交单不动；已有进度的击杀单不动（保留玩家打了一半的任务）；派遣单一律重掷。
     const keep = [], reroll = [];
-    for (const q of f.quests) {
-      const ready = q && q.mode === "submit" && q.item
-        && questStockOf(state, q) >= (Number(q.qty) || 0);
-      (ready ? keep : reroll).push(q);
-    }
+    for (const q of f.quests) (questKeptOnReroll(state, q) ? keep : reroll).push(q);
     if (!reroll.length) return { ok: false, err: "没有可刷新的委托（已备齐物资的单会保留）" };
 
     const rng = factionRng(state, f);
     const ceil = bestSkillLv(state);
     const hint = (state.base && Number(state.base.bodyLevel) + 1) || 1;
-    f.quests = keep.concat(reroll.map(() => Data.Factions.generateQuest(rng, meta, hint, ceil)));
+    const gate = highestShipClass(state);
+    const ships = buildableShipIds(state);
+    const equips = buildableEquipIds(state);
+    const boosters = buildableBoosterIds(state);
+    const resources = buildableResourceIds(state);
+    f.quests = keep.concat(reroll.map(() => Data.Factions.generateQuest(rng, meta, hint, ceil, gate, ships, equips, boosters, resources)));
 
     const q = ensureQuestRefresh(state);
     const key = questRefreshKey(t);
@@ -299,6 +426,57 @@
     return true;
   }
 
+  // 击杀任务进度：战斗结算按 band 累加到「已发布、band 匹配」的击杀单。
+  //   · 调用点唯一：settle.js 在 Combat.advance 拿到 r.kills / r.band 后调用；在线离线同口径。
+  //   · count 可带小数（离线折叠段的期望击坠），进度保留浮点，领取时按 qty 判定。
+  //   · 只累加未完成单；满额后不再涨，避免重复发奖。
+  function recordKillProgress(state, band, count) {
+    const b = Math.max(1, Math.min(7, Math.round(Number(band) || 0)));
+    const n = Number(count) || 0;
+    if (!(n > 0) || !state || !Array.isArray(state.factions)) return 0;
+    let touched = 0;
+    for (const f of state.factions) {
+      for (const q of (Array.isArray(f && f.quests) ? f.quests : [])) {
+        if (!q || q.mode !== "kill" || Number(q.band) !== b) continue;
+        const qty = Math.max(1, Number(q.qty) || 0);
+        const cur = Math.max(0, Number(q.progress) || 0);
+        if (cur >= qty) continue;
+        q.progress = Math.min(qty, cur + n);
+        touched++;
+      }
+    }
+    if (touched) state._dirty = true;
+    return touched;
+  }
+
+  // 击杀任务是否可领取（进度达标）。
+  function killQuestReady(q) {
+    return !!(q && q.mode === "kill" && (Number(q.progress) || 0) >= Math.max(1, Number(q.qty) || 0));
+  }
+
+  // 放弃委托（2026-12-03 用户拍板）：
+  //   · 从板上移除该单，已累计的击坠进度随单作废（不退还任何东西）。
+  //   · 把补单计时器推到当前时刻 → 该势力进入 30 分钟补单冷却，下一单要等满 30 分钟。
+  //     这是放弃的唯一代价，也是「不能靠放弃无限刷单」的唯一闸门。
+  //   · 已完成（进度满）的击杀单拒绝放弃，避免误点丢掉打完的奖励。
+  function abandonQuest(state, factionId, questId, atTime) {
+    if (!state || typeof state !== "object") return { ok: false, err: "存档不可用" };
+    const t = now_(atTime);
+    const f = findFaction(state, factionId);
+    if (!f) return { ok: false, err: "势力不存在" };
+    if (!Array.isArray(f.quests)) return { ok: false, err: "委托板为空" };
+    const q = f.quests.find(x => x && x.id === questId);
+    if (!q) return { ok: false, err: "任务不存在" };
+    if (q.mode === "kill" && killQuestReady(q)) return { ok: false, err: "该悬赏已完成，请先领取奖励" };
+    const lostProgress = Math.max(0, Number(q.progress) || 0);
+    f.quests = f.quests.filter(x => x && x.id !== questId);
+    f.lastMissionAt = t;
+    state._dirty = true;
+    const R = repApi();
+    return { ok: true, mode: q.mode, band: Number(q.band) || 0,
+      lostProgress: lostProgress, cooldownMs: (R && R.MISSION_CD_MS) || 1800000 };
+  }
+
   function grantAndRefresh(state, f, quest, repMult, creditMult) {
     const rep = Math.round(quest.reward.rep * repMult);
     const credits = Math.round(quest.reward.credits * creditMult);
@@ -320,6 +498,14 @@
     const q = f.quests.find(x => x.id === questId);
     if (!q) return { ok: false, err: "任务不存在" };
     if (q.mode === "dispatch") return { ok: false, err: "这是派遣任务，需用「派遣」执行" };
+    // 击杀任务：进度达标即可领取，不扣库存、不受冷却；声望只给任务份（战斗那份已由 applyKillRep 发过）。
+    if (q.mode === "kill") {
+      if (!killQuestReady(q)) return { ok: false, err: "击坠进度未完成" };
+      const mk = memberId ? state.members.find(x => x.id === memberId) : bestAffinityMember(state, factionId);
+      const am = (mk && mk.factionAffinity === factionId && mk.affinity) ? mk.affinity : { repMult: 1, creditMult: 1 };
+      const got = grantAndRefresh(state, f, q, am.repMult, am.creditMult);
+      return { ok: true, reward: got, affinity: !!(mk && mk.factionAffinity === factionId), kill: true };
+    }
     if (questStockOf(state, q) < (Number(q.qty) || 1)) return { ok: false, err: "库存不足，无法交付" };
     if (!questSpendOf(state, q)) return { ok: false, err: "扣除失败，请重试" };
     const m = memberId ? state.members.find(x => x.id === memberId) : bestAffinityMember(state, factionId);
@@ -390,11 +576,17 @@
       if (!Array.isArray(f.quests)) f.quests = [];
       if (!cap) cap = boardCap(state);
       if (ceil === null) ceil = bestSkillLv(state);
+      const gate = highestShipClass(state);
+      // 船单/装备单可造白名单：整轮只算一次（同一次 refresh 内场上资产不变）。
+      const shipAllow = buildableShipIds(state);
+      const equipAllow = buildableEquipIds(state);
+      const boostAllow = buildableBoosterIds(state);
+      const resAllow = buildableResourceIds(state);
       // 首次（新档 / 老档迁移后 lastMissionAt 为 0）：把起点推到「刚好可以补一单」，即刻补满。
       if (!(Number(f.lastMissionAt) > 0)) f.lastMissionAt = now - cd;
       let guard = 0;
       while (f.quests.length < cap && (now - (Number(f.lastMissionAt) || 0)) >= cd && guard++ < 32) {
-        f.quests.push(Data.Factions.generateQuest(factionRng(state, f), meta, state.base.bodyLevel + 1, ceil));
+        f.quests.push(Data.Factions.generateQuest(factionRng(state, f), meta, state.base.bodyLevel + 1, ceil, gate, shipAllow, equipAllow, boostAllow, resAllow));
         f.lastMissionAt = (Number(f.lastMissionAt) || 0) + cd;
       }
       // 板满：把计时器贴到当前时刻，杜绝「离线攒了 8 小时 → 取走一单立刻补满」的无限存货。
@@ -405,7 +597,9 @@
   return {
     deliverQuest, attemptMission, missionSuccessChance, refreshFactions,
     findFaction, cooldownLeft, cooldownText, factionRep, boardCap, applyKillRep,
-    ensureQuestRefresh, questRefreshUsed, questRefreshRemaining, rerollFaction,
+    ensureQuestRefresh, questRefreshUsed, questRefreshRemaining, rerollFaction, rerollPreview,
     questStockOf, questSpendOf,
+    highestShipClass, buildableShipIds, buildableEquipIds, buildableBoosterIds, buildableResourceIds, recordKillProgress, killQuestReady, abandonQuest,
+    questKeptOnReroll,
   };
 });

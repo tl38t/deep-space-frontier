@@ -180,12 +180,23 @@
   // ⚠️ 这四键**必须进 ALL**（见下方 Object.assign）：否则 store.js 读档按「不在 ALL」清空，
   //    玩家开箱前后货柜凭空消失 —— 与月矿当年的坑同一个。
   // ⚠️ 不进 HUD_ORDER（顶部资源胶囊只放常驻产出，货柜是背包物）。
+  // ⚠️ desc 只写「开启一次、内部抽几次」，**不写会出什么、不写倍率**：
+  //    能出什么由 1 代 getCargoDropInfo 结构化给出（仓库卡片详情里的奖池权重 + 蓝图清单 + T1~T4 明细），
+  //    倍率 CARGO_T1_SIZE_MUL 只缩放矿物/行星材料/弹药，写成「奖励量 ×N」是错的（12-03 修）。
+  //    1 代 CARGO_SIZE_ROLLS = {S:1,M:1,L:2,XL:3} 是**一次开启内抽几次奖励**，openCargoContainer 恒 spend 1 个。
   // ================================================================
+  // 宇宙奇珍（2026-12-03）：全游戏唯一物件，只由罕见一次性事件 ref_crystal_growth 授予。
+  //   ⚠️ 必须进 ALL：store.js 读档会删掉不在 ALL 的 state.res 键；startingResources 也须补 0。
+  //   持有即给精炼环 +5% 效率（production.js 的 smeltFit 唯一出口），不叠层、不可再得。
+  const COSMIC = {
+    metal_crystal_core: { id: "metal_crystal_core", name: "金属枝晶母核", icon: "💠", cat: "cosmic", desc: "从异常金属锭中完整剥离的特殊结晶，内部结构仍在缓慢生长，这可能会是宇宙间仅此一枚的奇珍。" },
+  };
+
   const CARGO = {
-    cargo_S:  { id: "cargo_S",  name: "货柜 S",  icon: "📦", cat: "cargo", desc: "小型货柜：开 1 次。击坠海盗按敌人档位低概率掉落。" },
-    cargo_M:  { id: "cargo_M",  name: "货柜 M",  icon: "📦", cat: "cargo", desc: "中型货柜：开 1 次，奖励量 ×1.6。" },
-    cargo_L:  { id: "cargo_L",  name: "货柜 L",  icon: "🎁", cat: "cargo", desc: "大型货柜：开 2 次，奖励量 ×2.6。" },
-    cargo_XL: { id: "cargo_XL", name: "货柜 XL", icon: "🎁", cat: "cargo", desc: "超大型货柜：开 3 次，奖励量 ×4.2。" },
+    cargo_S:  { id: "cargo_S",  name: "货柜 S",  icon: "📦", cat: "cargo", desc: "小型货柜：开启后抽取 1 次奖励。战斗、考古与事件均可能获得。" },
+    cargo_M:  { id: "cargo_M",  name: "货柜 M",  icon: "📦", cat: "cargo", desc: "中型货柜：开启后抽取 1 次奖励，可出内容见下方出率明细。" },
+    cargo_L:  { id: "cargo_L",  name: "货柜 L",  icon: "🎁", cat: "cargo", desc: "大型货柜：开启后抽取 2 次奖励，可出内容见下方出率明细。" },
+    cargo_XL: { id: "cargo_XL", name: "货柜 XL", icon: "🎁", cat: "cargo", desc: "超大型货柜：开启后抽取 3 次奖励，可出内容见下方出率明细。" },
   };
 
   // ================================================================
@@ -303,7 +314,7 @@
     return "deep_data_" + (faction === "angel" ? "firmament" : faction === "blood" ? "bastion" : "rift");
   }
 
-  const ALL = Object.assign({}, TOP, ORE, GAS, MINERAL, COMPONENT, BLUEPRINT, AMMO, PLANET, MOON_ORE, TACTIC, TITAN, CARGO, DS_TICKET, CHIP, DS_MAT, ENC);
+  const ALL = Object.assign({}, TOP, ORE, GAS, MINERAL, COMPONENT, BLUEPRINT, AMMO, PLANET, MOON_ORE, TACTIC, TITAN, CARGO, COSMIC, DS_TICKET, CHIP, DS_MAT, ENC);
 
   // 增强剂瓶身（booster:<id>）与战术材料（tactic:*）的显示名回退：
   // 增强剂数据由 js/lib/eveidle/data/boosters.js 运行时全局加载（window.BOOSTER_ITEMS），
@@ -392,6 +403,8 @@
       enc_angel_mid: 0, enc_blood_mid: 0, enc_sansha_mid: 0,
       enc_angel_high: 0, enc_blood_high: 0, enc_sansha_high: 0,
       deep_data_firmament: 0, deep_data_bastion: 0, deep_data_rift: 0,
+      // 宇宙奇珍：全游戏唯一，新档为 0，只能由一次性事件授予。
+      metal_crystal_core: 0,
     };
   }
 
@@ -411,5 +424,5 @@
     "planet_lava", "planet_gas", "planet_ice", "planet_plasma", "planet_bio", "planet_mag",
     "ga_moon", "pt_moon", "hf_moon", "os_moon", "pm_moon", "rb_moon"];
 
-  return { TOP, ORE, GAS, MINERAL, MOON_ORE, COMPONENT, BLUEPRINT, AMMO, PLANET, TACTIC, TITAN, CARGO, CHIP, DS_MAT, dsMatKey, ENC, encKey, deepDataKey, ALL, HUD_ORDER, startingResources, meta };
+  return { TOP, ORE, GAS, MINERAL, MOON_ORE, COMPONENT, BLUEPRINT, AMMO, PLANET, TACTIC, TITAN, CARGO, COSMIC, CHIP, DS_MAT, dsMatKey, ENC, encKey, deepDataKey, ALL, HUD_ORDER, startingResources, meta };
 });

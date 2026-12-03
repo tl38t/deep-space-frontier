@@ -48,6 +48,17 @@
   function _Mastery() {
     return (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Mastery : null;
   }
+  // 科研工时（12-03）：事件发「N 秒科研工时」走 Tech.addResearchHours 唯一出口，
+  // 单位是**秒**（tech.js:277），与广告系统同一条入库路径，不新建计数器。
+  function _Tech() {
+    return (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Tech : null;
+  }
+  // 资源显示名（12-02）：随机奖励抽到 key 后写进文案，玩家要看到「抽到了什么」而不是「随机」。
+  function _resName(k) {
+    const D = (typeof window !== "undefined" && window.NSK && window.NSK.Data) ? window.NSK.Data : null;
+    const m = (D && D.Resources && D.Resources.meta) ? D.Resources.meta(k) : null;
+    return (m && m.name) ? m.name : k;
+  }
   function levelOf(xp) {
     const x = Number(xp) || 0;
     if (x <= 0) return 1;
@@ -261,8 +272,16 @@
   function pick(activity, rng, state, member) {
     if (!rng) return null;
     const sec = memberSecLevel(state, member);
+    // once 事件（2026-12-03 金属枝晶母核）：靠**物品持有**判定，不新建存档字段。
+    //   领到母核后 state.res[onceItem] > 0 → 永久排除；待决队列里还没点的单也在排除之列，
+    //   避免同一事件被多个成员重复抽到后刷出第二枚（全游戏唯一）。
+    //   这样在线/离线一致，旧档没有该键时读到 undefined → 0 → 仍可触发一次。
     let pool = EVENTS.filter(e => e.activity === activity && !e.chainOnly
-      && (!e.secLevels || (sec && e.secLevels.indexOf(sec) >= 0)));
+      && (!e.secLevels || (sec && e.secLevels.indexOf(sec) >= 0))
+      && !(e.once && state && (
+        (e.onceItem && (Number(state.res && state.res[e.onceItem]) || 0) > 0)
+        || (Array.isArray(state.pendingEvents) && state.pendingEvents.some(p => p && p.eventId === e.id))
+      )));
     if (!pool.length) return null;
     const tiered = pool.some(e => e.tier);
     if (!tiered) {
@@ -317,7 +336,8 @@
     if (req.res) {
       const have = (state && state.res && state.res[req.res.k]) || 0;
       const need = req.res.qty || 1;
-      if (have < need) return { ok: false, err: "库存不足：" + req.res.k + " " + Math.floor(have) + "/" + need };
+      // 文案走 _resName：直接拼 req.res.k 会把 credits 这种内部键露给玩家（2026-12-03）。
+      if (have < need) return { ok: false, err: "库存不足：" + _resName(req.res.k) + " " + Math.floor(have) + "/" + need };
     }
     // 2026-12-01：船型门槛。1 代 type:"industrial_capital" → 本作 ships.js 已补同名字段。
     if (req.shipType) {
@@ -432,10 +452,19 @@
     return hit ? (Number(b.mult) || 1) : 1;
   }
 
+  // 返回本次抽到的随机奖励 key（12-02）：resolveOption 用它把「随机驱逐舰组件 / 随机高级矿石 / 随机货柜 / 随机矿材」
+  // 替换成真实名称后写入日报 —— 事件结算即固化，玩家看到的是抽到了什么，不再是一句「随机」。
   function applyPayload(state, payload, member, evInst) {
-    if (!payload) return;
+    if (!payload) return {};
+    const grants = {};
     applyDeltas(state, payload.deltas, member);
     if (payload.skillKey && payload.skill) applySkill(state, member, payload.skillKey, payload.skill);
+    // 科研工时（12-03）：techHoursSec 单位秒，进 state.tech.hourBank，只在 Tech.start() 抵扣。
+    // 唯一出口 Tech.addResearchHours（与广告系统同一条入库路径），失败不报错、不阻塞结算。
+    if (payload.techHoursSec) {
+      const T = _Tech();
+      if (T && T.addResearchHours) T.addResearchHours(state, payload.techHoursSec);
+    }
     const S = _Settle();
     // 「额外获得 N min 开采量」：按遭遇时该成员每秒真实产量兑现，O(1)。
     // minutesBonus（2026-12-02）：词条/出身对该笔开采量的乘区，矿脉直觉 = ×1.15。
@@ -478,17 +507,57 @@
       const ORES = ["bo_ore", "mx_ore", "no_ore", "zr_ore", "px_ore"];
       const k = ORES[Math.floor(Math.random() * ORES.length) % ORES.length];
       applyDeltas(state, { [k]: payload.randomAdvancedOre }, member);
+      grants.oreKey = k;
+    }
+    // 「随机矿材 ×N」：**矿材第 2~4 档**等概率抽一种，给 N 个（12-03 用户拍板「矿材 2-4 档，别太高了」）。
+    // 档位口径 = 本作 8 种矿材按稀有度排序取第 2~4 档：
+    //   ① fe_alloy 标准钛材（1 档，太基础，不进池）
+    //   ② ni_alloy 银镍合金  ③ bo_alloy 同位复材  ④ mx_alloy 晶格聚合物   ← 本池
+    //   ⑤ no_alloy 诺瓦陶金  ⑥ zr_alloy 重锆晶材  ⑦ px_alloy 奇点合金（5~7 档，太贵，禁入池）
+    //   ⑧ morph_alloy 暗质晶核是极星矿副产物，不属常规档位，禁入池。
+    // ⚠️ 矿材在 resources.js 里**没有 tier 字段**（有 tier 的是 ore/gas/planet），
+    //   所以档位只能按这张显式名单表达，禁写成「按 tier 过滤」。
+    if (payload.randomAlloy) {
+      const ALLOYS = ["ni_alloy", "bo_alloy", "mx_alloy"];
+      const k = ALLOYS[Math.floor(Math.random() * ALLOYS.length) % ALLOYS.length];
+      applyDeltas(state, { [k]: payload.randomAlloy }, member);
+      grants.alloyKey = k;
     }
     // 「随机驱逐舰组件 ×N」：three 独立键等概率抽一种，给 N 个（用户 12-01 拍板）。
     if (payload.randomComp) {
       const KEYS = ["destroyer_integrated_hull", "destroyer_power_core", "destroyer_functional_system"];
       const k = KEYS[Math.floor(Math.random() * KEYS.length) % KEYS.length];
       applyDeltas(state, { [k]: payload.randomComp }, member);
+      grants.compKey = k;
+    }
+    // 「随机货柜 ×N」：S/M/L/XL 按权重抽一档，给 N 个（12-03 用户拍板 45/30/17/8）。
+    // 权重方向与 1 代战斗掉落漏斗一致（船越大越出大尺寸，故小尺寸占多数）：
+    //   CARGO_CLASS_SIZES 里 S 出现在 frigate/destroyer，XL 只在 capital/supercapital 且仅 20~30%。
+    //   S 的权重不取更高（如 60）：S 货柜只开 1 次、75% 落在 T1 保底档，六成概率不如同事件的现金选项。
+    // 抽中结果写进 grants.cargoKey，日报把「随机货柜」换成真实尺寸（结算即固化，不再是「随机」）。
+    if (payload.randomCargo) {
+      const CARGOS = [
+        { k: "cargo_S", w: 45 },
+        { k: "cargo_M", w: 30 },
+        { k: "cargo_L", w: 17 },
+        { k: "cargo_XL", w: 8 },
+      ];
+      let total = 0;
+      for (let i = 0; i < CARGOS.length; i++) total += CARGOS[i].w;
+      let r = Math.random() * total;
+      let k = CARGOS[CARGOS.length - 1].k;
+      for (let i = 0; i < CARGOS.length; i++) {
+        if (r < CARGOS[i].w) { k = CARGOS[i].k; break; }
+        r -= CARGOS[i].w;
+      }
+      applyDeltas(state, { [k]: payload.randomCargo }, member);
+      grants.cargoKey = k;
     }
     // 预约后续（废弃海盗补给站-2：1 小时后触发）。
     if (payload.scheduleNext && S && S.scheduleEvent) {
       S.scheduleEvent(state, payload.scheduleNext.eventId, member && member.id, payload.scheduleNext.delaySec || 3600, evInst);
     }
+    return grants;
   }
 
   // ctx（可选）：事件实例的 factionId/factionName/memberId，让日报日志也能按派系色/人名色渲染。
@@ -533,7 +602,19 @@
       title = payload.title || ev.title;
       lines = payload.lines || lines;
     }
-    applyPayload(state, payload, member, evInst);
+    const grants = applyPayload(state, payload, member, evInst) || {};
+    // 12-02：随机奖励抽到的具体物品名写进日报，替换掉「随机驱逐舰组件 / 随机高级矿石」字样。
+    // 结算只抽一次，日报 lines 随即固化 —— 同一事件不会再显示成「随机」或换一个名字。
+    if (grants.compKey || grants.oreKey || grants.cargoKey || grants.alloyKey) {
+      lines = (lines || []).map(l => {
+        let s = String(l);
+        if (grants.compKey) s = s.split("随机驱逐舰组件").join(_resName(grants.compKey));
+        if (grants.oreKey) s = s.split("随机高级矿石").join(_resName(grants.oreKey));
+        if (grants.cargoKey) s = s.split("随机货柜").join(_resName(grants.cargoKey));
+        if (grants.alloyKey) s = s.split("随机矿材").join(_resName(grants.alloyKey));
+        return s;
+      });
+    }
     // 词条/出身把一笔开采量放大了：在结果正文里明说，否则玩家看到「10 分钟」却到账更多会以为算错。
     const mbMult = minutesBonusMultOf(payload, member);
     if (payload.minutesOfOre && mbMult > 1) {

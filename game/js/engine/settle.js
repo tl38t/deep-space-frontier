@@ -188,6 +188,18 @@
   // a.eventRoll 在 Dispatch.assign 每次派遣时归零 → 换行动自动重新计时，天然满足「连续」。
   const EVENT_INTERVAL = 3600;    // 每成员同一行动事件 roll 间隔（秒）
   const EVENT_HIT_CHANCE = 0.03;  // 每次判定命中率
+  // 驻舱成员（精炼/制造/发明）的事件池映射（12-03）：
+  // 精炼、制造、发明不是派遣，做这些的人 assignment.type === "station"，真正的模块类型在 slotType。
+  // 事件池按 activity 取，若不映射就永远查 pick("station") —— 该池恒空，导致 events.js 里
+  // refine/manufacture/invent 共 9 条事件从写下那天起从未触发过（实测 pick("station") → null）。
+  // 只做「取池名」这一层翻译，不动 assignment.type / 存档 / UI；energy/command/habitat/dock 不接队列，不出事件。
+  // ⚠️ 池名 ≠ 技能键（base.js QUEUE_SKILL 里 invent 对应技能是 "research"、增强剂 booster 也走 research），
+  //    但事件池名是 refine / manufacture / invent，不能直接复用 QUEUE_SKILL。
+  const STATION_EVENT_POOL = {
+    smelt: "refine",                                  // 精炼环
+    manufacture: "manufacture", equip: "manufacture", // 总装船坞 / 制造车间（equip 复用制造池）
+    invent: "invent", booster: "invent",              // 科研舱 / 反应实验室（booster 复用发明池）
+  };
   const MAX_EVENTS_PER_SETTLE = 4;
   const MAX_PENDING_EVENTS = 5;   // 待决事件（含选项/链式）上限：满了不再入队，防刷屏
   const MAX_OFFLINE_SECONDS = 24 * 3600; // 离线结算封顶 24h，超出不补（防数值爆炸 + 异常）
@@ -264,7 +276,10 @@
   function addDebuff(state, m, kind, mult, durationSec) {
     if (!state || !m) return false;
     if (!Array.isArray(state.debuffs)) state.debuffs = [];
-    state.debuffs.push({ kind: kind, memberId: m.id, mult: mult, until: Date.now() + Math.max(1, Number(durationSec) || 1800) * 1000 });
+    const now = Date.now();
+    // from（12-03）：精炼停摆要按时间窗扣掉「已流逝但没产出」的那段（production.js smeltLostSec）。
+    // 只有 until 无法反推窗口起点，老档缺 from 时按 until-durationSec 兜底。
+    state.debuffs.push({ kind: kind, memberId: m.id, mult: mult, from: now, until: now + Math.max(1, Number(durationSec) || 1800) * 1000 });
     return true;
   }
   // 事件奖励「N 分钟开采量」：用最近一次 settle 记下的该成员每秒产量，避免重复推导 abundance/装配。
@@ -602,6 +617,7 @@
       for (const nid in combatNodes) {
         const dsRun = DS && state.dsRuns && state.dsRuns[nid];
         if (dsRun) {
+          const FnKill = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Faction : null;
           const dr = DS.advance(state, nid, dt, state.combatFocus === nid);
           // 2026-12-01：副本肃清 LP → 功勋（1 代 currency:lp 原样），不再折星币
           if (dr.rep) state.res.lp = (state.res.lp || 0) + dr.rep;
@@ -624,6 +640,12 @@
           const dsSite = (window.NSK && window.NSK.Data && window.NSK.Data.DeathSpace)
             ? window.NSK.Data.DeathSpace.byId(dr.siteId) : null;
           if (dsSite) b.band = dsSite.band;
+          // ★ 2026-12-03 击杀任务进度：副本击坠也按 band 累加（10/10 band=0 则跳过，入口未开）。
+          if (FnKill && dr.kills) {
+            const dkn = (dr.kills.normal || 0) + (dr.kills.elite || 0) + (dr.kills.boss || 0);
+            const dkb = Number(dr.band || (dsSite && dsSite.band) || 0);
+            if (dkn > 0 && dkb > 0) FnKill.recordKillProgress(state, dkb, dkn);
+          }
           // ★ 战斗技能经验：1 代副本战斗和普通战斗是同一条循环（combat.js 同一段 tick 经验），
           //   此前这里直接 continue，导致「刷副本完全不涨战斗技能」。现与据点共用 grantCombatSkillXp。
           grantCombatSkillXp(state, dr, memberById, dr.band || (dsSite && dsSite.band) || 1, dsLayers, adMult);
@@ -640,9 +662,14 @@
         if (r.rep) state.res.lp = (state.res.lp || 0) + r.rep;
         // ★ 2026-12-01 击坠声望：打谁掉谁的声望、对面涨（矩阵在 Engine.Faction.KILL_MATRIX）。
         //   走 r.repPoints（Combat.advance 按 acc.kills × band 舰级分值算出，在线离线同口径）。
+        const Fn0 = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Faction : null;
         if (r.repPoints > 0) {
-          const Fn = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Faction : null;
-          if (Fn && Fn.applyKillRep) Fn.applyKillRep(state, r.faction, r.repPoints);
+          if (Fn0 && Fn0.applyKillRep) Fn0.applyKillRep(state, r.faction, r.repPoints);
+        }
+        // ★ 2026-12-03 击杀任务进度：按本 tick 击坠数 × band 累加（在线离线同口径，r.kills 已被三条路径统一维护）。
+        if (Fn0 && Fn0.recordKillProgress && r.kills) {
+          const kn = (r.kills.normal || 0) + (r.kills.elite || 0) + (r.kills.boss || 0);
+          if (kn > 0) Fn0.recordKillProgress(state, r.band || 1, kn);
         }
         // 弹药扣除（按弹种+档位分摊到实例栈；某弹种打空该型武器哑火，全部打空则整队撤退）
         writeAmmoUsage(state, r.ammoUsed, r.ammoTier2);
@@ -1034,7 +1061,14 @@
         let rolls = Math.floor(a.eventRoll / EVENT_INTERVAL);
         if (rolls > 0) {
           a.eventRoll -= rolls * EVENT_INTERVAL;
-          const act = a.type; // mine / explore / combat / refine / manufacture / invent / train / develop / logistics
+          // 12-02：采气从 mine 事件池分出独立 gas 池。判定沿用本 tick 产出循环刚写好的
+          // lastMineOre（见上方 a.type==="mine" 分支），气体资源用 Resources.GAS 现成标记，
+          // 不另起一套判据、不改 assignment.type（存档/派遣/UI 零改动）。
+          // 12-03：驻舱（精炼/制造/发明）走 slotType → 事件池映射，见 STATION_EVENT_POOL 注释。
+          const act = (a.type === "mine" && m.lastMineOre && Data.Resources
+            && Data.Resources.GAS && Data.Resources.GAS[m.lastMineOre])
+            ? "gas"
+            : (a.type === "station" ? (STATION_EVENT_POOL[a.slotType || a.slotId] || a.type) : a.type); // mine/gas / explore / combat / refine / manufacture / invent / train / develop / logistics
           let rollIdx = a.rollIndex || 0;
           while (rolls-- > 0 && eventBudget > 0) {
             const er = deriveRng(state, 0xA11E + mi, rollIdx++);

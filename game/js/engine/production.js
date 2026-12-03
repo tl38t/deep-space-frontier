@@ -234,6 +234,87 @@
     return { ok: true };
   }
 
+  // 精炼停摆的时间窗扣减（2026-12-03，事件「炉温失控 / 炉渣堆积」选停炉检修后 N 分钟不产出）。
+  // ⚠️ 不能靠放大 effDur 来减速：elapsed 恒按 (now - startedAt) 全量计，减速一结束就把欠的批次
+  //   一次性补回来（净产出为 0，只是延迟）。也不能在 elapsed 里「减 lost」——lost 按 startedAt 算，
+  //   批次一推进 startedAt 前移，重叠数同步变小，惩罚会被批次推进吃掉（实测 900s 停摆只损失 0）。
+  // 唯一正确做法：**把重叠窗口直接剪进 startedAt**（作业时钟整体后移），这样：
+  //   · 停摆中 elapsed 恒为 0（进度冻结，UI 读 startedAt 也自动停住）；
+  //   · 停摆结束后 startedAt 已越过窗口末端，不再重叠，天然幂等（反复结算不会重复扣）。
+  // 返回本次剪掉的秒数（UI 也可用 penaltySecOf 读同一个数做进度补偿）。
+  function penaltySecOf(state, queueType, it, nowMs) {
+    if (queueType !== "smelt" || !state || !it) return 0;
+    const list = state.debuffs;
+    if (!Array.isArray(list) || !list.length) return 0;
+    const B = (typeof window !== "undefined" && window.NSK && window.NSK.Engine && window.NSK.Engine.Base)
+      ? window.NSK.Engine.Base : Base;
+    const w = (B && B.stationWorker) ? B.stationWorker(state, "smelt") : null;
+    if (!w || !w.member) return 0;
+    const now = nowMs == null ? Date.now() : nowMs;
+    let lost = 0;
+    for (let i = 0; i < list.length; i++) {
+      const d = list[i];
+      if (!d || d.kind !== "smeltSpeed" || d.memberId !== w.member.id) continue;
+      const to = Number(d.until) || 0;
+      const from = Number(d.from) || (to - 1800 * 1000);   // 老档缺 from 时按 30min 兜底
+      if (!(to > from)) continue;
+      const a = Math.max(from, it.startedAt), b = Math.min(to, now);
+      if (b <= a) continue;
+      const mult = Math.max(0, Math.min(3, typeof d.mult === "number" ? d.mult : 1));
+      lost += (b - a) / 1000 * (1 - mult);
+    }
+    return lost;
+  }
+  // 把未结算的停摆窗口剪进 startedAt（每项每帧调一次，幂等）。
+  function applyStallOf(state, queueType, it, nowMs) {
+    // 先算超频再算停摆：超频首次游标要取「原始 startedAt」，停摆会把它后移。
+    const boost = boostSecOf(state, queueType, it, nowMs);
+    if (boost > 0) it.startedAt -= boost * 1000;
+    const lost = penaltySecOf(state, queueType, it, nowMs);
+    if (!(lost > 0)) return -boost;
+    it.startedAt += lost * 1000;
+    return lost - boost;
+  }
+
+  // 临时超频窗口（12-03「环舱段的私房菜」）：kind:"smeltBoost" 的 mult 是**效率倍率**，
+  //   mult=1.5 ⇒ 精炼环效率 +50%，窗口内产出推进按 1.5 倍折算 = startedAt 前移 (mult-1)×时长。
+  // ⚠️ 方向与停摆相反，**不能**照抄 penaltySecOf 那套「剪完让重叠自然消失」：
+  //   停摆后移 startedAt ⇒ 重叠缩小 ⇒ 天然收敛；超频前移 startedAt ⇒ 重叠反而变大 ⇒
+  //   每帧都会从窗口起点重算一遍 = 无限加速。所以这里给队列项一个**单调游标** boostMarkAt：
+  //   每帧只结算「上次结算点 → 本次结算点」这一段，绝不回头。
+  //   首次游标取 it.startedAt：作业在窗口开始之后才起步的，只享受起步之后那一段。
+  //   游标跟着队列项（state.base.industry.smeltQueue[i]）持久化，下一批换新项时重新从新项起点算。
+  function boostSecOf(state, queueType, it, nowMs) {
+    if (queueType !== "smelt" || !state || !it) return 0;
+    const list = state.debuffs;
+    if (!Array.isArray(list) || !list.length) return 0;
+    const B = (typeof window !== "undefined" && window.NSK && window.NSK.Engine && window.NSK.Engine.Base)
+      ? window.NSK.Engine.Base : Base;
+    const w = (B && B.stationWorker) ? B.stationWorker(state, "smelt") : null;
+    if (!w || !w.member) return 0;
+    const now = nowMs == null ? Date.now() : nowMs;
+    let gained = 0;
+    let mark = Number(it.boostMarkAt) || Number(it.startedAt) || 0;
+    for (let i = 0; i < list.length; i++) {
+      const d = list[i];
+      if (!d || d.kind !== "smeltBoost") continue;
+      // 不按 memberId 过滤：这是「整条精炼环超频」，不是「某个人的作业状态」——
+      // 换班/换人后只要还在窗口内就该继续生效（无人驻舱时上面已提前 return 0）。
+      const to = Number(d.until) || 0;
+      const from = Number(d.from) || 0;
+      if (!(to > from)) continue;
+      const mult = Math.max(0, Math.min(3, typeof d.mult === "number" ? d.mult : 1));
+      if (!(mult > 1)) continue;                 // ≤1 是减速，归 penaltySecOf
+      const a = Math.max(from, mark);
+      const b = Math.min(to, now);
+      if (b <= a) continue;
+      gained += (b - a) / 1000 * (mult - 1);
+      if (b > mark) mark = b;
+    }
+    if (gained > 0) it.boostMarkAt = mark;
+    return gained;
+  }
+
   // 增强剂速度乘区（按队列 + 队列项类型）：忠实 1 代 getBoosterEffectState 语义。
   // 总装队列里「装备制造」走装备工程加速，「部件/整船」走舰船工程加速；其余队列一一对应。
   function boosterSpeedFor(state, queueType, it) {
@@ -294,6 +375,10 @@
         }
         smeltFit = Math.min(0.50, smeltFit);
       }
+      // 宇宙奇珍·金属枝晶母核（2026-12-03）：全游戏唯一，持有即精炼环效率 +5%。
+      //   放在 50% 封顶**之后**叠加——它是独立奇珍加成，不该被精炼泵/舰船加成封顶吃掉。
+      //   读 state.res 真值（store.js 会按 Resources.ALL 补 0/清洗），无键时为 0、无任何回归。
+      if ((Number(state.res && state.res.metal_crystal_core) || 0) > 0) smeltFit += 0.05;
     }
     // 驻舱技能因子（2026-11-01）：**运行时算**。queueDurationMultiplier 是入队时烘进 it.dur 的
     // 布局乘区（物理结构不变），而驻舱的人随时会被撤走 —— 撤走就该立刻变慢，所以放这里。
@@ -333,9 +418,11 @@
     for (let qi = 0; qi < q.length; qi++) {
       const it = q[qi];
       let keep = true;   // false = 该项本帧结束（跑满 或 续不上料）
+      // 停摆结算：先把「本项作业区间内被停摆覆盖的时间」剪进 startedAt（幂等，剪完再判进度）。
+      applyStallOf(state, queueType, it, now);
       while (guard < MAX_BATCHES) {
         const d = effDur(it);                        // 等效单批耗时（同一项在同一帧内恒定）
-        const elapsed = (now - it.startedAt) / 1000; // 真实流逝（秒）
+        const elapsed = (now - it.startedAt) / 1000; // 真实流逝（秒）；停摆已剪进 startedAt，这里不再二次扣
         if (typeof console !== "undefined" && state.__dbg) console.log("  PQ", queueType, "slot=", qi, "elapsed=", elapsed.toFixed(2), "effDur=", d.toFixed(2), "pm=", pm, "done=", it.done);
         if (elapsed < d) break; // 本项未到一批
         // 完成一批：装备入库，部件/矿材/图纸入 state.res
@@ -1096,5 +1183,5 @@
     });
   }
 
-  return { enqueue, enqueueFuel, enqueueStudy, boosterSpeedFor, processAll, processQueue, processBuildQueue, processModuleQueue, processEnhanceQueue, enhanceEquipment, processEquipEnhanceQueue, buildShip, enqueueModule, enhanceShip, buildEquipment, probeCostOf, buildProbe, equipGateLevel, fitEquipment, fitInstance, unfitEquipment, buildStatus, manufactureUsed, queueStatus, canAfford, canAffordWithArt, spend, spendWithArt, gain, dismantleEquipment, dismantlePreview, recoverRate };
+  return { enqueue, enqueueFuel, enqueueStudy, boosterSpeedFor, penaltySecOf, boostSecOf, applyStallOf, processAll, processQueue, processBuildQueue, processModuleQueue, processEnhanceQueue, enhanceEquipment, processEquipEnhanceQueue, buildShip, enqueueModule, enhanceShip, buildEquipment, probeCostOf, buildProbe, equipGateLevel, fitEquipment, fitInstance, unfitEquipment, buildStatus, manufactureUsed, queueStatus, canAfford, canAffordWithArt, spend, spendWithArt, gain, dismantleEquipment, dismantlePreview, recoverRate };
 });

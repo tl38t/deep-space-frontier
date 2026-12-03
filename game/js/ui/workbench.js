@@ -1302,12 +1302,12 @@
   }
 
   function queueRows() {
-    const st = state();
     const now = Date.now();
     const list = jobs();
     if (!list.length) return '<div class="wb-empty">队列为空。选择配方后点「加入队列」。</div>';
     return list.map(job => {
       const it = job.it;
+      // 精炼停摆期间进度与剩余时间自动冻结：停摆秒数已剪进 it.startedAt（Production.applyStallOf）
       const p = Math.max(0, Math.min(1, (now - it.startedAt) / 1000 / it.dur));
       const remain = Math.max(0, (it.repeat - it.done - p) * it.dur);
       const remainTxt = remain > 60 ? Math.floor(remain / 60) + 'm ' + Math.round(remain % 60) + 's' : Math.round(remain) + 's';

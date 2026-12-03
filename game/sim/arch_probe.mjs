@@ -742,22 +742,21 @@ ok("词条修正O(1):多倍率词条不增加结算耗时", traitRatio < 3, "无
       "no=" + (sNo.res.fe_alloy || 0).toFixed(1) + " yes=" + (sYes.res.fe_alloy || 0).toFixed(1));
   }
 
-  // 24f) 熔炼增产任务：矿材提交单出现 smeltBoost 且文案标注双倍星币
-  //   2026-12-02：声望改为只按难度档给，×2 只作用星币；旧断言查「双倍酬劳」已作废。
+  // 24f) 12-03 用户拍板删除自创机制 smeltBoost「熔炼增产」：
+  //   1 代正本无此机制，矿材单已含 1 代 refining ×2，不再叠本作额外 ×2。
+  //   断言改为「任何提交单都不带 smeltBoost 字段 / 文案无熔炼增产字样」。
   {
     const fac = Data.Factions.FACTIONS.find(f => f.bias && f.bias.mineral > 0) || Data.Factions.FACTIONS[0];
-    let boost = 0, total = 0, badDesc = 0;
+    let total = 0, withFlag = 0, badDesc = 0;
     for (let i = 0; i < 300; i++) {
       const q = Data.Factions.generateQuest(Core.makeRng(1234 + i), fac, 2);
       if (q.mode !== "submit") continue;
       total++;
-      if (q.smeltBoost) {
-        boost++;
-        if (String(q.desc).indexOf("双倍星币") < 0) badDesc++;
-      }
+      if ("smeltBoost" in q) withFlag++;
+      if (String(q.desc).indexOf("熔炼增产") >= 0 || String(q.desc).indexOf("双倍星币") >= 0) badDesc++;
     }
-    ok("熔炼增产:出现双倍星币任务", boost > 0, "boost=" + boost + "/" + total);
-    ok("熔炼增产:文案标注正确", badDesc === 0, "badDesc=" + badDesc);
+    ok("熔炼增产:已删除(无 smeltBoost 字段)", withFlag === 0 && total > 0, "withFlag=" + withFlag + "/" + total);
+    ok("熔炼增产:文案无残留", badDesc === 0, "badDesc=" + badDesc);
   }
 
   // 24g) 12-02 任务池扩展：图纸单已删；新增品类入池；装备/舰船为资产交付（走 faction.js 判定）
