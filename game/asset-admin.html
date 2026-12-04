@@ -150,8 +150,8 @@
 <script src="js/data/asset-prompts.js?v=6"></script>
 <!-- 事件文案：只读加载真实事件库（events.js 需先于 mining-events.js，后者靠 registerEvents 并入）
      版本戳与 index.html 保持一致，主游戏 bump 时需同步这两行。 -->
-<script src="js/narrative/events.js?v=33"></script>
-<script src="js/narrative/mining-events.js?v=24"></script>
+<script src="js/narrative/events.js?v=36"></script>
+<script src="js/narrative/mining-events.js?v=27"></script>
 <script src="assets/portraits/npc/manifest.js?v=3"></script>
 <script>
 (function(){
@@ -1685,6 +1685,8 @@
       "| `randomAlloy` | 随机矿材 ×N（矿材**第 2~4 档**：银镍合金 / 同位复材 / 晶格聚合物，等概率抽一种；文案里的「随机矿材」自动替换成抽到的具体名称。⚠️ 矿材没有 tier 字段，档位是显式名单，别写成按 tier 过滤） |",
       "| `scheduleNext` | 预约后续 `{eventId, delaySec}`（链式事件用） |",
       "| `chainNext` | **选项级**：只有选了它才触发 `event.chain.next` 的后续（同一事件的其他选项不触发） |",
+      "| `kind` / `chain` / `chainOnly` | 链式事件：事件级 `kind: chain` + `chain: {next, delaySec}`；后续段写 `chainOnly: true`（不进随机池，只由上一段接续）；只有选项级 `chainNext: true` 的那一支才会预约下一段；末段不写 `chain.next` 即视为终点。 |",
+      "| `unique` | **唯一组标签**（事件级）：同组所有段写同一个字符串，建议直接用最终产出物的键（如 `metal_crystal_core`）。语义：①一旦触发（进入待决 / 预约队列）→ 全团都不再抽到同组任何一段；②任一步失败或放弃 → 队列清空、自动释放回池，可以重新抽到；③走到终点且成功 → 写 `state.uniqueDone`，此后**任何人**都不再触发。⚠️ 链的每一段都要带同一个 `unique`（排除判定靠 pending / scheduled 里的 eventId 反查）；⚠️ 不要用 `once` / `onceItem` 表达唯一——物品在链尾才给，拿到之前恒不成立，会开出并行链。 |",
       "| `title` / `lines` | 结算后写进日报的标题与正文 |",
       "",
       "## 五、写作约束",

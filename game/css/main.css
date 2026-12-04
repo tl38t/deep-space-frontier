@@ -742,6 +742,20 @@ button:disabled { transform: none; }
 .raid-tab { appearance:none; border:0; border-bottom:2px solid transparent; background:none; color:#7b919b; padding:6px 14px; font-size:11px; cursor:pointer; }
 .raid-tab:hover { color:#cfe2e6; }
 .raid-tab.on { color:#7fe3c4; border-bottom-color:#4fc4a0; background:rgba(79,196,160,.07); }
+/* ★ 12-04 精英难度选择（本据点独立；两 tab 共用一行） */
+.raid-diff-row { display:flex; align-items:center; flex-wrap:wrap; gap:8px 10px; margin:2px 0 12px; padding:9px 11px;
+  border:1px solid rgba(79,196,211,.34); background:rgba(79,196,211,.05); border-radius:5px; }
+.raid-diff-label { color:#cbdce0; font-size:11px; font-weight:600; white-space:nowrap; }
+.raid-diff-btns { display:flex; gap:5px; }
+.raid-diff-btn { appearance:none; cursor:pointer; padding:5px 14px; font-size:11px; color:#a9c0c8;
+  background:linear-gradient(180deg,var(--btn-neutral-top),var(--btn-neutral-bottom));
+  border:1px solid var(--btn-border); border-radius:4px; }
+.raid-diff-btn:hover:not(:disabled) { color:#dff2f4; border-color:var(--acc); }
+.raid-diff-btn.on { color:#06121a; background:var(--acc); border-color:var(--acc); font-weight:600; }
+.raid-diff-btn:disabled { opacity:.45; cursor:not-allowed; }
+.raid-diff-preview { flex:1 1 100%; color:#8399a2; font-size:10px; line-height:1.5; }
+.raid-diff-preview i { color:var(--warn); font-style:normal; }
+@media (hover:none) { .raid-diff-btn:active:not(:disabled) { background:rgba(79,196,211,.3); } }
 .ds-head { display:flex; align-items:baseline; justify-content:space-between; font-size:11px; margin-bottom:8px; }
 .ds-head b { color:#d6e8ea; }
 .ds-head span { color:#7c929b; font-size:10px; }
@@ -766,6 +780,9 @@ button:disabled { transform: none; }
 @media (max-width: 600px) { .raid-keyart { height:148px; } .raid-keyart-title b { font-size:15px; } }
 .sys-worker-t { font-size: 8.5px; font-weight: 700; fill: #9ff0c8; pointer-events: none; }
 .sys-workers { border-left: 2px solid var(--good); }
+/* 2026-12-04 星系采矿光环面板：金色左边框，与「在岗」绿色区分 */
+.sys-aura { border-left: 2px solid #e0b44a; }
+.aura-hint { color:#e8c66a; }
 @media (max-width: 900px) {
   .system-layout { grid-template-columns:minmax(0,1fr); gap:10px; }
   .sys-svg { width:min(720px,100%,92vw); }

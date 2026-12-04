@@ -430,7 +430,10 @@
   //   · 调用点唯一：settle.js 在 Combat.advance 拿到 r.kills / r.band 后调用；在线离线同口径。
   //   · count 可带小数（离线折叠段的期望击坠），进度保留浮点，领取时按 qty 判定。
   //   · 只累加未完成单；满额后不再涨，避免重复发奖。
-  function recordKillProgress(state, band, count) {
+  // enemyFaction（第 4 参，可选）：本 tick 被击毁的敌方阵营（r.faction）。
+  //   · 联邦海军的击杀单带 targetFaction：只有阵营匹配才累计（用户 12-04 口径「特定某势力某船级」）。
+  //   · 旧单无 targetFaction：保持原行为，任意阵营来源都算（不回归既有探针/存档）。
+  function recordKillProgress(state, band, count, enemyFaction) {
     const b = Math.max(1, Math.min(7, Math.round(Number(band) || 0)));
     const n = Number(count) || 0;
     if (!(n > 0) || !state || !Array.isArray(state.factions)) return 0;
@@ -438,6 +441,8 @@
     for (const f of state.factions) {
       for (const q of (Array.isArray(f && f.quests) ? f.quests : [])) {
         if (!q || q.mode !== "kill" || Number(q.band) !== b) continue;
+        // 指定势力单：船级 + 阵营双条件；targetFaction 空则只认船级（旧口径）。
+        if (q.targetFaction && q.targetFaction !== enemyFaction) continue;
         const qty = Math.max(1, Number(q.qty) || 0);
         const cur = Math.max(0, Number(q.progress) || 0);
         if (cur >= qty) continue;

@@ -585,6 +585,16 @@
         + '<div class="dim">' + sysWorkers.map(m => esc(m.name) + "（" + jobName(m.assignment.type)
           + (m.assignment.bodyId ? "" : " · 未指定天体") + "）").join("、") + "</div></div>";
     }
+    // ★ 2026-12-04 星系采矿光环（与 settle 同源，只读不另算）：按当前星系显示，取最高一艘。
+    //   数据出口唯一 = Data.Ships.starMiningAuraOf，故 UI 数字与实收绝不分叉。
+    const sysAura = (Data.Ships && Data.Ships.starMiningAuraOf) ? Data.Ships.starMiningAuraOf(state, node.id) : null;
+    if (sysAura && sysAura.bonus > 0) {
+      const ap = Math.round(sysAura.bonus * 100);
+      html += '<div class="panel sys-aura"><div class="row"><b>⚡ 采矿光环</b>'
+        + '<span class="tag good">' + esc(sysAura.ship.name) + " +" + ap + "%</span></div>"
+        + '<div class="dim">本星系采矿与采气产出 ×' + (1 + sysAura.bonus).toFixed(2)
+        + "（同星系多艘只取最高一艘，光环随工业舰派遣移动）</div></div>";
+    }
 
     html += viewRaid(node);
     html += "</aside></div>";
@@ -1037,6 +1047,14 @@
           + ' title="最低储备金：自动扣费后余额不得低于此值" style="width:96px">'
           + '<span class="dim">最低储备 ⛁</span></div>';
       }
+    }
+    // ★ 2026-12-04 星系采矿光环提示（仅采矿类天体）：派遣前先让玩家看到本星系有没有光环，
+    //   数值直接读 Ships.starMiningAuraOf，与结算同源。
+    if (body.kind === "belt" || body.kind === "gas" || body.kind === "moon") {
+      const au = (Data.Ships && Data.Ships.starMiningAuraOf) ? Data.Ships.starMiningAuraOf(state, nodeId) : null;
+      html += (au && au.bonus > 0)
+        ? '<div class="dim aura-hint">⚡ 本星系采矿光环：' + esc(au.ship.name) + " +" + Math.round(au.bonus * 100) + "%　采矿/采气 ×" + (1 + au.bonus).toFixed(2) + "</div>"
+        : '<div class="dim aura-hint">⚡ 本星系暂无采矿光环 —— 派一艘工业舰（驮星级 / 云津级 / 山海级）来，可给全星系采矿采气 +10%~20%</div>';
     }
     if (acts.length) {
       const idle = state.members.filter(m => m.status === "idle" && !m.destroyed);
@@ -2151,8 +2169,22 @@
       + '<button class="raid-tab' + (dsTab ? "" : " on") + '" data-raidtab="belt">海盗星带</button>'
       + '<button class="raid-tab' + (dsTab ? " on" : "") + '" data-raidtab="ds">死亡空间</button>'
       + "</div>";
-    if (dsTab) return tabsHtml + raidDeathspaceBody(nodeId, raid);
-    return tabsHtml + raidBeltBody(nodeId, raid);
+    // ★ 12-04 精英难度：本据点独立（nodeId），海盗星带/死亡空间两 tab 共用一档。
+    //   选择即时写入 state.combatDifficulty[nodeId] 并重建该据点逐敌血量（满血值变了）。
+    const diff = ((state.combatDifficulty || {})[nodeId] === 2) ? 2 : 0;
+    const diffHtml = '<div class="raid-diff-row">'
+      + '<span class="raid-diff-label">战斗难度</span>'
+      + '<div class="raid-diff-btns">'
+      + '<button class="raid-diff-btn' + (diff === 0 ? " on" : "") + '" data-raiddiff="0">普通</button>'
+      + '<button class="raid-diff-btn' + (diff === 2 ? " on" : "") + '" data-raiddiff="2">精英</button>'
+      + '<button class="raid-diff-btn" disabled title="敬请期待">地狱（暂未开放）</button>'
+      + '</div>'
+      + '<div class="raid-diff-preview">' + (diff === 2
+        ? '精英：敌 HP <i>×1.5</i> · 伤害 <i>×1.5</i> · 闪避 <i>×1.3</i> · 燃料 <i>×1.5</i> · 掉率 <i>×1.2</i> · 经验 <i>×1.5</i>'
+        : '标准敌人强度 · 无额外加成') + '</div>'
+      + '</div>';
+    if (dsTab) return tabsHtml + diffHtml + raidDeathspaceBody(nodeId, raid);
+    return tabsHtml + diffHtml + raidBeltBody(nodeId, raid);
   }
 
   // 原海盗星带派遣体（逻辑从 raidDispatchBody 原样拆出）
@@ -2272,6 +2304,24 @@
       if (tabBtn) {
         raidDlgTab = tabBtn.getAttribute("data-raidtab");
         refreshRaidDlg();
+        return;
+      }
+      const diffBtn = ev.target.closest("[data-raiddiff]");
+      if (diffBtn && !diffBtn.disabled) {
+        const dv = Number(diffBtn.getAttribute("data-raiddiff")) || 0;
+        const nid = raidSel && raidSel.nodeId;
+        if (nid) {
+          state.combatDifficulty = state.combatDifficulty || {};
+          if (dv === 2) state.combatDifficulty[nid] = 2;
+          else delete state.combatDifficulty[nid];
+          // 满血值变了 → 重建本据点逐敌状态（死亡空间独立键一并清，避免跨难度残留血量）
+          if (state.combatEnemies) {
+            delete state.combatEnemies[nid];
+            delete state.combatEnemies["ds@" + nid];
+          }
+          toast(dv === 2 ? "本据点已切换为精英难度" : "本据点已切换为普通难度");
+          refreshRaidDlg();
+        }
         return;
       }
       const enterBtn = ev.target.closest("[data-dsenter]");
@@ -2828,12 +2878,14 @@
       // 击杀任务：按 band 累计击坠进度，进度满可领取；不扣库存、不受冷却（不显示 30 分钟提示）。
       const P = Data.Pirates;
       const cls = (P && P.CLASS_CN && P.CLASS_CN[q.band]) ? P.CLASS_CN[q.band] : ("舰级 " + q.band);
+      // 12-04 联邦海军指定势力单：标题/code 显式标出目标敌方阵营，避免只看 desc 才知情。
+      const tgtName = q.targetFaction && P && P.FACTION_NAME ? (P.FACTION_NAME[q.targetFaction] || q.targetFaction) : "";
       const done = Math.min(q.qty, Math.max(0, Number(q.progress) || 0));
       const ready = F.killQuestReady(q);
       const pct = q.qty > 0 ? Math.min(100, Math.round(done / q.qty * 100)) : 0;
       return '<article class="fac-mission-card fac-mission-kill">'
         + '<div class="fac-mission-top"><span class="fac-mission-type urgent">击杀悬赏</span>' + diffBadge(q) + '<span class="fac-mission-code">BOUNTY / ' + esc(cls) + '</span></div>'
-        + '<h4>击沉 ' + esc(cls) + ' × ' + fmt(q.qty) + '</h4>'
+        + '<h4>' + (tgtName ? '歼灭 ' + esc(tgtName) + ' · ' : '击沉 ') + esc(cls) + ' × ' + fmt(q.qty) + '</h4>'
         + '<p>' + esc(q.desc || "在据点战斗中累计击坠指定舰级的敌舰。") + '</p>'
         + '<div class="fac-stock"><div><span>击坠进度</span><b>' + fmt(done) + ' / ' + fmt(q.qty) + ' 艘</b></div><i><b style="width:' + pct + '%"></b></i></div>'
         + '<div class="fac-mission-bottom">' + reward + '<button class="sm primary" data-act="deliver:' + esc(f.id) + ':' + esc(q.id) + '"' + (ready ? "" : " disabled") + '>领取悬赏</button>' + abandonButton(f, q) + '</div>'

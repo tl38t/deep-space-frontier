@@ -190,6 +190,10 @@
   //   持有即给精炼环 +5% 效率（production.js 的 smeltFit 唯一出口），不叠层、不可再得。
   const COSMIC = {
     metal_crystal_core: { id: "metal_crystal_core", name: "金属枝晶母核", icon: "💠", cat: "cosmic", desc: "从异常金属锭中完整剥离的特殊结晶，内部结构仍在缓慢生长，这可能会是宇宙间仅此一枚的奇珍。" },
+    // 恒星锻核（12-04）：事件链「不可能的配方」三阶段通关唯一产出，全游戏唯一。
+    //   ⚠️ 必须进 ALL + startingResources 补 0（见 12-03 母核同一坑）。
+    //   持有即精炼环效率 +50%（production.js smeltFit 出口，与母核同维度叠加，不进 50% 封顶）。
+    stellar_forge_core: { id: "stellar_forge_core", name: "恒星锻核", icon: "🌟", cat: "cosmic", desc: "理论模型里才存在的合金，在炉膛最深处凝成的一枚晶体。它不发光，也不发热，只是安静地让经过它的每一份物质都走得更省力一点。" },
   };
 
   const CARGO = {
@@ -404,7 +408,7 @@
       enc_angel_high: 0, enc_blood_high: 0, enc_sansha_high: 0,
       deep_data_firmament: 0, deep_data_bastion: 0, deep_data_rift: 0,
       // 宇宙奇珍：全游戏唯一，新档为 0，只能由一次性事件授予。
-      metal_crystal_core: 0,
+      metal_crystal_core: 0, stellar_forge_core: 0,
     };
   }
 

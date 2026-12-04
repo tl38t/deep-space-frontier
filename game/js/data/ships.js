@@ -70,20 +70,23 @@
       illuminator: { id:"illuminator", name:"启明级", type:"archaeology_capital", bodyLevelReq:2, cost:{"capital_integrated_hull":10,"capital_power_core":8,"capital_functional_system":10}, buildTime:320, xp:500, slots:16, dodge:6, hp:{shield:2900,armor:1100,structure:800}, archaeologyScanStrength:120, archaeologyFailureDamageReduction:0.20, fuelEfficiency:0.8 },
 
       // ===== 工业舰（1 代 INDUSTRIAL_SHIPS × 11，忠实移植）=====
-      // bonuses 仅搬运引擎真读的 3 个键：miningLaserEfficiency（采矿）/ gasLaserEfficiency（采气）/ smeltingSpeed（冶炼提速）。
-      // 1 代另有 fleetMiningSpeed / pumpEfficiency（舰队聚合加成），需舰队子系统方可接线，本专项不搬，待后续专项接入。
-      // 接轨点：settle.js 采矿产出 ×(1+舰船.miningLaserEfficiency|gasLaserEfficiency)；production.js smeltFit += 舰船.smeltingSpeed。
+      // bonuses 仅搬运引擎真读的键：miningLaserEfficiency（采矿）/ gasLaserEfficiency（采气）/ fleetMiningSpeed（星系采矿光环）。
+      // 接轨点：settle.js 采矿产出 ×(1+舰船.miningLaserEfficiency|gasLaserEfficiency) ×(1+星系光环)。
+      // ★ 2026-12-04：smeltingSpeed（冶炼提速）已删。本作无船载冶炼（冶炼 = 基地精炼环舱位 + 驻舱成员），
+      //   原先 production.js 按「成员名下有工业舰就给全基地加冶炼速度」实现，两艘即撞 50% 封顶，
+      //   把外接精炼泵（0.10/0.15）挤成废件。改为 EVE 式采矿光环后该键无消费方，删除避免死字段。
+      // ★ 光环数值照 1 代 fleetMiningSpeed：驮星级 0.10 / 云津级 0.17 / 山海级 0.20，唯一出口 starMiningAuraOf。
       miner_frigate: { id:"miner_frigate", name:"拓岩级", bodyLevelReq:0, cost:{"integrated_hull":2,"power_core":2,"functional_system":2}, buildTime:30, xp:30, slots:6, dodge:20, hp:{shield:220,armor:75,structure:75}, archaeologyScanStrength:0, fuelEfficiency:1, bonuses:{miningLaserEfficiency:0.25} },
       gas_frigate: { id:"gas_frigate", name:"捕云级", bodyLevelReq:0, cost:{"integrated_hull":2,"power_core":2,"functional_system":2}, buildTime:30, xp:30, slots:6, dodge:20, hp:{shield:220,armor:75,structure:75}, archaeologyScanStrength:0, fuelEfficiency:1, bonuses:{gasLaserEfficiency:0.25} },
       miner_destroyer: { id:"miner_destroyer", name:"凿岩级", bodyLevelReq:0, cost:{"destroyer_integrated_hull":3,"destroyer_power_core":3,"destroyer_functional_system":4}, buildTime:45, xp:60, slots:7, dodge:16, hp:{shield:300,armor:150,structure:110}, archaeologyScanStrength:0, fuelEfficiency:0.95, bonuses:{miningLaserEfficiency:0.5} },
       gas_destroyer: { id:"gas_destroyer", name:"采集者级", bodyLevelReq:0, cost:{"destroyer_integrated_hull":3,"destroyer_power_core":3,"destroyer_functional_system":4}, buildTime:45, xp:60, slots:7, dodge:16, hp:{shield:300,armor:150,structure:110}, archaeologyScanStrength:0, fuelEfficiency:0.95, bonuses:{gasLaserEfficiency:0.5} },
       miner_cruiser: { id:"miner_cruiser", name:"岩脊级", bodyLevelReq:1, cost:{"cruiser_integrated_hull":4,"cruiser_power_core":5,"cruiser_functional_system":4}, buildTime:70, xp:100, slots:9, dodge:12, hp:{shield:450,armor:300,structure:220}, archaeologyScanStrength:0, fuelEfficiency:0.9, bonuses:{miningLaserEfficiency:1.0} },
       gas_cruiser: { id:"gas_cruiser", name:"云舶级", bodyLevelReq:1, cost:{"cruiser_integrated_hull":4,"cruiser_power_core":5,"cruiser_functional_system":4}, buildTime:70, xp:100, slots:9, dodge:12, hp:{shield:450,armor:300,structure:220}, archaeologyScanStrength:0, fuelEfficiency:0.9, bonuses:{gasLaserEfficiency:1.0} },
-      dolphin: { id:"dolphin", name:"驮星级", bodyLevelReq:1, cost:{"cruiser_integrated_hull":4,"cruiser_power_core":4,"cruiser_functional_system":6}, buildTime:80, xp:120, slots:9, dodge:11, hp:{shield:550,armor:350,structure:250}, archaeologyScanStrength:0, fuelEfficiency:0.9, bonuses:{smeltingSpeed:0.25} },
+      dolphin: { id:"dolphin", name:"驮星级", bodyLevelReq:1, cost:{"cruiser_integrated_hull":4,"cruiser_power_core":4,"cruiser_functional_system":6}, buildTime:80, xp:120, slots:9, dodge:11, hp:{shield:550,armor:350,structure:250}, archaeologyScanStrength:0, fuelEfficiency:0.9, bonuses:{fleetMiningSpeed:0.10} },
       miner_battleship: { id:"miner_battleship", name:"巨像级", bodyLevelReq:2, cost:{"battleship_integrated_hull":6,"battleship_power_core":5,"battleship_functional_system":5}, buildTime:100, xp:160, slots:12, dodge:8, hp:{shield:1000,armor:500,structure:350}, archaeologyScanStrength:0, fuelEfficiency:0.85, bonuses:{miningLaserEfficiency:1.4} },
       gas_battleship: { id:"gas_battleship", name:"云海级", bodyLevelReq:2, cost:{"battleship_integrated_hull":6,"battleship_power_core":5,"battleship_functional_system":5}, buildTime:100, xp:160, slots:12, dodge:8, hp:{shield:1000,armor:500,structure:350}, archaeologyScanStrength:0, fuelEfficiency:0.85, bonuses:{gasLaserEfficiency:1.4} },
-      yunjin: { id:"yunjin", name:"云津级", bodyLevelReq:2, cost:{"battleship_integrated_hull":7,"battleship_power_core":6,"battleship_functional_system":7}, buildTime:200, xp:280, slots:10, dodge:9, hp:{shield:1650,armor:850,structure:583}, archaeologyScanStrength:0, fuelEfficiency:0.83, bonuses:{smeltingSpeed:0.28} },
-      orca: { id:"orca", name:"山海级", type:"industrial_capital", bodyLevelReq:2, cost:{"capital_integrated_hull":10,"capital_power_core":8,"capital_functional_system":10}, buildTime:320, xp:500, slots:13, dodge:8, hp:{shield:2200,armor:1100,structure:750}, archaeologyScanStrength:0, fuelEfficiency:0.80, bonuses:{miningLaserEfficiency:1.8,gasLaserEfficiency:1.8,smeltingSpeed:0.30} },
+      yunjin: { id:"yunjin", name:"云津级", bodyLevelReq:2, cost:{"battleship_integrated_hull":7,"battleship_power_core":6,"battleship_functional_system":7}, buildTime:200, xp:280, slots:10, dodge:9, hp:{shield:1650,armor:850,structure:583}, archaeologyScanStrength:0, fuelEfficiency:0.83, bonuses:{fleetMiningSpeed:0.17} },
+      orca: { id:"orca", name:"山海级", type:"industrial_capital", bodyLevelReq:2, cost:{"capital_integrated_hull":10,"capital_power_core":8,"capital_functional_system":10}, buildTime:320, xp:500, slots:13, dodge:8, hp:{shield:2200,armor:1100,structure:750}, archaeologyScanStrength:0, fuelEfficiency:0.80, bonuses:{miningLaserEfficiency:1.8,gasLaserEfficiency:1.8,fleetMiningSpeed:0.20} },
       // ===== 泰坦（④ 泰坦子系统，2026-11-10）：Lv4 深空要塞门禁；cost=3 子总成（3×3×3 总装第三阶）=====
       // 门禁：requiresTech=titan_command（8 研究节点顶点）+ 需成立军团 + 需完成星图主线（buildShip 内校验）。
       // 自带主武器/核心（P5，2026-11-29）：真值在 data/titans.js，由 scanFit 按 1 代期望口径
@@ -474,6 +477,32 @@
     return s ? Math.max(0, Math.floor(Number(s.enhancementLevel) || 0)) : 0;
   }
 
+  // ---- 星系采矿光环（2026-12-04，用户拍板：按当前星系，不按全星图）----
+  // 语义：被派遣到哪个 nodeId，就只给该星系的采矿/采气加成；换星系光环跟着走，在船坞待命不生效。
+  // 与 1 代 fleetMiningSpeed 的两点差异（均经用户确认）：
+  //   ① 范围：1 代是 state.inventory.ships 全库存（1 代单星系，等价于当前场景）；本作多维星系 → 按 nodeId 取在役。
+  //   ② 排除自己：1 代 fleetMiningExcludesSelf:true（简化取舍）；EVE 真实机制是脉冲始终作用于发射者自己
+  //      （官方论坛："Your burst will always apply to yourself. For it to apply to others, they do have to be in your fleet."），
+  //      故本作不排除自己。
+  // 叠加：照 1 代与 EVE 同类脉冲规则——取最高一艘，不叠加（"only the strongest effect will be active"）。
+  // 采气：1 代光环只作用于采矿（selectors.js:431 isMining 才取），本作按用户要求矿/气共用同一数值。
+  // 返回 { bonus:number, ship:{id,name}|null }，供 settle.js 主循环与 miningEfficiencyOf 预览同读（在线离线同源）。
+  function starMiningAuraOf(state, nodeId) {
+    const best = { bonus: 0, ship: null };
+    if (!state || nodeId == null) return best;
+    const members = Array.isArray(state.members) ? state.members : [];
+    for (const m of members) {
+      if (!m || m.destroyed || !m.assignment) continue;
+      if (m.assignment.nodeId !== nodeId) continue;       // 只认被派遣到该星系的船
+      const cfg = SHIPS[m.shipId];
+      const bonus = (cfg && cfg.bonuses) ? (Number(cfg.bonuses.fleetMiningSpeed) || 0) : 0;
+      if (bonus <= best.bonus) continue;                  // 取最高，不叠加
+      best.bonus = bonus;
+      best.ship = { id: cfg.id, name: cfg.name };
+    }
+    return best;
+  }
+
   // 成员级三围上限：maxHp + 防御技能容量 + rig 谐振容量。
   //   可选 state：有则读装配 rig 的 *CapacityPercent（1 代 rig 容量走 priority50 独立乘区）；
   //   无 state（招募期临时对象、UI 快照）时退化为零加成，行为与改造前完全一致。
@@ -543,7 +572,7 @@
   }
 
   return { SHIPS, SHIP_CLASS_CN, shipClassOf, shipClassName, BODY_LEVELS, bodyLevelPlan, canBuildAt, shipsAtLevel, shipById, maxHp, maxHpOf,
-    shipInstanceOf, enhLevelOf, upgradeCost, ENERGY_OUTPUT,
+    shipInstanceOf, enhLevelOf, starMiningAuraOf, upgradeCost, ENERGY_OUTPUT,
     SHIP_MATERIAL_COST, shipMaterialCost, shipBuildCost,
     SHIP_BLUEPRINT_DEFS, shipBlueprintDef, shipNeedsBlueprint,
     SLOT_LAYOUT, slotLayout, totalSlots,

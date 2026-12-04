@@ -148,9 +148,13 @@
   //   ledger 需要的字段：fightSec / combatants([{id,keys}]) / fuelPerVolley / damage。
   //   hitLayers[成员id] = 本段实际掉血层数（0–3），防御经验按层计份（三合一技能对回三代技能）。
   //   锚点取 fightSec（齐射数 = fightSec/ROUND_SEC），O(1)，与离线时长无关。
-  function grantCombatSkillXp(state, ledger, memberById, band, hitLayers, adMult) {
+  function grantCombatSkillXp(state, ledger, memberById, band, hitLayers, adMult, xpMult) {
     const Combat = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Combat : null;
     if (!Combat || !ledger || !(ledger.fightSec > 0) || !ledger.combatants) return;
+    // ★ 12-04 精英难度：技能经验显式烈度 ×1.5（1 代 station.js:1779 eliteIntensityMult）。
+    //   叠加 HP×1.5 带来的 volley 自然 ×1.5 ⇒ 总 ×2.25；电容经验因 fuelPerVolley 已含 ×1.5
+    //   再叠此烈度，与 1 代同幅。默认 1（普通档/旧调用零影响）。
+    const eliteXp = (xpMult && xpMult > 1) ? xpMult : 1;
     // 脑突触加速：只作用于**战斗技能经验**（1 代 production.js:916 同口径：
     // 仅 meta.source === "station-combat-command" 的经验吃增益，生产/考古/制造不吃）。
     const xpAd = (adMult && adMult > 1) ? adMult : 1;
@@ -166,14 +170,14 @@
     for (const c of ledger.combatants) {
       const m = memberById[c.id];
       if (!m || m.destroyed) continue;
-      for (const key of c.keys) grantBatchXp(state, m, key, COMBAT_VOLLEY_XP * volleys * inten * xpAd * xpTech);
+      for (const key of c.keys) grantBatchXp(state, m, key, COMBAT_VOLLEY_XP * volleys * inten * xpAd * xpTech * eliteXp);
       // 受创才发的两项（1 代同源：受创事件触发）
       if (ledger.damage > 0) {
         const nl = hitLayers ? (hitLayers[m.id] || 0) : 1;
-        if (nl > 0) grantBatchXp(state, m, "defense", COMBAT_DEF_XP * volleys * inten * nl * xpAd * xpTech);
-        grantBatchXp(state, m, "piloting", COMBAT_DEF_XP * volleys * inten * xpAd * xpTech);
+        if (nl > 0) grantBatchXp(state, m, "defense", COMBAT_DEF_XP * volleys * inten * nl * xpAd * xpTech * eliteXp);
+        grantBatchXp(state, m, "piloting", COMBAT_DEF_XP * volleys * inten * xpAd * xpTech * eliteXp);
       }
-      grantBatchXp(state, m, "capacitor", volleyFuel * volleys * COMBAT_CAP_XP_RATIO * inten * xpAd * xpTech);
+      grantBatchXp(state, m, "capacitor", volleyFuel * volleys * COMBAT_CAP_XP_RATIO * inten * xpAd * xpTech * eliteXp);
     }
   }
   function miningXpRate(node, isGas) {
@@ -311,8 +315,12 @@
     const impCollect = (E && E.Implants && E.Implants.collectMult) ? E.Implants.collectMult(state, isGas ? "gas" : "mining") : 1;
     const impDouble = (E && E.Implants && E.Implants.doubleChanceOf) ? E.Implants.doubleChanceOf(state, isGas ? "gas" : "mining") : 0;
     const techMining = (E && E.Tech && E.Tech.allMiningMult) ? E.Tech.allMiningMult(state) : 1;
+    // ★ 2026-12-04 星系采矿光环（与主循环同源，保证 UI 预览与实收一致）；未派遣 → 无光环。
+    const auraB = (Data && Data.Ships && Data.Ships.starMiningAuraOf && m.assignment)
+      ? Data.Ships.starMiningAuraOf(state, m.assignment.nodeId) : null;
+    const auraMult = 1 + ((auraB && auraB.bonus) || 0);
     return skillBonusOf(state, m, isGas ? "gas" : "mining") * fitEff * shipEff * bSpeed
-      * (1 + bDouble + impDouble) * impCollect * techMining * (adMult == null ? 1 : adMult);
+      * (1 + bDouble + impDouble) * impCollect * techMining * auraMult * (adMult == null ? 1 : adMult);
   }
 
   // 复用 EVE-IDLE 玩家升级曲线；技能等级无上限（无 NPC 等级）。
@@ -644,11 +652,12 @@
           if (FnKill && dr.kills) {
             const dkn = (dr.kills.normal || 0) + (dr.kills.elite || 0) + (dr.kills.boss || 0);
             const dkb = Number(dr.band || (dsSite && dsSite.band) || 0);
-            if (dkn > 0 && dkb > 0) FnKill.recordKillProgress(state, dkb, dkn);
+            // 12-04：传敌方阵营，联邦海军「指定势力+船级」单只认对应来源。
+            if (dkn > 0 && dkb > 0) FnKill.recordKillProgress(state, dkb, dkn, (dsSite && dsSite.faction) || dr.faction);
           }
           // ★ 战斗技能经验：1 代副本战斗和普通战斗是同一条循环（combat.js 同一段 tick 经验），
           //   此前这里直接 continue，导致「刷副本完全不涨战斗技能」。现与据点共用 grantCombatSkillXp。
-          grantCombatSkillXp(state, dr, memberById, dr.band || (dsSite && dsSite.band) || 1, dsLayers, adMult);
+          grantCombatSkillXp(state, dr, memberById, dr.band || (dsSite && dsSite.band) || 1, dsLayers, adMult, dr.difficulty ? dr.difficulty.xp : 1);
           continue;
         }
         const focus = (state.combatFocus === nid);
@@ -669,7 +678,8 @@
         // ★ 2026-12-03 击杀任务进度：按本 tick 击坠数 × band 累加（在线离线同口径，r.kills 已被三条路径统一维护）。
         if (Fn0 && Fn0.recordKillProgress && r.kills) {
           const kn = (r.kills.normal || 0) + (r.kills.elite || 0) + (r.kills.boss || 0);
-          if (kn > 0) Fn0.recordKillProgress(state, r.band || 1, kn);
+          // 12-04：传敌方阵营，联邦海军「指定势力+船级」单只认对应来源。
+          if (kn > 0) Fn0.recordKillProgress(state, r.band || 1, kn, r.faction);
         }
         // 弹药扣除（按弹种+档位分摊到实例栈；某弹种打空该型武器哑火，全部打空则整队撤退）
         writeAmmoUsage(state, r.ammoUsed, r.ammoTier2);
@@ -740,7 +750,8 @@
         let hitLayers = null;
         if (r.damage > 0) hitLayers = applyCombatDamage(state, nid, r.damage).layers;
         // 战斗经验：与死亡空间共用 grantCombatSkillXp（1 代副本战斗与普通战斗是同一条经验循环）
-        grantCombatSkillXp(state, r, memberById, r.band, hitLayers, adMult);
+        // ★ 12-04：精英难度经验烈度透传（普通档 r.difficulty=null ⇒ ×1）
+        grantCombatSkillXp(state, r, memberById, r.band, hitLayers, adMult, r.difficulty ? r.difficulty.xp : 1);
         // 战报每 tick 刷新（含波内进度，供 UI 画编队血条）；只写标量，不拼字符串、不建数组
         const b = state.battles[nid] || (state.battles[nid] = { waves: 0, credits: 0, rep: 0, lastTs: 0 });
         b.waves += r.waves;
@@ -875,7 +886,13 @@
         const techMining = Tech ? Tech.allMiningMult(state) : 1;
         // 临时减益（碎石雨/海盗失败：采矿效率降低 20%，30min）：独立乘区，惰性判活。
         const debuffMult = debuffMultOf(state, m, "miningEff", now);
-        const y = BASE_MINE * skillBonusOf(state, m, mineKey) * abv * dt * ym * effLogi * fitEff * shipEff * bSpeed * (1 + bDouble + impDouble) * impCollect * techMining * adMult * debuffMult;
+        // ★ 2026-12-04 星系采矿光环（用户拍板：按当前星系，非全星图）：
+        //   被派遣到该 nodeId 的工业舰（驮星级 0.10 / 云津级 0.17 / 山海级 0.20）取最高一艘，
+        //   EVE 式「脉冲含发射者自己」、同类不叠加；矿/气共用同一数值（1 代只管采矿，本作按用户要求扩到采气）。
+        //   每成员每 tick 一次、成员数十级 ⇒ O(成员²) 常数级，§14.5「与离线时长无关」不破。
+        const auraB = (Data && Data.Ships && Data.Ships.starMiningAuraOf) ? Data.Ships.starMiningAuraOf(state, a.nodeId) : null;
+        const auraMult = 1 + ((auraB && auraB.bonus) || 0);
+        const y = BASE_MINE * skillBonusOf(state, m, mineKey) * abv * dt * ym * effLogi * fitEff * shipEff * bSpeed * (1 + bDouble + impDouble) * impCollect * techMining * adMult * debuffMult * auraMult;
         state.res[ore] = (state.res[ore] || 0) + y;
         // 记下此刻每秒产量与矿种，供事件奖励「N 分钟开采量」直接兑现（O(1)，不重推 abundance）。
         if (dt > 0) { m.lastMineRate = y / dt; m.lastMineOre = ore; }

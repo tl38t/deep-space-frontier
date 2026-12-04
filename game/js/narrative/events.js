@@ -5,7 +5,8 @@
 //   { id, activity, weight, title, lines:[],
 //     deltas?: {resKey: ±n}, skillKey?, skill?: n,
 //     options?: [ option ],                  // 有 options → 交由玩家选择（进 state.pendingEvents）
-//     kind?: "chain", chainOnly?: bool, chain?: { next?: eventId } }
+//     kind?: "chain", chainOnly?: bool, chain?: { next?: eventId },
+//     unique?: string }                      // 唯一组标签：触发即全团占用；失败释放；终点成功永久封死
 //   option:
 //   { id?, label, require?: { trait?, skill?, min?, res?: {k, qty} }, note?,
 //     chance?: 0..1, chanceBonus?: {traitId: +delta},
@@ -248,6 +249,25 @@
 
   function findById(id) { return BY_ID[id] || null; }
   function byActivity(activity) { return EVENTS.filter(e => e.activity === activity); }
+
+  // ---- 唯一组（2026-12-04 用户拍板语义）--------------------------------------
+  // `unique: "<groupId>"`：同一唯一组的所有段写同一个字符串（默认用最终产出物的键）。
+  //   · 一旦触发（进 pendingEvents）→ **全团**都不再抽到同组任何一段；
+  //   · 任一步失败/放弃 → 链没有下一段预约、队列里也没有本组事件 → 自动释放，回池可重抽；
+  //   · 走到终点且成功 → 写 state.uniqueDone[groupId]，此后**任何人**都不再触发。
+  // 与 once 的区别：once 是「结算一次就永久占用」（失败也占死），unique 是「失败可重来、通关才封死」。
+  function uniqueInFlight(state, gid) {
+    if (!state || !gid) return false;
+    const inGroup = (eid) => { const e = BY_ID[eid]; return !!(e && e.unique === gid); };
+    if (Array.isArray(state.pendingEvents) && state.pendingEvents.some(p => p && inGroup(p.eventId))) return true;
+    if (Array.isArray(state.scheduledEvents) && state.scheduledEvents.some(x => x && inGroup(x.eventId))) return true;
+    return false;
+  }
+  function uniqueLocked(state, gid) {
+    if (!state || !gid) return false;
+    if (state.uniqueDone && state.uniqueDone[gid] === true) return true;
+    return uniqueInFlight(state, gid);
+  }
   // 每个活动的事件数（探针/后台自检用）
   function countsByActivity() {
     const out = {};
@@ -272,16 +292,15 @@
   function pick(activity, rng, state, member) {
     if (!rng) return null;
     const sec = memberSecLevel(state, member);
-    // once 事件（2026-12-03 金属枝晶母核）：靠**物品持有**判定，不新建存档字段。
-    //   领到母核后 state.res[onceItem] > 0 → 永久排除；待决队列里还没点的单也在排除之列，
-    //   避免同一事件被多个成员重复抽到后刷出第二枚（全游戏唯一）。
-    //   这样在线/离线一致，旧档没有该键时读到 undefined → 0 → 仍可触发一次。
+    // 唯一组（2026-12-04）：`unique` 事件的排除口径见 uniqueLocked 上方的注释。
+    //   · 进行中 → 全团排除（含「已触发、玩家还没点」的待决项，以及「到期前」的预约项）；
+    //   · 通关 → state.uniqueDone 永久排除；
+    //   · 失败 → 两者都不成立，自动回池。
+    //   注意这里**不再看物品持有**：物品持有只可能晚于通关，且旧 onceItem 口径在链式事件上
+    //   本身就是失效的（物品在链尾才给 → 链根可无限重抽 → 能刷出第二枚唯一物品）。
     let pool = EVENTS.filter(e => e.activity === activity && !e.chainOnly
       && (!e.secLevels || (sec && e.secLevels.indexOf(sec) >= 0))
-      && !(e.once && state && (
-        (e.onceItem && (Number(state.res && state.res[e.onceItem]) || 0) > 0)
-        || (Array.isArray(state.pendingEvents) && state.pendingEvents.some(p => p && p.eventId === e.id))
-      )));
+      && !(e.unique && uniqueLocked(state, e.unique)));
     if (!pool.length) return null;
     const tiered = pool.some(e => e.tier);
     if (!tiered) {
@@ -633,6 +652,16 @@
       const S = _Settle();
       if (S && S.scheduleEvent) S.scheduleEvent(state, ev.chain.next, member && member.id, ev.chain.delaySec, evInst);
       lines = (lines || []).concat(["一小时后再回来看看。"]);
+    }
+    // 唯一组封口（2026-12-04）：只有「走到终点且成功」才永久占用 state.uniqueDone。
+    //   · 链根 / 中段成功不写 —— 链还在跑，排除靠 uniqueInFlight（pending/scheduled 里的本组事件）；
+    //   · 任一步失败或放弃不写 —— 没有下一段预约、队列也就空了 → 自动释放，回池可重抽；
+    //   · 没有 chain.next 的事件视为终点（单段事件、链的末段）。
+    //   写在 pushReport 之前，让日报与标记同一笔存档落盘（app.js 的 evopt 分支结算后立刻 save）。
+    if (ev.unique && state && success !== false
+      && !(ev.kind === "chain" && ev.chain && ev.chain.next)) {
+      if (!state.uniqueDone || typeof state.uniqueDone !== "object") state.uniqueDone = {};
+      state.uniqueDone[ev.unique] = true;
     }
     title = interpolate(title, state, member, evInst);
     lines = (lines || []).map(l => interpolate(l, state, member, evInst));

@@ -205,6 +205,21 @@
     // MVP 周六/周日新增字段兜底（旧档迁移）：精通点 / 待决事件 / 成员里程碑
     if (!s.mastery || typeof s.mastery !== "object") s.mastery = { points: 0, earned: 0, spent: 0, nodes: {} };
     if (!Array.isArray(s.pendingEvents)) s.pendingEvents = [];
+    // 唯一组台账（2026-12-04）：{ groupId: true } ＝ 这一组唯一事件**已走到终点**，全团永久排除。
+    //   ⚠️ 只记「通关」，不记「进行中」：进行中由 events.js 的 uniqueInFlight 查
+    //      pendingEvents / scheduledEvents 里是否还有本组事件推导，所以失败一结算就自动释放。
+    //   纯 additive、幂等，旧档读入即补空表，不升 STATE_VERSION。
+    if (!s.uniqueDone || typeof s.uniqueDone !== "object" || Array.isArray(s.uniqueDone)) s.uniqueDone = {};
+    // 旧 onceItem 口径回落：当年靠「持有物品」排他的唯一物品，补记成已通关，
+    //   否则老档玩家已经拿到的母核会让事件重新出现一次（甚至再刷一枚）。
+    {
+      const UNIQ_ITEMS = ["metal_crystal_core", "stellar_forge_core"];
+      for (const k of UNIQ_ITEMS) {
+        if (!s.uniqueDone[k] && Number(s.res && s.res[k]) > 0) s.uniqueDone[k] = true;
+      }
+    }
+    // once 中间台账（同日在 unique 定稿前短暂存在过）已废弃，读到就删。
+    if (s.eventOnce !== undefined) delete s.eventOnce;
     // NPC 采矿事件（2026-12-01）：预约链 + 临时减益。纯 additive，旧档读入即补齐，幂等。
     if (!Array.isArray(s.scheduledEvents)) s.scheduledEvents = [];
     if (!Array.isArray(s.debuffs)) s.debuffs = [];
@@ -511,6 +526,16 @@
     if (!s.combatWaveHp || typeof s.combatWaveHp !== "object") s.combatWaveHp = {};
     if (s.combatFocus === undefined) s.combatFocus = null;
     if (s.combatCarry !== undefined) delete s.combatCarry;
+
+    // ★ 12-04 精英难度（幂等补字段，不升 STATE_VERSION）
+    //   · combatDifficulty: nodeId → 0(普通) | 2(精英)；只认这两档，其余删 key 回落普通。
+    //   · 3(地狱)未开放，存档里若出现也删（1 代 combat-render.js:1946 同口径）。
+    if (!s.combatDifficulty || typeof s.combatDifficulty !== "object" || Array.isArray(s.combatDifficulty)) s.combatDifficulty = {};
+    for (const nid in s.combatDifficulty) {
+      const d = Number(s.combatDifficulty[nid]);
+      if (d === 2) s.combatDifficulty[nid] = 2;
+      else delete s.combatDifficulty[nid];
+    }
 
     // ★ 2026-11-27 P0 波次系统（幂等补字段，不升 STATE_VERSION）
     //   · combatWave：钳到 [1,20]，脏档夹回而不是重置（保留玩家进度）

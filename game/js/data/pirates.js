@@ -180,9 +180,10 @@
   //   ⚠️ band5 用 nullsec **不是** deepnull：本作 SEC_BAND（data/raids.js:49）只有 5 档且 "0.0"→5，
   //      band5 敌舰是 lv80/lv82，对应 1 代「0.0 外环」（data/combat.js:166-168，formationPool:"nullsec"）。
   //      deepnull 对应 lv90 深层 / lv110 深渊，本作没有这两档敌舰，暂不接（将来加深层星域再启用）。
-  //   ⚠️ 1 代 getFactionEliteChanceBonus（负势力声望拉高精英率）**本作仍未接**：
-  //      2026-12-01 分势力声望已就位（state.factions[].rep，八档见 data/reputation.js），
-  //      但没有 1 代那份「声望 → 精英率」的映射表可抄，先留白，别自创系数。
+  //   ★ 2026-12-04 接回 1 代 getFactionEliteChanceBonus（负势力声望拉高精英率）：
+  //      映射表在 1 代 js/systems/reputation.js:12-16 的 BANDS[].eliteBonus
+  //      （警戒 +5% / 敌对 +15% / 死敌 +30%），重分配算法见下方 formationPoolFor。
+  //      声望档走本作 signOf()（阈值 -200/-2000/-8000），不照抄 1 代分数。
   const BAND_FORMATION_POOLS = {
     1: [ { id: "2_normal",         normal: 2, elite: 0, chance: 0.45 },
          { id: "3_normal",         normal: 3, elite: 0, chance: 0.45 },
@@ -215,6 +216,61 @@
          { id: "2_normal_1_elite", normal: 2, elite: 1, chance: 0.35 },
          { id: "3_normal_1_elite", normal: 3, elite: 1, chance: 0.35 } ],
   };
+
+  // ================================================================
+  // 负声望 → 精英编队率（1 代 systems/reputation.js:12-16 + combat.js:324-334 原样）
+  // ----------------------------------------------------------------
+  // 1 代 BANDS[].eliteBonus：警戒 +5% / 敌对 +15% / 死敌 +30%，正档 0。
+  // 算法不是「多刷精英」，而是重分配池权重：
+  //   baseElite   = Σ(池内 elite 项 chance)
+  //   wanted      = min(1, baseElite + bonus)
+  //   eliteScale  = wanted / baseElite
+  //   normalScale = (1 - wanted) / (1 - baseElite)
+  //   每项 chance × 对应 scale（第 20 波 boss 固定编队不抽签，天然不受影响）。
+  // ⚠️ 唯一出口：在线 rollFormation 与离线 expectedRound 都必须读这里，
+  //    否则会出现「在线精英率涨、离线不涨」的分叉。
+  // ⚠️ 档位判定走本作 signOf()（阈值 -200/-2000/-8000），不照抄 1 代分数。
+  // ⚠️ 只有 angel/blood/sansha 有敌方编队，其余势力无池可重分配。
+  // ================================================================
+  const ELITE_BONUS_BY_SIGN = Object.freeze({ "-3": 0.30, "-2": 0.15, "-1": 0.05 });
+  const ENEMY_FACTIONS = Object.freeze({ angel: 1, blood: 1, sansha: 1 });
+
+  function reputationApi() {
+    if (typeof window !== "undefined" && window.NSK && window.NSK.Data && window.NSK.Data.Reputation) return window.NSK.Data.Reputation;
+    if (typeof module !== "undefined" && module.exports && typeof require === "function") {
+      try { return require("./reputation.js"); } catch (e) { return null; }
+    }
+    return null;
+  }
+
+  function eliteChanceBonus(faction, state) {
+    if (!ENEMY_FACTIONS[faction]) return 0;
+    const R = reputationApi();
+    if (!R || typeof R.signOf !== "function") return 0;
+    const list = (state && Array.isArray(state.factions)) ? state.factions : [];
+    let rep = 0;
+    for (const f of list) {
+      if (f && f.id === faction) { rep = Number(f.rep) || 0; break; }
+    }
+    return ELITE_BONUS_BY_SIGN[R.signOf(rep)] || 0;
+  }
+
+  // 返回「按负声望重分配后的」编队池；无加成时原样返回原数组（零开销、旧行为不变）。
+  function formationPoolFor(band, faction, state) {
+    const base = BAND_FORMATION_POOLS[band] || BAND_FORMATION_POOLS[1];
+    const bonus = eliteChanceBonus(faction, state);
+    if (!(bonus > 0)) return base;
+    let baseElite = 0;
+    for (const c of base) if (c.elite) baseElite += c.chance;
+    if (!(baseElite > 0 && baseElite < 1)) return base;
+    const wanted = Math.min(1, baseElite + bonus);
+    const eliteScale = wanted / baseElite;
+    const normalScale = (1 - wanted) / (1 - baseElite);
+    return base.map(function (c) {
+      return { id: c.id, normal: c.normal, elite: c.elite,
+        chance: c.chance * (c.elite ? eliteScale : normalScale) };
+    });
+  }
 
   // compId → 舰种序列。顺序沿用 1 代 buildCombatWave：先普通、后精英。
   const COMP_KINDS = {
@@ -263,9 +319,10 @@
 
   // 抽签：按该 band 池的权重掷一次。返回 { compId, normal, elite, boss }
   // randomFn 可注入（探针钉桩用）；省略则 Math.random。
-  function rollFormation(band, randomFn) {
+  // faction/state 只用于负声望权重重分配；不传 = 原池，旧探针行为完全不变。
+  function rollFormation(band, randomFn, faction, state) {
     const b = clampBand(band);
-    const pool = BAND_FORMATION_POOLS[b] || BAND_FORMATION_POOLS[1];
+    const pool = formationPoolFor(b, faction, state);
     const roll = (typeof randomFn === "function") ? randomFn : Math.random;
     const v = roll();
     let cum = 0;
@@ -459,6 +516,56 @@
     };
   }
 
+  // ★ 2026-12-04 精英难度（1 代 eliteTier>=2 整套倍率，逐值照搬）：
+  //   1 代 systems/combat.js:373-376 HP/伤害/经验 ×1.5、闪避 ×1.3；
+  //   1 代 core/selectors.js:2666 燃料 ×1.5；1 代 systems/combat.js:599 掉率 ×1.2。
+  //   ⚠️ 唯一出口：在线 prepareNode、离线 expectedRound、死亡空间 fleetForSite 三处都读本函数，
+  //      保证在线/离线同源、且难度按 nodeId 存（多据点并行互不干扰）。
+  //   只认 2＝精英；0＝普通；3（地狱）未开放 → 回退普通（1 代 combat-render.js:1946 同口径）。
+  const DIFFICULTY_MULT = {
+    hp: 1.5, dmg: 1.5, dodge: 1.3, fuel: 1.5, xp: 1.5, drop: 1.2,
+  };
+  function difficultyOf(state, nodeId) {
+    const d = (state && state.combatDifficulty && typeof state.combatDifficulty === "object")
+      ? Number(state.combatDifficulty[nodeId]) : 0;
+    return d === 2 ? DIFFICULTY_MULT : null;
+  }
+  // 编队难度缩放：只乘敌舰三防/伤害/闪避（1 代 createCombatEnemy 的 hp/dmg/dodge 乘区）。
+  // 传 null（普通/无难度）时原样返回，零成本、旧档行为不变。
+  function scaleFleet(fleet, mult) {
+    if (!fleet || !mult) return fleet;
+    const ships = fleet.ships.map(function (s) {
+      const maxHp = {
+        shield: Math.max(1, Math.round((s.maxHp.shield || 0) * mult.hp)),
+        armor: Math.max(1, Math.round((s.maxHp.armor || 0) * mult.hp)),
+        structure: Math.max(1, Math.round((s.maxHp.structure || 0) * mult.hp)),
+      };
+      return Object.assign({}, s, {
+        maxHp: maxHp,
+        hp: { shield: maxHp.shield, armor: maxHp.armor, structure: maxHp.structure },
+        total: totalOf(maxHp),
+        dodge: Math.max(0, Math.round((Number(s.dodge) || 0) * mult.dodge)),
+        baseDamage: Math.max(1, Math.round((Number(s.baseDamage) || 0) * mult.dmg)),
+      });
+    });
+    let totalHp = 0, dps = 0, wDodge = 0;
+    const sum = { shield: 0, armor: 0, structure: 0 };
+    for (const s of ships) {
+      totalHp += s.total; dps += s.baseDamage; wDodge += s.dodge * s.total;
+      sum.shield += s.maxHp.shield; sum.armor += s.maxHp.armor; sum.structure += s.maxHp.structure;
+    }
+    return Object.assign({}, fleet, {
+      ships: ships,
+      totalHp: totalHp,
+      dps: dps,
+      evasion: totalHp > 0 ? wDodge / totalHp : 30,
+      hpSum: sum,
+      split: totalHp > 0
+        ? { shield: sum.shield / totalHp, armor: sum.armor / totalHp, structure: sum.structure / totalHp }
+        : { shield: 0, armor: 0, structure: 0 },
+    });
+  }
+
   // ★ 2026-12-01 击坠声望分值（用户定值）：一艘护卫 0.005 / 驱逐 0.01 / 巡洋 0.015
   //   / 战列 0.02 / 旗舰 0.025 / 超级旗舰 0.03 / 泰坦 0.05。
   //   本作敌人表的「normal/elite/boss × band 1..5」与舰级**一一对应**：
@@ -499,6 +606,11 @@
     CLASS_CN: CLASS_CN,
     repPerKill: repPerKill,           // band → 单艘声望（band 即舰级）
     rollFormation: rollFormation,     // ★ P0：每波抽签
+    formationPoolFor: formationPoolFor,   // ★ 12-04：负声望精英率重分配唯一出口
+    eliteChanceBonus: eliteChanceBonus,   // ★ 12-04：声望档 → 精英率加成（档位走本作 signOf）
+    difficultyOf: difficultyOf,       // ★ 12-04：精英难度倍率唯一出口（按 nodeId，普通 null）
+    scaleFleet: scaleFleet,           // ★ 12-04：按倍率缩放敌舰三防/伤害/闪避
+    DIFFICULTY_MULT: DIFFICULTY_MULT, // ★ 12-04：1 代整套倍率常量（fuel/drop/xp 由结算侧读）
     bossFormation: bossFormation,     // ★ P0：第 20 波固定 boss
     fleetFor: fleetFor,               // ★ P0：第三参 compId
   };

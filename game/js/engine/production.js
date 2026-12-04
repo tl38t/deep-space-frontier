@@ -368,10 +368,10 @@
           if (mbr.fitted && ArchP.fittedBonuses) {
             smeltFit += ArchP.fittedBonuses(mbr, state).smeltingSpeed || 0;
           }
-          // 舰船工业加成（专项①+②-min）：成员舰船 smeltingSpeed 与装备平行叠加（同池封顶 50%）。
-          // 基于成员所分配舰船生效，与是否装配无关；工业舰（驮星/云津/山海级等）驻留阵营即计入，普通舰无 bonuses → 退化为 0。
-          const sh = (Data && Data.Ships && Data.Ships.shipById) ? Data.Ships.shipById(mbr.shipId) : null;
-          if (sh && sh.bonuses) smeltFit += sh.bonuses.smeltingSpeed || 0;
+          // ★ 2026-12-04：舰船 smeltingSpeed 分支已删。本作无船载冶炼，原实现「成员名下有工业舰
+          //   即给全基地加冶炼速度」中驮星 0.25 + 云津 0.28 = 0.53，两艘就撞 50% 封顶，
+          //   把精炼泵（0.10 / 暗流体 0.15）挤成废件。工业舰定位改为星系采矿光环
+          //   （Ships.starMiningAuraOf），其 bonuses 已无 smeltingSpeed 键，此处保留只会读到 undefined。
         }
         smeltFit = Math.min(0.50, smeltFit);
       }
@@ -379,6 +379,12 @@
       //   放在 50% 封顶**之后**叠加——它是独立奇珍加成，不该被精炼泵/舰船加成封顶吃掉。
       //   读 state.res 真值（store.js 会按 Resources.ALL 补 0/清洗），无键时为 0、无任何回归。
       if ((Number(state.res && state.res.metal_crystal_core) || 0) > 0) smeltFit += 0.05;
+      // 宇宙奇珍·恒星锻核（12-04）：事件链「不可能的配方」三阶段通关唯一产出，全游戏唯一。
+      //   同样放在 50% 封顶之后独立叠加：smeltFit 进 effDur 的分母 /(1+smeltFit)，
+      //   0.50 ⇒ 单批耗时 ÷1.5 ⇒ 单位时间产出 +50%，与批次大小无关（不是「每批 +1 件」，
+      //   那种加法维度在本作不存在，且会随 qty 大小在 +100%~+0.2% 之间乱飘）。
+      //   ⚠️ 键必须已在 Resources.ALL 登记，否则 store.js 读档会删掉它。
+      if ((Number(state.res && state.res.stellar_forge_core) || 0) > 0) smeltFit += 0.50;
     }
     // 驻舱技能因子（2026-11-01）：**运行时算**。queueDurationMultiplier 是入队时烘进 it.dur 的
     // 布局乘区（物理结构不变），而驻舱的人随时会被撤走 —— 撤走就该立刻变慢，所以放这里。

@@ -81,6 +81,16 @@
       contact: { name: "F.I.O.N.A", title: "边疆区统括助理AI", img: "assets/portraits/factions/nsk_fac_federation_contact.webp" },
       bias: { ore: 2, mineral: 2, component: 1, blueprint: 0.5, gas: 1 }, dispatchChance: 0.3,
     },
+    // ---- 联邦海军（2026-12-04 用户拍板：第 11 家势力，只发战斗任务，不发提交/派遣单）----
+    //   · killOnly:true 是「只发击杀单」的唯一标记，generateQuest 与 UI 均按此判断。
+    //   · 它的击杀单必须指定 targetFaction（敌方阵营）+ targetBand（敌方船级），星币双倍。
+    //   · raid:false：海军是本作新增势力， pirates.js 无其敌方编队，绝不能成为被击毁目标。
+    {
+      id: "fed_navy", name: "联邦海军", color: "#3f7fd0", tier: "minor", scale: "中型",
+      killOnly: true, raid: false,
+      blurb: "联邦正规舰队，只发布针对特定敌对势力与舰级的悬赏歼灭令——不问物资，只认战果。",
+      contact: { name: "提督 维尔海姆", title: "舰队作战参谋部" },
+    },
     // ---- 野怪势力（不发布任务，仅战斗/海盗据点身份）----
     {
       id: "sansha", name: "静默集群", color: "#e8b45a", tier: "major", questGiver: false,
@@ -718,10 +728,18 @@
     for (let i = 0; i < weights.length; i++) { r -= weights[i]; if (r <= 0) return i + 1; }
     return 1;
   }
+  // 联邦海军击杀单的目标敌方阵营（pirates.js 真实存在的三家，绝不含 fed_navy 自己）。
+  const NAVY_TARGET_FACTIONS = ["angel", "blood", "sansha"];
+  const NAVY_CREDITS_MULT = 2;  // 2026-12-04 用户拍板：联邦海军任务星币 = 正常双倍
   function makeKillQuest(rng, faction, difficulty, maxShipClass) {
     const band = rollKillBand(rng, maxShipClass);
     const P = piratesDataApi();
     const cls = (P && P.CLASS_CN && P.CLASS_CN[band]) ? P.CLASS_CN[band] : ("舰级 " + band);
+    const killOnly = !!(faction && faction.killOnly);
+    // 联邦海军：额外抽一个目标敌方阵营（消耗 1 次 rng，仅海军单，其它势力序列不变）。
+    const targetFaction = killOnly ? NAVY_TARGET_FACTIONS[Math.floor(rng() * NAVY_TARGET_FACTIONS.length)] : null;
+    const targetName = (P && P.FACTION_NAME && P.FACTION_NAME[targetFaction]) ? P.FACTION_NAME[targetFaction] : (targetFaction || "");
+    const credits = killCreditsOf(band, difficulty) * (killOnly ? NAVY_CREDITS_MULT : 1);
     return {
       id: "q_" + Date.now().toString(36) + "_" + Math.floor(rng() * 1e6).toString(36),
       factionId: faction.id,
@@ -731,12 +749,16 @@
       qty: KILL_QTY,
       progress: 0,
       difficulty: difficulty,
+      targetFaction: targetFaction,   // null = 旧口径（不区分阵营，任意来源击坠都算）
+      targetBand: band,               // 与 band 同值；显式存一份供按船级判定
       reward: {
-        credits: killCreditsOf(band, difficulty),
-        // 双份声望的「任务份」：只给难度档 10~65，品类倍率 ×1（战斗过程那份由 applyKillRep 单独发）。
+        credits: credits,
+        // 声望只给任务份 10~65：联邦海军**不叠双倍**（用户口径只说星币双倍）。
         rep: questRepOf("kill", band, difficulty, 0),
       },
-      desc: faction.name + " 悬赏击沉 " + cls + " " + KILL_QTY + " 艘，在据点战斗中累计击坠即可领取酬劳。",
+      desc: killOnly
+        ? (faction.name + " 悬赏歼灭【" + targetName + "】" + cls + " " + KILL_QTY + " 艘，仅击毁该势力该舰级计入进度。")
+        : (faction.name + " 悬赏击沉 " + cls + " " + KILL_QTY + " 艘，在据点战斗中累计击坠即可领取酬劳。"),
     };
   }
 
@@ -755,6 +777,8 @@
   //   2026-12-03 用户拍板新增增强剂交付单：档位=配方等级、价格 ×1.5、数量随档放大。
   function generateQuest(rng, faction, tierHint, skillLv, maxShipClass, allowShips, allowEquip, allowBoost, allowRes) {
     let difficulty = rollTier(rng, skillLv);
+    // 联邦海军（killOnly）：只发击杀单，100% 走 makeKillQuest，不出提交/派遣。
+    if (faction && faction.killOnly) return makeKillQuest(rng, faction, difficulty, maxShipClass);
     // 抽取顺序固定：先难度档 → 再判定是否击杀单（消耗 1 次 rng）→ 派遣/提交。
     // ⚠️ 新增击杀判定会多消耗一次 rng，同种子序列整体位移；钉桩探针需按新序列重基线。
     if (rng() < KILL_CHANCE) return makeKillQuest(rng, faction, difficulty, maxShipClass);

@@ -478,8 +478,12 @@
     //   这里置 0 避免双发。
     const ov = override || {};
     const band = ov.band || (raid && raid.band) || 1;
-    const fleet = ov.fleet || (Pirates ? Pirates.fleetFor(band, (raid && raid.faction), compId) : null);
+    // ★ 12-04 精英难度：按 nodeId 读倍率，敌舰三防/伤害/闪避缩放。死亡空间注入的 ov.fleet 同样缩放。
+    //   注意 siteOverride 有独立 stateKey（ds@nodeId），但难度按 nodeId 存（同一节点两个 tab 共用一档）。
+    const dm = (Pirates && Pirates.difficultyOf) ? Pirates.difficultyOf(state, nodeId) : null;
+    let fleet = ov.fleet || (Pirates ? Pirates.fleetFor(band, (raid && raid.faction), compId) : null);
     if (!fleet) return null;
+    if (dm && Pirates && Pirates.scaleFleet) fleet = Pirates.scaleFleet(fleet, dm);
     const faction = ov.faction || (raid && raid.faction);
 
     // ⚠️ 2026-11-01：这里原本算过一个 masteryYield（精通点 combat 节点 +8% 赏金/级），
@@ -622,7 +626,10 @@
         cannon:  ammoAllRate.cannon  > 0 ? ammoTier2Rate.cannon  / ammoAllRate.cannon  : 0,
       },
       weapons: weapons,
-      fuelPerVolley: fuelPerVolley,
+      // ★ 12-04 精英难度：燃料显式 ×1.5（1 代 selectors.js:2666 eliteFuelMult）。
+      //   叠加 HP×1.5 带来的齐射数 ×1.5 ⇒ 总燃料 ×2.25，与 1 代设计锚一致。
+      fuelPerVolley: fuelPerVolley * (dm ? dm.fuel : 1),
+      elite: dm,   // ★ 12-04：xp/drop 乘区由此透传给结算层（settle），普通档为 null
       repairPerSec: repairPerSec,
       dmgReduction: dmgReduction,
       // ★ 舰体固有特性（2026-11-30）：三条特性的聚合结果与派生量。
@@ -1944,20 +1951,31 @@
   //       并存进 state.combatWavePlan —— 绝不每 tick 重抽（否则同波血量两次刷新间会跳）。
   // ================================================================
 
-  function _waveBand(state, nodeId) {
+  function _waveRaid(state, nodeId) {
     const Data = _Data();
     const Raids = (Data && Data.Raids) ? Data.Raids : null;
-    const raid = (Raids && state && state.starMap) ? Raids.raidAt(state.starMap, nodeId) : null;
+    return (Raids && state && state.starMap) ? Raids.raidAt(state.starMap, nodeId) : null;
+  }
+
+  function _waveBand(state, nodeId) {
+    const raid = _waveRaid(state, nodeId);
     return raid ? (raid.band || 1) : 1;
   }
 
+  // 敌方阵营：负声望精英率只对三家有编队的势力生效（见 pirates.formationPoolFor）
+  function _waveFaction(state, nodeId) {
+    const raid = _waveRaid(state, nodeId);
+    return raid ? raid.faction : null;
+  }
+
   // 该波次应有的编队：第 20 波固定 boss，其余按 band 抽签
-  function planForWave(wave, band) {
+  // faction/state 透传给 pirates.rollFormation 做负声望权重重分配；不传 = 原池。
+  function planForWave(wave, band, faction, state) {
     const Pirates = _Pirates();
     const w = Math.max(1, Math.min(MAX_WAVE, Math.round(wave || 1)));
     if (!Pirates) return { compId: "2_normal_1_elite" };
     if (w >= MAX_WAVE) return Pirates.bossFormation(band);   // 不抽签
-    return Pirates.rollFormation(band);
+    return Pirates.rollFormation(band, undefined, faction, state);
   }
 
   // 确保当前波有合法编队。缺失/非法/与波次不符 → 重抽一次（幂等，可在每 tick 安全调用）。
@@ -1980,7 +1998,7 @@
       if (w < MAX_WAVE && cur.compId === "boss") ok = false;
     }
     if (!ok) {
-      const p = planForWave(w, band);
+      const p = planForWave(w, band, _waveFaction(state, nodeId), state);
       state.combatWavePlan[nodeId] = { compId: p.compId };
     }
     return state.combatWavePlan[nodeId].compId;
@@ -2000,7 +2018,7 @@
       } else {
         state.combatWave[nodeId] = w + 1;
       }
-      const p = planForWave(state.combatWave[nodeId], band);
+      const p = planForWave(state.combatWave[nodeId], band, _waveFaction(state, nodeId), state);
       state.combatWavePlan[nodeId] = { compId: p.compId };
     }
     return rounds;   // ★ P2：本次推进完成了几轮（0/1/…），用于发肃清功勋
@@ -2085,13 +2103,20 @@
   function expectedRound(P, band, faction, dryMask, state, nodeId, mode) {
     const Pirates = _Pirates();
     if (!Pirates) return null;
-    const pool = Pirates.BAND_FORMATION_POOLS[band] || Pirates.BAND_FORMATION_POOLS[1];
+    // ★ 12-04：与在线 rollFormation 读同一个重分配后的池，离线也享受负声望精英率。
+    //   无加成时 formationPoolFor 原样返回原数组，旧折叠结果不变。
+    const pool = (Pirates.formationPoolFor)
+      ? Pirates.formationPoolFor(band, faction, state)
+      : (Pirates.BAND_FORMATION_POOLS[band] || Pirates.BAND_FORMATION_POOLS[1]);
+    // ★ 12-04：离线折叠与在线 prepareNode 读同一难度倍率，避免「在线精英、离线普通」分叉。
+    const dm = (Pirates.difficultyOf) ? Pirates.difficultyOf(state, nodeId) : null;
+    const sf = function (f) { return (dm && Pirates.scaleFleet) ? Pirates.scaleFleet(f, dm) : f; };
     const np = MAX_WAVE - 1;                       // 普通波数量（第 20 波是 boss）
     const tMode = normalizeTargetMode(mode);
     let wSec = 0, wHp = 0, wDmg = 0;
     const wAmmo = { laser: 0, missile: 0, cannon: 0 };
     for (const c of pool) {
-      const f = Pirates.fleetFor(band, faction, c.id);
+      const f = sf(Pirates.fleetFor(band, faction, c.id));
       if (!f || !(f.totalHp > 0)) continue;
       const Pi = (state && nodeId) ? (prepareNode(state, nodeId, c.id) || P) : P;
       const o = waveOutcomeOfFleet(Pi, f, dryMask, tMode);
@@ -2123,7 +2148,7 @@
     for (const k in kills) kills[k] *= np;
 
     // 第 20 波：boss 固定编队（不抽签）
-    const bf = Pirates.fleetFor(band, faction, "boss");
+    const bf = sf(Pirates.fleetFor(band, faction, "boss"));
     if (bf && bf.totalHp > 0) {
       const Pb = (state && nodeId) ? (prepareNode(state, nodeId, "boss") || P) : P;
       const ob = waveOutcomeOfFleet(Pb, bf, dryMask, tMode);
@@ -2251,6 +2276,8 @@
     let compId = ensureWavePlan(state, nodeId, band);
 
     const P0 = prepareNode(state, nodeId, compId);
+    // ★ 12-04：从 prepareNode 带出的难度倍率（普通档 null），供返回值透传 xp/drop 结算。
+    const dm = (P0 && P0.elite) ? P0.elite : null;
     const EMPTY = {
       waves: 0, credits: 0, rep: 0, waveHp: Math.max(0, waveHp || 0), damage: 0, fightSec: 0,
       wiped: false, allDry: false, ammoUsed: null, simmed: false, hits: 0, misses: 0,
@@ -2296,10 +2323,10 @@
     // 潜能芯片（1 代 combat.js:1179-1187）：每只精英 3% / 首领 20%。
     // 2 代战斗是闭式（折叠段给出浮点期望、逐波段给出整数），故直接按 acc.kills 取期望，
     // 小数部分用「节点确定性种子」掷一次（在线/离线同种子同结果，O(1) 不随离线时长变化）。
-    function chipDropOf(st, nid, kills) {
+    function chipDropOf(st, nid, kills, dropMult) {
       const C = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Chips : null;
       if (!C || !kills) return 0;
-      const lam = C.chipsFromKills(kills.elite, kills.boss);
+      const lam = C.chipsFromKills(kills.elite, kills.boss) * (dropMult || 1);
       if (!(lam > 0)) return 0;
       let h = 0;
       const key = String(nid || "");
@@ -2431,7 +2458,7 @@
                 acc.kills.elite += (e.kills.elite || 0) * k;
                 acc.kills.boss += (e.kills.boss || 0) * k;
               }
-              const np = planForWave(1, band);
+              const np = planForWave(1, band, _waveFaction(state, nodeId), state);
               state.combatWavePlan[nodeId] = { compId: np.compId };
               // ★ P1a：整轮折叠跨过 k 轮 → 逐敌状态必须作废（下轮按新编队满血重建）
               if (state.combatEnemies) delete state.combatEnemies[nodeId];
@@ -2563,6 +2590,7 @@
       dmgReduction: Pf.dmgReduction,
       band: band,
       combatants: Pf.combatants,
+      difficulty: dm,   // ★ 12-04：精英难度倍率透传给 settle 的 xp/drop 结算
       // 参战装备每齐射燃料（未乘电容折扣）：settle 用 r.fuelPerVolley × capMult × 0.3
       // 复刻 1 代电容管理经验（combat.js:1771 volleyFuel×0.3）。装配不变 ⇒ 取 P0 即可。
       fuelPerVolley: P0.fuelPerVolley || 0,
@@ -2585,7 +2613,7 @@
       })(),
       faction: P0.faction,
       blueprintDrops: bpDrops,   // ★ 2026-12-01 静默集群图纸（settle 写入 ownedBlueprints）
-      chipDrop: chipDropOf(state, nodeId, acc.kills),   // 潜能芯片掉落（1 代 精英 3% / 首领 20%，按期望 O(1)）
+      chipDrop: chipDropOf(state, nodeId, acc.kills, dm ? dm.drop : 1),   // 潜能芯片掉落（1 代 精英 3% / 首领 20%，按期望 O(1)；精英难度 ×1.2）
       enemiesLeft: enemiesAliveCount(ensF.list),
     };
   }

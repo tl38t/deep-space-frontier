@@ -353,8 +353,13 @@
     const Pirates = _D() && _D().Pirates;
     if (!Combat || !Pirates || !Combat.waveOutcomeOfFleet) return null;
     let sec = 0, net = 0, ammo = { laser: 0, missile: 0, cannon: 0 };
+    // ★ 12-04：闭式折叠的 fleet 不经过 prepareNode，需在此显式按难度缩放，
+    //   与在线逐波（prepareNode 内已缩放）同口径，避免离线按普通难度算。
+    //   P.elite 是 prepareNode 按 nodeId 读出的同一倍率对象（普通档 null），直接复用。
+    const dm = P.elite || null;
+    const sf = function (f) { return (dm && Pirates.scaleFleet) ? Pirates.scaleFleet(f, dm) : f; };
     for (let i = 0; i < site.waves.length; i++) {
-      const fleet = Pirates.fleetForSite(site, i + 1);
+      const fleet = sf(Pirates.fleetForSite(site, i + 1));
       if (!fleet || !(fleet.totalHp > 0)) return null;
       const o = Combat.waveOutcomeOfFleet(P, fleet, null, mode);
       if (!o || !(o.sec > 0)) return null;
@@ -391,7 +396,7 @@
       dsClears: 0, dsTickets: 0, dsSpent: 0, siteId: run ? run.siteId : null,
       // 战斗技能经验账本（settle 的 grantCombatSkillXp 消费）：
       //   1 代副本战斗与普通战斗共用同一段经验循环，故这里必须与 Combat.advance 同形暴露。
-      combatants: null, fuelPerVolley: 0, band: 0,
+      combatants: null, fuelPerVolley: 0, band: 0, difficulty: null,
     };
     if (!run || !Combat) return EMPTY;
     const site = _siteById(run.siteId);
@@ -416,6 +421,7 @@
       dsClears: 0, dsTickets: 0, dsSpent: 0, siteId: site.id,
       // 与 Combat.advance 同形：参战成员技能键 + 每齐射燃料 + 安等（供 settle 统一发战斗经验）
       combatants: P.combatants || null, fuelPerVolley: P.fuelPerVolley || 0, band: site.band,
+      difficulty: P.elite || null,   // ★ 12-04：与 Combat.advance 同形，供 settle 发经验烈度
     };
     const absorb = function (r) {
       if (!r) return;
