@@ -141,7 +141,9 @@ const xpGot = Number((stXp.members[0].skills || {}).refine) || 0;
 ok(xpGot === 5000, "refine 经验精确 +5000  [实际 " + xpGot + "]");
 ok(stXp.res.skillKey === undefined, "state.res 里没有 skillKey 垃圾键");
 ok(stXp.res.skill === undefined, "state.res 里没有 skill 垃圾键");
-ok(Object.keys(stXp.res).length === 0, "词条分支不动任何资源  [" + JSON.stringify(stXp.res) + "]");
+// 实现会给 credits 写 0 占位（键在、数值没变）；旧断言把「有 0 键」当污染会误报。
+const dirtyRes = Object.entries(stXp.res).filter(([, v]) => Number(v) !== 0);
+ok(dirtyRes.length === 0, "词条分支不动任何资源数值  [" + JSON.stringify(dirtyRes) + "]");
 const txtXp = (rXp.lines || []).join("");
 ok(txtXp.indexOf("5000 点精炼经验") >= 0, "词条分支文案写明「5000 点精炼经验」");
 

@@ -45,14 +45,16 @@
   //   读路径只需保证「结构在」即可安全取值为 0；深度清洗属于写路径职责（start/cancel/UI）。
   function ensureShape(state) {
     if (!state || !state.tech || typeof state.tech !== "object") {
-      if (!state) return { levels: {}, prog: {}, cycle: {}, active: null, schemaVersion: 1, hourBank: 0, researchSec: 0 };
-      state.tech = { levels: {}, prog: {}, cycle: {}, active: null, schemaVersion: 1, hourBank: 0, researchSec: 0 };
+      if (!state) return { levels: {}, prog: {}, cycle: {}, active: null, queue: [], schemaVersion: 1, hourBank: 0, researchSec: 0 };
+      state.tech = { levels: {}, prog: {}, cycle: {}, active: null, queue: [], schemaVersion: 1, hourBank: 0, researchSec: 0 };
     }
     const t = state.tech;
     if (!t.levels || typeof t.levels !== "object") t.levels = {};
     if (!t.prog || typeof t.prog !== "object") t.prog = {};
     if (!t.cycle || typeof t.cycle !== "object") t.cycle = {};
     if (t.active === undefined) t.active = null;
+    // 2026-12-05 研究队列（1 代 pendingQueue 等价物）：老档补空数组，不升 STATE_VERSION。
+    if (!Array.isArray(t.queue)) t.queue = [];
     return t;
   }
 
@@ -146,7 +148,71 @@
     }
     const a = t.active;
     if (a && (!a.id || !isFinite(a.endsAt))) t.active = null;
+    // 队列清洗（1 代 buildProjectedResearchLevels 同口径）：坏格式/未知节点/已满级/重复项移除。
+    // 不改存档版本；旧档没有 queue 时上面已补空数组。
+    if (t.queue.length) {
+      const T1 = _Tech();
+      const seen = new Set();
+      const cleaned = [];
+      for (const key of t.queue) {
+        const p = parseStepKey(key);
+        if (!p || seen.has(key)) continue;
+        const lv = levelOf(state, p.id);
+        if (lv >= p.targetLevel) continue;          // 已完成 / 倒序 → 丢
+        const nd = T1 ? T1.byId(p.id) : null;
+        if (!isCycleId(p.id) && (!nd || p.targetLevel > (T1.maxLevelOf ? T1.maxLevelOf(nd) : 1))) continue;
+        seen.add(key);
+        cleaned.push(key);
+      }
+      t.queue = cleaned.slice(0, QUEUE_LIMIT);
+    }
     return t;
+  }
+
+  // ── 研究队列（2026-12-05，照 1 代 pendingQueue）──────────────────────────
+  // 队列项格式 "id@targetLevel"，循环研究是 "cycle:<cid>@<level>"（本作 id 自带前缀）。
+  // 队列只存「等待项」；正在研究的那一项在 active 里，完成时才从队首取出顶上。
+  const QUEUE_LIMIT = 5;   // 初期 5（用户 2026-12-05 定）；以后扩容只改这里
+
+  function formatStepKey(id, targetLevel) { return String(id) + "@" + targetLevel; }
+  function parseStepKey(key) {
+    if (typeof key !== "string") return null;
+    const i = key.lastIndexOf("@");
+    if (i <= 0) return null;
+    const id = key.slice(0, i);
+    const lv = Number(key.slice(i + 1));
+    if (!id || !Number.isInteger(lv) || lv < 1) return null;
+    return { id: id, targetLevel: lv, key: key };
+  }
+
+  // 投影等级：已完成 + 正在研究 + 队列里的每一项都算作「到手后」的等级。
+  // 前置校验用它 ⇒ 前序队列项可以满足后序项的前置（1 代 buildProjectedResearchLevels）。
+  function projectedLevels(state) {
+    ensure(state);
+    const p = {};
+    for (const id in state.tech.levels) p[id] = state.tech.levels[id];
+    const bump = (id, lv) => { if (isFinite(lv) && lv > (p[id] || 0)) p[id] = lv; };
+    if (state.tech.active) bump(state.tech.active.id, state.tech.active.targetLevel);
+    for (const key of state.tech.queue) {
+      const s = parseStepKey(key);
+      if (s) bump(s.id, s.targetLevel);
+    }
+    return p;
+  }
+
+  function levelOfProjected(state, id) {
+    if (isCycleId(id)) {
+      const cur = cycleLevelOf(state, cycleIdOf(id));
+      let mx = cur;
+      for (const key of state.tech.queue) {
+        const s = parseStepKey(key);
+        if (s && s.id === id && s.targetLevel > mx) mx = s.targetLevel;
+      }
+      const a = state.tech.active;
+      if (a && a.id === id && a.targetLevel > mx) mx = a.targetLevel;
+      return mx;
+    }
+    return projectedLevels(state)[id] || 0;
   }
 
   // 已积累但尚未完成的研究进度（0~1）——取消研究后保留
@@ -328,6 +394,228 @@
     return { ok: true, node: node, cost: cost, targetLevel: levelOf(state, id) + 1 };
   }
 
+  // ── 队列动作（2026-12-05，照 1 代 systems/research.js 的入队/移除/队首衔接）──
+  // 入队只校验不扣钱：真正轮到它、由 start() 启动时才扣（1 代同口径）。
+  // 校验用「投影等级」⇒ 前序队列项可以满足后序项的前置；但仍要求逐项升一级，不许跳级。
+  function enqueue(state, id, targetLevel, now) {
+    const T = _Tech();
+    if (!T) return { ok: false, reason: "DATA_MISSING", err: "科技数据缺失" };
+    ensure(state);
+    const cyc = isCycleId(id);
+    const cid = cyc ? cycleIdOf(id) : id;
+    const def = cyc ? cycleOf(state, cid) : T.byId(id);
+    if (!def) return { ok: false, reason: "UNKNOWN_TECH", err: "没有这项科技" };
+    const maxLv = cyc ? Infinity : (T.maxLevelOf ? T.maxLevelOf(def) : 1);
+    const cur = levelOfProjected(state, id);
+    const want = (isFinite(targetLevel) && targetLevel > 0) ? Math.floor(targetLevel) : cur + 1;
+    // 重复检查要早于「倒序」判断：否则同一项排第二遍时投影已把它算进去，
+    // 会先撞上 want<=cur 而报「已完成」，误导玩家（真因是「已在队列中」）。
+    if (state.tech.queue.indexOf(formatStepKey(id, want)) >= 0) {
+      return { ok: false, reason: "ALREADY_QUEUED", err: "这项已在队列中" };
+    }
+    if (want <= cur) {
+      const a = state.tech.active;
+      const activeSame = a && a.id === id && a.targetLevel === want;
+      return { ok: false, reason: activeSame ? "ALREADY_ACTIVE" : "ALREADY_COMPLETED", err: "已在研究中或已完成" };
+    }
+    if (want !== cur + 1) return { ok: false, reason: "SKIP_LEVEL", err: "不能跳级，需先排到 Lv." + (cur + 1) };
+    if (want > maxLv) return { ok: false, reason: "LEVEL_OUT_OF_RANGE", err: "已达最高等级" };
+    if (cyc && !cycleUnlocked(state)) return { ok: false, reason: "CYCLE_LOCKED", err: "循环研究尚未解锁" };
+    if (!cyc && !T.prereqOk(def, k => levelOfProjected(state, k))) {
+      const miss = (def.requires || []).find(r => levelOfProjected(state, r.id) < (r.level || 1));
+      return { ok: false, reason: "PREREQ_UNMET", err: "需先完成「" + (((miss && T.byId(miss.id)) || {}).name || (miss ? miss.id : "前置")) + "」" };
+    }
+    // 只有「同一等级已经在研究」才算重复；1 代允许给正在研究的科技排下一等级
+    // （activeResearch=Lv1 时可以把 Lv2 排进队列，完成后自动衔接）。
+    if (state.tech.active && state.tech.active.id === id && state.tech.active.targetLevel === want) {
+      return { ok: false, reason: "ALREADY_ACTIVE", err: "这一级正在研究中" };
+    }
+    if (state.tech.queue.length >= QUEUE_LIMIT) {
+      return { ok: false, reason: "QUEUE_FULL", err: "队列已满（最多 " + QUEUE_LIMIT + " 项）" };
+    }
+    const key = formatStepKey(id, want);
+    state.tech.queue.push(key);
+    state._dirty = true;
+    return { ok: true, reason: null, key: key, id: id, targetLevel: want, name: (cyc ? def.name : def.name) };
+  }
+
+  // 级联入队（一键补齐前置，1 代 systems/research.js 的 enqueueResearchCascade）：
+  // 把「把 id 升到 targetLevel」缺的每一步按拓扑序排队——前置在前、目标在后。
+  // 每一步仍走 enqueue()（投影校验 / 逐项升一级 / 轮到才扣钱），不另造一套规则。
+  // 返回 { ok, enqueued, skipped, failed, queueFull, reason }，与 1 代同口径。
+  function enqueueCascade(state, id, targetLevel) {
+    const empty = { ok: false, enqueued: [], skipped: [], failed: [], queueFull: false };
+    const T = _Tech();
+    if (!T) return Object.assign({}, empty, { reason: "DATA_MISSING", err: "科技数据缺失" });
+    ensure(state);
+    const cyc = isCycleId(id);
+    const def = cyc ? cycleOf(state, cycleIdOf(id)) : T.byId(id);
+    if (!def) return Object.assign({}, empty, { reason: "UNKNOWN_TECH", err: "没有这项科技" });
+    const maxLv = cyc ? Infinity : (T.maxLevelOf ? T.maxLevelOf(def) : 1);
+    // 未指定等级时取详情里的「下一级」：普通科技看真实等级，循环科技看循环等级。
+    // 与 1 代 detail 的 nextTarget 一致（队列里已有的等级不算已修完）。
+    const fallback = cyc ? levelOfProjected(state, id) + 1 : levelOf(state, id) + 1;
+    const want = (isFinite(targetLevel) && targetLevel > 0) ? Math.floor(targetLevel) : fallback;
+    if (want < 1 || want > maxLv) return Object.assign({}, empty, { reason: "LEVEL_OUT_OF_RANGE", err: "等级超出范围" });
+
+    // 循环科技没有前置链：退回单项入队（1 代 enqueueCycleResearch 同效果）。
+    if (cyc) {
+      const r = enqueue(state, id, want);
+      return {
+        ok: r.ok,
+        enqueued: r.ok ? [r.key] : [],
+        skipped: [],
+        failed: r.ok ? [] : [formatStepKey(id, want) + "(" + (r.reason || r.err) + ")"],
+        queueFull: r.reason === "QUEUE_FULL",
+        reason: r.ok ? null : (r.reason || "PARTIAL"),
+        err: r.err,
+      };
+    }
+
+    const projected = projectedLevels(state); // 快照：已排队项也算「到手后」（1 代同口径）
+    const steps = [];
+    const visiting = new Set();               // 只在坏数据成环时兜底，正常链路不触发
+    (function gather(tid, tgt) {
+      const n = T.byId(tid);
+      if (!n) return;
+      const cur = Number(projected[tid]) || 0;
+      if (tgt <= cur) return;                 // 已完成 / 已排队 / 正在研究 → 不用补
+      if (visiting.has(tid)) return;
+      visiting.add(tid);
+      for (const p of (n.requires || [])) gather(p.id, p.level || 1); // 先铺前置链
+      for (let lv = cur + 1; lv <= tgt; lv++) {
+        const k = formatStepKey(tid, lv);
+        if (steps.indexOf(k) < 0) steps.push(k);                       // 跨分支去重
+      }
+      visiting.delete(tid);
+    })(id, want);
+
+    const enqueued = [], skipped = [], failed = [];
+    let queueFull = false;
+    for (const key of steps) {
+      const s = parseStepKey(key);
+      if (!s) continue;
+      const r = enqueue(state, s.id, s.targetLevel); // 每次重算投影，前序项自动满足后序
+      if (r.ok) { enqueued.push(key); continue; }
+      if (r.reason === "ALREADY_QUEUED" || r.reason === "ALREADY_ACTIVE" || r.reason === "ALREADY_COMPLETED") {
+        skipped.push(key);                    // 非致命：投影快照与实际略有出入
+      } else {
+        failed.push(key + "(" + (r.reason || r.err) + ")");
+        queueFull = r.reason === "QUEUE_FULL";
+        break;                                // 容量/前置硬阻断，后续同样排不进
+      }
+    }
+    return {
+      ok: failed.length === 0,
+      enqueued, skipped, failed, queueFull,
+      reason: failed.length ? (queueFull ? "QUEUE_FULL" : "PARTIAL") : null,
+    };
+  }
+
+  // 从队列移除一项（按 stepKey 精确匹配，只删一项，其余顺序不动）
+  function dequeue(state, key) {
+    ensure(state);
+    const i = state.tech.queue.indexOf(key);
+    if (i < 0) return { ok: false, err: "队列中没有这一项" };
+    state.tech.queue.splice(i, 1);
+    state._dirty = true;
+    return { ok: true, key: key };
+  }
+
+  // 调整顺序：from/to 是队列数组下标（0 = 队首）。不校验前置——顺序是玩家的决定，
+  // 前置在真正启动时由 canStart 兜底；非法前置的项会被跳过（不会卡死整条队列）。
+  function moveQueue(state, from, to) {
+    ensure(state);
+    const q = state.tech.queue;
+    if (!Number.isInteger(from) || !Number.isInteger(to) || from < 0 || from >= q.length || to < 0 || to >= q.length) {
+      return { ok: false, err: "无效的位置" };
+    }
+    if (from === to) return { ok: true };
+    const item = q.splice(from, 1)[0];
+    q.splice(to, 0, item);
+    state._dirty = true;
+    return { ok: true, from: from, to: to };
+  }
+  function moveQueueToTop(state, from) { return moveQueue(state, from, 0); }
+  function moveQueueToBottom(state, from) { return moveQueue(state, from, state.tech.queue.length - 1); }
+
+  // 队列项详情（UI 用）：解出名称 / 目标等级 / 预计耗时 / 费用
+  function queueView(state) {
+    ensure(state);
+    const T = _Tech();
+    const now = Date.now();
+    return state.tech.queue.map(function (key, idx) {
+      const s = parseStepKey(key);
+      if (!s) return null;
+      const cyc = isCycleId(s.id);
+      const def = cyc ? cycleOf(state, cycleIdOf(s.id)) : (T ? T.byId(s.id) : null);
+      if (!def) return null;
+      const sec = cyc ? cycleDurationSec(cycleIdOf(s.id), s.targetLevel) : secOf(def, s.targetLevel);
+      const cost = cyc ? cycleCostOf(cycleIdOf(s.id), s.targetLevel) : ((def.cost && def.cost.credits) || 0);
+      const speed = researchSpeedMult(state);
+      return {
+        index: idx, key: key, id: s.id, name: def.name, targetLevel: s.targetLevel,
+        isCycle: cyc, sec: sec, needSec: sec * speed, cost: cost, now: now,
+      };
+    }).filter(Boolean);
+  }
+
+  // 完成当前项后，把队首合法项顶上（1 代 startNextFromQueue）。
+  // 用「上一项完成时刻」作虚拟起点：离线一次性结算时，队列里的多项能连续按点完成，
+  // 而且 guard 只按队列长度走 —— 结算 O(队列长度)，与离线时长无关。
+  // 返回 { ok, started } 供结算播报；失败不崩、不自动丢弃队列项（玩家能看见并处理）。
+  function startNextFromQueue(state, atMs) {
+    ensure(state);
+    if (state.tech.active) return { ok: false, err: "已有进行中的研究" };
+    const q = state.tech.queue;
+    const base = isFinite(atMs) ? atMs : Date.now();
+    // guard 用初始长度：每项最多尝试一次；非法/钱不够的项留在队列里供玩家处理，
+    // 但不再往下试（否则钱不够时会跳过前面那项，破坏「队首优先」语义）。
+    if (!q.length) return { ok: false, err: "队列为空" };
+    const s = parseStepKey(q[0]);
+    if (!s) { q.shift(); state._dirty = true; return { ok: false, err: "队列项格式无效，已移除" }; }
+    const v = canStart(state, s.id);
+    if (!v.ok) return { ok: false, err: v.err, key: s.key };
+    if (v.targetLevel !== s.targetLevel) {
+      // 投影与实际不符（例如玩家取消了前置队列项）⇒ 把这项的非下一等级版本重排进队首
+      q.shift(); q.unshift(formatStepKey(s.id, v.targetLevel)); state._dirty = true;
+      return { ok: false, err: "前置变化，已重排目标等级" };
+    }
+    const r = start(state, s.id, base);
+    if (!r.ok) return { ok: false, err: r.err, key: s.key };
+    // ⚠️ start() 内部会调 ensure()，而 ensure 的队列清洗会「重建数组」——
+    // 上面缓存的 q 引用此刻已失效，直接 q.shift() 删的是旧数组，队首出不来。
+    // 必须重新取引用并按 key 精确删除（顺带防前置变化时目标等级被重排）。
+    const q2 = state.tech.queue;
+    const idx = q2.indexOf(s.key);
+    if (idx >= 0) q2.splice(idx, 1);
+    state._dirty = true;
+    return { ok: true, started: s.key, id: s.id };
+  }
+
+  // 从队列原子启动一项（1 代 startQueuedResearch）：校验通过才出队 + 启动，
+  // 失败时队列原位不动（前置没满足 / 星币不足都不会丢项）。
+  function startQueued(state, key, atMs) {
+    ensure(state);
+    if (state.tech.active) return { ok: false, err: "已有进行中的研究" };
+    const q = state.tech.queue;
+    const idx = q.indexOf(key);
+    if (idx < 0) return { ok: false, err: "队列中没有这一项" };
+    const s = parseStepKey(key);
+    if (!s) return { ok: false, err: "队列项格式无效", key: key };
+    const v = canStart(state, s.id);
+    if (!v.ok) return { ok: false, err: v.err, key: key };
+    if (v.targetLevel !== s.targetLevel) return { ok: false, err: "前置变化，请先调整队列", key: key };
+    const r = start(state, s.id, isFinite(atMs) ? atMs : Date.now());
+    if (!r.ok) return { ok: false, err: r.err, key: key };
+    // start() 内 ensure 可能重建数组，必须重新取引用按 key 删（与 startNextFromQueue 同款）
+    const q2 = state.tech.queue;
+    const i2 = q2.indexOf(key);
+    if (i2 >= 0) q2.splice(i2, 1);
+    state._dirty = true;
+    return { ok: true, key: key, id: s.id, targetLevel: s.targetLevel };
+  }
+
   // 开始研究：扣星币（**全额，即使已保留进度也照收**），写 active
   // base = 之前取消时留下来的进度；本次只需要熬剩下的 (1-base) 时长。
   // 科研技能对研究时长的乘数：由科研舱驻舱者的 research（＝发明等级）决定。
@@ -410,8 +698,8 @@
     return { ok: true, node: node, id: a.id, progress: savedProgressOf(state, a.id) };
   }
 
-  // 推进：完成返回完成的科技节点（settle 用来打日报），否则返回 null
-  function advance(state, now) {
+  // 完成「当前这一项」（不衔接队列）。返回 { …report, endedAt }；未到时间 / 无项返回 null。
+  function _completeActive(state, now) {
     const T = _Tech();
     ensure(state);
     const a = state.tech.active;
@@ -437,7 +725,7 @@
         const w = B3.stationedOfType(state, "invent");
         if (w) S3.grantBatchXp(state, w, "research", 60);   // 与 60min 档同量级
       }
-      return { cycle: true, def: def, level: want, bonus: { [def.bonusKey]: def.per } };
+      return { cycle: true, def: def, level: want, bonus: { [def.bonusKey]: def.per }, endedAt: a.endsAt };
     }
 
     const node = T.byId(a.id);
@@ -462,7 +750,33 @@
       const w = B2.stationedOfType(state, "invent");
       if (w) S2.grantBatchXp(state, w, "research", rxp);
     }
-    return { node: node, bonus: node.bonus || {}, level: want };
+    return { node: node, bonus: node.bonus || {}, level: want, endedAt: a.endsAt };
+  }
+
+  // 推进：反复完成「到点的项」并把队首顶上，直到没有到点项或队列走完。
+  // 关键：用各次的 endedAt（不是 now）作下一次的虚拟起点 ⇒ 离线一次性补算时，
+  // 队列里排队的 N 项能按真实完成时刻连续推进，而不是全挤在 now 这一个点。
+  // guard = QUEUE_LIMIT+2，与离线时长无关（铁律：结算复杂度不看 dt）。
+  // 返回第一个完成项给 settle 打日报（与旧行为一致），其余完成项挂在 chained 上。
+  function advance(state, now) {
+    const T = _Tech();
+    ensure(state);
+    if (!T || !state.tech.active) return null;
+    const t = isFinite(now) ? now : Date.now();
+    let first = null;
+    const chained = [];
+    for (let guard = 0; guard <= QUEUE_LIMIT + 1; guard++) {
+      if (!state.tech.active) break;
+      // 只完成「到点」的项；若起点被虚拟回拨，active.endsAt 可能仍 > t，停下等下一次真实 tick。
+      if (state.tech.active.endsAt > t) break;
+      const done = _completeActive(state, t);
+      if (!done) break;
+      if (!first) first = done; else chained.push(done);
+      const nx = startNextFromQueue(state, done.endedAt);
+      if (!nx.ok) break;   // 队列空 / 前置不满足 / 星币不足 ⇒ 停下，项留在队列里等玩家处理
+    }
+    if (first) first.chained = chained;
+    return first;
   }
 
   // UI 用：当前研究项的**总体**进度 0~1（含取消前保留的那部分；无研究返回 0）
@@ -605,7 +919,7 @@
 
   // 清空（设置页「删除存档」/ 探针用）
   function reset(state) {
-    state.tech = { levels: {}, prog: {}, cycle: {}, active: null, hourBank: 0, researchSec: 0 };
+    state.tech = { levels: {}, prog: {}, cycle: {}, active: null, queue: [], hourBank: 0, researchSec: 0 };
     return state.tech;
   }
 
@@ -619,6 +933,9 @@
     progress, savedProgressOf, nodeView, list, reset, STATUS_CN, researchSpeedMult, secOf,
     RESEARCH_SPEED_PER_LV,
     addResearchHours, hourBankOf,
+    // 研究队列（2026-12-05）
+    QUEUE_LIMIT, enqueue, enqueueCascade, dequeue, moveQueue, moveQueueToTop, moveQueueToBottom,
+    queueView, startNextFromQueue, startQueued, formatStepKey, parseStepKey, levelOfProjected,
     bonusSum, hitBonus, bountyMult, smeltYieldMult, manuSpeedFactor, hopReduce, fuelMult,
     allMiningMult, allMfgMult, allWeaponMult, combatExpMult, tierHpMult, repairMult,
     reclaimBonus, buildSpeedFactor, planProdMult, autoRenewUnlocked, questSlots,

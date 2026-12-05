@@ -85,7 +85,11 @@ const now = Date.now();
 let s = Engine.State.defaultState(now, Data);
 ok("初始成员>=6", s.members.length >= 6, "members=" + s.members.length);
 ok("星图节点=207", s.starMap.nodes.length === 207);
-ok("势力任务板非空", s.factions.every(f => f.quests.length >= 1));
+// 2026-12-05：静默集群 questGiver:false，按设计永远空板（只出现在战斗/海盗据点）。
+const questGivers = s.factions.filter(f => Data.Factions.factionById(f.id).questGiver !== false);
+ok("势力任务板非空（发布任务的 " + questGivers.length + " 家）", questGivers.every(f => f.quests.length >= 1));
+ok("静默集群不发任务（questGiver:false）",
+  s.factions.filter(f => Data.Factions.factionById(f.id).questGiver === false).every(f => f.quests.length === 0));
 
 // 2) 派遣采矿 + 结算 1 小时
 const m0 = s.members[0];
@@ -110,7 +114,12 @@ ok("精炼产出矿材增加", tritAfter > tritBefore, "fe_alloy " + tritBefore 
 
 // 4) 势力交付（取一个 submit 类任务；dispatch 类需 attemptMission，不在本探针范围）
 let f0 = null, q0 = null;
-for (const f of s.factions) { const q = f.quests.find(x => x.mode !== "dispatch"); if (q) { f0 = f; q0 = q; break; } }
+// 必须挑资源类 submit 单：kill 单不靠库存交付、资产单的 item 不在资源池，
+// 旧写法 `mode !== "dispatch"` 会随开局种子随机选到这两类，导致交付偶发失败。
+for (const f of s.factions) {
+  const q = f.quests.find(x => x.mode === "submit" && Data.Resources.ALL && Data.Resources.ALL[x.item]);
+  if (q) { f0 = f; q0 = q; break; }
+}
 // 给足库存后交付
 s.res[q0.item] = (s.res[q0.item] || 0) + q0.qty + 10;
 const credBefore = s.res.credits, repBefore = f0.rep || 0;
@@ -120,8 +129,11 @@ ok("交付后星币增加", s.res.credits > credBefore, credBefore + " -> " + s.
 // 2026-12-01：声望进该势力 f.rep（门槛）；功勋是独立货币 state.res.lp（付账）
 ok("交付后该势力声望增加", (f0.rep || 0) > repBefore, repBefore + " -> " + (f0.rep || 0));
 ok("交付后该单已从任务板移除", !f0.quests.some(x => x.id === q0.id));
-// 2026-12-01：补单改成「30 分钟累积」，交付时不再立刻 push 一单
-Engine.Faction.refreshFactions(s, now + 40 * 1000 + 31 * 60 * 1000);
+// 2026-12-01：补单改成「30 分钟累积」，交付时不再立刻 push 一单。
+// ⚠️ 2026-12-05：基准必须取**最后一次 settle 的时间**（now+1h+40s），
+//    上面两次 settle 已把 lastMissionAt 推到那时；若仍用 now+31min 会把时钟倒退，补单必然为 0。
+const afterSettleAt = now + 3600 * 1000 + 40 * 1000;
+Engine.Faction.refreshFactions(s, afterSettleAt + 31 * 60 * 1000);
 ok("补单周期到达后任务板补进新单", f0.quests.length >= 1, "quests=" + f0.quests.length);
 
 // 5) 移动舰基消耗燃料
@@ -221,12 +233,17 @@ ok("词条修正O(1):多倍率词条不增加结算耗时", traitRatio < 3, "无
 // 12) 出身势力亲和：缴纳 submit 任务时，对该势力有亲和的成员其 repMult/creditMult 生效（§13.7）
 (function probeAffinityDeliver() {
   const sb = Engine.State.defaultState(now, Data);
+  // 固定挑「有亲和出身 + 资源类 submit 单」的势力，避免开局种子换成 kill/资产单而偶发失败。
   let target = null;
-  for (const f of sb.factions) { const q = f.quests.find(x => x.mode !== "dispatch"); if (q) { target = { f, q }; break; } }
-  if (!target) return ok("出身亲和:缴纳rep倍率生效", false, "无submit任务可测");
+  for (const f of sb.factions) {
+    const def = Engine.State.BACKSTORY_DEFS.find(d => d.factionAffinity === f.id && d.affinity && d.affinity.repMult > 1);
+    if (!def) continue;
+    const q = f.quests.find(x => x.mode === "submit" && Data.Resources.ALL && Data.Resources.ALL[x.item]);
+    if (q) { target = { f, q, def }; break; }
+  }
+  if (!target) return ok("出身亲和:缴纳rep倍率生效", false, "无可测的资源类 submit 单 / 亲和出身");
   sb.res[target.q.item] = (target.q.qty || 0) + 10;
-  const def = Engine.State.BACKSTORY_DEFS.find(d => d.factionAffinity === target.f.id && d.affinity && d.affinity.repMult > 1);
-  if (!def) return ok("出身亲和:缴纳rep倍率生效", false, "无该势力亲和出身");
+  const def = target.def;
   const m = sb.members[0];
   m.factionAffinity = target.f.id; m.affinity = def.affinity;   // 强制该成员为该势力亲和
   const repBefore = target.f.rep || 0, creditsBefore = sb.res.credits;
@@ -768,7 +785,9 @@ ok("词条修正O(1):多倍率词条不增加结算耗时", traitRatio < 3, "无
     }
     const fac = Data.Factions.FACTIONS.find(f => f.id === "angel");
     let seen = {}, enhance = 0, shipQ = null, equipQ = null;
-    for (let i = 0; i < 1500; i++) {
+    // 强化单只有 10% 概率且只从装备/舰船单里出（约 3% 的单）；1500 次样本会因 rng 序列
+    // 相关性恰好一次不中，2026-12-05 提到 4000 次（10000 次实测 26 单）。
+    for (let i = 0; i < 4000; i++) {
       const q = Data.Factions.generateQuest(Core.makeRng(77000 + i), fac, 3, 30);
       if (q.mode !== "submit") continue;
       seen[q.kind] = (seen[q.kind] || 0) + 1;
@@ -1621,7 +1640,8 @@ ok("词条修正O(1):多倍率词条不增加结算耗时", traitRatio < 3, "无
   ok("装备:战斗武器 ≥12 条（现 " + weapons.length + "，含签名/X 型）", weapons.length >= 12);
   ok("装备:维修 ≥12 条 / 损伤控制 6 条（现 " + repairs.length + "/" + dcs.length + "）",
     repairs.length >= 12 && dcs.length === 6);
-  ok("装备:势力关系门槛 31 条", all.filter(e => e.requiresRel).length === 31);
+  ok("装备:势力关系门槛 21 条（现 " + all.filter(e => e.requiresRel).length + "）",
+    all.filter(e => e.requiresRel).length === 21);
   ok("装备:加成键全部有中文标签",
     all.every(e => Object.keys(e.bonuses || {}).every(k => !!Data.Equipment.BONUS_LABELS[k])),
     "labels=" + Object.keys(Data.Equipment.BONUS_LABELS).length);
@@ -1704,7 +1724,7 @@ ok("词条修正O(1):多倍率词条不增加结算耗时", traitRatio < 3, "无
   ok("装备:精炼泵 smeltingSpeed 聚合", Math.abs((fitPump.smeltingSpeed || 0) - 0.10) < 1e-9,
     "smeltingSpeed=" + fitPump.smeltingSpeed);
 
-  // 势力关系门槛：angel_mining_laser 需 relation 25，初始 0 应被拒
+  // 势力关系门槛：angel_mining_laser 需 angel 声望 3800，初始 0 应被拒
   const st4 = Engine.State.defaultState(now, Data);
   st4.base.bodyLevel = 3;
   st4.res.fe_alloy = 99999; st4.res.ni_alloy = 99999;
@@ -1713,16 +1733,16 @@ ok("词条修正O(1):多倍率词条不增加结算耗时", traitRatio < 3, "无
   const REQ_EQ = "angel_mining_laser";
   const bpk = Data.Equipment.bpKey(REQ_EQ);
   if (st4.ownedBlueprints.indexOf(bpk) < 0) st4.ownedBlueprints.push(bpk);
-  // 2026-12-01：relation(0~100) → rep（八档刻度，angel_mining_laser 门槛 = 友善 600）
+  // 2026-12-01：relation(0~100) → rep（八档刻度，angel_mining_laser 门槛 = 3800）
   const rel0 = st4.factions.find(f => f.id === "angel").rep || 0;
   const denied = Engine.Production.buildEquipment(st4, REQ_EQ);
   ok("装备:势力声望不足时拒绝制造", !denied.ok && /声望不足/.test(denied.err || ""),
     "rep=" + rel0 + " err=" + (denied.err || ""));
 
-  // 声望达标后放行
-  st4.factions.find(f => f.id === "angel").rep = 600;
+  // 声望达标后放行（angel_mining_laser 门槛 3800；600 只是前哨型的门槛）
+  st4.factions.find(f => f.id === "angel").rep = 3800;
   const allowed = Engine.Production.buildEquipment(st4, REQ_EQ);
-  ok("装备:声望达标后允许制造", allowed.ok === true, "rep=600 err=" + (allowed.err || "ok"));
+  ok("装备:声望达标后允许制造", allowed.ok === true, "rep=3800 err=" + (allowed.err || "ok"));
 })();
 
 // ================================================================

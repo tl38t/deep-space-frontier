@@ -74,6 +74,9 @@
   // 否则 1Hz 定时器会把正在跟随手指的卡片连同 innerHTML 一起销毁。
   let baseDragState = null;
   let baseDragEndedAt = 0;
+  // 研究队列拖拽（2026-12-05，照 1 代 installQueueDrag + 本作 baseDrag 闸门）：
+  // 非空期间 renderView 冻结，否则 1Hz 重绘会把跟随手指的克隆与占位一起销毁。
+  let techQueueDrag = null;
   // 舱段库触屏通道（2026-11-03）：先点库卡片选中，再点/拖到舱位放下。
   // 存的是 moduleId；null = 未选。渲染在 viewBase，点击在 baseinfo 分发前拦截。
   let baseStockPick = null;
@@ -399,6 +402,19 @@
   function planetTypeName(t) { return { lava: "熔岩", gas: "气态", ice: "冰", plasma: "等离子", temperate: "温带", storm: "风暴" }[t] || t; }
   function planetProductName(t) { const m = (t && Data.Resources) ? Data.Resources.meta("planet_" + t) : null; return m ? m.name : null; }
   function topSkill(m) { let best = SKILL_KEYS[0]; for (const k of SKILL_KEYS) if (Engine.Settle.levelOf(m.skills[k]) > Engine.Settle.levelOf(m.skills[best])) best = k; return best; }
+  // 天体派遣下拉：显示「与当前天体对应的技能」，不是「该成员最高技能」。
+  // 否则采气浮层里会出现「制造 L4」、残骸场里出现「考古/制造混杂」，看不出谁适合干这活。
+  // 口径与结算同源：残骸场 explore 用 archaeology；气云 gas、矿带/月矿 mining（settle.js:864 mineKey）。
+  function bodySkillKey(body) {
+    return body && body.kind === "derelict" ? "archaeology"
+      : body && body.kind === "gas" ? "gas"
+      : "mining";   // belt / moon 都走采矿
+  }
+  // 专精星标：与成员卡 sk-cell 同一口径（major 专精 ×1.5 / minor 擅长 ×1.0 / 无偏好不显）。
+  function passionStar(m, key) {
+    const pf = m && m.passion && m.passion[key];
+    return pf === "major" ? "★★" : pf === "minor" ? "★" : "";
+  }
   function bodyActs(k) {
     // 行星「勘探」暂未开放（2026-10-31）：产出走采集装置（Engine.Sites），成员不再驻留；
     // 扫图发现节点的玩法暂定为不好玩，先下线。残骸场「考古」保留。
@@ -1103,9 +1119,10 @@
       const idle = state.members.filter(m => m.status === "idle" && !m.destroyed);
       if (!idle.length) html += '<div class="dim">无空闲成员可派遣（召回或等待）。</div>';
       else {
-        // 采矿：目标矿选择（belt 含全矿种，可指定稀缺矿；默认自动选最丰富）
+        // 采集目标选择：belt 全矿种 / moon 六种月矿 / gas 七种气体，默认自动选最丰富。
+        // 引擎（settle.js 目标矿分支）与派遣（dispatch.js oreId）本来就支持气云，这里只是补上入口。
         let oreSel = "";
-        if ((body.kind === "belt" || body.kind === "moon") && body.abundance) {
+        if ((body.kind === "belt" || body.kind === "moon" || body.kind === "gas") && body.abundance) {
           const isMoon = body.kind === "moon";
           const valTxt = v => isMoon ? moonAbTxt(v) : "×" + v.toFixed(1);
           const ores = Object.entries(body.abundance).sort((x, y) => y[1] - x[1]);
@@ -1114,8 +1131,11 @@
             ores.map(([o, v]) => '<option value="' + o + '">' + resIconTxt(o) + resName(o) + " " + valTxt(v) + "</option>").join("") +
             "</select></div>";
         }
+        // 标签按天体显示对应技能 + 专精星数：残骸场全是考古等级，气云全是采气等级。
+        const memSkill = bodySkillKey(body);
         html += '<div class="row"><select id="body-mem" class="mbr-sel">' + idle.map(m =>
-          '<option value="' + m.id + '">' + esc(m.name) + " · " + SKILL_CN[topSkill(m)] + " L" + Engine.Settle.levelOf(m.skills[topSkill(m)]) + "</option>").join("") + "</select></div>";
+          '<option value="' + m.id + '">' + esc(m.name) + " · " + SKILL_CN[memSkill] + " L"
+          + Engine.Settle.levelOf(m.skills[memSkill]) + passionStar(m, memSkill) + "</option>").join("") + "</select></div>";
         html += oreSel;
         if (body.kind === "derelict") {
           // 残骸场：玩家自选考古焦点（3 类），按钮上显示所选成员的成功率预览
@@ -1549,12 +1569,12 @@
       let extra = "";
       if (isTrain) {
         const sk = worker.assignment.trainSkill;
-        extra = "（" + (SKILL_CN[sk] || "演训") + " Lv." + lvOf(worker, sk) + "）";
+        extra = "（" + (SKILL_CN[sk] || "演训") + " Lv." + lvOf(worker, sk) + passionStar(worker, sk) + "）";
       } else if (isCmd) {
         const avg = (lvOf(worker, "combatLaser") + lvOf(worker, "combatTurret") + lvOf(worker, "missile")) / 3;
         extra = "（指挥值 " + avg.toFixed(1) + "）";
       } else if (fixedSkill) {
-        extra = "（" + (SKILL_CN[fixedSkill] || fixedSkill) + " Lv." + lvOf(worker, fixedSkill) + "）";
+        extra = "（" + (SKILL_CN[fixedSkill] || fixedSkill) + " Lv." + lvOf(worker, fixedSkill) + passionStar(worker, fixedSkill) + "）";
       }
       h += '<span class="base-station-who">' + esc(worker.name) + extra + '</span>';
       h += '<button class="sm ghost" data-act="station:clear:' + slot.id + '">撤下</button>';
@@ -1575,10 +1595,11 @@
         .filter(mm => !mm.destroyed && !mm.assignment && mm.status !== "repairing")
         .map(mm => ({ mm, lv: key ? lvOf(mm, key) : 0 }))
         .sort((x, y) => y.lv - x.lv);
+      // 候选按钮写明「对应技能 Lv.x + 专精星」，与天体派遣下拉、已驻舱标签同一口径。
       h += cands.length
         ? '<div class="base-station-pick">' + cands.map(c =>
             '<button class="base-station-mem" data-act="station:put:' + slot.id + ':' + c.mm.id + '">'
-            + esc(c.mm.name) + (key ? '<small>Lv.' + c.lv + '</small>' : '') + '</button>').join('') + '</div>'
+            + esc(c.mm.name) + (key ? '<small>' + (SKILL_CN[key] || key) + ' Lv.' + c.lv + passionStar(c.mm, key) + '</small>' : '') + '</button>').join('') + '</div>'
         : '<div class="dim base-station-tip">没有待命成员（都在外面干活）。</div>';
     }
     h += '</div>';
@@ -2776,7 +2797,17 @@
           "，但重新开始仍要支付全额 " + v.cost + " 星币（取消不退）。</div>"
         : "") +
         '<div class="rt-d-actions"><button class="btn primary"' + (v.canStart ? "" : " disabled") +
-        ' data-act="techStart:' + esc(n.id) + '">' + (v.canStart ? (hasKeep ? "继续研究" : "开始研究") : esc(v.reason)) + "</button></div>";
+        ' data-act="techStart:' + esc(n.id) + '">' + (v.canStart ? (hasKeep ? "继续研究" : "开始研究") : esc(v.reason)) + "</button>" +
+        '<button class="btn"' + (canQueueTech(n.id, v.targetLevel) ? "" : " disabled") +
+        ' data-act="techQAdd:' + esc(n.id) + '" title="自动补齐前置并排队">加入队列</button></div>';
+    }
+
+    // 1 代同款提示：前置没好也能排队，点下去会把这一串前置一起补上。
+    let cascadeHint = "";
+    if (v.status === "locked") {
+      const unmet = (n.requires || []).filter(r => Tech.levelOf(state, r.id) < (r.level || 1))
+        .map(r => ((Data.Tech.byId(r.id) || {}).name) || r.id);
+      cascadeHint = '<div class="rt-d-note">将自动补齐前置：' + esc(unmet.join("、") || "—") + "</div>";
     }
 
     return '<div class="rt-modal-backdrop" data-act="techClose"></div>' +
@@ -2793,7 +2824,7 @@
           ? "—"
           : "Lv" + v.targetLevel + " ｜ 研究时间 " + secText + " ｜ 花费 " + v.cost + " 星币") + "</div>" +
         '<div class="rt-d-lab">前置需求</div>' + prereq +
-        actions +
+        actions + cascadeHint +
       "</div>";
   }
 
@@ -2823,7 +2854,9 @@
           "，但重新开始仍要支付全额 " + v.cost + " 星币（取消不退）。</div>"
         : "") +
         '<div class="rt-d-actions"><button class="btn primary"' + (v.canStart ? "" : " disabled") +
-        ' data-act="' + techActId("techStart", id) + '">' + (v.canStart ? (hasKeep ? "继续研究" : "开始研究") : esc(v.reason)) + "</button></div>";
+        ' data-act="' + techActId("techStart", id) + '">' + (v.canStart ? (hasKeep ? "继续研究" : "开始研究") : esc(v.reason)) + "</button>" +
+        '<button class="btn"' + (canQueueTech(id, v.targetLevel) ? "" : " disabled") +
+        ' data-act="' + techActId("techQAdd", id) + '">加入队列</button></div>';
     }
 
     return '<div class="rt-modal-backdrop" data-act="techClose"></div>' +
@@ -2892,6 +2925,135 @@
     return cmd + ":" + id;
   }
 
+  // 能否入队：队列未满 + 目标等级未在队列中。用引擎投影等级判下一级，
+  // 前置是否满足交给引擎 enqueue 再判一次（这里只管按钮是否可点，不重复实现规则）。
+  function canQueueTech(id, targetLevel) {
+    const T = Engine.Tech;
+    if (!T || !T.queueView) return false;
+    // 不看队列容量：1 代按钮在满队列时仍可点，由级联入队先补能补的、再提示「已满未排后续」。
+    const lv = T.levelOfProjected ? T.levelOfProjected(state, id) : 0;
+    const want = isFinite(targetLevel) ? targetLevel : lv + 1;
+    if (want <= lv) return false;
+    return state.tech.queue.indexOf(T.formatStepKey(id, want)) < 0;
+  }
+
+  // 研究队列列表（2026-12-05，照 1 代 pendingQueue + 生产队列拖拽）：
+  // 桌面整行按住拖动，手机按左侧把手；另配 置顶 / 上移 / 下移 / 置底 / 移除 / 立即开始 按钮。
+  // 队列项都在等待，不是「执行中」，所以整行可拖；点按钮时由点击委托先拦下，不触拖。
+  function techQueueHtml() {
+    const T = Engine.Tech;
+    if (!T || !T.queueView) return "";
+    const rows = T.queueView(state);
+    const cap = T.QUEUE_LIMIT || 5;
+    let html = '<div class="research-queue" id="nsk-tech-queue">' +
+      '<div class="rq-head"><b>研究队列</b><span class="dim">' + rows.length + " / " + cap + " 项 · 点「立即开始」启动队首，之后自动接下一项</span></div>";
+    if (!rows.length) {
+      html += '<div class="rq-empty dim">队列为空 —— 在科技详情里点「加入队列」预排研究（自动补齐前置），再点「立即开始」。</div></div>';
+      return html;
+    }
+    html += '<div class="rq-list" id="nsk-tech-qlist">';
+    for (const v of rows) {
+      const first = v.index === 0, last = v.index === rows.length - 1;
+      html += '<div class="rq-item" data-qi="' + v.index + '" data-draggable="true" title="按住整行拖动排序（手机按左侧把手）">' +
+        '<span class="rq-grip" data-qi-grip="1" aria-hidden="true">⋮⋮</span>' +
+        '<span class="rq-idx">#' + (v.index + 1) + "</span>" +
+        '<span class="rq-name">' + esc(v.name) + (v.isCycle ? " ∞" : "") +
+        ' <span class="dim">Lv.' + v.targetLevel + "</span></span>" +
+        '<span class="rq-meta dim">' + fmtSpan(v.needSec) + " · " + fmt(v.cost) + " 星币</span>" +
+        '<span class="rq-acts">' +
+        '<button class="sm primary" type="button" data-act="techQStart:' + v.index + '"' + (state.tech.active ? " disabled" : "") +
+        ' title="队列不会自己开第一项：点这里启动队首，之后自动接下一项">▶ 立即开始</button>' +
+        '<button class="sm ghost" type="button" data-act="techQTop:' + v.index + '"' + (first ? " disabled" : "") + ' title="一键置顶">⤒</button>' +
+        '<button class="sm ghost" type="button" data-act="techQUp:' + v.index + '"' + (first ? " disabled" : "") + ' title="上移一位">↑</button>' +
+        '<button class="sm ghost" type="button" data-act="techQDown:' + v.index + '"' + (last ? " disabled" : "") + ' title="下移一位">↓</button>' +
+        '<button class="sm ghost" type="button" data-act="techQBottom:' + v.index + '"' + (last ? " disabled" : "") + ' title="置底">⤓</button>' +
+        '<button class="sm ghost" type="button" data-act="techQDel:' + v.index + '" title="移除">×</button>' +
+        "</span></div>";
+    }
+    html += "</div></div>";
+    return html;
+  }
+
+  // 队列拖拽：桌面整行按住拖动、触屏只认左侧把手（行体让给原生滚动）。
+  // 与 1 代 installQueueDrag 同构：占位 + 跟随克隆 + pointer capture + 失焦兜底收口。
+  function installTechQueueDrag() {
+    if (typeof window === "undefined" || window.__nskQueueDragBound) return;
+    window.__nskQueueDragBound = true;
+
+    function endDrag() {
+      const d = techQueueDrag;
+      techQueueDrag = null;
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", endDrag);
+      window.removeEventListener("pointercancel", endDrag);
+      window.removeEventListener("blur", endDrag);
+      document.removeEventListener("pointerup", endDrag, true);
+      if (!d) { _lastViewHtml = ""; renderView(); return; }
+      if (d.clone) { try { d.clone.remove(); } catch (_) { } }
+      try { d.ph.remove(); } catch (_) { }
+      if (d.lastTo !== d.from && d.lastTo >= 0) {
+        const r = Engine.Tech.moveQueue(state, d.from, d.lastTo);
+        if (r.ok) state._dirty = true;
+      }
+      suppressClickUntil = Date.now() + 320;
+      _lastViewHtml = "";        // 顺序已变，强制重绘
+      renderView();
+    }
+    function ensureClone() {
+      const d = techQueueDrag;
+      if (d.clone) return;
+      const c = d.row.cloneNode(true);
+      c.className = "rq-item drag-clone";
+      c.style.width = d.rect.width + "px";
+      c.style.top = d.rect.top + "px";
+      c.style.left = d.rect.left + "px";
+      document.body.appendChild(c);
+      d.clone = c;
+    }
+    function onMove(e) {
+      const d = techQueueDrag;
+      if (!d || e.pointerId !== d.pid) return;
+      if (e.pointerType !== "touch" && e.buttons === 0) { endDrag(); return; }  // 窗口外松手兜底
+      ensureClone();
+      const dy = e.clientY - d.startY;
+      d.clone.style.top = (d.rect.top + dy) + "px";
+      const rows = Array.prototype.slice.call(d.list.querySelectorAll(".rq-item:not(.dragging)"));
+      let to = rows.length;
+      for (let i = 0; i < rows.length; i++) {
+        const r = rows[i].getBoundingClientRect();
+        if (e.clientY < r.top + r.height / 2) { to = i; break; }
+      }
+      d.lastTo = to;
+      d.list.insertBefore(d.ph, rows[to] || null);
+    }
+    document.addEventListener("pointerdown", function (e) {
+      if (tab !== "tech" || techQueueDrag) return;
+      if (!e.target.closest) return;
+      if (e.target.closest("[data-act]")) return;          // 按钮交给 click 委托
+      const row = e.target.closest(".rq-item[data-draggable='true']");
+      if (!row) return;
+      if (e.pointerType === "touch" && !e.target.closest("[data-qi-grip]")) return;  // 手机只认把手
+      e.preventDefault();
+      const list = row.parentNode;
+      const rect = row.getBoundingClientRect();
+      const ph = document.createElement("div");
+      ph.className = "rq-placeholder";
+      ph.style.height = rect.height + "px";
+      list.insertBefore(ph, row);
+      row.classList.add("dragging");
+      techQueueDrag = {
+        from: Number(row.dataset.qi), pid: e.pointerId, row: row, list: list, ph: ph,
+        rect: rect, startY: e.clientY, lastTo: Number(row.dataset.qi), clone: null,
+      };
+      try { list.setPointerCapture(e.pointerId); } catch (_) { }
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", endDrag);
+      window.addEventListener("pointercancel", endDrag);
+      window.addEventListener("blur", endDrag);
+      document.addEventListener("pointerup", endDrag, true);
+    }, true);
+  }
+
   // 循环研究卡片（照 1 代 ∞ 面板的信息密度：名称 / 等级 / 效果 / 下一级耗时）
   function rtCycleCardHtml(c) {
     const pips = [];
@@ -2940,11 +3102,11 @@
 
     let html = "<h2>科技树</h2>";
 
-    // 顶部：编制总览 + 进行中（1 代这里是「科研工时余额 + 进行中 + 可折叠队列」，
+    // 顶部：进行中（1 代这里是「科研工时余额 + 进行中 + 可折叠队列」，
     // 本作没有工时货币、也没有队列，就只保留进行中这一条）
-    html += '<div class="panel"><div class="row"><b>剿匪编制</b>' +
-      '<span class="tag good">' + Tech.squadCapacity(state) + " 人 / 据点</span>" +
-      '<span class="dim">基础 1 人，每完成一级「战斗编制」+1</span></div>';
+    // 2026-12-05：移除原「剿匪编制 x 人 / 据点」摘要行 —— 编制上限属舰基/派遣口径，
+    // 科技页只管研究；同一信息在舰基页已有面板且带「前往科技」入口，两处重复。
+    html += '<div class="panel">';
     if (active) {
       // 进行中的可能是一条普通科技，也可能是循环研究（id 带 cycle: 前缀）
       const isCyc = Tech.isCycleId(active.id);
@@ -2971,6 +3133,9 @@
       html += '<div class="research-active is-empty">当前没有进行中的研究 —— 点线上的方块，在详情里开始。</div>';
     }
     html += '<div class="dim" style="margin-top:6px">研究按真实时间推进，离线期间同样计入；一次只能研究一项。</div></div>';
+
+    // 研究队列（2026-12-05）：1 代 pendingQueue 等价物，可拖拽/按钮调序
+    html += techQueueHtml();
 
     // 功能线标签页（2026-12-04）：一条线一个 tab，循环研究单独一格
     html += rtTabsHtml();
@@ -4934,8 +5099,8 @@
   }
 
   function renderView() {
-    // 正在拖动舱段时冻结重绘（1Hz 定时器会打断拖拽）。pointerup/cancel 必定清空 baseDragState。
-    if (baseDragState) return;
+    // 正在拖动舱段/队列项时冻结重绘（1Hz 定时器会打断拖拽）。pointerup/cancel 必定清空这两个状态。
+    if (baseDragState || techQueueDrag) return;
     // 舱段工作台弹窗：每秒随主视图刷新队列进度 / 槽位 / 计数（不重建配方网格，避免丢 hover/滚动）。
     const Wb = window.NSK.UI && NSK.UI.Workbench;
     if (Wb && Wb.isOpen && Wb.isOpen()) Wb.refresh();
@@ -5252,6 +5417,48 @@
       if (!r.ok) toast(r.err || "没有可取消的研究");
       else toast("已取消「" + (r.node ? r.node.name : r.id) + "」：保留 " +
         Math.round(r.progress * 100) + "% 进度，星币不退");
+      renderView();
+    }
+    // ── 研究队列（2026-12-05）────────────────────────────────────────────
+    else if (cmd === "techQAdd" || cmd === "techQAddCycle") {
+      const T = Engine.Tech;
+      const tid = cmd === "techQAddCycle" ? "cycle:" + a : a;
+      // 1 代详情区的「加入队列」走的是级联入队：前置链先排、目标最后排。
+      const r = T.enqueueCascade(state, tid);
+      if (!r.ok) toast(r.err || (r.queueFull ? "队列已满，后续未排入" : "无法加入队列"));
+      else {
+        if (!r.enqueued.length && !r.skipped.length && !r.queueFull) {
+          toast("无需补排：这一级已完成或已在队列中");
+        } else {
+          let msg = "已加入队列（共 " + r.enqueued.length + " 项";
+          if (r.skipped.length) msg += "，跳过 " + r.skipped.length + " 项已存在";
+          if (r.queueFull) msg += "，队列已满未排后续";
+          msg += "）";
+          toast(msg);
+        }
+        techDetailId = null;
+      }
+      renderView();
+    }
+    else if (cmd === "techQDel" || cmd === "techQTop" || cmd === "techQUp" ||
+             cmd === "techQDown" || cmd === "techQBottom" || cmd === "techQStart") {
+      const T = Engine.Tech;
+      const idx = parseInt(a, 10);
+      const view = T.queueView(state);
+      const item = view[idx];
+      if (!item) { toast("队列项已变化，请重试"); renderView(); return; }
+      let r;
+      if (cmd === "techQDel") r = T.dequeue(state, item.key);
+      else if (cmd === "techQTop") r = T.moveQueueToTop(state, idx);
+      else if (cmd === "techQBottom") r = T.moveQueueToBottom(state, idx);
+      else if (cmd === "techQUp") r = T.moveQueue(state, idx, idx - 1);
+      else if (cmd === "techQDown") r = T.moveQueue(state, idx, idx + 1);
+      else {
+        // 原子启动：前置/星币不满足时队列原位不动（1 代 startQueuedResearch）
+        r = T.startQueued(state, item.key, Date.now());
+        if (r.ok) toast("已开始研究「" + item.name + "」Lv." + item.targetLevel);
+      }
+      if (r && !r.ok) toast(r.err || "操作失败");
       renderView();
     }
     // ★ 2026-11-30 研究协议操作
@@ -5678,6 +5885,7 @@
   }
 
   function bind() {
+    installTechQueueDrag();   // 研究队列拖拽（一次性安装，事件委托，重绘不影响）
     // 设置页签的「导入存档文件」：file input 的 change 需要单独委托（click 委托接不到）
     document.addEventListener("change", function (e) {
       if (e.target && e.target.id === "set-import-file") doImportFile(e);

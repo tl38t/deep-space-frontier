@@ -51,7 +51,11 @@ const PROTO = {
 for (const id of Object.keys(PROTO)) {
   const n = Data.Tech.byId(id);
   ok(id + " 节点存在且单级", !!n && n.maxLevel === 1);
-  ok(id + " 时长 = 5493.85（1 代 protocol rank 2.5）", !!n && n.secByLevel && n.secByLevel[0] === PROTO[id].sec);
+  // 2026-12-05：时长由 Tech.TIME_MODEL 公式生成，5493.85 是保留两位小数的展示值，
+  //   真值 5493.853327681221，改为容差比较（语义仍是「1 代 protocol rank 2.5」）。
+  ok(id + " 时长 ≈ 5493.85（1 代 protocol rank 2.5）",
+    !!n && n.secByLevel && Math.abs(n.secByLevel[0] - PROTO[id].sec) < 0.01,
+    n && n.secByLevel && n.secByLevel[0]);
   ok(id + " bonus 为空（解锁型）", !!n && n.bonus && Object.keys(n.bonus).length === 0);
   ok(id + " 前置齐全", !!n && PROTO[id].req.every(r => (n.requires || []).some(x => x.id === r)));
 }

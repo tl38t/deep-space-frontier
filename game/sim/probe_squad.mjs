@@ -177,7 +177,8 @@ ok(Tech.start(stT, "combat_squad_1", t0).ok, "开始研究「战斗编制 I」")
 ok(stT.res.credits === credBefore - node1.cost.credits, "研究扣星币 " + node1.cost.credits);
 ok(Tech.squadCapacity(stT) === 1, "研究进行中容量还没变");
 ok(Tech.advance(stT, t0 + 1000) === null, "未到时间不完成");
-const doneR = Tech.advance(stT, t0 + node1.sec * 1000 + 1);
+// 2026-12-05：节点不再有手写 sec 字段，时长唯一来源是 secByLevel（Tech.secOf 统一取）。
+const doneR = Tech.advance(stT, t0 + Tech.secOf(node1, 1) * 1000 + 1);
 ok(!!doneR && doneR.node.id === "combat_squad_1", "到时间后完成");
 ok(Tech.squadCapacity(stT) === 2, "完成后容量 1 → 2");
 ok(Tech.start(stT, "combat_squad_1", t0).ok === false, "已完成的科技不能重复研究");
@@ -186,7 +187,7 @@ ok(Tech.canStart(stT, "combat_squad_2").ok === true, "I 完成后 II 解锁");
 // 6b) 取消研究：星币不退，但已熬的进度按比例保留；再开始时只熬剩下的时长
 const stC = mkState(1);
 stC.res.credits = 100000;
-const sec1 = node1.sec;
+const sec1 = Tech.secOf(node1, 1);
 const c0 = Date.now();
 const paid = stC.res.credits;
 Tech.start(stC, "combat_squad_1", c0);
@@ -267,7 +268,11 @@ const PB = Combat.prepareNode(stB, loRaid.nodeId);
 // 逐杀口径下「每波」= 该编队全部敌舰的 iskDrop 之和 × 悬赏倍率（成员信用加成此时为 1）。
 function fleetIsk(P, raid) {
   const Pir = window.NSK.Data.Pirates;
-  return P.fleet.ships.reduce((a, s) => a + Pir.iskDropOf(P.band, s.kind || "normal", raid.faction), 0) * raid.iskMult;
+  // 实现口径（combat.js:629-637）：ΣiskDrop × creditFactor ÷ ISK_TO_CREDITS(46)。
+  // 旧探针漏掉除法，期望值恒为实际值的 46 倍。
+  const iskToCredits = Data.Resources.ISK_TO_CREDITS || 46;
+  return P.fleet.ships.reduce((a, s) => a + Pir.iskDropOf(P.band, s.kind || "normal", raid.faction), 0)
+    * raid.iskMult / iskToCredits;
 }
 const wantA = fleetIsk(PA, hiRaid.raid), wantB = fleetIsk(PB, loRaid.raid);
 ok(Math.abs(PA.creditsPerWave - wantA) < 1e-6 && Math.abs(PB.creditsPerWave - wantB) < 1e-6,

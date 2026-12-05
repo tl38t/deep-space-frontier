@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>派遣/驻舱 技能标签 真机自测</title></head>
+<body>
+<pre id="log">running...</pre>
+<iframe id="fr" style="width:1240px;height:940px;border:1px solid #ccc"></iframe>
+<script>
+// 真机验证：2026-12-05 天体派遣下拉 + 驻舱候选按钮「技能名 + 等级 + 专精星」
+// 只用临时浏览器 profile 跑，不碰玩家存档；结束恢复 iframe 内存档。
+const out=[]; let PASS=0, FAIL=0;
+const log=(s)=>{ out.push(s); document.getElementById("log").textContent=out.join("\n"); };
+const ok=(name,cond,extra)=>{ cond?PASS++:FAIL++; log((cond?"[PASS] ":"[FAIL] ")+name+(extra!==undefined?("  → "+extra):"")); };
+const wait=(ms)=>new Promise(r=>setTimeout(r,ms));
+const fr=document.getElementById("fr");
+const D=()=>fr.contentDocument, W=()=>fr.contentWindow;
+const q=(sel)=>D().querySelector(sel), qa=(sel)=>[...D().querySelectorAll(sel)];
+const txt=(el)=>el?el.textContent.trim():"";
+const nav=(url)=>new Promise((res)=>{ fr.onload=()=>{ fr.onload=null; res(); }; fr.src=url; });
+async function until(fn,ms,step){ ms=ms||25000; step=step||150; const t0=Date.now();
+  while(Date.now()-t0<ms){ try{ if(fn()) return true; }catch(e){} await wait(step); } return false; }
+const booted=()=>{ const d=D(); return !!d && !!d.querySelector("#nsk-tabs .tab"); };
+const hit=(el)=>{ if(!el) return false; if(typeof el.click==="function" && !(el instanceof W().SVGElement)){ el.click(); return true; }
+  const w=W(); el.dispatchEvent(new w.MouseEvent("click",{bubbles:true,cancelable:true,view:w})); return true; };
+const saveKey=()=>{ try{ return Object.keys(W().localStorage).find(k=>/^nsk_save/i.test(k)); }catch(e){ return null; } };
+
+(async function(){
+  await nav("../index.html?verify="+Date.now()+"#system");
+  const b0=await until(booted);
+  ok("游戏启动完成", b0);
+  if(!b0){ log("\n======== RESULT: PASS="+PASS+" FAIL="+FAIL+" ========"); return; }
+  const coreReady=await until(()=>W().NSK && W().NSK.Core && W().NSK.Core.load && W().NSK.Core.save,15000);
+  ok("存档接口可用", coreReady);
+  if(!coreReady){ log("\n======== RESULT: PASS="+PASS+" FAIL="+FAIL+" ========"); return; }
+
+  const KEY=saveKey(), BACKUP=KEY?W().localStorage.getItem(KEY):null;
+  const C=W().NSK.Core, SM=W().NSK.Data.StarMap;
+  let st=C.load();
+  ok("读到存档", !!st);
+  if(!st){ log("\n======== RESULT: PASS="+PASS+" FAIL="+FAIL+" ========"); return; }
+
+  // 跳过序章遮罩
+  const S=W().NSK.Narrative && W().NSK.Narrative.Story;
+  st.story=st.story||{}; st.story.seen=S?S.list().map(x=>x.id):[]; st.story.cur=null;
+
+  // 找含 gas / derelict 天体的节点
+  const gasNode=(st.starMap.nodes||[]).find(n=>(n.bodies||[]).some(b=>b.kind==="gas"));
+  const derNode=(st.starMap.nodes||[]).find(n=>(n.bodies||[]).some(b=>b.kind==="derelict"));
+  ok("星图含气云节点", !!gasNode, gasNode&&gasNode.id);
+  ok("星图含残骸场节点", !!derNode, derNode&&derNode.id);
+
+  // 造三名已知空闲成员：专精考古 / 擅长采气 / 专精制造
+  const ms=(st.members||[]).filter(m=>!m.destroyed).slice(0,3);
+  ok("至少三名成员可用", ms.length>=3, ms.length);
+  if(ms.length>=3){
+    ms.forEach(m=>{ m.assignment=null; m.status="idle"; m.skills=m.skills||{}; m.passion=m.passion||{}; });
+    ms[0].name="验证甲"; ms[0].skills.archaeology=1e7; ms[0].passion.archaeology="major";
+    ms[1].name="验证乙"; ms[1].skills.gas=1e7; ms[1].passion.gas="minor";
+    ms[2].name="验证丙"; ms[2].skills.manufacture=1e7; ms[2].passion.manufacture="major";
+  }
+
+  async function openBodyAndCheck(node, kind, skillCN, star){
+    if(!node) return;
+    st.base.nodeId=node.id;
+    C.save(st);
+    await nav("../index.html?verify="+Date.now()+"#system");
+    await until(booted);
+    await until(()=>W().NSK && W().NSK.Core && W().NSK.Core.load);
+    const body=(node.bodies||[]).find(b=>b.kind===kind);
+    const el=q('[data-act="body:'+node.id+":"+body.id+'"]');
+    if(!el){ ok(kind+" 天体可点开", false, "未找到 data-act"); return; }
+    hit(el);
+    await until(()=>q("#nsk-pop") && q("#nsk-pop").classList.contains("show") && !!q("#body-mem"));
+    const opts=qa("#body-mem option").map(txt);
+    log(kind+" 下拉实际项："+JSON.stringify(opts));
+    const a=opts.find(x=>x.indexOf("验证甲")===0), bb=opts.find(x=>x.indexOf("验证乙")===0);
+    ok(kind+" 下拉甲显示"+skillCN+"等级", !!a && a.indexOf(skillCN+" L")>=0, a);
+    ok(kind+" 下拉乙显示"+skillCN+"等级", !!bb && bb.indexOf(skillCN+" L")>=0, bb);
+    ok(kind+" 下拉不带制造/考古错技能", opts.every(x=>x.indexOf("制造")<0 && x.indexOf("考古")<0 || x.indexOf(skillCN)>=0), opts.join(" | "));
+    ok(kind+" 下拉带专精星", (a||"").indexOf(star)>=0 || (bb||"").indexOf(star)>=0, (a||"")+" / "+(bb||""));
+    const sel=q("#body-mem");
+    if(sel){ const r=sel.getBoundingClientRect(), p=q("#nsk-pop").getBoundingClientRect();
+      ok(kind+" 下拉宽度已撑满浮层", r.width>=p.width-60, "sel="+Math.round(r.width)+" pop="+Math.round(p.width)); }
+  }
+  await openBodyAndCheck(gasNode, "gas", "采气", "★");
+  await openBodyAndCheck(derNode, "derelict", "考古", "★★");
+
+  // 驻舱候选：找已装制造舱段（找不到则取任意已装舱段）
+  st=C.load();
+  const inst=(st.base.modules&&st.base.modules.installed)||[];
+  const owned=(st.base.modules&&st.base.modules.owned)||[];
+  const slot=inst.find(x=>{const m=owned.find(o=>o.id===x.moduleId);return m&&m.type==="manufacture";}) || inst[0];
+  ok("有已装舱段可测驻舱", !!slot, slot&&slot.slotId);
+  if(slot){
+    const m=owned.find(o=>o.id===slot.moduleId);
+    const expect=({smelt:"冶炼",manufacture:"制造",invent:"科研",booster:"科研",equip:"制造",energy:"电容管理",dock:"制造"})[m.type]||"";
+    st.base.nodeId=(gasNode||derNode||st.base.nodeId).id;
+    C.save(st);
+    await nav("../index.html?verify="+Date.now()+"#base");
+    await until(booted);
+    await until(()=>W().NSK && W().NSK.Core && W().NSK.Core.load);
+    const tab=q('[data-act="baseinfo:'+slot.slotId+'"]');
+    if(tab){ hit(tab); await wait(400); }
+    const btns=qa(".base-station-mem").map(txt);
+    log("驻舱候选实际项："+JSON.stringify(btns));
+    // 每个候选都写明技能+等级；星只给有 passion 的成员（无专精者本来就不显示星）
+    ok("驻舱候选写明技能+等级", btns.length>0 && btns.every(x=>!expect || x.indexOf(expect+" Lv.")>=0), expect+" | "+btns.join(" / "));
+    ok("驻舱专精成员带星", btns.some(x=>x.indexOf("验证丙")===0 && x.indexOf("★★")>=0), btns.find(x=>x.indexOf("验证丙")===0));
+    // 星数必须与存档里的真实 passion 一致（专精★★/擅长★/无偏好无星）
+    const fm=st.members.find(x=>x.name==="验证丙");
+    const fmStar=fm && fm.passion && fm.passion.manufacture==="major" ? "★★" : "";
+    const shown=btns.find(x=>x.indexOf("验证丙")===0)||"";
+    ok("驻舱星数与专精一致", fmStar?shown.indexOf(fmStar)>=0:shown.indexOf("★")<0, "期望="+JSON.stringify(fmStar)+" 实际="+shown);
+  }
+
+  if(KEY && BACKUP!==null){ try{ W().localStorage.setItem(KEY,BACKUP); }catch(e){} }
+  log("\n======== RESULT: PASS="+PASS+" FAIL="+FAIL+" ========");
+})().catch(e=>{ log("ERROR: "+(e&&e.stack||e)); });
+</script>
+</body></html>

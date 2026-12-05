@@ -26,6 +26,13 @@ function loadMap(starmapPath) {
   return { SM, map: SM.generateStarMap(null, {}) };
 }
 
+// 一次性迁移证明脚本（残骸场 orbit 200~218 → 104），需要与「改动前」星图逐天体比对。
+// 旧快照默认放在系统临时目录，清理后就不存在了；此时明确 SKIP，而不是崩成 ENOENT。
+// 需要重跑时用 OLD_STARMAP=<旧版 starmap.js 路径> 指定。
+if (!fs.existsSync(OLD_PATH)) {
+  console.log("SKIP  缺少改动前的星图快照 " + OLD_PATH + "（用 OLD_STARMAP 指定路径后可重跑；本脚本非日常回归探针）");
+  process.exit(0);
+}
 const oldRes = loadMap(OLD_PATH);
 const newRes = loadMap(NEW_PATH);
 const oldMap = oldRes.map, newMap = newRes.map, SM = newRes.SM;

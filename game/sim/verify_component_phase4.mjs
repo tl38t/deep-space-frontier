@@ -1,10 +1,11 @@
-// Phase 4 验证探针（2026-11-10）：工业舰型系统 = 11 艘工业舰迁移 + 工业加成引擎接线（采矿/冶炼）
-// 验证点：
-//   ① 数据层 SHIPS=44 / SLOT_LAYOUT=44（33 既有 + 11 工业）
-//   ② 11 工业舰 bonuses 真值正确（miningLaserEfficiency / gasLaserEfficiency / smeltingSpeed）
-//   ③ 纪律：未搬 fleetMiningSpeed / pumpEfficiency（待舰队子系统）；既有 33 舰未回退
+// Phase 4 验证探针（2026-11-10；2026-12-05 按现行设计修订）
+//   ① 数据层 SHIPS=45 / SLOT_LAYOUT=45（33 既有 + 11 工业 + 1 泰坦）
+//   ② 11 工业舰 bonuses 真值：8 艘新键（mining/gas efficiency）+ 3 艘光环键 fleetMiningSpeed
+//   ③ 纪律：fleetMiningSpeed 只留在 3 艘光环舰上（12-04 星系采矿光环的活键，唯一出口
+//      starMiningAuraOf）；pumpEfficiency 已无；既有 33 舰未回退
 //   ④ 引擎·采矿：同节点同技能下，miner_frigate 产出应显著高于 rifter（shipEff ×1.25）
-//   ⑤ 引擎·冶炼：dolphin(smeltingSpeed 0.25) 驻留阵营应比 rifter 更快出 fe_alloy
+//   ⑤ 引擎·冶炼：船载 smeltingSpeed 分支已在 12-04 删除（本作无船载冶炼），
+//      dolphin 与 rifter 首批耗时应一致 —— 旧的「快 ×1.25」预期属于已作废设计
 import fs from "fs";
 import vm from "vm";
 import path from "path";
@@ -47,11 +48,11 @@ const expect = {
   gas_destroyer: { gasLaserEfficiency: 0.5 },
   miner_cruiser: { miningLaserEfficiency: 1.0 },
   gas_cruiser: { gasLaserEfficiency: 1.0 },
-  dolphin: { smeltingSpeed: 0.25 },
+  dolphin: { fleetMiningSpeed: 0.10 },
   miner_battleship: { miningLaserEfficiency: 1.4 },
   gas_battleship: { gasLaserEfficiency: 1.4 },
-  yunjin: { smeltingSpeed: 0.28 },
-  orca: { miningLaserEfficiency: 1.8, gasLaserEfficiency: 1.8, smeltingSpeed: 0.30 },
+  yunjin: { fleetMiningSpeed: 0.17 },
+  orca: { miningLaserEfficiency: 1.8, gasLaserEfficiency: 1.8, fleetMiningSpeed: 0.20 },
 };
 let bonusOk = true, bonusDetail = "";
 for (const [id, exp] of Object.entries(expect)) {
@@ -61,16 +62,20 @@ for (const [id, exp] of Object.entries(expect)) {
 ok("② 11 工业舰 bonuses 真值正确", bonusOk, bonusDetail || "all-good");
 
 // ③ 纪律：未搬 fleetMiningSpeed / pumpEfficiency；既有舰未回退
+// ③ 纪律：fleetMiningSpeed 只留在 3 艘光环舰上（12-04 拍板的活键，唯一出口
+//    starMiningAuraOf）；pumpEfficiency 已下线；既有 33 舰未回退。
+const AURA_SHIPS = { dolphin: 0.10, yunjin: 0.17, orca: 0.20 };
 let deadOk = true, deadDetail = "";
 for (const id of Object.keys(expect)) {
   const b = (Data.Ships.shipById(id) || {}).bonuses || {};
-  if ("fleetMiningSpeed" in b || "pumpEfficiency" in b) { deadOk = false; deadDetail += " " + id + " 含未接线键"; }
+  if ("pumpEfficiency" in b) { deadOk = false; deadDetail += " " + id + " 含已下线键 pumpEfficiency"; }
+  if ("fleetMiningSpeed" in b && !(id in AURA_SHIPS)) { deadOk = false; deadDetail += " " + id + " 非法携带光环键"; }
 }
 const rifter = Data.Ships.shipById("rifter");
 const heron = Data.Ships.shipById("heron");
 if (!rifter || Data.Ships.shipClassOf("rifter") !== 1) { deadOk = false; deadDetail += " rifter回退"; }
 if (!heron || heron.archaeologyScanStrength !== 10) { deadOk = false; deadDetail += " heron回退"; }
-ok("③ 未搬舰队键 + 既有 33 舰未回退", deadOk, deadDetail || "all-good");
+ok("③ 光环键只留 3 艘 + pumpEfficiency 已下线 + 既有 33 舰未回退", deadOk, deadDetail || "all-good");
 // 普通战斗/考古舰不得携带工业键（mining/gas/smelting/fleet/pump）——保证 shipEff 对其退化为 1+0=1
 // 注：Phase 5 已给 28 战斗舰加 combat bonuses（laserDamage 等），故此处只看工业键，不要求无 bonuses 对象
 const INDUSTRIAL_KEYS = ["miningLaserEfficiency","gasLaserEfficiency","smeltingSpeed","fleetMiningSpeed","pumpEfficiency"];
@@ -160,8 +165,10 @@ const S1 = smeltState("dolphin");
 const r0 = timeToFirstBatch(S0.st);
 const r1 = timeToFirstBatch(S1.st);
 const sRatio = r1.sec > 0 ? r0.sec / r1.sec : 0;   // 理论 ≈ 1.25（dolphin 更快）
-ok("⑤ 冶炼：dolphin 完成首批比 rifter 快 ≈×1.25（smeltFit）",
-   S0.enqOk && S1.enqOk && r1.gained >= 1 && r1.sec < r0.sec && sRatio >= 1.10 && sRatio <= 1.40,
+// 12-04 起船载 smeltingSpeed 分支已删（production.js:371），本作无船载冶炼；
+// 旧断言「dolphin 快 ×1.25」验的是已作废设计，改为验证两者耗时一致。
+ok("⑤ 冶炼：船载 smeltingSpeed 已删，dolphin 与 rifter 首批耗时一致",
+   S0.enqOk && S1.enqOk && r1.gained >= 1 && Math.abs(sRatio - 1) < 0.10,
    "rifter=" + r0.sec + "s dolphin=" + r1.sec + "s ratio=" + sRatio.toFixed(3));
 
 // ⑥ 存档往返（工业舰 bonuses 序列化不丢）
