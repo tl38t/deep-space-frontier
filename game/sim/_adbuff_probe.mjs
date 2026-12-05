@@ -132,7 +132,7 @@ function fresh() {
   // 找一个可研究的节点，验证 start 用银行抵扣
   const TechData = Data.Tech;
   const nodes = TechData.all ? TechData.all() : [];
-  const node = nodes.find(n => n && (n.sec || 0) > 0 && (!n.requires || !n.requires.length));
+  const node = nodes.find(n => n && n.secByLevel && n.secByLevel[0] > 0 && (!n.requires || !n.requires.length));
   if (node) {
     st.res.credits = 1e9;
     const v0 = T.canStart(st, node.id);
@@ -141,7 +141,7 @@ function fresh() {
       ok("研究可开始", res.ok === true, JSON.stringify(res));
       const remainSec = (st.tech.active.endsAt - T0) / 1000;
       // need = sec × (1−base) × speed；银行 3600s 抵扣后剩余 = need − 3600（不小于 0）
-      const needSec = node.sec * (1 - (res.base || 0)) * (res.speedMult || 1);
+      const needSec = node.secByLevel[0] * (1 - (res.base || 0)) * (res.speedMult || 1);
       const expect = Math.max(0, needSec - 3600);
       ok("银行抵扣后剩余时长 = 需求 − 1 小时",
         Math.abs(remainSec - expect) < 2,

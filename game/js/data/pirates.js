@@ -582,6 +582,20 @@
   const CLASS_CN = { 1: "护卫舰", 2: "驱逐舰", 3: "巡洋舰", 4: "战列舰", 5: "旗舰", 6: "超级旗舰", 7: "泰坦" };
   function repPerKill(band) { return REP_BY_CLASS[clampBand(band)] || 0; }
 
+  // ★ 2026-12-04：单艘敌舰的赏金（星币）取值出口 —— 1 代逐杀口径的唯一数据源。
+  //   1 代 js/systems/combat.js:1015：`rawIsk = round(enemy.iskDrop × zone.iskMulti × mtu × getEliteDropMult)`
+  //   ⇒ 星币是**逐杀**掉落的，每艘敌舰发它自己表里的 iskDrop，与「波数」「参战人数」无关。
+  //   ⚠️ 此前本作用「每波 6 星币」的自创基数（DROP_CREDIT_BASE），已随 12-04 口径回归删除；
+  //      任何需要「这艘敌舰值多少钱」的地方都必须走这里，不要另抄一张表。
+  function iskDropOf(band, kind, faction) {
+    const f = SHIPS[factionKey(faction)] || SHIPS.angel;
+    const b = clampBand(band);
+    const slot = (kind === "boss") ? f.boss : (kind === "elite") ? f.elite : f.normal;
+    const e = slot ? slot[b] : null;
+    const v = e ? Number(e.iskDrop) : 0;
+    return (v > 0) ? v : 0;
+  }
+
   // 兼容接口：某档编队总血 / 每轮总伤害（供探针与 UI 快速取用）
   // ⚠️ 2026-11-01 清理：删掉 totalHp(band) / fleetDps(band) 两个只取 angel 势力的
   //    便捷 wrapper（无人调用，且默认势力会让调用方误以为「强度与势力无关」）。
@@ -605,6 +619,7 @@
     REP_BY_CLASS: REP_BY_CLASS,       // ★ 2026-12-01 击坠声望：舰级 → 单艘声望
     CLASS_CN: CLASS_CN,
     repPerKill: repPerKill,           // band → 单艘声望（band 即舰级）
+    iskDropOf: iskDropOf,             // ★ 12-04：band+kind → 单艘赏金（1 代 enemy.iskDrop 唯一出口）
     rollFormation: rollFormation,     // ★ P0：每波抽签
     formationPoolFor: formationPoolFor,   // ★ 12-04：负声望精英率重分配唯一出口
     eliteChanceBonus: eliteChanceBonus,   // ★ 12-04：声望档 → 精英率加成（档位走本作 signOf）

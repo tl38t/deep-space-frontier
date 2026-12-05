@@ -1,5 +1,5 @@
 // 定向自检：发明树（多棵科技树分区） + 改装件强化（1 代 invention.js:470-899 原式）
-// 覆盖：分区数据 / colOf 回归 / 成功率·焦点·品质公式 / 科技节点加成 /
+// 覆盖：功能线归属 / tierOf 回归 / 成功率·焦点·品质公式 / 科技节点加成 /
 //      完整强化流程（扣费→掷骰→pending→落地→实例带词条） / 失败路径 / 存档幂等 / 装配游离实例
 // ⚠️ 本探针会跑，但只做只读断言，不写任何落盘文件。
 import fs from "fs";
@@ -28,23 +28,22 @@ const T = Data.Tech, RE = Engine.RigEnhance, EI = Core.EquipInstances;
 let pass = 0, fail = 0;
 const ok = (n, c, e) => { if (c) pass++; else { fail++; console.log("FAIL", n, e || ""); } };
 
-// ---------- 1. 多棵科技树分区 ----------
-ok("PACKS 两项", T.PACKS.length === 2 && T.PACKS[0].key === "main" && T.PACKS[1].key === "invention");
+// ---------- 1. 科技树功能线（2026-12-04 起按 LINES 分标签，旧 PACKS/COLS 已删） ----------
+ok("功能线 8 条且 key 唯一", T.LINES.length === 8 && new Set(T.LINES.map(l => l.key)).size === 8);
 for (const id of ["inv_root", "inv_rig_quality", "inv_rig_theory", "inv_rig_focus", "inv_rig_catalyst",
                  "inv_lab_speed", "inv_lab_matrix", "inv_lab_reduce", "inv_lab_xp"]) {
   ok("节点存在 " + id, !!T.byId(id));
 }
-ok("invention 节点 12 个（三支柱齐备）", T.all().filter(n => T.packOf(n) === "invention").length === 12);
-ok("主树 49 节点（原 25 + 补完 14 + 专精 7 + 协议 3）", T.all().filter(n => T.packOf(n) === "main").length === 49);
-ok("invention 覆盖 era 0~4", [...new Set(T.all().filter(n => T.packOf(n) === "invention").map(n => n.era))].sort().join(",") === "0,1,2,3,4");
-// 区内列号：发明按 era、主树按 cat
-ok("colOf inv_root=0", T.colOf(T.byId("inv_root")) === 0);
-ok("colOf inv_rig_theory=2", T.colOf(T.byId("inv_rig_theory")) === 2);
-ok("colOf inv_rig_catalyst=4", T.colOf(T.byId("inv_rig_catalyst")) === 4);
-ok("colOf 主树回归 combat=1", T.colOf(T.byId("combat_squad_1")) === 1);
-ok("colOf 主树回归 titan=4", T.colOf(T.byId("titan_command")) === 4);
-ok("colsOf main=5 列（含 foundation）", T.colsOf("main").length === 5);
-ok("colsOf invention=5 列", T.colsOf("invention").length === 5);
+ok("发明线节点 12 个（三支柱齐备）", T.all().filter(n => T.lineOf(n) === "invention").length === 12);
+ok("非发明线 57 节点（主线 49 + 外交 6 + 拆分）", T.all().filter(n => T.lineOf(n) !== "invention").length === 57);
+ok("发明线覆盖 era 0~4", [...new Set(T.all().filter(n => T.lineOf(n) === "invention").map(n => n.era))].sort().join(",") === "0,1,2,3,4");
+// 列号 = 前置深度（同线递归 + 跨线只顶一层）
+ok("tierOf inv_root=0", T.tierOf(T.byId("inv_root"), {}) === 0);
+ok("tierOf inv_rig_theory=2", T.tierOf(T.byId("inv_rig_theory"), {}) === 2);
+ok("tierOf inv_rig_catalyst=4", T.tierOf(T.byId("inv_rig_catalyst"), {}) === 4);
+ok("tierOf combat_squad_1=0（战斗线根）", T.tierOf(T.byId("combat_squad_1"), {}) === 0);
+ok("tierOf titan_command=4（泰坦门禁链尾）", T.tierOf(T.byId("titan_command"), {}) === 4);
+ok("每条功能线都有节点（无空标签页）", T.LINES.every(l => T.all().some(n => T.lineOf(n) === l.key)));
 // 前置链逐条照 1 代
 ok("theory←quality Lv1", T.byId("inv_rig_theory").requires[0].id === "inv_rig_quality" && T.byId("inv_rig_theory").requires[0].level === 1);
 ok("focus←theory Lv3", T.byId("inv_rig_focus").requires[0].level === 3);

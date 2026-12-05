@@ -64,7 +64,7 @@ for (const id in NEW) {
   ok("节点 " + id + " 存在且满级=" + lv, !!n && n.maxLevel === lv, n && n.maxLevel);
   if (key) ok("节点 " + id + " 含 bonus." + key + "=" + val, !!n && n.bonus && near(n.bonus[key], val, 1e-9), n && n.bonus);
 }
-ok("主树节点数 = 49（原 25 + 补 14 + 专精 7 + 协议 3）", Data.Tech.all().filter(n => Data.Tech.packOf(n) === "main").length === 49);
+ok("非发明线 57 节点（主线 49 + 外交 6 + 拆分）", Data.Tech.all().filter(n => Data.Tech.lineOf(n) !== "invention").length === 57);
 for (const [id, key] of SPECIAL) {
   const n = Data.Tech.byId(id);
   ok("专精节点 " + id + " 存在/满级5/bonus." + key, !!n && n.maxLevel === 5
@@ -74,8 +74,12 @@ ok("专精节点时长逐值照 1 代 rank1.1", SPECIAL.every(([id]) => {
   const n = Data.Tech.byId(id);
   return !!n && !!n.secByLevel && n.secByLevel.length === 5 && n.secByLevel.every((v, i) => near(v, SPEC_SEC[i], 0.02));
 }));
-ok("foundation 列已加入且基础 4 节点归 col0", Data.Tech.colsOf("main").some(c => c.cat === "foundation")
-  && ["syseng", "matsci", "dataan", "autocon"].every(id => Data.Tech.colOf(Data.Tech.byId(id)) === 0));
+ok("基础线 3 节点且都在第 0 层", ["syseng", "matsci", "dataan"].every(id => {
+  const n = Data.Tech.byId(id);
+  return !!n && Data.Tech.lineOf(n) === "foundation" && Data.Tech.tierOf(n, {}) === 0;
+}));
+// autocon 的 cat 仍是 foundation，但 2026-12-04 起显式归考古线（LINE_OVERRIDE），故不在上一条里
+ok("autocon 归考古线", Data.Tech.lineOf(Data.Tech.byId("autocon")) === "explore");
 
 // ---------- ② 1 代时长公式 ----------
   ok("前置链：第一批节点按 1 代映射回填（6 条抽查）", (() => {
@@ -104,7 +108,10 @@ for (const id in DUR) {
     && n.secByLevel.every((v, i) => near(v, DUR[id][i], 0.02)), n && n.secByLevel);
 }
 ok("secOf 逐级取时长：combat_theory L5 = 195800.93", near(Tech.secOf(Data.Tech.byId("combat_theory"), 5), 195800.93, 0.02));
-ok("secOf 兼容标量 sec（smelt_1 L1 = 1800）", near(Tech.secOf(Data.Tech.byId("smelt_1"), 1), 1800, 0.01));
+ok("secOf 逐级取时长：smelt_1 L1 = 2197.54（1 代 rank 1.0）", near(Tech.secOf(Data.Tech.byId("smelt_1"), 1), 2197.5413310724884, 0.02));
+// 标量 sec 兼容（2026-12-04：数据层已不再手写 sec，改由 1 代公式生成，
+//   故这里用合成节点验证 secOf 的标量兜底分支本身，不再依赖具体节点）
+ok("secOf 兼容标量 sec（无 secByLevel 时各级同长）", near(Tech.secOf({ sec: 1800 }, 3), 1800, 0.01));
 
 // ---------- ③ 12 乘区加法汇总 ----------
 console.log("[③ 12 乘区加法汇总]");

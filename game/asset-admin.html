@@ -150,8 +150,8 @@
 <script src="js/data/asset-prompts.js?v=6"></script>
 <!-- 事件文案：只读加载真实事件库（events.js 需先于 mining-events.js，后者靠 registerEvents 并入）
      版本戳与 index.html 保持一致，主游戏 bump 时需同步这两行。 -->
-<script src="js/narrative/events.js?v=36"></script>
-<script src="js/narrative/mining-events.js?v=27"></script>
+<script src="js/narrative/events.js?v=37"></script>
+<script src="js/narrative/mining-events.js?v=28"></script>
 <script src="assets/portraits/npc/manifest.js?v=3"></script>
 <script>
 (function(){
@@ -1532,8 +1532,11 @@
   const EV_ACT_NAME  = { mine: "采矿", gas: "采气", explore: "探索", combat: "战斗", refine: "精炼",
     manufacture: "制造", invent: "发明", train: "演训", logistics: "物流" };
 
+  // 与 narrative/events.js 的 tierOf() 同口径：未写 tier = 普通；unique 一律按罕见。
+  function evTierOf(e){ return e && e.unique ? "ultra" : ((e && e.tier) || "normal"); }
+
   function evTierLabel(t){
-    return t ? ((EV_TIER_NAME[t] || t) + " " + (EV_TIER_PCT[t] || "")).trim() : "未分档（按 weight 抽）";
+    return t ? ((EV_TIER_NAME[t] || t) + " " + (EV_TIER_PCT[t] || "")).trim() : "未声明（按普通 60% 计）";
   }
   function evTierPill(t){
     const cls = t === "ultra" ? "pill major" : t === "rare" ? "pill quest" : "pill minor";
@@ -1590,7 +1593,8 @@
     L.push("### " + ev.title + "　`" + ev.id + "`");
     L.push("");
     L.push("- 活动：" + (EV_ACT_NAME[ev.activity] || ev.activity) + "（" + ev.activity + "）");
-    L.push("- 档位：" + evTierLabel(ev.tier) + (ev.chainOnly ? "　※ 仅链式触发，不进随机池" : ""));
+    L.push("- 档位：" + evTierLabel(evTierOf(ev)) + (ev.chainOnly ? "　※ 仅链式触发，不进随机池" : "")
+      + (ev.unique ? "　※ 唯一事件组 " + ev.unique + "（通关后永久不再出现）" : ""));
     if (ev.secLevels) L.push("- 星域白名单：" + ev.secLevels.join(" / "));
     if (ev.kind) L.push("- kind：" + ev.kind + (ev.chain && ev.chain.next ? "，后续 " + ev.chain.next : ""));
     L.push("");
@@ -1631,12 +1635,14 @@
       "{",
       '  id: "gas_xxx",             // 全局唯一，采气事件用 gas_ 前缀（采矿用 mine_）',
       '  activity: "gas",           // 活动：gas 采气 / mine 采矿 / explore / combat / refine / manufacture / invent / train / logistics',
-      '  //   · mine / gas 由派遣采矿成员触发（同一采矿派遣按目标矿种自动分池），必须写 tier。',
+      '  //   · mine / gas 由派遣采矿成员触发（同一采矿派遣按目标矿种自动分池）。',
       '  //   · refine / manufacture / invent 由驻舱成员触发（精炼环 / 总装船坞·制造车间 / 科研舱·反应实验室）。',
-      '  //     这三个池的历史事件都没有 tier、走 weight 加权 —— 不要给它们加 tier：',
-      '  //     pick() 是「池内只要有一条带 tier 就整池切分档模式」，加了会让老事件的 weight 全部失效、变成等概率。',
-      '  tier: "normal",            // normal 普通 60% / rare 稀有 30% / ultra 罕见 10%（档内等概率）',
-      "  weight: 1,                 // 有 tier 时不参与抽取（固定写 1）；无 tier 的池（refine/manufacture/invent）按 weight 加权",
+      '  //   · tier 三档固定：普通 normal 60% / 稀有 rare 30% / 罕见 ultra 10%。先掷档，再在档内按 weight 加权。',
+      '  //     ① 某档池里没有事件时，那份概率**回落到普通**，不摊给别的档 —— 罕见永远只拿 10%；',
+      '  //     ② weight 是**档内相对权重**，不是全池权重：同档内 5 比 1 就是 5 倍出现率；',
+      '  //     ③ 唯一事件（unique）**必须写 ultra**，写错档会被强制拉回罕见并在控制台告警。',
+      '  tier: "normal",            // normal 普通 60% / rare 稀有 30% / ultra 罕见 10%',
+      "  weight: 1,                 // 档内相对权重；全档都是 1 = 档内等概率",
       '  title: "事件名",            // 4~8 字，不要带书名号',
       '  lines: ["正文第一段", "正文第二段"],   // 2~5 段，全角标点',
       "  options: [ /* 1~3 个选项 */ ]",
@@ -1712,22 +1718,15 @@
   function evAllMarkdown(EV){
     const parts = [evSchemaDoc()];
     ["normal", "rare", "ultra"].forEach(function(t){
-      const sub = EV.filter(function(e){ return (e.tier || "") === t; });
+      const sub = EV.filter(function(e){ return evTierOf(e) === t; });
       if (!sub.length) return;
       parts.push("");
       parts.push("---");
       parts.push("");
-      parts.push("## " + (EV_TIER_NAME[t] || t) + "档（触发后 " + (EV_TIER_PCT[t] || "") + "）");
+      parts.push("## " + (EV_TIER_NAME[t] || t) + "档（整档 " + (EV_TIER_PCT[t] || "") + "，档内按 weight 加权）");
       parts.push("");
       sub.forEach(function(e){ parts.push(evMarkdownOne(e)); });
     });
-    const rest = EV.filter(function(e){ return !e.tier; });
-    if (rest.length) {
-      parts.push("");
-      parts.push("## 未分档（按 weight 抽取）");
-      parts.push("");
-      rest.forEach(function(e){ parts.push(evMarkdownOne(e)); });
-    }
     return parts.join("\n");
   }
 
@@ -1761,9 +1760,20 @@
     EV.forEach(function(e){ mdMap[e.id] = evMarkdownOne(e); });
 
     const pool = EV.filter(function(e){ return !e.chainOnly; });
+    // 与 narrative/events.js 的 tierOf() 同口径：未写 tier = 普通；unique 一律按罕见。
+    const tierOfEv = evTierOf;
     const byTier = { normal: 0, rare: 0, ultra: 0 };
-    let untiered = 0;
-    pool.forEach(function(e){ if (byTier[e.tier] != null) byTier[e.tier]++; else untiered++; });
+    pool.forEach(function(e){ byTier[tierOfEv(e)]++; });
+    const declared = pool.filter(function(e){ return !e.tier && !e.unique; }).length;
+    // 空档回落：某档没有事件时，那份概率并回普通（罕见永远只拿 10%）
+    const eff = {
+      normal: 0.60 + (byTier.rare ? 0 : 0.30) + (byTier.ultra ? 0 : 0.10),
+      rare: byTier.rare ? 0.30 : 0,
+      ultra: byTier.ultra ? 0.10 : 0,
+    };
+    const pctOf = function(x){ return Math.round(x * 100) + "%"; };
+    // 档内单条概率 = 档概率 × (该条 weight / 档内 weight 和)
+    const wsumOf = function(sub){ let s = 0; sub.forEach(function(e){ const w = +e.weight; if (w > 0) s += w; }); return s; };
 
     let h = '<div class="card"><h2>活动</h2>'
       + '<div class="hint">事件库按 activity 分组。当前活动决定下面的统计、事件列表与仿写包内容；切到别的活动可复用同一套规范。</div>'
@@ -1776,10 +1786,10 @@
 
     h += '<div class="counts">'
       + '<div class="stat"><div class="n">' + EV.length + '</div><div class="l">' + esc(EV_ACT_NAME[evActivity] || evActivity) + '事件总数</div></div>'
-      + '<div class="stat"><div class="n">' + byTier.normal + '</div><div class="l">普通 60%</div></div>'
-      + '<div class="stat"><div class="n">' + byTier.rare + '</div><div class="l">稀有 30%</div></div>'
-      + '<div class="stat"><div class="n">' + byTier.ultra + '</div><div class="l">罕见 10%</div></div>'
-      + '<div class="stat"><div class="n">' + untiered + '</div><div class="l">未分档（旧事件）</div></div>'
+      + '<div class="stat"><div class="n">' + byTier.normal + '</div><div class="l">普通 ' + pctOf(eff.normal) + '</div></div>'
+      + '<div class="stat"><div class="n">' + byTier.rare + '</div><div class="l">稀有 ' + pctOf(eff.rare) + (byTier.rare ? '' : '（空档→并回普通）') + '</div></div>'
+      + '<div class="stat"><div class="n">' + byTier.ultra + '</div><div class="l">罕见 ' + pctOf(eff.ultra) + (byTier.ultra ? '' : '（空档→并回普通）') + '</div></div>'
+      + '<div class="stat"><div class="n">' + declared + '</div><div class="l">未写 tier（按普通计）</div></div>'
       + '<div class="stat"><div class="n">' + (EV.length - pool.length) + '</div><div class="l">链式专属</div></div>'
       + '</div>';
 
@@ -1797,19 +1807,14 @@
       + '<div class="hint">正文保留占位符原文，不做插值——插值只在游戏运行时发生。按档位分组，档内顺序即抽取池顺序。</div></div>';
 
     ["normal", "rare", "ultra"].forEach(function(t){
-      const sub = EV.filter(function(e){ return (e.tier || "") === t; });
+      const sub = EV.filter(function(e){ return tierOfEv(e) === t; });
       if (!sub.length) return;
+      const ws = wsumOf(sub);
       h += '<div class="card"><h2>' + evTierPill(t) + ' <span style="font-weight:600">' + (EV_TIER_NAME[t] || t) + '档</span>'
-        + ' <span class="pill">' + sub.length + ' 条 · 档内各 ' + Math.round(100 / sub.length) + '%</span></h2>';
+        + ' <span class="pill">' + sub.length + ' 条 · 整档 ' + pctOf(eff[t]) + ' · 档内按 weight 加权（权重和 ' + ws + '）</span></h2>';
       sub.forEach(function(e){ h += evCardHtml(e, mdMap); });
       h += '</div>';
     });
-    const rest = EV.filter(function(e){ return !e.tier; });
-    if (rest.length) {
-      h += '<div class="card"><h2>未分档（按 weight 抽取）</h2>';
-      rest.forEach(function(e){ h += evCardHtml(e, mdMap); });
-      h += '</div>';
-    }
 
     p.innerHTML = h;
     const box = document.getElementById("evAllBox");

@@ -38,9 +38,11 @@
   "use strict";
 
   // ---- 常量 ----
-  // 掉落基数：星币经济是深空星疆自己标定的（1 代 isk 与本作星币不等价），
-  //   故掉落沿用本作口径，不搬 1 代 iskDrop 绝对值；敌舰 iskDrop 仅作 UI 展示参考。
-  const DROP_CREDIT_BASE = 6;    // 每波每参战成员的基础星币掉落
+  // ★ 2026-12-04 星币回到 1 代**逐杀**口径，删除「每波固定 6 星币」的自创基数（DROP_CREDIT_BASE）。
+  //   1 代 js/systems/combat.js:1015 → rawIsk = round(enemy.iskDrop × zone.iskMulti × mtu × getEliteDropMult)：
+  //   每击毁一艘敌舰，发它自己表里的 iskDrop（500/1500/4000 …，见 data/pirates.js）乘悬赏倍率等乘区。
+  //   自创版本的后果（实测 band1 一轮 20 波）：星币只给 120，而本作自己的击杀任务按 iskDrop×40 给 20,000 ——
+  //   同一件事差 167 倍。取值出口统一为 Pirates.iskDropOf，本文件不另抄一张表。
   // ★ 2026-12-01 功勋产出口径对回 1 代（删除本作自创的「每波每参战成员 1 点」）：
   //   1 代 js/systems/combat.js:1019-1041 的 LP 只有**逐杀比例**，既不分波、也不乘人数：
   //     精英 = max(1, round(clearLp × 0.10))   · boss = max(2, round(clearLp × 0.50))
@@ -52,9 +54,14 @@
   const KILL_LP_ELITE_FLOOR = 1;      // 1 代 combat.js:1034 floor（精英）
   const KILL_LP_BOSS_FLOOR = 2;       // 1 代 combat.js:1034 floor（boss）
   // 战术材料掉落：band N 的据点掉落 tactic:tN（1 代 special:战术残液 等 5 档 → 本作 tactic:t1..t5）。
-  // 这是 tactic 的唯一获取途径，喂给对应 tier 的增强剂配方。与 credits/rep 同口径按 waves 缩放。
-  // ⚠️ 量级待标定：1 代每条增强剂配方消耗 special:xx:2，本作 0.08/波 → 低安战斗约每小时数十个，量级匹配「数小时攒一波高阶制造」。
-  const DROP_TACTIC_BASE = 0.08;
+  // 这是 tactic 的唯一获取途径，喂给对应 tier 的增强剂配方。
+  // ★ 2026-12-04 回到 1 代**逐杀整数**口径（1 代 js/systems/combat.js:604-614 配置 / 881-907 掷骰）：
+  //     普通怪 70% × 1 · 精英 100% × 2~3（期望 2.5）· 首领 100% × 6~10（期望 8）
+  //   自创版本（0.08/波 的浮点速率）的后果：库存里真的会出现「战术残液 1.6 个」，
+  //   因为 settle 把浮点直接累加进 state.res，仓库只是把显示截到 2 位 —— 资源必须永远是整数。
+  const TACTIC_NORMAL_CHANCE = 0.70;   // 1 代 normalChance
+  const TACTIC_ELITE_AVG = 2.5;        // 1 代 eliteQtyMin 2 / eliteQtyMax 3 的期望
+  const TACTIC_BOSS_AVG = 8;           // 1 代 bossQtyMin 6 / bossQtyMax 10 的期望
   // 以下四项为 1 代原式（见文件头），不是标定值：
   const COUNTER_MULT = 1.25;     // 1 代 calcWeaponCounterMultiplier：克制层 ×1.25
   const HIT_EXP = 1.4;           // 1 代 calcCombatDamage：hit^1.4 / (hit^1.4 + dodge^1.4)
@@ -108,6 +115,24 @@
   function _Pirates() {
     const D = _Data();
     return (D && D.Pirates) ? D.Pirates : null;
+  }
+
+  // ★ 12-04 修正：1 代 ISK → 本作星币的换算比。
+  //   唯一真源在 data/resources.js 的 ISK_TO_CREDITS（46），来历是
+  //   「1 代最低档行星部署费 138,000 ISK ↔ 本作统一部署费 3,000 星币」。
+  //   战斗赏金必须走同一换算：1 代 band1 一轮给 30,815 ISK，本作部署一颗行星要 3,000 星币，
+  //   若不换算则 0.1 轮就能部署（比 1 代的 4.5 轮便宜 46 倍），整个星币池当场失衡。
+  //   取不到 Data.Resources 时用 46 兜底（只在引擎尚未装配的极端时序发生）。
+  const ISK_TO_CREDITS_FALLBACK = 46;
+  function iskToCredits() {
+    const D = _Data();
+    const R = D && D.Resources;
+    const v = R ? Number(R.ISK_TO_CREDITS) : NaN;
+    if (v > 0) return v;
+    const E = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine : null;
+    const C = E && E.Cargo;
+    const cv = C ? Number(C.ISK_TO_CREDITS) : NaN;
+    return (cv > 0) ? cv : ISK_TO_CREDITS_FALLBACK;
   }
   function _Eq() {
     const D = _Data();
@@ -474,8 +499,9 @@
     if (!raid && !(override && override.fleet)) return null;
 
     // ★ 死亡空间注入：用自定义编队/档位/势力，跳过据点 band 编队池。
-    //   dropCredits 由 deathspace 引擎自己结算（功勋走 waveLp/clearLpBonus，见 deathspace.js:444/530），
-    //   这里置 0 避免双发。
+    //   ⚠️ 现状（12-04 审计）：DS 传 ov.noLoot=true ⇒ 星币与战术材料在副本里都不发。
+    //      但 1 代副本**是发的**（resolveCombatEnemyDefeat 收 sourceZone 的 iskMulti 与 tactical 配置，
+    //      只有货柜/特殊/装备/密钥在副本里被显式关掉）—— 这是一处待拍板的差异，见 2026-12-04 日志。
     const ov = override || {};
     const band = ov.band || (raid && raid.band) || 1;
     // ★ 12-04 精英难度：按 nodeId 读倍率，敌舰三防/伤害/闪避缩放。死亡空间注入的 ov.fleet 同样缩放。
@@ -592,7 +618,23 @@
     // 每波掉落（成员星币倍率进掉落，声望不吃）
     // ⚠️ 科技树·战利品协议是赏金**唯一**活乘区；精通点的 combatYieldMult 是死代码（本作不接）。
     const bountyMult = (Tch && Tch.bountyMult) ? Tch.bountyMult(state) : 1;
-    const dropCredits = ov.noLoot ? 0 : DROP_CREDIT_BASE * (ov.iskMult !== undefined ? ov.iskMult : (raid ? raid.iskMult : 1)) * modCreditSum * bountyMult;
+    // ★ 12-04 精英难度：星币也吃 drop ×1.2（1 代 systems/combat.js:1015 `rawIsk × getEliteDropMult`，
+    //   与 592-596 那段旧注释写的「稀缺项豁免」不一致 —— 以实际代码为准，1 代是**全乘**）。
+    //   死亡空间逐波走 ov.noLoot → 0，乘多少仍是 0，不动。
+    // ★ 12-04：星币走逐杀口径后，这里只保留**乘区bundle**，具体每艘值多少由 Pirates.iskDropOf 给。
+    const iskMultV = (ov.iskMult !== undefined) ? ov.iskMult : (raid ? raid.iskMult : 1);
+    const creditFactor = ov.noLoot ? 0 : iskMultV * modCreditSum * bountyMult * (dm ? dm.drop : 1);
+    // 本波编队被全歼能给多少星币（逐敌 iskDrop 之和 × 乘区）—— 只用于面板/探针展示；
+    //   真实结算在 advance 收尾按 acc.kills 逐类折算，两者同源（同一张敌舰表、同一乘区）。
+    let creditsPerWave = 0;
+    if (creditFactor > 0) {
+      if (Pirates && Pirates.iskDropOf) {
+        for (const s of (fleet.ships || [])) creditsPerWave += Pirates.iskDropOf(band, s.kind || "normal", faction);
+        creditsPerWave *= creditFactor;
+      }
+    }
+    // ★ 12-04：1 代 ISK → 本作星币（÷46，见文件头 iskToCredits 注释）。结算与展示必须同一除法。
+    creditsPerWave = creditsPerWave / iskToCredits();
     // ⚠️ 功勋不在这里算：1 代 LP 只由「逐杀（精英/boss 按 clearLp 比例）」+「整轮肃清」给，
     //    与波数、人数都无关。见文件头 KILL_LP_* 常量与 advance 收尾的 killLpOf 结算。
 
@@ -649,7 +691,10 @@
       targetTier: maxTier,
       targetUnlocked: maxTier >= TARGET_UNLOCK_TIER,
 
-      dropCredits: dropCredits,
+      // ★ 12-04：星币改逐杀后，这里给「本波编队期望星币」与「乘区 bundle」两件东西；
+      //   结算层用 kills × iskDrop × creditFactor，展示层用 creditsPerWave（二者同源）。
+      creditsPerWave: creditsPerWave,
+      creditFactor: creditFactor,
 
       fleet: fleet,
       fleetHp: fleetHp,
@@ -1898,13 +1943,27 @@
     const avgIncoming = fireSec > 1e-9 ? (damage / fireSec) : P.incomingDps;
     const progress = P.fleetHp > 0 ? Math.max(0, Math.min(1, wHp / P.fleetHp)) : 1;
 
-    // 战术材料掉落（band N → tactic:tN）：与 credits/rep 同口径按 waves 缩放；这是 tactic 唯一获取途径。
-    const tacticDrops = {};
-    if (waves > 0) tacticDrops["tactic:t" + P.band] = DROP_TACTIC_BASE * waves;
+    // ★ 12-04：星币与战术材料**不再**在本原语里按波结算 —— 二者都改成 1 代的逐杀口径，
+    //   由外层 advance() 收尾按 acc.kills 一次性折算（三条推进路径共用一本击杀账）。
+    //   本原语只如实回报「这一刀砍死了谁」，掉什么、掉几件由上层决定。
+    const credits = (function () {
+      if (!(P.creditFactor > 0) || !killed.length) return 0;
+      const Pi = _Pirates();
+      if (!Pi || !Pi.iskDropOf) return 0;
+      const ships = (P.fleet && P.fleet.ships) || [];
+      let sum = 0;
+      for (const idx of killed) {
+        const s = ships[idx];
+        sum += Pi.iskDropOf(P.band, (s && s.kind) || "normal", P.faction);
+      }
+      // ⚠️ 本字段仅作「本段击杀了多少赏金」的参考值，**外层不累加**（见 absorb 的注释）。
+      //   仍按 ÷46 换算，避免日后有人接上它时拿到 46 倍的 ISK 原值。
+      return sum * P.creditFactor / iskToCredits();
+    })();
 
     return {
       waves: waves,
-      credits: P.dropCredits * waves,
+      credits: credits,
       // 功勋恒 0：本原语只负责「推进这一波」，逐杀/肃清统一由外层 advance 结算（1 代口径见 killLpOf）。
       rep: 0,
       waveHp: wHp,
@@ -1932,7 +1991,8 @@
       combatants: P.combatants,
       // 参战装备每齐射燃料（未乘电容折扣）。settle 用它算电容管理经验（1 代 volleyFuel×0.3）。
       fuelPerVolley: P.fuelPerVolley || 0,
-      drops: tacticDrops,
+      // 战术材料/星币已改为逐杀口径，由外层 advance() 按 acc.kills 统一发放（本原语不再产 drops）。
+      drops: null,
       // ★ P1a：本段击杀的敌舰索引（升序，对应当前波 fleet.ships 下标）；P2 掉落按它逐只结算
       killed: killed,
       enemiesLeft: enemiesAliveCount(nextEnemies),
@@ -2181,7 +2241,7 @@
   //   本作闭式：按 kills 算期望 λ，整数部分直发、小数部分用「节点确定性种子」掷一次
   //   （在线/离线同序列，O(1) 不随离线时长变化）。
   //   ⚠️ 死亡空间走 advanceCore 不经本函数（1 代 deathspace ? null 明确禁用）。
-  function encryptedDataDropOf(st, nid, bnd, fac, kills) {
+  function encryptedDataDropOf(st, nid, bnd, fac, kills, dropMult) {
     let R = (typeof window !== "undefined" && window.NSK && window.NSK.Data) ? window.NSK.Data.Resources : null;
     if (!R && typeof require === "function") {
       try { R = require("../data/resources.js"); } catch (e) { R = null; }
@@ -2191,8 +2251,10 @@
     const tier = band === 2 ? "low" : band === 3 ? "mid" : band === 4 ? "high" : null;
     const deep = band >= 5;
     if (!tier && !deep) return null;             // band0/1：1 代 encryptedDataDisabled
-    const eliteChance = deep ? 0.05 : 0.005;
-    const bossChance = deep ? 1.0 : 0.035;
+    // ★ 12-04 精英难度：加密数据属「普通掉落」，λ 同吃 drop ×1.2（1 代 combat.js:803-810）。
+    const em = (Number(dropMult) > 0) ? Number(dropMult) : 1;
+    const eliteChance = (deep ? 0.05 : 0.005) * em;
+    const bossChance = (deep ? 1.0 : 0.035) * em;
     const lam = (kills.elite || 0) * eliteChance + (kills.boss || 0) * bossChance;
     if (!(lam > 0)) return null;
     const key = deep
@@ -2218,7 +2280,7 @@
   //   掉哪一件不另建表 —— 直接从 equipment 里取 faction:"sansha" 且「等级落在该 band」的条目，
   //   等级→band = 1:≤20 / 2:≤30 / 3:≤50 / 4:≤70 / 5:其余（与敌人表 band 的 lv 分档一致）。
   //   整数部分直发、小数用节点确定性种子掷一次（在线/离线同序列，O(1) 不随离线时长变化）。
-  function sanshaBlueprintDrops(st, nid, bnd, fac, kills) {
+  function sanshaBlueprintDrops(st, nid, bnd, fac, kills, dropMult) {
     if (String(fac || "") !== "sansha" || !kills) return null;
     const Eq = _Eq();
     if (!Eq || !Eq.all || !Eq.bpKey) return null;
@@ -2229,8 +2291,10 @@
     const pool = Eq.all().filter(e => e && e.faction === "sansha" && e.requiresBlueprint
       && (Number(e.level) || 0) > lo - (band === 1 ? 1 : 0) && (Number(e.level) || 0) <= hi);
     if (!pool.length) return null;
-    const bossChance = band <= 3 ? 0.07 : 0.04;
-    const lam = (kills.elite || 0) * 0.01 + (kills.boss || 0) * bossChance;
+    // ★ 12-04 精英难度：区域特殊装备料属「普通掉落」，λ 同吃 drop ×1.2（1 代 combat.js:708/725/756）。
+    const em = (Number(dropMult) > 0) ? Number(dropMult) : 1;
+    const bossChance = (band <= 3 ? 0.07 : 0.04) * em;
+    const lam = (kills.elite || 0) * 0.01 * em + (kills.boss || 0) * bossChance;
     if (!(lam > 0)) return null;
     let h = 0;
     const k = String(nid || "");
@@ -2255,18 +2319,281 @@
     return out.length ? out : null;
   }
 
+  // ==================================================================
+  // ★ 2026-12-04 星币 / 战术材料的逐杀结算（1 代正本，替换掉「每波固定基数」的自创口径）
+  //   两个函数都收 (kills{normal,elite,boss}, 乘区)，返回整数：
+  //     折叠段的 kills 是浮点期望 ⇒ 整数部分直发、小数部分用「节点确定性种子」掷一次
+  //     （与 encryptedDataDropOf / chipDropOf 同一套做法：在线离线同序列、O(1) 不随离线时长变化）。
+  //   逐波/焦点路径的 kills 本来就是整数 ⇒ 小数部分为 0，等价于「逐只发」，与 1 代完全一致。
+  // ==================================================================
+  function nodeNoise(st, nid, salt) {
+    let h = 0;
+    const k = String(nid || "");
+    for (let i = 0; i < k.length; i++) h = (Math.imul(h, 31) + k.charCodeAt(i)) >>> 0;
+    // ⚠️ 必须掺进 time：只用「节点 + rngSeed」的话，同一节点每次结算拿到的 u 完全相同，
+    //   小数位补不补这一件就变成「永远补 / 永远不补」——每 tick 只杀 1 只时等于 0% 或 100% 掉率。
+    //   lastSeen 每次结算都会更新 ⇒ 逐次去相关；而同一份状态重放（探针的可复现断言）拿到的是同一个值。
+    const t = Math.floor(Number(st && st.lastSeen) || 0);
+    let x = (((st && st.rngSeed) || 0) ^ h ^ t ^ salt) >>> 0;
+    x ^= x >>> 16; x = Math.imul(x, 0x7feb352d) >>> 0;
+    x ^= x >>> 15; x = Math.imul(x, 0x846ca68b) >>> 0;
+    x ^= x >>> 16;
+    return (x >>> 0) / 4294967296;
+  }
+
+  // 星币：Σ(击杀数 × 该类型敌舰 iskDrop) × 乘区（1 代 systems/combat.js:1015 rawIsk 的逐杀版）
+  function creditDropOf(st, nid, band, faction, kills, factor) {
+    if (!kills || !(Number(factor) > 0)) return 0;
+    const Pi = _Pirates();
+    if (!Pi || !Pi.iskDropOf) return 0;
+    const lam = (Number(kills.normal) || 0) * Pi.iskDropOf(band, "normal", faction)
+      + (Number(kills.elite) || 0) * Pi.iskDropOf(band, "elite", faction)
+      + (Number(kills.boss) || 0) * Pi.iskDropOf(band, "boss", faction);
+    // ★ 12-04：iskDrop 是 1 代 ISK，必须 ÷46 换成星币（唯一锚点见文件头 iskToCredits）。
+    const v = lam * Number(factor) / iskToCredits();
+    if (!(v > 0)) return 0;
+    const whole = Math.floor(v);
+    return whole + (nodeNoise(st, nid, 0x43524544) < (v - whole) ? 1 : 0);   // "CRED"
+  }
+
+  // 战术材料：1 代 systems/combat.js:881-907 逐杀配置（普通 70%×1 / 精英 2~3 / 首领 6~10）
+  //   ⚠️ 只有 5 档材料（1 代 TACTICAL_MATERIAL_BY_LAYER 的 highsec…nullsec），band6/7 复用第 5 档，
+  //      否则会产出未注册的 tactic:t6/t7 —— 存档清洗（store.js 按 Resources.ALL 删非注册键）会直接吃掉。
+  function tacticDropOf(st, nid, band, kills, dropMult) {
+    const b = Number(band) || 0;
+    if (!kills || !(b >= 1)) return null;
+    const em = (Number(dropMult) > 0) ? Number(dropMult) : 1;
+    const lam = ((Number(kills.normal) || 0) * TACTIC_NORMAL_CHANCE
+      + (Number(kills.elite) || 0) * TACTIC_ELITE_AVG
+      + (Number(kills.boss) || 0) * TACTIC_BOSS_AVG) * em;
+    if (!(lam > 0)) return null;
+    const whole = Math.floor(lam);
+    const qty = whole + (nodeNoise(st, nid, 0x54414354) < (lam - whole) ? 1 : 0);   // "TACT"
+    return qty > 0 ? { key: "tactic:t" + Math.min(5, b), qty: qty } : null;
+  }
+
+  // ==================================================================
+  // ★ 2026-12-04 战斗掉落预览（1 代 getCombatDropPreview 的职责，本作结构重写）
+  //   1 代分两层：数据层 selectors.getCombatDropPreview 只算「有哪些通道、各自多少」，
+  //   渲染层 combat-render.renderCombatDropPreview 只摆版面。本函数照这个切分，
+  //   概率一律读真实结算所用的常量/表，不另抄一份数字（抄一份就必然漂移）：
+  //     星币       ← 逐杀：Pirates.iskDropOf × 乘区（creditDropOf 同式）
+  //     战术材料   ← 逐杀：TACTIC_NORMAL_CHANCE / TACTIC_ELITE_AVG / TACTIC_BOSS_AVG（tacticDropOf 同式）
+  //     潜能芯片   ← Chips.CHIP_DROP_ELITE/BOSS（chipDropOf 同常量，且同吃精英 ×1.2）
+  //     加密数据   ← encryptedDataDropOf 同一组掉率与 band 空档
+  //     静默蓝图   ← sanshaBlueprintDrops 同一组（elite 0.01 / boss 0.07 或 0.04）
+  //     货柜       ← Cargo.dropChance() 原表（打捞臂放大到 50% 上限由 drawKills 内部处理）
+  //     副本密钥   ← data/deathspace.js site.ticketChances（dropTickets 同表）
+  //   ★ 12-04 精英难度：drop 倍率（×1.2）现在作用于以上**全部**通道 + 星币 + 战术材料，
+  //     照 1 代实际代码（1 代 592-596 那句「稀缺独占项豁免」的注释与实现不符，以实现为准：
+  //     cargo.js:537 / combat.js:679/862/868/1015/1033 全都乘 getEliteDropMult）。
+  //   拿不到据点 → valid:false（1 代 fail-closed：绝不回退显示别的区域数据）。
+  //   单项配置缺失 → 该项为 null，UI 显示「—」，不猜。
+  // ==================================================================
+  function combatDropPreview(state, nodeId, mode) {
+    const Data = _Data(), Pirates = _Pirates();
+    const out = { mode: (mode === "ds") ? "ds" : "belt", valid: false, reason: "no-raid" };
+    const Raids = (Data && Data.Raids) ? Data.Raids : null;
+    if (!Raids || !state || !state.starMap) return out;
+    const raid = Raids.raidAt(state.starMap, nodeId);
+    if (!raid) return out;
+    const band = Number(raid.band) || 1;
+    const faction = raid.faction || null;
+    const dm = (Pirates && Pirates.difficultyOf) ? Pirates.difficultyOf(state, nodeId) : null;
+    const elite = !!dm;
+    // ★ 12-04：drop 倍率现在作用于**全部**掉落通道（星币/战术材料/加密数据/静默蓝图/货柜/密钥/核心/协议），
+    //   与结算层逐项同源；预览的每一项都必须乘同一个 em，否则玩家看到的概率与实收对不上。
+    const dropMult = (dm && Number(dm.drop) > 0) ? Number(dm.drop) : 1;
+    const Eng = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine : {};
+    const R = (Data && Data.Resources) ? Data.Resources : null;
+    const DSd = (Data && Data.DeathSpace) ? Data.DeathSpace : null;
+
+    // ---- 死亡空间 ----
+    if (out.mode === "ds") {
+      if (!DSd || !DSd.SITES) { out.reason = "no-ds-data"; return out; }
+      const site = DSd.SITES.filter(function (s) { return s.band === band && s.faction === faction; })[0];
+      if (!site) { out.reason = "no-site"; return out; }
+      const DSe = Eng.DeathSpace || null;
+      const titan = (DSe && DSe.TITAN_ORE_DROP) ? (DSe.TITAN_ORE_DROP[site.dedTier] || null) : null;
+      const probes = (DSd.probeDropsFor ? DSd.probeDropsFor(site) : []) || [];
+      const matKey = function (kind) { return (R && R.dsMatKey) ? R.dsMatKey(site.faction, site.dedTier, kind) : null; };
+      // ★ 12-04：核心/协议同吃 drop ×1.2（与 foldSiteDrops 第五参同源）
+      const waves = (site.waves || []).map(function (w) {
+        return { name: w.name, coreChance: (Number(w.coreChance) || 0) * dropMult };
+      });
+      let coreSum = 0;
+      for (const w of waves) coreSum += w.coreChance;
+      const protoChance = (Number(site.protocolChance) || 0) * dropMult;
+      return {
+        mode: "ds", valid: true, band: band, faction: faction, elite: elite, dropMult: dropMult,
+        site: {
+          id: site.id, name: site.name, dedTier: site.dedTier, maxWave: site.maxWave,
+          waveLp: site.waveLp, clearLpBonus: site.clearLpBonus,
+        },
+        lp: {
+          perWave: Number(site.waveLp) || 0,
+          clear: Number(site.clearLpBonus) || 0,
+          perBook: (Number(site.waveLp) || 0) * (site.waves || []).length + (Number(site.clearLpBonus) || 0),
+        },
+        waves: waves,
+        cores: {
+          key: matKey("core"), sum: coreSum,
+          label: site.coreMaterial || null,
+        },
+        protocol: {
+          key: matKey("proto"), chance: protoChance,
+          expected: protoChance * (site.waves || []).length,
+          label: site.protocolMaterial || null,
+        },
+        titan: titan,
+        probes: probes,
+        ticket: site.ticket ? {
+          key: site.ticket, name: site.ticketName || null,
+          have: Math.max(0, Number(state.res && state.res[site.ticket]) || 0),
+          elite: ((site.ticketChances && site.ticketChances.elite) || 0) * dropMult,
+          boss: ((site.ticketChances && site.ticketChances.boss) || 0) * dropMult,
+        } : null,
+      };
+    }
+
+    // ---- 海盗星带 ----
+    let modCreditSum = 0;
+    for (const m of (state.members || [])) {
+      if (!m || m.destroyed || !m.assignment) continue;
+      if (m.assignment.type !== "combat" || m.assignment.nodeId !== nodeId) continue;
+      modCreditSum += (m.mods && m.mods.creditMult && m.mods.creditMult.combat) || 1;
+    }
+    if (!(modCreditSum > 0)) modCreditSum = 1;
+    const iskMult = Number(raid.iskMult) || 1;
+    // 科技树·战利品协议是赏金唯一活乘区（prepareNode 的 bountyMult 同源），必须一起算，
+    //   否则预览会比实收少一档（玩家点了战利品协议却看不到变化）。
+    const Tch0 = Eng.Tech || null;
+    const bountyMult = (Tch0 && Tch0.bountyMult) ? Tch0.bountyMult(state) : 1;
+    const creditFactor = iskMult * modCreditSum * bountyMult * dropMult;
+    // 星币 / 战术材料改成逐杀后，「每波」不再是一个有意义的单位 —— 面板改报**每艘敌舰**与**每轮 20 波**。
+    // 每轮期望 = 19 个普通波（按该 band 的编队池抽签）+ 第 20 波首领（1 boss + BOSS_ESCORT 护卫）。
+    const killsPerRound = (function () {
+      const Pir = Pirates || null;
+      const pool = (Pir && Pir.BAND_FORMATION_POOLS) ? Pir.BAND_FORMATION_POOLS[band] : null;
+      if (!pool || !pool.length) return null;
+      let en = 0, ee = 0, ch = 0;
+      for (const p of pool) {
+        en += (Number(p.normal) || 0) * (Number(p.chance) || 0);
+        ee += (Number(p.elite) || 0) * (Number(p.chance) || 0);
+        ch += Number(p.chance) || 0;
+      }
+      if (!(ch > 0)) return null;
+      en /= ch; ee /= ch;
+      const escort = (Pir && Pir.BOSS_ESCORT && Pir.BOSS_ESCORT[band] != null) ? Number(Pir.BOSS_ESCORT[band]) : 1;
+      return { normal: en * (MAX_WAVE - 1) + escort, elite: ee * (MAX_WAVE - 1), boss: 1 };
+    })();
+
+    // 加密数据：band0/1 空档（1 代 encryptedDataDisabled），2/3/4 分低/中/高，≥5 走深层
+    let enc = null;
+    const encTier = band === 2 ? "low" : band === 3 ? "mid" : band === 4 ? "high" : null;
+    const deep = band >= 5;
+    if (R && (encTier || deep)) {
+      enc = {
+        key: deep ? (R.deepDataKey ? R.deepDataKey(faction) : null) : (R.encKey ? R.encKey(faction, encTier) : null),
+        elite: (deep ? 0.05 : 0.005) * dropMult,
+        boss: (deep ? 1.0 : 0.035) * dropMult,
+      };
+    }
+    // 静默蓝图：只有 sansha，按 band 门禁与 boss 档差（1 代 gearDrops 原值）
+    const bp = (String(faction) === "sansha" && band >= 1 && band <= 5)
+      ? { elite: 0.01 * dropMult, boss: (band <= 3 ? 0.07 : 0.04) * dropMult } : null;
+    // 潜能芯片（1 代精英 3% / 首领 20%）
+    const Chips = Eng.Chips || null;
+    const chipElite = (Chips && Chips.CHIP_DROP_ELITE != null) ? Chips.CHIP_DROP_ELITE : null;
+    const chipBoss = (Chips && Chips.CHIP_DROP_BOSS != null) ? Chips.CHIP_DROP_BOSS : null;
+    // 货柜基础掉率（打捞臂可把它放大到 50% 上限，属队伍装配，不在据点预览里体现）
+    // ★ 12-04：与 drawKills 同序 —— 先乘 em 再封 50%（预览不含打捞臂那一段）
+    const Cargo = Eng.Cargo || null;
+    const cargoRaw = (Cargo && Cargo.dropChance) ? Cargo.dropChance() : null;
+    const cargoBase = cargoRaw ? {
+      normal: Math.min(0.5, (cargoRaw.normal || 0) * dropMult),
+      elite: Math.min(0.5, (cargoRaw.elite || 0) * dropMult),
+      boss: Math.min(0.5, (cargoRaw.boss || 0) * dropMult),
+    } : null;
+    // 副本密钥：本 band + 本势力那一种副本的通行密钥（据点精英/首领各 5%）
+    let tk = null;
+    if (DSd && DSd.SITES) {
+      const site = DSd.SITES.filter(function (s) { return s.band === band && s.faction === faction && s.ticket; })[0];
+      if (site) {
+        tk = {
+          key: site.ticket, name: site.ticketName || null,
+          elite: ((site.ticketChances && site.ticketChances.elite) || 0) * dropMult,
+          boss: ((site.ticketChances && site.ticketChances.boss) || 0) * dropMult,
+        };
+      }
+    }
+
+    // 逐杀通道：一次击杀该类型敌舰的**确定**收益（星币）与期望件数（战术材料）。
+    //   1 代预览里这两项也是逐杀列出的（战术材料 70%×1 / 2~3 / 6~10），不按波折算。
+    const iskOf = function (kind) {
+      // ★ 12-04：iskDrop 是 1 代 ISK，必须 ÷46（与 creditDropOf 同一除法，否则面板比实际高 46 倍）
+      return (Pirates && Pirates.iskDropOf) ? (Pirates.iskDropOf(band, kind, faction) * creditFactor / iskToCredits()) : 0;
+    };
+    const ch = function (kind, label, chip, encC, bpC, cargoC, tkC) {
+      return {
+        kind: kind, label: label,
+        credits: iskOf(kind),
+        tactic: kind === "boss" ? TACTIC_BOSS_AVG * dropMult
+          : kind === "elite" ? TACTIC_ELITE_AVG * dropMult
+            : TACTIC_NORMAL_CHANCE * dropMult,
+        chip: chip, enc: encC, bp: bpC, cargo: cargoC, ticket: tkC,
+      };
+    };
+    const chNormal = iskOf("normal"), chElite = iskOf("elite"), chBoss = iskOf("boss");
+    return {
+      mode: "belt", valid: true, band: band, faction: faction, iskMult: iskMult,
+      bountyMult: bountyMult, elite: elite, dropMult: dropMult,
+      tacticKey: "tactic:t" + Math.min(5, band),
+      // 每轮 20 波期望（19 普通波 + 首领波）：面板的主口径。拿不到编队池时给 null，UI 显示「—」。
+      perRound: killsPerRound ? {
+        waves: MAX_WAVE,
+        kills: killsPerRound,
+        credits: chNormal * killsPerRound.normal + chElite * killsPerRound.elite + chBoss * killsPerRound.boss,
+        tacticQty: (TACTIC_NORMAL_CHANCE * killsPerRound.normal
+          + TACTIC_ELITE_AVG * killsPerRound.elite
+          + TACTIC_BOSS_AVG * killsPerRound.boss) * dropMult,
+      } : { waves: MAX_WAVE, kills: null, credits: null, tacticQty: null },
+      // 逐杀通道：一次击杀该类型敌舰的期望（0 表示该 band/势力没有这条通道）
+      channels: [
+        ch("normal", "普通敌舰", 0, 0, 0, cargoBase ? cargoBase.normal : null, 0),
+        ch("elite", "精英敌舰",
+          chipElite != null ? chipElite * dropMult : null,
+          enc ? enc.elite : 0,
+          bp ? bp.elite : 0,
+          cargoBase ? cargoBase.elite : null,
+          tk ? tk.elite : 0),
+        ch("boss", "首领（第20波）",
+          chipBoss != null ? chipBoss * dropMult : null,
+          enc ? enc.boss : 0,
+          bp ? bp.boss : 0,
+          cargoBase ? cargoBase.boss : null,
+          tk ? tk.boss : 0),
+      ],
+      enc: enc, bp: bp, ticket: tk,
+    };
+  }
+
   // 逐杀功勋（1 代 systems/combat.js:1027-1036 原式）：
   //   killLp = max(floor, round(clearLp × ratio))，精英 ratio 0.10 / floor 1，boss ratio 0.50 / floor 2。
   //   1 代是「每只敌舰阵亡时立刻发」，本作把计数统一收在 acc.kills（三条推进路径共用），
   //   在 advance 收尾一次性结算 —— 逐波路径的 kills 是整数（与 1 代逐只发完全等价），
   //   折叠路径是浮点期望（O(1) 离线所需），故返回前 caller 需 round。
   //   与「整轮肃清 clearLp」互不抵扣：1 代同样两条并行发（combat.js:1032 注释明确写了不冲突）。
-  function killLpOf(band, eliteKills, bossKills) {
+  function killLpOf(band, eliteKills, bossKills, dropMult) {
     const Pirates0 = _Pirates();
     const clp = (Pirates0 && Pirates0.clearLpOf) ? Pirates0.clearLpOf(band) : 0;
     if (!(clp > 0)) return 0;
-    const pe = Math.max(KILL_LP_ELITE_FLOOR, Math.round(clp * KILL_LP_ELITE_RATIO));
-    const pb = Math.max(KILL_LP_BOSS_FLOOR, Math.round(clp * KILL_LP_BOSS_RATIO));
+    // ★ 12-04 精英难度：逐杀功勋也乘 drop ×1.2（1 代 combat.js:1033
+    //   `Math.max(floor, Math.round(clearLp * ratio * mtuLpMult * getEliteDropMult))` 同结构）。
+    //   ⚠️ 只乘逐杀这份；整轮肃清的 clearLp 1 代不乘（combat.js:1231 无 getEliteDropMult）。
+    const em = (Number(dropMult) > 0) ? Number(dropMult) : 1;
+    const pe = Math.max(KILL_LP_ELITE_FLOOR, Math.round(clp * KILL_LP_ELITE_RATIO * em));
+    const pb = Math.max(KILL_LP_BOSS_FLOOR, Math.round(clp * KILL_LP_BOSS_RATIO * em));
     return pe * (eliteKills || 0) + pb * (bossKills || 0);
   }
 
@@ -2347,7 +2674,8 @@
     function absorb(r, share) {
       if (!r) return;
       acc.waves += r.waves || 0;
-      acc.credits += r.credits || 0;
+      // ★ 12-04：星币不在逐段累加 —— 收尾统一按 acc.kills × iskDrop 折算（三个推进路径共用一本击杀账，
+      //   否则折叠段的浮点期望与逐波段的整数会各记一份、口径不一致）。
       acc.rep += r.rep || 0;
       acc.damage += r.damage || 0;
       acc.fightSec += r.fightSec || 0;
@@ -2434,7 +2762,6 @@
             if (e.dmgTaken > 0) k = Math.min(k, Math.floor(hpLeft / e.dmgTaken));
             if (k >= 2) {                                  // ≥2 轮才值得折叠（1 轮交给下面的逐波更准）
               acc.waves += k * e.waves;
-              acc.credits += P.dropCredits * k * e.waves;
               acc.damage += e.dmgTaken * k;
               acc.fightSec += e.sec * k;
               hpLeft = Math.max(0, hpLeft - e.dmgTaken * k);
@@ -2494,12 +2821,9 @@
         const nearly = P.fleetHp > 0 && wHp >= P.fleetHp - 1e-6;
         if (cleared >= 1 || nearly) {
           if (cleared < 1) {                              // 兜底打穿要自己记数，否则战报/掉落漏一波
+            // ★ 12-04：这里不再补发星币/战术材料 —— 二者已改为逐杀口径，
+            //   本段的击杀早已由 absorb 计进 acc.kills，收尾会一并折算（再补就重复了）。
             acc.waves += 1;
-            acc.credits += P.dropCredits;
-            if (P.band > 0) {
-              const tk = "tactic:t" + P.band;
-              dropsTotal[tk] = (dropsTotal[tk] || 0) + DROP_TACTIC_BASE;
-            }
           }
           wHp = 0;                                        // 新波从 0 血开始
           // ★ P1a：必须在这里作废逐敌状态。否则「旧波全灭 + 新波 kind 序列相同」
@@ -2539,16 +2863,25 @@
     //   折叠路径的 kills 是浮点期望 ⇒ 这里 round 成整数（LP 是整数货币，1 代也是 round）。
     //   注意 acc.rep 此时已含「整轮肃清 clearLp」（折叠 k 轮各一次 / 逐波 roundDone 次），两者不抵扣。
     {
-      const killLp = killLpOf(band, acc.kills.elite, acc.kills.boss);
+      const killLp = killLpOf(band, acc.kills.elite, acc.kills.boss, dm ? dm.drop : 1);
       if (killLp > 0) acc.rep += Math.round(killLp);
     }
 
+    // ★ 2026-12-04 星币：1 代逐杀口径（js/systems/combat.js:1015）。
+    //   每击毁一艘敌舰发它自己表里的 iskDrop × 乘区（悬赏倍率 × 成员信用加成 × 战利品协议 × 精英难度）。
+    //   三条推进路径（焦点真仿真 / 逐波闭式 / 整轮折叠）共用 acc.kills 一本账，
+    //   折叠段的浮点期望由「整数部分直发 + 小数位节点确定性掷一次」收成整数 ⇒ 星币永远是整数。
+    acc.credits = creditDropOf(state, nodeId, band, P0.faction, acc.kills, P0.creditFactor);
+    // ★ 2026-12-04 战术材料：同样回到 1 代逐杀整数口径（普通 70%×1 / 精英 2~3 / 首领 6~10）。
+    const tacDrop = tacticDropOf(state, nodeId, band, acc.kills, dm ? dm.drop : 1);
+    if (tacDrop) dropsTotal[tacDrop.key] = (dropsTotal[tacDrop.key] || 0) + tacDrop.qty;
+
     // ★ A4：势力加密数据 / 深层数据掉落（按本轮累计击坠期望，节点种子定点）。
     //   与 chipDrop 同位置、同口径；死亡空间不走本函数（advanceCore 直调）故天然禁用。
-    const encDrop = encryptedDataDropOf(state, nodeId, band, P0.faction, acc.kills);
+    const encDrop = encryptedDataDropOf(state, nodeId, band, P0.faction, acc.kills, dm ? dm.drop : 1);
     if (encDrop) dropsTotal[encDrop.key] = (dropsTotal[encDrop.key] || 0) + encDrop.qty;
     // ★ 2026-12-01 静默集群蓝图掉落（静默无声望，图纸只从它的船身上捞）
-    const bpDrops = sanshaBlueprintDrops(state, nodeId, band, P0.faction, acc.kills);
+    const bpDrops = sanshaBlueprintDrops(state, nodeId, band, P0.faction, acc.kills, dm ? dm.drop : 1);
 
     const ammoOut = {};
     const ammoTier2Out = {};
@@ -2674,7 +3007,9 @@
 
   return {
     squadCapacity,
-    DROP_CREDIT_BASE,
+    // ★ 12-04：星币/战术材料已改逐杀口径，导出这两个纯函数供预览与探针复用（不导出自创基数常量）
+    creditDropOf, tacticDropOf,
+    TACTIC_NORMAL_CHANCE, TACTIC_ELITE_AVG, TACTIC_BOSS_AVG,
     // ★ 2026-12-01 功勋口径（1 代）：逐杀比例 + 整轮肃清；无「每波每成员」这一项
     KILL_LP_ELITE_RATIO, KILL_LP_BOSS_RATIO, KILL_LP_ELITE_FLOOR, KILL_LP_BOSS_FLOOR, killLpOf,
     // 1 代原式常量（不是标定值）
@@ -2689,6 +3024,8 @@
     deflectionFactor, reactiveArmorRepairRate, structureOverdriveMult, playerStructureRatio,
     prepareNode, advance, advanceCore, fleetSnapshot, fireSegments, simulateVolley, drainHp, fittedFuelCost, scanFit,
     encryptedDataDropOf,
+    sanshaBlueprintDrops,   // ★ 12-04 导出以便探针逐通道验证精英掉率倍率
+    combatDropPreview,   // ★ 2026-12-04 掉落预览（只读纯函数，照 1 代 getCombatDropPreview）
     // ★ 2026-11-27 P0 波次系统
     MAX_WAVE, WAVE_GUARD, ensureWavePlan, advanceWavePointer, planForWave, waveSecFrom, remainingWaveSec, expectedRound, effIncomingOf,
     // ★ 2026-11-27 P1a 逐敌实例（D1 = 路线 B）

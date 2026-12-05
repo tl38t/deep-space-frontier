@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>星图瘦身 · 真实浏览器核验</title>
+<style>body{font:13px/1.6 ui-monospace,Consolas,monospace;background:#0f1115;color:#d7dce5;padding:16px}
+pre{white-space:pre-wrap}#out b{color:#7ee0a1}</style>
+</head>
+<body>
+<h3>星图瘦身 · 真实浏览器核验（localStorage 真写）</h3>
+<pre id="out">running…</pre>
+<script src="../js/core/rng.js"></script>
+<script src="../js/core/codec.js"></script>
+<script src="../js/core/storage.js"></script>
+<script src="../js/core/store.js"></script>
+<script src="../js/core/starmap-slim.js"></script>
+<script src="../js/data/resources.js"></script>
+<script src="../js/data/starmap.js"></script>
+<script src="../js/data/archaeology.js"></script>
+<script src="../js/data/ships.js"></script>
+<script src="../js/data/recipes.js"></script>
+<script src="../js/data/raids.js"></script>
+<script src="../js/data/pirates.js"></script>
+<script src="../js/data/equipment.js"></script>
+<script src="../js/data/factions.js"></script>
+<script src="../js/data/names.js"></script>
+<script src="../js/data/tech.js"></script>
+<script src="../js/engine/tech.js"></script>
+<script src="../js/engine/state.js"></script>
+<script src="../js/engine/base.js"></script>
+<script>
+(function () {
+  var out = [];
+  function log(s, ok) { out.push((ok === undefined ? "  " : (ok ? "PASS  " : "FAIL  ")) + s); }
+  try {
+    var NSK = window.NSK, Store = NSK.Core, Slim = NSK.Core.StarMapSlim;
+    var TEST_KEY = "nsk_slim_probe";
+    var st = NSK.Engine.State.defaultState(Date.now(), NSK.Data);
+    var fullBytes = JSON.stringify(st).length;
+
+    // 真写真读（用独立键，不碰玩家存档键）
+    var enc = Store.encodeLocalSave(st);
+    Store._Storage && 0;
+    var S = NSK.Core.Storage;
+    var okWrite = S.setItem(TEST_KEY, enc);
+    var raw = S.getItem(TEST_KEY);
+    log("写入 localStorage：" + okWrite + "，读回长度 " + (raw ? raw.length : 0) + " 字符", okWrite && raw && raw.length === enc.length);
+    log("落盘体积 " + (enc.length / 1024).toFixed(1) + "KB（原始 JSON " + (fullBytes / 1024).toFixed(1) + "KB，缩 " + (fullBytes / enc.length).toFixed(1) + " 倍）", enc.length < 60 * 1024);
+
+    var back = Store.decodeLocalSave(raw);
+    log("解码后节点数 " + back.starMap.nodes.length, back.starMap.nodes.length === 207);
+    var n5 = back.starMap.nodes[5];
+    log("首个多天体节点 bodies 数 " + (n5.bodies ? n5.bodies.length : 0), n5.bodies && n5.bodies.length > 1);
+    log("天体字段完整（id/kind/name/orbit/ang/size/tier）",
+      ["id", "kind", "name", "orbit", "ang", "size", "tier"].every(function (k) { return k in n5.bodies[0]; }));
+
+    // 关键：探明标记往返
+    back.starMap.nodes[3].discovered = true;
+    back.starMap.discovered.push(back.starMap.nodes[3].id);
+    var enc2 = Store.encodeLocalSave(back);
+    S.setItem(TEST_KEY, enc2);
+    var back2 = Store.decodeLocalSave(S.getItem(TEST_KEY));
+    log("探明标记往返保住", back2.starMap.nodes[3].discovered === true);
+    log("二次落盘体积 " + (enc2.length / 1024).toFixed(1) + "KB（不膨胀）", enc2.length <= enc.length + 64);
+
+    // 与库里已有档的体积对照（若存在）
+    try {
+      var liveRaw = Store.load ? S.getItem(Store.SAVE_KEY) : null;
+      log("玩家现存档键长度 " + (liveRaw ? liveRaw.length : 0) + " 字符（本次未改写）", true);
+    } catch (e) {}
+
+    S.removeItem(TEST_KEY);
+    log("清理测试键完成（未触碰 " + Store.SAVE_KEY + "）", S.getItem(TEST_KEY) === null);
+    var realBackend = S.backend();
+    log("存储后端：" + realBackend, true);
+  } catch (e) {
+    log("异常：" + (e && e.message ? e.message : e), false);
+  }
+  document.getElementById("out").innerHTML = "RESULT_BEGIN\n" + out.join("\n") + "\nRESULT_END";
+})();
+</script>
+</body>
+</html>

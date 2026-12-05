@@ -73,6 +73,23 @@
     }
   };
 
+  /* ── 对外载荷瘦身（2026-12-05）──────────────────────────────────────────
+     本地档由 Store.encodeLocalSave/decodeLocalSave 统一瘦身；但存档码、文件导出
+     原先直接把 live state 塞进信封，仍是整张公共星图（约 540KB 文本）。这里在
+     「出信封前 slim / 拆信封后 expand」，与本地档同一套差异算法。
+     · Slim 未加载时原样放行（老页面 / 自检页少了那个 script 也能用）。
+     · expand 失败必须抛错：slim 载荷缺整张图，静默放行会让导入档没有星系。 */
+  function _slimPayload(state) {
+    const Slim = Core && Core.StarMapSlim;
+    if (!state || !Slim || typeof Slim.slim !== "function") return state;
+    try { return Slim.slim(state); } catch (e) { return state; }
+  }
+  function _expandPayload(state) {
+    const Slim = Core && Core.StarMapSlim;
+    if (!state || !Slim || typeof Slim.expand !== "function") return state;
+    return Slim.expand(state);
+  }
+
   // ---------- 存档码编解码 ----------
   function _xorBytes(bytes, mask) {
     const out = new Uint8Array(bytes.length);
@@ -83,7 +100,7 @@
   function encodeSaveCode(state, plain) {
     if (!Envelope) throw new Error("存档信封模块未加载");
     const env = Envelope.create({
-      payload: state,
+      payload: _slimPayload(state),
       revision: Math.max(1, Persistence._rev || 1),
       deviceId: Persistence.deviceId || "",
       savedAt: Date.now(),
@@ -104,7 +121,7 @@
     let bytes = Codec.base64UrlToBytes(body);
     if (!plain) bytes = _xorBytes(bytes, SAVE_CODE_MASK);
     const json = Codec.utf8Decode(bytes);
-    return Envelope.decode(json).payload; // 信封自校验，失败抛错
+    return _expandPayload(Envelope.decode(json).payload); // 信封自校验，失败抛错
   }
 
   // 统一解析外部存档文本：NSK1. / NSK1P. / NSK2. / 信封JSON / 裸 state JSON
@@ -112,19 +129,19 @@
     text = String(text || "").trim();
     if (!text) throw new Error("存档内容为空");
     try {
-      if (text.indexOf(SAVE_CODE_PREFIX) === 0) return decodeSaveCode(text, false);
-      if (text.indexOf(SAVE_CODE_PLAIN_PREFIX) === 0) return decodeSaveCode(text, true);
-      if (text.indexOf(LOCAL_SAVE_PREFIX) === 0) return Store.decodeLocalSave(text); // 旧本地明文也会在此分支的 JSON.parse 兜底
+      if (text.indexOf(SAVE_CODE_PREFIX) === 0) return decodeSaveCode(text, false);       // 已 expand
+      if (text.indexOf(SAVE_CODE_PLAIN_PREFIX) === 0) return decodeSaveCode(text, true);  // 已 expand
+      if (text.indexOf(LOCAL_SAVE_PREFIX) === 0) return Store.decodeLocalSave(text);     // 本地档已 expand；旧明文走这里兼容
       const obj = JSON.parse(text);
-      if (Envelope && Envelope.isEnvelope(obj)) return Envelope.decode(text).payload;
-      return obj; // 裸 state
+      if (Envelope && Envelope.isEnvelope(obj)) return _expandPayload(Envelope.decode(text).payload);
+      return _expandPayload(obj); // 裸 state（可能是瘦身档）
     } catch (e) {
       // 兜底：试着当旧版明文 JSON 直接解析（不带任何前缀）
       try {
         if (text.charAt(0) === "{" || text.charAt(0) === "[") {
           const obj = JSON.parse(text);
-          if (Envelope && Envelope.isEnvelope(obj)) return Envelope.decode(text).payload;
-          return obj;
+          if (Envelope && Envelope.isEnvelope(obj)) return _expandPayload(Envelope.decode(text).payload);
+          return _expandPayload(obj);
         }
       } catch (e2) { /* 忽略 */ }
       throw new Error("存档格式无法识别或已损坏：" + (e && e.message ? e.message : e));
@@ -135,7 +152,7 @@
   function exportFileText(state) {
     if (!Envelope) throw new Error("存档信封模块未加载");
     const env = Envelope.create({
-      payload: state,
+      payload: _slimPayload(state),
       revision: Math.max(1, Persistence._rev || 1),
       deviceId: Persistence.deviceId || "",
       savedAt: Date.now(),
@@ -199,13 +216,15 @@
               });
 
               if (decision.decision === "use-cloud") {
-                local = Core.normalize ? Core.normalize(c.envelope.payload) : c.envelope.payload;
+                const cloudPayload = _expandPayload(c.envelope.payload); // 兼容将来云端也存瘦身档
+                local = Core.normalize ? Core.normalize(cloudPayload) : cloudPayload;
                 Store.save(local);
                 self.cloud.recordLocal(cloudChecksum, Date.now());
                 self.cloud.recordCloudBaseline(c.envelope.checksum, c.meta.archiveId);
                 result.state = local;
               } else if (decision.decision === "conflict") {
-                self._pending.payload = Core.normalize ? Core.normalize(c.envelope.payload) : c.envelope.payload;
+                const conflictPayload = _expandPayload(c.envelope.payload);
+                self._pending.payload = Core.normalize ? Core.normalize(conflictPayload) : conflictPayload;
                 self._pending.meta = {
                   checksum: c.envelope.checksum,
                   archiveId: c.meta.archiveId,
@@ -290,7 +309,11 @@
     save: function (state) {
       this.state = state || this.state;
       if (!this.state) return false;
-      try { Store.save(this.state); } catch (e) { return false; }
+      let ok = false;
+      try { ok = Store.save(this.state); } catch (e) { return false; }
+      // 本地没写进去就别把云标脏，也别把失败当成功（#59）：
+      //   调用点大多不看返回值，真正的播报由 UI 的存档体检读 Store.saveStats().ok 做。
+      if (!ok) return false;
       this._rev += 1;
       if (this.cloud && this.cloud.isAvailable()) {
         try {

@@ -83,13 +83,22 @@
   // 该势力委托冷却剩余毫秒（0 = 可接）。每家独立计时，以最后一次补单为起点。
   //   ⚠️ 这不是「完成锁」：交任务不受任何冷却限制，玩家随时能交。
   //   2026-12-01 口径：每 30 分钟给该势力补 1 单，板满即停（板满期间时间不累积）。
+  //   2026-12-04 外交线「施压谈判」：间隔按 Tech.questCdMult 缩短（下限 0.2，见引擎）。
+  function missionCdMs(state) {
+    const R = repApi();
+    const base = (R && R.MISSION_CD_MS) || 1800000;
+    const Th = techApi();
+    const m = (Th && Th.questCdMult) ? Th.questCdMult(state) : 1;
+    return Math.max(1000, Math.round(base * m));
+  }
+
   function cooldownLeft(state, f, now) {
     const R = repApi();
     if (!R) return 0;
     const cap = boardCap(state);
     if (Array.isArray(f && f.quests) && f.quests.length >= cap) return 0;
     const last = Number(f && f.lastMissionAt) || 0;
-    const left = last + R.MISSION_CD_MS - (now || 0);
+    const left = last + missionCdMs(state) - (now || 0);
     return left > 0 ? left : 0;
   }
 
@@ -479,12 +488,17 @@
     state._dirty = true;
     const R = repApi();
     return { ok: true, mode: q.mode, band: Number(q.band) || 0,
-      lostProgress: lostProgress, cooldownMs: (R && R.MISSION_CD_MS) || 1800000 };
+      lostProgress: lostProgress, cooldownMs: missionCdMs(state) };
   }
 
   function grantAndRefresh(state, f, quest, repMult, creditMult) {
-    const rep = Math.round(quest.reward.rep * repMult);
-    const credits = Math.round(quest.reward.credits * creditMult);
+    // 外交线（2026-12-04）：声望 / 星币两条真实乘区，和成员亲和（repMult/creditMult）连乘。
+    //   两个访问器缺省 1，旧调用点行为不变。
+    const Th = techApi();
+    const dipRep = (Th && Th.dipRepMult) ? Th.dipRepMult(state) : 1;
+    const dipCred = (Th && Th.dipCreditMult) ? Th.dipCreditMult(state) : 1;
+    const rep = Math.max(1, Math.round(quest.reward.rep * repMult * dipRep));
+    const credits = Math.max(0, Math.round(quest.reward.credits * creditMult * dipCred));
     f.rep = factionRep(f) + rep;
     state.res.credits += credits;
     state.counters.delivered = (state.counters.delivered || 0) + 1;
@@ -572,7 +586,7 @@
   //   静默集群 questGiver:false，永远不发任务，active 只保留空板。
   function refreshFactions(state, now) {
     const R = repApi();
-    const cd = (R && R.MISSION_CD_MS) || 1800000;
+    const cd = missionCdMs(state);
     let ceil = null;   // 全团技能上限：整轮只算一次（9 家共用同一权重语境）
     let cap = 0;
     for (const f of state.factions) {
@@ -602,6 +616,7 @@
   return {
     deliverQuest, attemptMission, missionSuccessChance, refreshFactions,
     findFaction, cooldownLeft, cooldownText, factionRep, boardCap, applyKillRep,
+    missionCdMs,
     ensureQuestRefresh, questRefreshUsed, questRefreshRemaining, rerollFaction, rerollPreview,
     questStockOf, questSpendOf,
     highestShipClass, buildableShipIds, buildableEquipIds, buildableBoosterIds, buildableResourceIds, recordKillProgress, killQuestReady, abandonQuest,

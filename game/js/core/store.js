@@ -40,22 +40,44 @@
   function _digest(text) { return Codec ? Codec.fnv1a32(text) : ""; }
   function _utf8Encode(t) { return Codec ? Codec.utf8Encode(t) : new Uint8Array(0); }
   function _utf8Decode(b) { return Codec ? Codec.utf8Decode(b) : ""; }
+  // ── 星图瘦身（2026-12-04，技术债 #59 的正解）────────────────────────────
+  //  星图是「写死种子生成的同一张 207 节点公共地图」，占存档 95.5%（约 388KB），
+  //  而图上属于玩家的只有 discovered 探明标记。见 js/core/starmap-slim.js 的模块注释。
+  //  这里的咽喉只管**本地档**（NSK2）：编码前换成差异包，解码后重算并叠加。
+  //  存档码 / 文件导出由 persistence.js 的信封层负责，走它自己的 _slimPayload /
+  //  _expandPayload（2026-12-05 补齐）；云存档仍传 live state，checksum 口径不变。
+  function _Slim() {
+    const C = (typeof window !== "undefined" && window.NSK && window.NSK.Core) ? window.NSK.Core : null;
+    return (C && C.StarMapSlim) ? C.StarMapSlim : null;
+  }
   function encodeLocalSave(data) {
-    const text = JSON.stringify(data);
+    const Slim = _Slim();
+    let payload = data;
+    if (Slim && data && data.starMap) {
+      try { payload = Slim.slim(data); } catch (e) { payload = data; }  // 瘦身失败绝不能挡存盘
+    }
+    const text = JSON.stringify(payload);
     const bytes = _utf8Encode(text);
     for (let i = 0; i < bytes.length; i++) bytes[i] ^= LOCAL_SAVE_MASK.charCodeAt(i % LOCAL_SAVE_MASK.length) ^ (i & 0xff);
     return LOCAL_SAVE_PREFIX + _digest(text) + "." + _bytesToB64(bytes);
   }
   function decodeLocalSave(value) {
     const text = String(value || "").trim();
-    if (text.indexOf(LOCAL_SAVE_PREFIX) !== 0) return JSON.parse(text); // 兼容旧版明文存档
+    if (text.indexOf(LOCAL_SAVE_PREFIX) !== 0) return _expandSlim(JSON.parse(text)); // 兼容旧版明文存档
     const parts = text.split(".");
     if (parts.length !== 3 || parts[1].length !== 8) throw new Error("本地存档格式无效");
     const bytes = _b64ToBytes(parts[2]);
     for (let i = 0; i < bytes.length; i++) bytes[i] ^= LOCAL_SAVE_MASK.charCodeAt(i % LOCAL_SAVE_MASK.length) ^ (i & 0xff);
     const payloadText = _utf8Decode(bytes);
     if (_digest(payloadText) !== parts[1]) throw new Error("本地存档校验失败（可能已被修改或损坏）");
-    return JSON.parse(payloadText);
+    return _expandSlim(JSON.parse(payloadText));
+  }
+  // 展开瘦身档。⚠️ 失败必须抛错（交给调用方当坏档）：绝不当成"没有存档"，
+  //    也绝不静默换一张星图 —— 那是把玩家的探索结果换成另一张地图。
+  function _expandSlim(parsed) {
+    const Slim = _Slim();
+    if (!Slim || !parsed || !parsed.starMap || parsed.starMap.v == null) return parsed;
+    return Slim.expand(parsed);
   }
 
   // 12 技能键（与 state.js SKILL_KEYS 对齐）。2026-11-01 技能体系重构，旧键迁移见 SKILL_MIGRATE。
@@ -707,36 +729,93 @@
     try { return typeof localStorage !== "undefined"; } catch (e) { return false; }
   }
 
+  // ── 存档体积与写入结果（2026-12-04 技术债 #59 / 12-05 改阈值）────────────
+  //   记账体积 + 如实上报失败，不改存档格式。
+  //   原 1MB 阈值是「该拆键了」的信号；12-04 星图瘦身后真实档只有 ~34KB，
+  //   1MB 永远到不了，拆键议题随之作废。改判为「体积异常增长」告警：
+  //   256KB ≈ 正常体积的 7.5 倍，越过说明又有大块静态数据被写回存档，提示玩家留底。
+  const SAVE_SOFT_LIMIT_BYTES = 256 * 1024;    // 256KB：异常增长告警，不是拆键触发线
+  let lastSaveBytes = 0;
+  let lastSaveOk = true;
+
+  function saveStats() {
+    return {
+      bytes: lastSaveBytes,
+      kb: Math.round(lastSaveBytes / 1024),
+      ok: lastSaveOk,
+      softLimit: SAVE_SOFT_LIMIT_BYTES,
+      nearLimit: lastSaveBytes >= SAVE_SOFT_LIMIT_BYTES,
+    };
+  }
+
   function save(state) {
     if (!hasLocal()) return false;
     try {
       if (state && typeof state === "object") state.lastSeen = Date.now();
       const val = encodeLocalSave(state);
+      lastSaveBytes = val ? val.length : 0;   // base64url 全 ASCII，字符数≈字节数
       const S = _Storage();
-      if (S) return S.setItem(SAVE_KEY, val);
-      localStorage.setItem(SAVE_KEY, val);
-      return true;
-    } catch (e) { return false; }
+      let ok;
+      if (S) ok = S.setItem(SAVE_KEY, val);
+      else { localStorage.setItem(SAVE_KEY, val); ok = true; }
+      lastSaveOk = !!ok;
+      return ok;
+    } catch (e) { lastSaveOk = false; return false; }
   }
 
   function load() {
     if (!hasLocal()) return null;
+    let raw = null;
     try {
       const S = _Storage();
-      const raw = S ? S.getItem(SAVE_KEY) : localStorage.getItem(SAVE_KEY);
+      raw = S ? S.getItem(SAVE_KEY) : localStorage.getItem(SAVE_KEY);
       if (!raw) return null;
       const s = decodeLocalSave(raw); // 处理 NSK2 + 旧明文兼容
+      // 瘦身档指纹不符：星图生成公式被改过 ⇒ 已按当前版本重建（不废档），
+      //   但先把原始文本抄进尸检副本，免得重建出来的图和玩家记忆差太多时无从回退。
+      const Slim = _Slim();
+      if (Slim && typeof Slim.lastMismatch === "function") {
+        const mm = Slim.lastMismatch();
+        if (mm) _rescueRaw(raw, "星图指纹不符（存档 " + mm.stored + " / 当前 " + mm.current + "）");
+      }
       // 版本兼容：接受 ≤ 当前版本的旧档（normalizeMembers 补新字段后升版），拒绝更高版本（未知存档格式）。
-      if (!s || typeof s.version !== "number" || s.version > STATE_VERSION) return null;
+      if (!s || typeof s.version !== "number" || s.version > STATE_VERSION) return _rescueRaw(raw, "版本不符");
       // 布局改版硬门槛（STATE_VERSION 10，2026-11-28 径向分层）：
       // 旧 4×3 阵列的星图没有 region.ring，坐标/域归属/燃料无法平移到新布局，只能作废重开。
       // 本地档靠 SAVE_KEY 换名（v8→v9）已经挡掉；这里再挡云端存档、存档码导入、外部夹具等旁路。
       const _regs = (s.starMap && s.starMap.regions) || [];
-      if (!_regs.length || _regs.some(r => r.ring == null)) return null;
+      if (!_regs.length || _regs.some(r => r.ring == null)) return _rescueRaw(raw, "星图布局不符");
       const n = normalizeMembers(s);
       n.version = STATE_VERSION;
       return n;
-    } catch (e) { return null; }
+    } catch (e) {
+      return _rescueRaw(raw, e && e.message ? e.message : String(e));
+    }
+  }
+
+  /* ── 尸检副本（2026-12-04，随星图瘦身一起加）───────────────────────────
+     背景：读档失败时 load() 返回 null，启动流程会当「没有存档」→ 建新档 → **覆盖**原档。
+     瘦身引入的「指纹不符」正好落在这条路上（生成公式变过就会触发），所以这里先把
+     原始存档文本原样抄进一个独立键，再返回 null。
+     · 只留一份，固定键，**永不自动恢复**（玩家要恢复必须自己在控制台/工具里取，避免误覆盖）。
+     · 抄写失败不影响主流程（配额满时本来就写不进去）。
+     · 不在这里转成对象：原始文本才是证据，解不出来也照样保全。 */
+  const RESCUE_KEY = "nsk_save_rescue_v1";
+  function _rescueRaw(raw, why) {
+    if (typeof console !== "undefined" && console.error) {
+      console.error("[存档] 读取失败，已转存尸检副本 " + RESCUE_KEY + "：" + why);
+    }
+    if (raw) {
+      try {
+        const S = _Storage();
+        const prev = S ? S.getItem(RESCUE_KEY) : (typeof localStorage !== "undefined" ? localStorage.getItem(RESCUE_KEY) : null);
+        if (prev !== raw) {
+          if (S) S.setItem(RESCUE_KEY, raw);
+          else if (typeof localStorage !== "undefined") localStorage.setItem(RESCUE_KEY, raw);
+        }
+      } catch (e2) { /* 救不了就算了，绝不因此抛错 */ }
+    }
+    return null;
   }
 
   function wipe() {
@@ -745,5 +824,5 @@
     if (hasLocal()) localStorage.removeItem(SAVE_KEY);
   }
 
-  return { SAVE_KEY, STATE_VERSION, save, load, wipe, hasLocal, normalize: normalizeMembers, encodeLocalSave, decodeLocalSave };
+  return { SAVE_KEY, STATE_VERSION, save, load, wipe, hasLocal, normalize: normalizeMembers, encodeLocalSave, decodeLocalSave, saveStats, SAVE_SOFT_LIMIT_BYTES };
 });

@@ -45,14 +45,62 @@
   //   读路径只需保证「结构在」即可安全取值为 0；深度清洗属于写路径职责（start/cancel/UI）。
   function ensureShape(state) {
     if (!state || !state.tech || typeof state.tech !== "object") {
-      if (!state) return { levels: {}, prog: {}, active: null, schemaVersion: 1, hourBank: 0 };
-      state.tech = { levels: {}, prog: {}, active: null, schemaVersion: 1, hourBank: 0 };
+      if (!state) return { levels: {}, prog: {}, cycle: {}, active: null, schemaVersion: 1, hourBank: 0, researchSec: 0 };
+      state.tech = { levels: {}, prog: {}, cycle: {}, active: null, schemaVersion: 1, hourBank: 0, researchSec: 0 };
     }
     const t = state.tech;
     if (!t.levels || typeof t.levels !== "object") t.levels = {};
     if (!t.prog || typeof t.prog !== "object") t.prog = {};
+    if (!t.cycle || typeof t.cycle !== "object") t.cycle = {};
     if (t.active === undefined) t.active = null;
     return t;
+  }
+
+  // —— 循环研究（2026-12-04，照 1 代 techId="cycle:<id>" 的前缀约定）——
+  const CYCLE_PREFIX = "cycle:";
+  function isCycleId(id) { return typeof id === "string" && id.indexOf(CYCLE_PREFIX) === 0; }
+  function cycleIdOf(id) { return String(id).slice(CYCLE_PREFIX.length); }
+
+  // 累计科研时长（秒）：已完成研究的时长总和，循环研究的解锁门读它。
+  //   1 代口径是「实际完成的研究 + 实际抵扣的科研工时」（systems/research.js:64-67 读
+  //   state.research.accumulatedResearchSeconds）。本作把「完成」作为唯一累加点：
+  //   银行抵扣只是加速，抵扣的那段时间在完成时随 fullSec 一并计入，不重复计算。
+  function accumulatedResearchSec(state) {
+    const t = ensureShape(state);
+    return Math.max(0, Number(t.researchSec) || 0);
+  }
+  // 旧档没有 researchSec 时的反推（只跑一次，之后写回存档）：
+  //   = 各节点「已完成等级」的时长之和。取消中未完成的进度不计（1 代同样只算完成）。
+  function deriveResearchSec(state) {
+    const T = _Tech();
+    const t = ensureShape(state);
+    if (!T) return 0;
+    let sum = 0;
+    for (const node of T.all()) {
+      const lv = t.levels[node.id] || 0;
+      for (let n = 1; n <= lv; n += 1) sum += secOf(node, n);
+    }
+    return sum;
+  }
+  function cycleOf(state, cid) {
+    const T = _Tech();
+    return (T && T.cycleById) ? T.cycleById(cid) : null;
+  }
+  function cycleLevelOf(state, cid) {
+    return Math.max(0, Math.floor(Number(ensureShape(state).cycle[cid]) || 0));
+  }
+  function cycleUnlocked(state) {
+    const T = _Tech();
+    const gate = (T && T.CYCLE_UNLOCK_SEC) || 0;
+    return accumulatedResearchSec(state) >= gate;
+  }
+  function cycleDurationSec(cid, level) {
+    const T = _Tech();
+    return (T && T.cycleDurationSec) ? T.cycleDurationSec(cid, level) : 0;
+  }
+  function cycleCostOf(cid, level) {
+    const T = _Tech();
+    return (T && T.cycleCostOf) ? T.cycleCostOf(cid, level) : 0;
   }
 
   function ensure(state) {
@@ -76,10 +124,25 @@
     for (const k in t.prog) {
       const v = t.prog[k];
       if (!isFinite(v) || v <= 0 || v >= 1) { delete t.prog[k]; continue; }
+      // 循环研究没有等级上限，永远不会「修满」→ 只要定义还在就保留
+      if (isCycleId(k)) {
+        if (!cycleOf(state, cycleIdOf(k))) delete t.prog[k];
+        continue;
+      }
       const nd = T0 ? T0.byId(k) : null;
       if (!nd) { delete t.prog[k]; continue; }
       const maxLv = T0.maxLevelOf ? T0.maxLevelOf(nd) : 1;
       if ((t.levels[k] || 0) >= maxLv) delete t.prog[k];
+    }
+    // 循环等级清洗：非正/非法删，合法取整（1 代 core/research-state.js:227-231 同口径）
+    for (const k in t.cycle) {
+      const lv = Math.floor(Number(t.cycle[k]));
+      if (!isFinite(lv) || lv <= 0) delete t.cycle[k];
+      else t.cycle[k] = lv;
+    }
+    // 累计科研时长：旧档没有 → 按已完成等级反推一次并写回（此后只由 advance 累加）
+    if (!isFinite(Number(t.researchSec)) || Number(t.researchSec) < 0) {
+      t.researchSec = deriveResearchSec(state);
     }
     const a = t.active;
     if (a && (!a.id || !isFinite(a.endsAt))) t.active = null;
@@ -122,9 +185,11 @@
 
   // 研究某目标等级所需时长（秒）。
   // 1 代原式：durationByLevel = 2197.541 × rank × 3^(n-1)（逐级 ×3，全 83 节点零误差）。
-  // 本作兼容两种数据：
-  //   · secByLevel:[...] —— 按目标等级取（第 n 级 = 数组[n-1]），超出数组长度沿用末级×3^(超出)；
-  //   · sec:标量（旧节点）—— 每级同长，行为与旧版逐值一致。
+  // 本作数据层只产 `secByLevel`（长度 = maxLevel），第 n 级 = 数组[n-1]；
+  //   超出数组长度（数据只给了前几级）沿用末级 ×3^(超出)，这是 1 代曲线的自然延伸。
+  // ⚠️ 标量 `sec` 兜底分支**不是生产路径**：2026-12-04 起数据层不再写 `node.sec`。
+  //   留着只为「外部传入的合成节点」（探针构造 {sec:1800} 验算）仍有定义，别据此以为
+  //   节点数据里有 sec 字段可用 —— 那样又会回到「两处各存一份、只改一处」的老问题。
   // 取消续研时 base 是比例，与本函数无关，照旧乘在 needMs 上。
   function secOf(node, targetLevel) {
     if (!node) return 0;
@@ -143,13 +208,22 @@
   function bonusSum(state, key) {
     const T = _Tech();
     if (!T) return 0;
-    const levels = ensureShape(state).levels;
+    const t = ensureShape(state);
+    const levels = t.levels;
     let s = 0;
     for (const node of T.all()) {
       const lv = levels[node.id] || 0;
       if (lv < 1) continue;
       const b = (node.bonus && node.bonus[key]) || 0;
       if (b) s += b * lv;
+    }
+    // 循环研究：五条无限分支各自挂一个既有乘区键（1 代 core/research-state.js:376-379
+    // 也是把 cycleResearchLevels 直接并进同一个 group 汇总，没有第二套乘区）。
+    if (Array.isArray(T.CYCLE) && t.cycle) {
+      for (const c of T.CYCLE) {
+        const lv = t.cycle[c.id] || 0;
+        if (lv > 0 && c.bonusKey === key) s += (Number(c.per) || 0) * lv;
+      }
     }
     return s;
   }
@@ -185,6 +259,16 @@
   //   这里只返回「加多少」，基础值与上限都在数据层，避免两处各自写死数字。
   function questSlots(state) { return bonusSum(state, "questSlot"); }
 
+  // —— 外交线四乘区（2026-12-04，1 代无此类研究，取值全在本作提议值）——
+  //   与既有科研同一口径：同组纯加法，唯一乘子 1+Σ；消费方分别在
+  //   Engine.Faction.grantAndRefresh（声望/星币）、cooldownLeft（补单）、Engine.FactionShop（售价）。
+  function dipRepMult(state) { return 1 + bonusSum(state, "dipRep"); }
+  function dipCreditMult(state) { return 1 + bonusSum(state, "dipCredit"); }
+  // 售价折扣：下限 0.5，防止叠成 0 元购（三档 3% + 顶级单级，理论上限远低于此）
+  function shopPriceMult(state) { return Math.max(0.5, 1 - bonusSum(state, "dipDiscount")); }
+  // 补单间隔：下限 0.2（30min → 最短 6min），同样防除零/反向
+  function questCdMult(state) { return Math.max(0.2, 1 - bonusSum(state, "dipCd")); }
+
   // 战斗专精（2026-11-30 补全 7 节点）：1 代 COMBAT_RESEARCH_GROUPS
   //   （core/selectors.js:2457-2471）——同组纯加法汇总，唯一乘子 1+Σ，科研内部绝不复利。
   //   伤害按武器类型：allWeapon + weaponDmg + 该型专精 + tactical；
@@ -198,10 +282,34 @@
     return 1 + bonusSum(state, "tierHp") + bonusSum(state, layer) + bonusSum(state, "tactical");
   }
 
+  // 循环研究的可行性（与 canStart 同构，规则差异只有「无 maxLevel」与「累计时长解锁门」）
+  function cycleCanStart(state, id) {
+    const T = _Tech();
+    const cid = cycleIdOf(id);
+    const def = cycleOf(state, cid);
+    if (!def) return { ok: false, err: "没有这项循环研究" };
+    ensure(state);
+    if (!cycleUnlocked(state)) {
+      const gate = (T && T.CYCLE_UNLOCK_SEC) || 0;
+      const leftH = Math.max(0, (gate - accumulatedResearchSec(state)) / 3600);
+      return { ok: false, err: "累计科研达 " + Math.round(gate / 3600) + " 小时解锁（还差 " + Math.ceil(leftH) + " 小时）" };
+    }
+    if (state.tech.active) {
+      const cur = state.tech.active.id;
+      const nm = isCycleId(cur) ? ((cycleOf(state, cycleIdOf(cur)) || {}).name || cur) : (((T && T.byId(cur)) || {}).name || cur);
+      return { ok: false, err: "正在研究「" + nm + "」" };
+    }
+    const targetLevel = cycleLevelOf(state, cid) + 1;
+    const cost = cycleCostOf(cid, targetLevel);
+    if ((state.res.credits || 0) < cost) return { ok: false, err: "星币不足（需 " + cost + "）" };
+    return { ok: true, node: def, cycleId: cid, cost: cost, targetLevel: targetLevel, sec: cycleDurationSec(cid, targetLevel) };
+  }
+
   // 研究某项的可行性（不扣费，纯判定，供 UI 与 start 共用）
   function canStart(state, id) {
     const T = _Tech();
     if (!T) return { ok: false, err: "科技数据缺失" };
+    if (isCycleId(id)) return cycleCanStart(state, id);
     const node = T.byId(id);
     if (!node) return { ok: false, err: "没有这项科技" };
     ensure(state);
@@ -245,7 +353,8 @@
     if (!v.ok) return v;
     const t = isFinite(now) ? now : Date.now();
     const base = savedProgressOf(state, id);
-    const full = secOf(v.node, v.targetLevel);
+    const cyc = isCycleId(id);
+    const full = cyc ? v.sec : secOf(v.node, v.targetLevel);
     state.res.credits -= v.cost;
     // 科研技能只作用于**本次剩余**时长；base 是比例，与技能无关，取消/续研都仍成立。
     const speed = researchSpeedMult(state);
@@ -290,7 +399,7 @@
     ensure(state);
     const a = state.tech.active;
     if (!a) return { ok: false, err: "当前没有进行中的研究" };
-    const node = T ? T.byId(a.id) : null;
+    const node = isCycleId(a.id) ? cycleOf(state, cycleIdOf(a.id)) : (T ? T.byId(a.id) : null);
     if (id && a.id !== id) {
       return { ok: false, err: "正在研究的是「" + ((node && node.name) || a.id) + "」" };
     }
@@ -307,9 +416,32 @@
     ensure(state);
     const a = state.tech.active;
     if (!a || !T) return null;
+    const t = isFinite(now) ? now : Date.now();
+
+    // —— 循环研究完成：写 state.tech.cycle，等级无上限 ——
+    if (isCycleId(a.id)) {
+      const cid = cycleIdOf(a.id);
+      const def = cycleOf(state, cid);
+      if (!def) { state.tech.active = null; return null; }
+      if (t < a.endsAt) return null;
+      const cur = cycleLevelOf(state, cid);
+      const want = (isFinite(a.targetLevel) && a.targetLevel > cur) ? a.targetLevel : cur + 1;
+      state.tech.cycle[cid] = want;
+      if (state.tech.prog[a.id] !== undefined) delete state.tech.prog[a.id];
+      state.tech.active = null;
+      state.tech.researchSec = accumulatedResearchSec(state) + cycleDurationSec(cid, want);
+      // 循环研究同样发研究经验（与普通节点同口径：真的完成才给、发给科研舱驻舱者）
+      const E3 = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine : null;
+      const B3 = E3 ? E3.Base : null, S3 = E3 ? E3.Settle : null;
+      if (B3 && B3.stationedOfType && S3 && S3.grantBatchXp) {
+        const w = B3.stationedOfType(state, "invent");
+        if (w) S3.grantBatchXp(state, w, "research", 60);   // 与 60min 档同量级
+      }
+      return { cycle: true, def: def, level: want, bonus: { [def.bonusKey]: def.per } };
+    }
+
     const node = T.byId(a.id);
     if (!node) { state.tech.active = null; return null; }
-    const t = isFinite(now) ? now : Date.now();
     if (t < a.endsAt) return null;
     // 多级节点：+1 级（旧档没有 targetLevel 字段时按「当前级 + 1」推）
     const cur = state.tech.levels[a.id] || 0;
@@ -317,6 +449,8 @@
     state.tech.levels[a.id] = want;
     if (state.tech.prog[a.id] !== undefined) delete state.tech.prog[a.id];  // 升级后进度归零
     state.tech.active = null;
+    // 累计科研时长（循环研究解锁门）：这一级真的走完了才计入，与 1 代 accumulatedResearchSeconds 同口径。
+    state.tech.researchSec = accumulatedResearchSec(state) + secOf(node, want);
     // 科研经验（2026-11-01）：研究**真的完成**才给，与「真正使用才涨」同口径。
     // 发给科研舱驻舱者；无人驻舱则没人涨。
     // 2026-11-08 定稿：8 个节点已按 sec 分档显式配 xp（data/tech.js），全树 900 xp；
@@ -417,9 +551,61 @@
     return T.all().map(node => nodeView(state, node.id, t)).filter(Boolean);
   }
 
+  // 循环研究的单项视图（∞ 无等级上限，故没有 completed 状态）
+  //   status: active 研究中 / available 可研究 / locked 未解锁（累计科研时长不足）
+  //   与 nodeView 同一套字段名，UI 可复用同一张卡片的取数逻辑。
+  function cycleView(state, cid, now) {
+    const T = _Tech();
+    if (!T) return null;
+    const def = cycleOf(state, cid);
+    if (!def) return null;
+    ensure(state);
+    const t = isFinite(now) ? now : Date.now();
+    const id = CYCLE_PREFIX + cid;
+    const level = cycleLevelOf(state, cid);
+    const a = state.tech.active;
+    const isActive = !!(a && a.id === id);
+    const unlocked = cycleUnlocked(state);
+    const targetLevel = isActive && isFinite(a.targetLevel) ? a.targetLevel : level + 1;
+    const verdict = cycleCanStart(state, id);
+    const status = isActive ? "active" : (unlocked ? "available" : "locked");
+    const saved = savedProgressOf(state, id);
+    const fullSec = cycleDurationSec(cid, targetLevel);
+    return {
+      id: id, cycleId: cid, def: def, isCycle: true,
+      name: def.name, icon: def.icon || "∞", effect: def.effect,
+      bonusKey: def.bonusKey, per: def.per,
+      level: level, targetLevel: targetLevel, maxLevel: Infinity,
+      status: status,
+      statusLabel: status === "active" ? "研究中" : (status === "available" ? "可研究" : "未解锁"),
+      cost: cycleCostOf(cid, targetLevel),
+      sec: fullSec,
+      savedProgress: saved,
+      needSec: fullSec * (1 - saved),
+      remainSec: isActive ? Math.max(0, Math.ceil((a.endsAt - t) / 1000)) : 0,
+      progress: isActive ? progress(state, t) : saved,
+      canStart: verdict.ok,
+      reason: verdict.ok ? "" : verdict.err,
+      unlocked: unlocked,
+    };
+  }
+  function cycleList(state, now) {
+    const T = _Tech();
+    if (!T || !Array.isArray(T.CYCLE)) return [];
+    const t = isFinite(now) ? now : Date.now();
+    return T.CYCLE.map(c => cycleView(state, c.id, t)).filter(Boolean);
+  }
+  // 循环研究总览（UI 头部一行字：解锁门 / 累计科研时长）
+  function cycleGate(state) {
+    const T = _Tech();
+    const gate = (T && T.CYCLE_UNLOCK_SEC) || 0;
+    const got = accumulatedResearchSec(state);
+    return { gateSec: gate, gotSec: got, unlocked: got >= gate, leftSec: Math.max(0, gate - got) };
+  }
+
   // 清空（设置页「删除存档」/ 探针用）
   function reset(state) {
-    state.tech = { levels: {}, prog: {}, active: null, hourBank: 0 };
+    state.tech = { levels: {}, prog: {}, cycle: {}, active: null, hourBank: 0, researchSec: 0 };
     return state.tech;
   }
 
@@ -437,5 +623,10 @@
     allMiningMult, allMfgMult, allWeaponMult, combatExpMult, tierHpMult, repairMult,
     reclaimBonus, buildSpeedFactor, planProdMult, autoRenewUnlocked, questSlots,
     researchWeaponMult, researchHpMult,
+    // 循环研究
+    CYCLE_PREFIX, isCycleId, cycleIdOf, cycleView, cycleList, cycleLevelOf, cycleUnlocked,
+    cycleGate, cycleDurationSec, cycleCostOf, accumulatedResearchSec,
+    // 外交线
+    dipRepMult, dipCreditMult, shopPriceMult, questCdMult,
   };
 });

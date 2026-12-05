@@ -27,6 +27,12 @@
     const map = Data.StarMap.generateStarMap(rng);   // 固定 207 节点全量星图
     // 挂海盗据点（战斗节点）：**每个星系 1 个**（采矿/采气/考古/海盗四类作业点齐全），见 data/raids.js
     if (Data.Raids && Data.Raids.attach) Data.Raids.attach(map);
+    // 2026-12-04：把这张刚生成的图直接收作「存档瘦身」的基线，
+    //   省掉首次存盘时再做一次 207 节点重算（实测 ~100ms，手机上更久）。
+    try {
+      const Slim = (typeof window !== "undefined" && window.NSK && window.NSK.Core) ? window.NSK.Core.StarMapSlim : null;
+      if (Slim && Slim.adoptBaseline) Slim.adoptBaseline(map);
+    } catch (e) { /* 瘦身模块缺失不影响开局 */ }
 
     // 起始 6 名成员（名册上限 20，见 §13/§14）
     const members = [];

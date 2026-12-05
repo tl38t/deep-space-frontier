@@ -1426,9 +1426,10 @@ ok("词条修正O(1):多倍率词条不增加结算耗时", traitRatio < 3, "无
   const waveSum = ["shield", "armor", "structure"].reduce(function (a, L) {
     return a + P.fleetHpSum[L] / C.layerDps(P.dpsByType, L, null);
   }, 0);
-  // 2026-12-01：dropRep 已删（功勋改回 1 代逐杀比例 + 整轮肃清），改校 dropCredits 与波次时长。
+  // 2026-12-01：dropRep 已删（功勋改回 1 代逐杀比例 + 整轮肃清），此处校波次时长与每波星币。
+  // 2026-12-04：星币改逐杀口径，每波星币的展示出口是 creditsPerWave（本波编队 iskDrop 之和）。
   ok("战斗:一波时长 = 三段（盾+甲+构）之和，每段含克制",
-    !!P && P.squadDps > 0 && P.dropCredits > 0 &&
+    !!P && P.squadDps > 0 && P.creditsPerWave > 0 &&
       Math.abs(P.waveSec - waveSum) < 1e-9 && P.waveSec < P.fleetHp / P.squadDps - 1e-9,
     P ? ("fleetHp=" + P.fleetHp + " waveSec=" + P.waveSec.toFixed(3) + "s 无克制口径=" + (P.fleetHp / P.squadDps).toFixed(3) + "s") : "null");
   ok("齐射:编队含 3 艘敌舰且带三防血量",
@@ -1450,10 +1451,10 @@ ok("词条修正O(1):多倍率词条不增加结算耗时", traitRatio < 3, "无
     !!Pone && !!Pmany && Pmany.squadDps > Pone.squadDps && Pmany.waveSec < Pone.waveSec,
     "1人=" + Pone.waveSec.toFixed(2) + "s " + Pmany.cnt + "人=" + Pmany.waveSec.toFixed(2) + "s");
 
-  // 29d) 每秒收益完全由物理推出：每波掉落固定，波越短单位时间收益越高
-  //     （2026-11-01 清理：删掉自创的 rateCredits/rateRep 字段，它只是 drop/waveSec 的别名）
-  const rateOne = Pone.dropCredits / Pone.waveSec;
-  const rateMany = Pmany.dropCredits / Pmany.waveSec;
+  // 29d) 每秒收益完全由物理推出：同一编队下波越短，单位时间击杀越多、星币越多
+  //     （2026-12-04：星币改逐杀口径后，用 prepareNode 的 creditsPerWave = 本波编队 iskDrop 之和）
+  const rateOne = Pone.creditsPerWave / Pone.waveSec;
+  const rateMany = Pmany.creditsPerWave / Pmany.waveSec;
   ok("战斗:单位时间收益由「波时长」推出（武器越多波越短 → 收益越高）",
     rateMany > rateOne, "1人=" + rateOne.toFixed(3) + "/s " + Pmany.cnt + "人=" + rateMany.toFixed(3) + "/s");
 
@@ -1478,8 +1479,12 @@ ok("词条修正O(1):多倍率词条不增加结算耗时", traitRatio < 3, "无
       && Math.abs(r1b.damage - r1.damage) < 1e-9 && Math.abs(r1b.fightSec - r1.fightSec) < 1e-9,
     "waves " + r1b.waves + "/" + r1.waves + " cred " + r1b.credits.toFixed(1) + "/" + r1.credits.toFixed(1)
       + " dmg " + r1b.damage.toFixed(1) + "/" + r1.damage.toFixed(1));
-  ok("战斗:掉落 = 每波掉落 × 波数", Math.abs(r1.credits - P.dropCredits * r1.waves) < 1e-6,
-    "cred=" + r1.credits.toFixed(2) + " exp=" + (P.dropCredits * r1.waves).toFixed(2));
+  // ★ 12-04：星币改 1 代逐杀口径后，「每波固定金额 × 波数」这条恒等式不再成立
+  //   （每个波次抽到的编队不同、击毁的舰种不同 ⇒ 金额不同）。改守「为正整数」——
+  //   资源必须是整数，这是 12-04 修掉的「战术材料 1.6 个」那类问题的回归口。
+  ok("战斗:星币为正整数（逐杀结算，不出现小数）",
+    r1.credits > 0 && Number.isInteger(r1.credits),
+    "cred=" + r1.credits);
 
   // 29f) 受击封顶：血池打空后不再继续受击（离线大 dt 不失真）
   //   ⚠ 2026-11-27 波次系统后 damage 额外受「血池总量」封顶，正确恒等式是
@@ -1858,9 +1863,8 @@ ok("词条修正O(1):多倍率词条不增加结算耗时", traitRatio < 3, "无
     simWaves += rr.waves || 0;
   }
   const closed = C.advance(sG, n1, TICKS, 0, false);
-  // ⚠ 不能按「credit 相对偏差 <20%」判：credit = dropCredits × waves 是**离散**量，
-  //   一个波边界就是 ±1/6 ≈ 17%，样本一抖就翻过 20%（实测 240s 时 42 vs 36 = 40%，
-  //   而两者只差 1 波）。改成直接比波数 —— 这才是 credit 的原子单位，
+  // ⚠ 不能按「credit 相对偏差 <20%」判：credit 已是逐杀口径（每个波次抽到的编队/舰种不同），
+  //   一个波边界就能改变上千星币，样本一抖就翻过 20%。改成直接比波数 —— 这才是结算的原子单位，
   //   ±1 波的差异来自波边界浮点交接，不是结算口径错误。
   ok("焦点:逐轮仿真与闭式波数差 ≤1（credit 的原子单位等价）", Math.abs(simWaves - closed.waves) <= 1,
     "仿真 waves=" + simWaves + " cred=" + simCred.toFixed(0) + " / 闭式 waves=" + closed.waves + " cred=" + closed.credits.toFixed(0));

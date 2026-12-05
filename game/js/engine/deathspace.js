@@ -207,11 +207,13 @@
   // 据点精英/BOSS 掉落通行密钥（1 代 ticketChances 各 5%）。
   // kills: {normal, elite, boss}；faction/band 用于只掉「本 band 本势力」的那一种副本钥匙。
   // ⚠️ 掉率逐值照搬 1 代，不入 ALL 之外的键；掉落直接写 state.res。
-  function dropTickets(state, kills, faction, band, rng) {
+  function dropTickets(state, kills, faction, band, rng, dropMult) {
     ensure(state);
     const D = _D();
     if (!D || !D.DeathSpace || !D.DeathSpace.SITES || !kills) return 0;
     const roll = (typeof rng === "function") ? rng : Math.random;
+    // ★ 12-04 精英难度：通行密钥同吃 drop ×1.2（1 代 combat.js:679 `value >= chance * getEliteDropMult`）。
+    const em = (Number(dropMult) > 0) ? Number(dropMult) : 1;
     let got = 0;
     for (const site of D.DeathSpace.SITES) {
       if (site.band !== band || site.faction !== faction) continue;
@@ -220,8 +222,8 @@
       let n = 0;
       const ek = Math.max(0, Number(kills.elite) || 0);
       const bk = Math.max(0, Number(kills.boss) || 0);
-      for (let i = 0; i < ek; i++) if (roll() < (ch.elite || 0)) n++;
-      for (let i = 0; i < bk; i++) if (roll() < (ch.boss || 0)) n++;
+      for (let i = 0; i < ek; i++) if (roll() < Math.min(1, (ch.elite || 0) * em)) n++;
+      for (let i = 0; i < bk; i++) if (roll() < Math.min(1, (ch.boss || 0) * em)) n++;
       if (n > 0) {
         state.res[site.ticket] = ticketCount(state, site.ticket) + n;
         got += n;
@@ -244,15 +246,18 @@
 
   // 结算一次掉落（校准核心按 wave.coreChance、协议按 site.protocolChance）。
   // 真抽路径传 wavesDone（整数波序号数组）逐波掷；折叠路径传期望。
-  function rollSiteDrops(state, site, waveIdxList, rng, mult) {
+  // mult  = 件数乘区（增援/多倍活动），普通档 1
+  // em    = 精英难度掉率倍率（★ 12-04），在**概率**上乘，与 1 代 combat.js:862/868 同口径
+  function rollSiteDrops(state, site, waveIdxList, rng, mult, em) {
     const roll = (typeof rng === "function") ? rng : Math.random;
     const m = Math.max(1, Number(mult) || 1);
+    const d = (Number(em) > 0) ? Number(em) : 1;
     let core = 0, proto = 0;
     for (const wi of waveIdxList) {
       const w = site.waves[wi];
       if (!w) continue;
-      if (roll() < (w.coreChance || 0)) core++;
-      if (roll() < (site.protocolChance || 0)) proto++;
+      if (roll() < Math.min(1, (w.coreChance || 0) * d)) core++;
+      if (roll() < Math.min(1, (site.protocolChance || 0) * d)) proto++;
     }
     core = Math.round(core * m);
     proto = Math.round(proto * m);
@@ -264,14 +269,16 @@
   }
 
   // 折叠路径掉落：期望件数 × 二项抽样，保真实分布。
-  function foldSiteDrops(state, site, booksFolded, rng) {
+  // em = 精英难度掉率倍率（★ 12-04），乘在期望上（等价于概率乘，且不引入额外的 round 抖动）。
+  function foldSiteDrops(state, site, booksFolded, rng, em) {
     const E = _E();
     const roll = (typeof rng === "function") ? rng : Math.random;
+    const d = (Number(em) > 0) ? Number(em) : 1;
     let coreExp = 0, protoExp = 0;
     for (const w of site.waves) coreExp += (w.coreChance || 0);
     protoExp = (site.protocolChance || 0) * site.waves.length;
-    coreExp *= booksFolded;
-    protoExp *= booksFolded;
+    coreExp *= booksFolded * d;
+    protoExp *= booksFolded * d;
     const core = binomial(coreExp, 0.25, roll);
     const proto = binomial(protoExp, site.protocolChance || 0.02, roll);
     const ck = core > 0 ? _dsMatKey(site, "core") : null;
@@ -541,8 +548,8 @@
       state.stats.deathspace.clears += k;
       state.stats.deathspace.waves += k * site.waves.length;
     }
-    // 二项抽样掉落（保真实分布）
-    const dr = foldSiteDrops(state, site, k, Math.random);
+    // 二项抽样掉落（保真实分布）★ 12-04：核心/协议同吃精英 drop ×1.2
+    const dr = foldSiteDrops(state, site, k, Math.random, (P.elite && P.elite.drop) ? P.elite.drop : 1);
     if (dr.coreKey) acc.drops[dr.coreKey] = dr.core;
     if (dr.protoKey) acc.drops[dr.protoKey] = dr.proto;
     // 泰坦原矿：折叠 k 本 = 每本一份 × k（确定性，不掷骰 —— 与逐本路径逐值相等）

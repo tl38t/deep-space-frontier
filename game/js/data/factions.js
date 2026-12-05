@@ -363,6 +363,21 @@
     }
     return null;
   }
+
+  // ★ 2026-12-04：1 代 ISK → 本作星币。唯一真源 data/resources.js 的 ISK_TO_CREDITS（46，
+  //   由「1 代行星部署 138,000 ISK ↔ 本作 3,000 星币」推出）。
+  //   凡取值来自 1 代 isk/iskDrop 的星币都必须过这里，否则相对本作自建价贵 46 倍。
+  const ISK_TO_CREDITS_FALLBACK = 46;
+  function iskToCredits(n) {
+    const v = Number(n) || 0;
+    if (!(v > 0)) return 0;
+    let rate = ISK_TO_CREDITS_FALLBACK;
+    if (typeof window !== "undefined" && window.NSK && window.NSK.Data && window.NSK.Data.Resources) {
+      const r = Number(window.NSK.Data.Resources.ISK_TO_CREDITS);
+      if (r > 0) rate = r;
+    }
+    return Math.round(v / rate);
+  }
   // 任务声望唯一出口：难度档 × 品类/舰级倍率 × 强化倍率。
   // 舰船用舰级表（不再叠品类倍率），其余走品类表；派遣单无 kind 走 ×1。
   // 增强剂（12-03 六次拍板）：20 瓶 = 该档基础声望（D10/C18/B30/A45/S65），
@@ -600,12 +615,15 @@
     if (!ship) return 0;
     const cls = S.shipClassOf(shipId);
     const creditsBase = ({ 1: 50000, 2: 50000, 3: 200000, 4: 600000, 5: 600000, 6: 1000000, 7: 2000000 })[cls] || 50000;
+    // ★ 2026-12-04：上表是 1 代 SHIP_ENHANCEMENT_ISK_BY_TIER 的 ISK 量级，必须 ÷46 换成本作星币，
+    //   否则「强化一次的星币成本」与「一轮战斗的星币收益」会差 46 倍（强化单酬劳也跟着虚高 46 倍）。
+    const creditsBaseC = iskToCredits(creditsBase);
     const req = ES.reqOf(shipId);
     let total = 0;
     for (let L = 0; L < targetLevel; L++) {
       const n = ES.N(L);
       const p = Math.max(0.05, Ch.chance(ENH_BASELINE_ENG, req, L) || 0.05);
-      total += creditsBase * n * (1 / p);
+      total += creditsBaseC * n * (1 / p);
     }
     return total;
   }
@@ -716,7 +734,10 @@
       const normal = fl && fl.ships && fl.ships.find(s => s.kind === "normal");
       isk = (normal && normal.iskDrop) || 0;
     }
-    return Math.max(1, Math.round(isk * KILL_QTY * (KILL_CREDIT_MULT[difficulty] || 1)));
+    // ★ 2026-12-04：iskDrop 是 1 代 ISK，必须 ÷46 换成星币（唯一汇率见 data/resources.js ISK_TO_CREDITS）。
+    //   此前直接用 iskDrop × 40 当星币发（band1 = 20,000），与真实战斗收益（band1 一轮 670 星币）
+    //   差 46 倍 —— 同一件事两套价，和「星带打 50 艘给 120」是同一个 bug 的两头。
+    return Math.max(1, iskToCredits(isk * KILL_QTY * (KILL_CREDIT_MULT[difficulty] || 1)));
   }
   // targetBand：从 1..min(maxShipClass, cap) 里按权重抽，越高档越稀有（近似 1 代的档位梯度）。
   function rollKillBand(rng, maxShipClass) {

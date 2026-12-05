@@ -82,7 +82,15 @@
     const buildCost = Ships.shipBuildCost ? Ships.shipBuildCost(shipId) : ship.cost;
     for (const k in (buildCost || {})) cost[k] = (buildCost[k] || 0) * n;
     const cls = Ships ? Ships.shipClassOf(shipId) : 1;
-    const creditsBase = ({ 1: 50000, 2: 50000, 3: 200000, 4: 600000, 5: 600000, 6: 1000000, 7: 2000000 })[cls] || 50000;
+    // ★ 2026-12-04：本表是 1 代 SHIP_ENHANCEMENT_ISK_BY_TIER 的 ISK 量级（5万~200万），
+    //   必须 ÷46 换成本作星币（唯一汇率见 data/resources.js ISK_TO_CREDITS）。
+    //   1 代设计锚点「单次 ≈ 该档满装小时收入的 2.5%，0→20 满强化 ≈ 2 小时 farm」，
+    //   换算后本作同样成立（band1 约 6 万星币/小时 ⇒ 单次 1,087 ≈ 1.8%）。
+    //   不换算的话相对战斗收益会贵 46 倍（满强化从 2 小时变 33 小时），强化单酬劳也跟着虚高。
+    const creditsBaseIsk = ({ 1: 50000, 2: 50000, 3: 200000, 4: 600000, 5: 600000, 6: 1000000, 7: 2000000 })[cls] || 50000;
+    const R = (typeof window !== "undefined" && window.NSK && window.NSK.Data) ? window.NSK.Data.Resources : null;
+    const rate = (R && Number(R.ISK_TO_CREDITS) > 0) ? Number(R.ISK_TO_CREDITS) : 46;
+    const creditsBase = Math.max(1, Math.round(creditsBaseIsk / rate));
     cost.credits = creditsBase * n;
     if (cls >= 7) {
       cost.star_corpse_titanium = (cost.star_corpse_titanium || 0) + 2 * n;

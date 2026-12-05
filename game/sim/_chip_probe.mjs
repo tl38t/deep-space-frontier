@@ -189,12 +189,12 @@ ok("催化 15 / 词条 5", C.byId("chip_cat").weight === 15 && C.byId("chip_affi
 
 // ---------- 8. 发明树 12 节点 / 支柱① 前置链 ----------
 {
-  ok("invention 12 节点", T.all().filter(n => T.packOf(n) === "invention").length === 12);
+  ok("发明线 12 节点", T.all().filter(n => T.lineOf(n) === "invention").length === 12);
   for (const id of ["inv_dec_double", "inv_dec_bulk", "inv_dec_auto"]) ok("节点存在 " + id, !!T.byId(id));
   ok("double←root1", T.byId("inv_dec_double").requires[0].id === "inv_root");
   ok("bulk 三级", T.maxLevelOf(T.byId("inv_dec_bulk")) === 3);
   ok("auto←bulk3", T.byId("inv_dec_auto").requires[0].id === "inv_dec_bulk" && T.byId("inv_dec_auto").requires[0].level === 3);
-  ok("主树 49（原 25 + 补 14 + 专精 7 + 协议 3）", T.all().filter(n => T.packOf(n) === "main").length === 49);
+  ok("非发明线 57（主线 49 + 外交 6 + 采集/制造拆分）", T.all().filter(n => T.lineOf(n) !== "invention").length === 57);
 }
 
 // ---------- 9. 存档：新资源 / 新状态字段不被清洗 ----------

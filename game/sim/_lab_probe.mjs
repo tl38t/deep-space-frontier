@@ -56,7 +56,7 @@ for (const [id, max, era] of [["inv_lab_speed", 5, 1], ["inv_lab_matrix", 5, 2],
   ok("节点存在 " + id, !!n);
   ok(id + " maxLevel=" + max, n && T.maxLevelOf(n) === max, n && n.maxLevel);
   ok(id + " era=" + era, n && n.era === era, n && n.era);
-  ok(id + " 属发明区", n && T.packOf(n) === "invention");
+  ok(id + " 属发明线", n && T.lineOf(n) === "invention");
 }
 ok("speed←root Lv1", T.byId("inv_lab_speed").requires.length === 1 && T.byId("inv_lab_speed").requires[0].id === "inv_root");
 ok("matrix←speed Lv3", T.byId("inv_lab_matrix").requires[0].id === "inv_lab_speed" && T.byId("inv_lab_matrix").requires[0].level === 3);
@@ -64,7 +64,7 @@ ok("reduce←speed Lv3", T.byId("inv_lab_reduce").requires[0].id === "inv_lab_sp
 ok("xp←matrix3且reduce3", T.byId("inv_lab_xp").requires.length === 2
   && T.byId("inv_lab_xp").requires.every(r => r.level === 3)
   && T.byId("inv_lab_xp").requires.map(r => r.id).sort().join(",") === "inv_lab_matrix,inv_lab_reduce");
-ok("invention 节点 12 个（支柱③ 4 + 改装件强化 5 + 芯片解码 3）", T.all().filter(n => T.packOf(n) === "invention").length === 12);
+ok("发明线节点 12 个（支柱③ 4 + 改装件强化 5 + 芯片解码 3）", T.all().filter(n => T.lineOf(n) === "invention").length === 12);
 ok("effects 条数=等级数", ["inv_lab_speed", "inv_lab_matrix", "inv_lab_reduce", "inv_lab_xp"]
   .every(id => T.byId(id).effects.length === T.maxLevelOf(T.byId(id))));
 

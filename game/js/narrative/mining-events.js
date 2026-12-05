@@ -2,7 +2,9 @@
 // 深空星疆 —— Narrative.MiningEvents：NPC 采矿突发事件（2026-12-01 用户细化稿）
 // ----------------------------------------------------------------
 // 接入 Narrative.registerEvents，事件 schema 与 events.js 完全一致。
-// 分档：tier normal/rare/ultra → 抽取概率 60%/30%/10%，档内等概率（见 narrative/events.js TIERS）。
+// 分档：tier normal/rare/ultra → 抽取概率 60%/30%/10%，**档内按 weight 加权**（见 narrative/events.js TIER_SHARE）。
+//   · 某档池内为空时，那份概率回落到普通，不摊给别的档（罕见永远只拿 10%）。
+//   · 唯一事件（unique）必须写 tier:"ultra" —— 只出现在罕见档，通关后永久不再出现。
 // 成功率：chanceFrom "miningEff" 走 p = 2t - t² 凹曲线，t = 采矿效率/门槛，门槛处精确 100%。
 // 门槛 400/600 按用户拍板保留（1 代采矿效率倍率可叠至数百上千）。
 // 资源口径：基础铁材 → fe_alloy（标准钛材）；随机驱逐舰组件 → 三种独立键等概率抽一种。
@@ -283,7 +285,7 @@
       ],
     },
     {
-      id: "gas_pirate_depot_2a", activity: "gas", chainOnly: true, weight: 0,
+      id: "gas_pirate_depot_2a", activity: "gas", tier: "ultra", chainOnly: true, weight: 0,
       title: "废弃海盗补给站 · 二",
       lines: [
         "[触发Npc名]穿着太空服，拿着一柄防身用的气泵射钉枪，关闭背包的喷射器，缓缓飘进了破旧的空间站。",
@@ -484,13 +486,14 @@
       ],
     },
     {
-      // 宇宙奇珍 · 全游戏唯一一次性事件（2026-12-03 用户拍板；12-04 改 unique 标签）。
-      //   · 不标 tier：refine 池其余事件都不带 tier，标了会把整池切成 60/30/10 分档、weight 全失效。
-      //   · 罕见度用低 weight=3 表达（对照池内四条 w5）。
+      // 宇宙奇珍 · 全游戏唯一一次性事件（2026-12-03 用户拍板；12-04 改 unique 标签 + 罕见档）。
+      //   · tier:"ultra" = 罕见档，触发概率 10%（12-04 用户拍板的三档制）。唯一事件**必须**在罕见档，
+      //     写错档会被 tierOf() 强制拉回 ultra 并在控制台告警。
+      //   · weight=3 是**档内**权重（对照同档「不可能的配方」w1），不再是全池权重。
       //   · unique: "metal_crystal_core" = 唯一组：触发即全团排他，拿到母核（终点成功）后永久封死。
       //     本事件只有「完整取出结晶」一个选项、必然成功，所以等价于「触发后就不会再出现」。
       //   · 报酬走 deltas（Resources.ALL 注册的 metal_crystal_core），精炼环 +5% 在 production.js 读该键。
-      id: "ref_crystal_growth", activity: "refine", weight: 3,
+      id: "ref_crystal_growth", activity: "refine", tier: "ultra", weight: 3,
       unique: "metal_crystal_core",
       title: "金属里的结晶",
       lines: [
@@ -555,6 +558,7 @@
       // ============================================================
       id: "ref_impossible_recipe_1",
       activity: "refine",
+      tier: "ultra",
       weight: 1,
       unique: "stellar_forge_core",
       kind: "chain",
@@ -595,6 +599,7 @@
     {
       id: "ref_impossible_recipe_2",
       activity: "refine",
+      tier: "ultra",
       weight: 1,
       chainOnly: true,
       unique: "stellar_forge_core",
@@ -659,6 +664,7 @@
     {
       id: "ref_impossible_recipe_3",
       activity: "refine",
+      tier: "ultra",
       weight: 1,
       chainOnly: true,
       // 末段：没有 chain.next → resolveOption 判定为「终点」，成功时写 state.uniqueDone
@@ -858,7 +864,7 @@
       ],
     },
     {
-      id: "mine_pirate_depot_2a", activity: "mine", chainOnly: true, weight: 0,
+      id: "mine_pirate_depot_2a", activity: "mine", tier: "ultra", chainOnly: true, weight: 0,
       title: "废弃海盗补给站 · 二",
       lines: [
         "[触发Npc名]穿着太空服，拿着一柄防身用的气泵射钉枪，关闭背包的喷射器，缓缓飘进了破旧的建筑物。",

@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>星图瘦身 · 真实存档读取核验</title>
+<style>body{font:13px/1.6 ui-monospace,Consolas,monospace;background:#0f1115;color:#d7dce5;padding:16px}pre{white-space:pre-wrap}</style>
+</head>
+<body>
+<pre id="out">running…</pre>
+<script src="../js/core/rng.js"></script>
+<script src="../js/core/codec.js"></script>
+<script src="../js/core/storage.js"></script>
+<script src="../js/core/store.js"></script>
+<script src="../js/core/starmap-slim.js"></script>
+<script src="../js/data/resources.js"></script>
+<script src="../js/data/starmap.js"></script>
+<script src="../js/data/archaeology.js"></script>
+<script src="../js/data/ships.js"></script>
+<script src="../js/data/recipes.js"></script>
+<script src="../js/data/raids.js"></script>
+<script src="../js/data/pirates.js"></script>
+<script src="../js/data/equipment.js"></script>
+<script src="../js/data/factions.js"></script>
+<script src="../js/data/names.js"></script>
+<script src="../js/data/tech.js"></script>
+<script src="../js/engine/tech.js"></script>
+<script src="../js/engine/state.js"></script>
+<script src="../js/engine/base.js"></script>
+<script>
+(function () {
+  var out = [];
+  function log(s, ok) { out.push((ok === undefined ? "  " : (ok ? "PASS  " : "FAIL  ")) + s); }
+  try {
+    var S = window.NSK.Core.Storage, Store = window.NSK.Core, Slim = window.NSK.Core.StarMapSlim;
+    var raw = S.getItem(Store.SAVE_KEY);
+    log("存档键存在：" + !!raw + "，落盘长度 " + (raw ? raw.length : 0) + " 字符（" + (raw ? (raw.length / 1024).toFixed(1) : 0) + "KB）", !!raw && raw.length < 80 * 1024);
+    log("前缀是 NSK2.", raw && raw.indexOf("NSK2.") === 0);
+
+    // 直接看落盘明文里的星图形态（解码后判断是不是差异包）
+    var parsed = Store.decodeLocalSave(raw);
+    log("解码成功，节点数 " + parsed.starMap.nodes.length, parsed.starMap.nodes.length === 207);
+    log("版本号 " + parsed.version, typeof parsed.version === "number");
+    log("首节点天体数 " + parsed.starMap.nodes[0].bodies.length, parsed.starMap.nodes[0].bodies.length > 3);
+    log("区域带 ring（v10 门槛）", parsed.starMap.regions.every(function (r) { return r.ring != null; }));
+    log("成员数 " + parsed.members.length + "，首员：" + parsed.members[0].name, parsed.members.length === 6);
+    log("探明节点数 " + parsed.starMap.nodes.filter(function (n) { return n.discovered; }).length, true);
+    log("存档时长标记 lastSeen=" + parsed.lastSeen, typeof parsed.lastSeen === "number" && parsed.lastSeen > 0);
+
+    // 反向验证：把这份真实档再存一次，体积应基本不变（幂等）
+    var again = Store.encodeLocalSave(parsed);
+    log("重存长度 " + (again.length / 1024).toFixed(1) + "KB（与原始差 " + (again.length - raw.length) + " 字符，容差 2%）", Math.abs(again.length - raw.length) <= Math.max(512, raw.length * 0.02));
+  } catch (e) {
+    log("异常：" + (e && e.message ? e.message : e), false);
+  }
+  document.getElementById("out").innerHTML = "RESULT_BEGIN\n" + out.join("\n") + "\nRESULT_END";
+})();
+</script>
+</body>
+</html>

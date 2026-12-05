@@ -369,10 +369,11 @@
   //    1 代是每门武器按自己的 skillKey 取技能（命中 +lv×4、伤害 ×(1+lv×0.02)），
   //    见 engine/combat.js scanFit / SKILL_OF_WEAPON。这里保留注释，防有人再把它加回来。
 
-  // 战斗产出规范（2026-11-01 对齐现状）：
-  //   每波掉落 = DROP_CREDIT_BASE × 星系赏金倍率 × Σ成员赏金倍率
-  //   总产出   = 每波掉落 × 击杀波数          ← 击杀波数由真实伤害打空编队血量得出
-  // 战斗技能不进掉落，而进武器伤害（波变短 → 单位时间波数变多），不重复乘。
+  // 战斗产出规范（2026-12-04 对齐 1 代逐杀口径）：
+  //   星币     = Σ(击毁的每艘敌舰 iskDrop) × 悬赏倍率 × Σ成员赏金倍率 × 战利品协议 × 精英难度
+  //   战术材料 = 逐杀整数掉落（普通 70%×1 / 精英 2~3 / 首领 6~10，同乘精英难度）
+  //   ⇒ 二者都由 Combat.advance 按 acc.kills 一次算好放在 r.credits / r.drops 里，本文件只入账。
+  // 战斗技能不进掉落，而进武器伤害（波变短 → 单位时间击杀变多），不重复乘。
   // ⚠️ 已删除：`eff`（小队战力/海盗战力）与 `underCL`（等级不足 ×0.5）两个乘区——
   //    1 代没有「战力」概念，也没有把等级门槛做成软惩罚（它是硬解锁条件）。
   //    这两个量从未参与结算，只在 UI 上承诺过效果，属自创残留。
@@ -718,13 +719,17 @@
         const Salvage = Eng ? Eng.Salvage : null;
         const salvageEff = (Salvage && Salvage.efficiencyOf) ? Salvage.efficiencyOf(state, nid) : 0;
         if (Cargo && Cargo.drawKills && r.kills) {
-          const got = Cargo.drawKills(state, r.kills, r.faction, Math.random, salvageEff);
+          // ★ 12-04 精英难度：货柜掉率同吃 drop ×1.2（第六参；1 代 cargo.js:537 同口径）
+          const got = Cargo.drawKills(state, r.kills, r.faction, Math.random, salvageEff,
+            (r.difficulty && r.difficulty.drop) ? r.difficulty.drop : 1);
           cargoGot = got.total || 0;
         }
         // ★ 2026-11-27 死亡空间密钥：据点精英/BOSS 按 1 代 ticketChances 各 5% 掉落。
         //   只从普通据点击坠产出（死亡空间内部不掉落，与 1 代 combat-render.js:1316 一致）。
         if (DS && DS.dropTickets && r.kills) {
-          const tk = DS.dropTickets(state, r.kills, r.faction, r.band, Math.random);
+          // ★ 12-04 精英难度：通行密钥同吃 drop ×1.2（第六参）
+          const tk = DS.dropTickets(state, r.kills, r.faction, r.band, Math.random,
+            (r.difficulty && r.difficulty.drop) ? r.difficulty.drop : 1);
           if (tk > 0) {
             const bt = state.battles[nid] || (state.battles[nid] = { waves: 0, credits: 0, rep: 0, lastTs: 0 });
             bt.dsTickets = (bt.dsTickets || 0) + tk;
@@ -811,7 +816,11 @@
     const Tech = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Tech : null;
     if (Tech) {
       const done = Tech.advance(state, now);
-      if (done) {
+      if (done && done.cycle) {
+        // 循环研究：无上限，报「某线到 Lv.N」，不带编制那一行（与编制无关）
+        pushReport(state, "循环研究完成 · " + done.def.name + " Lv." + done.level,
+          [done.def.effect, "下一级耗时 ×1.1（研究槽位已空出）"]);
+      } else if (done) {
         pushReport(state, "科技完成 · " + done.node.name,
           [done.node.desc || "", "编制上限现为 " + Tech.squadCapacity(state) + " 人/据点"].filter(Boolean));
       }

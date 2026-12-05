@@ -44,33 +44,44 @@ console.log("== 科技树方案 A 扩充探针 ==");
 console.log("[① 数据完整性]");
 {
   const all = Data.Tech.all();
-  // ⚠ 规模数字一律从数据表派生：写死「8 节点 / 3 列」在 2026-11-27 科技树扩充后
-  //   （25 节点、加 titan 第 4 列）全部变成假红项。守意图：节点数与列数非空、
-  //   且每个节点都能被 colOf 归到合法列、id 唯一。
+  // ⚠ 规模数字一律从数据表派生：写死「N 节点 / N 列」在科技树扩充后都会变成假红项。
+  // 2026-12-04：布局从「一张画布堆两棵树（COLS/INV_COLS）」改成「功能线标签 + 前置深度分层」，
+  //   colOf / colsOf 已随旧布局一起删除。这里改守新布局的两条意图：
+  //   ① 每个节点都能归到一条已注册的功能线（否则那个节点在任何标签页里都看不见）；
+  //   ② 每条线至少一个节点（空标签页是坏体验）。
   ok("节点数 > 0 且 id 唯一（现 " + all.length + " 个）",
     all.length > 0 && new Set(all.map(n => n.id)).size === all.length);
-  const cols = Data.Tech.COLS;
-  ok("分类列非空且 cat 名唯一（现 " + cols.length + " 列：" + cols.map(c => c.cat).join("/") + "）",
-    cols.length > 0 && new Set(cols.map(c => c.cat)).size === cols.length);
-  // 2026-11-29 修：发明树并入后，节点归属两个分区（main 按 COLS / invention 按 INV_COLS），
-  //   旧断言拿主树 4 列去校验全部节点，会把发明区 era4 的 inv_rig_catalyst 判成越界。
-  //   正确口径：按节点所属 pack 取该区的列定义再校验。
-  const badCol = all.filter(n => {
-    const pk = Data.Tech.packOf ? Data.Tech.packOf(n) : "main";
-    const pcols = Data.Tech.colsOf ? Data.Tech.colsOf(pk) : cols;
-    const c = Data.Tech.colOf(n);
-    return !(c >= 0 && c < pcols.length);
+  const keys = Data.Tech.LINES.map(l => l.key);
+  ok("功能线非空且 key 唯一（现 " + keys.length + " 条：" + keys.join("/") + "）",
+    keys.length > 0 && new Set(keys).size === keys.length);
+  const badLine = all.filter(n => keys.indexOf(Data.Tech.lineOf(n)) < 0);
+  ok("所有节点都能归到已注册的功能线", badLine.length === 0, badLine.map(n => n.id).join(","));
+  const emptyLine = keys.filter(k => all.filter(n => Data.Tech.lineOf(n) === k).length === 0);
+  ok("每条功能线都有节点（无空标签页）", emptyLine.length === 0, emptyLine.join(","));
+  const badTier = all.filter(n => !(Data.Tech.tierOf(n, {}) >= 0));
+  ok("所有节点的前置深度 >= 0", badTier.length === 0, badTier.map(n => n.id).join(","));
+  // 跨线前置只顶一层（2026-12-04）：不允许它把节点甩到第 3 层去，否则本线整排右移。
+  const crossTooDeep = all.filter(n => {
+    const line = Data.Tech.lineOf(n);
+    const cross = (n.requires || []).some(r => {
+      const p = Data.Tech.byId(r.id);
+      return p && Data.Tech.lineOf(p) !== line;
+    });
+    const own = (n.requires || []).some(r => {
+      const p = Data.Tech.byId(r.id);
+      return p && Data.Tech.lineOf(p) === line;
+    });
+    return cross && !own && Data.Tech.tierOf(n, {}) !== 1;
   });
-  ok("所有节点都能归到所属分区的合法列", badCol.length === 0,
-    badCol.map(n => n.id).join(","));
+  ok("只有跨线前置的节点恰好落在第 1 层", crossTooDeep.length === 0, crossTooDeep.map(n => n.id).join(","));
   const expectBonus = { combat_aim: "hitAdd", bounty_1: "bountyMult", smelt_1: "smeltYield", manu_1: "manuSpeed", hop_1: "hopReduce", fuel_1: "fuelEff" };
   for (const id in expectBonus) {
     const n = Data.Tech.byId(id);
     ok("节点 " + id + " 存在且含 bonus." + expectBonus[id], !!n && n.bonus && typeof n.bonus[expectBonus[id]] === "number", n && n.bonus);
   }
-  ok("combat_aim 归战斗列(col 1)", Data.Tech.colOf(Data.Tech.byId("combat_aim")) === 1);
-  ok("smelt_1 归工业列(col 2)", Data.Tech.colOf(Data.Tech.byId("smelt_1")) === 2);
-  ok("hop_1 归后勤列(col 3)", Data.Tech.colOf(Data.Tech.byId("hop_1")) === 3);
+  ok("combat_aim 归战斗线", Data.Tech.lineOf(Data.Tech.byId("combat_aim")) === "combat");
+  ok("smelt_1 归制造线", Data.Tech.lineOf(Data.Tech.byId("smelt_1")) === "industry");
+  ok("hop_1 归后勤线", Data.Tech.lineOf(Data.Tech.byId("hop_1")) === "logistics");
   const bn = Data.Tech.byId("bounty_1");
   ok("bounty_1 前置 combat_squad_1 Lv1", bn.requires.length === 1 && bn.requires[0].id === "combat_squad_1" && bn.requires[0].level === 1, bn.requires);
   ok("combat_aim 前置 combat_squad_1 Lv1", Data.Tech.byId("combat_aim").requires[0].id === "combat_squad_1");
@@ -106,11 +117,11 @@ console.log("[③ 门禁 / 推进 / 取消续研]");
   st.tech.levels.combat_squad_1 = 1; st.res.credits = 1e9;
   const v1 = Tech.canStart(st, "bounty_1");
   ok("bounty_1 前置满足可研究", v1.ok === true, v1);
-  const r = Tech.start(st, "bounty_1", 0);   // startedAt=0, endsAt=3,600×1000×1.4=5,040,000
+  const r = Tech.start(st, "bounty_1", 0);   // startedAt=0, endsAt=2,417.3×1000×1.4=3,384,220（bounty_1 = 1 代 combat rank 1.1 首级）
   ok("开始研究 bounty_1", r.ok === true, r);
-  const c = Tech.cancel(st, 2_000_000, "bounty_1");   // reached ≈ 2e6/5.04e6 ≈ 0.397
+  const c = Tech.cancel(st, 2_000_000, "bounty_1");   // reached ≈ 2e6/3.384e6 ≈ 0.591
   ok("取消保留进度", c.ok && (st.tech.prog.bounty_1 || 0) > 0.3, c);
-  const r2 = Tech.start(st, "bounty_1", 2_000_000);   // base 接 prog（约 0.397）
+  const r2 = Tech.start(st, "bounty_1", 2_000_000);   // base 接 prog（约 0.591）
   ok("取消后续研成功（base 接 prog）", r2.ok === true && r2.base > 0.3, r2);
   Tech.cancel(st, 2_000_000, "bounty_1");
   st.tech.active = { id: "bounty_1", targetLevel: 1, base: 0, startedAt: -1000, endsAt: -1 };
@@ -229,10 +240,69 @@ console.log("[⑧ 集成·命中 / 赏金]");
   ok("精准瞄准 L3 提升激光命中", hcHit > hcNo + 1e-9, { hcNo, hcHit });
 
   const pB = Combat.prepareNode(mkCombat({}), nid);
-  const dropNo = pB.dropCredits;
+  const dropNo = pB.creditsPerWave;
   const pBn = Combat.prepareNode(mkCombat({ bounty_1: 3 }), nid);
-  const dropYes = pBn.dropCredits;
+  const dropYes = pBn.creditsPerWave;
   ok("战利品协议 L3 让赏金 ×1.30", approx(dropYes / dropNo, 1.30, 1e-6), { dropNo, dropYes, ratio: dropYes / dropNo });
+}
+
+// ---------- ⑨ 2026-12-04：功能线标签 / 循环研究 / 外交线 ----------
+console.log("[⑨ 功能线 / 循环研究 / 外交]");
+{
+  const T = Data.Tech;
+  ok("功能线 8 条", T.LINES.length === 8);
+  const byLine = {};
+  for (const n of T.all()) { const k = T.lineOf(n); byLine[k] = (byLine[k] || 0) + 1; }
+  ok("每条线都有节点", T.LINES.every(l => (byLine[l.key] || 0) > 0), byLine);
+  ok("外交线 6 节点", (byLine.diplomacy || 0) === 6);
+  // 分层：同线前置的层号必须严格小于后继（否则画布上的连线会反向/自环）
+  const badTier = [];
+  for (const n of T.all()) {
+    for (const r of (n.requires || [])) {
+      const p = T.byId(r.id);
+      if (!p) continue;
+      if (T.lineOf(p) !== T.lineOf(n)) continue;
+      if (T.tierOf(p) >= T.tierOf(n)) badTier.push(n.id);
+    }
+  }
+  ok("同线前置层级严格递增", badTier.length === 0, badTier);
+
+  // 循环研究：五条 / 首级基准 / ×1.1 / 等级无上限
+  ok("循环 5 条", T.CYCLE.length === 5);
+  const d1 = T.cycleDurationSec("cycle_weapon", 1);
+  const d2 = T.cycleDurationSec("cycle_weapon", 2);
+  const d10 = T.cycleDurationSec("cycle_weapon", 10);
+  ok("循环首级 = CYCLE_BASE_SEC", approx(d1, T.CYCLE_BASE_SEC), d1);
+  ok("循环每级 ×1.1", approx(d2 / d1, 1.1, 1e-9), d2 / d1);
+  ok("循环第 10 级 = base×1.1^9", approx(d10, T.CYCLE_BASE_SEC * Math.pow(1.1, 9), 1e-6), d10);
+  ok("循环成本随时长（5 星币/秒）", T.cycleCostOf("cycle_weapon", 1) === Math.round(d1 * T.CYCLE_CREDITS_PER_SEC));
+
+  // 循环等级并入既有乘区（不做第二套）
+  const st = state0();
+  Tech.ensure(st);
+  st.tech.cycle.cycle_weapon = 10;
+  ok("循环武器 Lv.10 → 全武器 ×1.05", approx(Tech.allWeaponMult(st), 1.05, 1e-9), Tech.allWeaponMult(st));
+  const stD = state0(); Tech.ensure(stD);
+  stD.tech.cycle.cycle_defense = 20;
+  ok("循环防御 Lv.20 → 三围 ×1.10", approx(Tech.tierHpMult(stD), 1.10, 1e-9), Tech.tierHpMult(stD));
+
+  // 解锁门（累计科研时长）
+  const stG = state0(); Tech.ensure(stG);
+  stG.tech.researchSec = 0;
+  ok("累计科研 0 → 循环未解锁", Tech.cycleUnlocked(stG) === false);
+  stG.tech.researchSec = T.CYCLE_UNLOCK_SEC;
+  ok("累计科研达门 → 循环解锁", Tech.cycleUnlocked(stG) === true);
+
+  // 外交线四乘区（与 bonusSum 同组纯加法一致）
+  const st2 = state0(); Tech.ensure(st2);
+  st2.tech.levels.dip_contact = 1;    // dipRep +5%
+  st2.tech.levels.dip_contract = 3;   // dipCredit +12%
+  st2.tech.levels.dip_market = 3;     // dipDiscount -9%
+  st2.tech.levels.dip_pressure = 2;   // dipCd -20%
+  ok("外交：委托声望 ×1.05", approx(Tech.dipRepMult(st2), 1.05, 1e-9), Tech.dipRepMult(st2));
+  ok("外交：委托星币 ×1.12", approx(Tech.dipCreditMult(st2), 1.12, 1e-9), Tech.dipCreditMult(st2));
+  ok("外交：商店售价 ×0.91", approx(Tech.shopPriceMult(st2), 0.91, 1e-9), Tech.shopPriceMult(st2));
+  ok("外交：补单间隔 ×0.80", approx(Tech.questCdMult(st2), 0.80, 1e-9), Tech.questCdMult(st2));
 }
 
 console.log("\n== 汇总 ==");

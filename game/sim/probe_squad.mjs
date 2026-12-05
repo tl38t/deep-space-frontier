@@ -254,7 +254,7 @@ Settle.settle(stLo, Date.now());
 const bLo = stLo.battles[RAID_NODE];
 ok(!!bLo && bLo.waves === 0 && bLo.credits === 0, "无武器剿匪 → 0 波 0 星币（不是挂机白拿钱）");
 
-// 8) 每波掉落按据点 iskMult 缩放（0.0 据点 ÷ 高安据点 与两者 iskMult 之比一致）
+// 8) 星币按 1 代逐杀口径：本波编队期望 = Σ敌舰 iskDrop × 据点悬赏倍率（band5 的敌舰更贵、倍率更高）
 const hiRaid = all.find(r => r.raid.band === 1);
 const loRaid = all.filter(r => r.raid.band === 5).sort((a, b) => b.raid.iskMult - a.raid.iskMult)[0];
 ok(!!hiRaid && !!loRaid, "找到高安常规与 0.0 据点", (hiRaid ? hiRaid.raid.name : "-") + " / " + (loRaid ? loRaid.raid.name : "-"));
@@ -264,10 +264,16 @@ Dispatch.assign(stA, "a", "combat", { nodeId: hiRaid.nodeId });
 Dispatch.assign(stB, "a", "combat", { nodeId: loRaid.nodeId });
 const PA = Combat.prepareNode(stA, hiRaid.nodeId);
 const PB = Combat.prepareNode(stB, loRaid.nodeId);
-const wantRatio = loRaid.raid.iskMult / hiRaid.raid.iskMult;
-ok(!!PA && !!PB && Math.abs(PB.dropCredits / PA.dropCredits - wantRatio) < 1e-6,
-  "每波掉落 = 据点 iskMult 缩放：" + PB.dropCredits.toFixed(1) + " ÷ " + PA.dropCredits.toFixed(1) +
-  " = " + (PB.dropCredits / PA.dropCredits).toFixed(3) + "（应 " + wantRatio.toFixed(3) + "）");
+// 逐杀口径下「每波」= 该编队全部敌舰的 iskDrop 之和 × 悬赏倍率（成员信用加成此时为 1）。
+function fleetIsk(P, raid) {
+  const Pir = window.NSK.Data.Pirates;
+  return P.fleet.ships.reduce((a, s) => a + Pir.iskDropOf(P.band, s.kind || "normal", raid.faction), 0) * raid.iskMult;
+}
+const wantA = fleetIsk(PA, hiRaid.raid), wantB = fleetIsk(PB, loRaid.raid);
+ok(Math.abs(PA.creditsPerWave - wantA) < 1e-6 && Math.abs(PB.creditsPerWave - wantB) < 1e-6,
+  "每波星币 = Σ敌舰 iskDrop × 悬赏倍率：" + PA.creditsPerWave.toFixed(0) + " / " + PB.creditsPerWave.toFixed(0));
+ok(PB.creditsPerWave > PA.creditsPerWave * 8,
+  "0.0 据点每波星币远高于高安（" + PB.creditsPerWave.toFixed(0) + " vs " + PA.creditsPerWave.toFixed(0) + "）");
 // 高档据点血更厚（band 更高 → 1 代 ENEMY_DATABASE 档位更高）
 ok(PB.fleetHp > PA.fleetHp, "0.0 编队血量 > 高安（" + PB.fleetHp + " / " + PA.fleetHp + "）");
 

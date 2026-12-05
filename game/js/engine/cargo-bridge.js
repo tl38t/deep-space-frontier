@@ -67,9 +67,14 @@
   // 2026-11-28：T2 弹药不再折算成 ×1.2 数量，改为真发 T2 实例栈（1 代原式）。
   // 1 代 T2 的 dmgMult/hitMult 独立乘区在战斗引擎里生效（×1.1），不再压扁成数量。
   const IMPLANT_REP = 200;          // 脑插折算功勋（提议值待标定）
-  // 1 代 ISK → 本作 credits 换算比：与 data/planets.js 同一锚点
-  // （1 代最低档行星部署费 138000 ISK ↔ 本作统一部署费 3000 credits ⇒ ÷46）
-  const ISK_TO_CREDITS = 46;
+  // 1 代 ISK → 本作 credits 换算比。★ 2026-12-04：唯一真源改为 data/resources.js 的
+  //   ISK_TO_CREDITS（由「1 代行星部署 138,000 ISK ↔ 本作统一 3,000 星币」推出），
+  //   本文件不再单独硬编码，避免两处漂移。
+  const ISK_TO_CREDITS = (function () {
+    const R = (typeof window !== "undefined" && window.NSK && window.NSK.Data) ? window.NSK.Data.Resources : null;
+    const v = R ? Number(R.ISK_TO_CREDITS) : NaN;
+    return (v > 0) ? v : 46;
+  })();
 
   // 未映射 id 的观测点（正常应为空；非空说明 cargo.js 池子里出现了本表没覆盖的资源）
   const unmapped = Object.create(null);
@@ -275,7 +280,7 @@
     return n;
   }
 
-  function drawKills(state, kills, faction, rng, salvageEff) {
+  function drawKills(state, kills, faction, rng, salvageEff, dropMult) {
     const fn = (typeof rng === "function") ? rng : Math.random;
     const out = { total: 0, bySize: { S: 0, M: 0, L: 0, XL: 0 }, clipped: 0 };
     if (!state || !state.res || !kills) return out;
@@ -283,10 +288,14 @@
     // ★ 2026-11-27 打捞臂被动：1 代 data/cargo.js:539 同一句
     //   chance = min(baseChance × (1 + ΣsalvageEfficiency), 0.5)
     //   上限 50% 只对「被放大后的值」生效，所以基础掉率低的档位永远到不了上限（1 代原样）。
+    // ★ 12-04 精英难度：1 代 cargo.js:537 的 em 乘在**基础掉率**上、且在打捞放大与 50% 封顶之前
+    //   （`baseChance = CARGO_DROP_CHANCE[kind] * em; chance = min(baseChance*(1+salvage), 0.5)`）。
+    //   顺序不能调：先乘 em 再封顶，与先封顶再乘 em 的结果不同（前者更接近 1 代）。
     const se = Math.max(0, Number(salvageEff) || 0);
+    const em = (Number(dropMult) > 0) ? Number(dropMult) : 1;
     const chance = {};
     for (const k of ["normal", "elite", "boss"]) {
-      chance[k] = Math.min((base[k] || 0) * (1 + se), 0.5);
+      chance[k] = Math.min((base[k] || 0) * em * (1 + se), 0.5);
     }
     const specAll = (typeof CARGO_CLASS_SIZES !== "undefined") ? CARGO_CLASS_SIZES : null;
     for (const kind of ["normal", "elite", "boss"]) {

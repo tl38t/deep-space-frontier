@@ -275,9 +275,39 @@
     return out;
   }
 
-  // 分档概率（2026-12-01 用户拍板）：触发后 60% 普通 / 30% 稀有 / 10% 罕见，档内等概率。
-  // 档位只是「概率层」，往数组里塞事件不会改变 60/30/10 —— 便于后续扩事件。
-  const TIERS = [["normal", 0.60], ["rare", 0.30], ["ultra", 0.10]];
+  // ================================================================
+  // 事件三档（2026-12-04 用户拍板的口径，取代 12-01 版「档内等概率」）
+  //   · 档概率是**绝对值**：普通 60% / 稀有 30% / 罕见 10%。
+  //   · 某档池里没有事件时，那份概率**回落到普通**，不摊给别的档 ——
+  //     若按「按现存档重新归一」算，只有普通+罕见的池会变成 85.7%/14.3%，
+  //     「罕见」就不再是 10% 了。这里保证：罕见永远只拿 10%。
+  //   · 档内按 weight 加权（weight = 档内相对权重，不再是全池权重）。
+  //     全档 weight 都为 1 时等价于「档内等概率」，与 12-01 的行为一致。
+  //   · 唯一事件（unique）**只允许在罕见档**：tierOf() 会把它强制算作 ultra 并告警。
+  //     它若按 60% 的频次出现，全游戏唯一的东西就毁了（见 uniqueLocked 上方注释）。
+  // ================================================================
+  const TIER_ORDER = ["normal", "rare", "ultra"];
+  const TIER_SHARE = { normal: 0.60, rare: 0.30, ultra: 0.10 };
+  const TIER_CN = { normal: "普通", rare: "稀有", ultra: "罕见" };
+  // 未声明 tier 的旧事件按「普通」计；唯一事件一律按「罕见」计（写错档也要拉回来）。
+  function tierOf(e) {
+    if (!e) return "normal";
+    if (e.unique) return "ultra";
+    return e.tier || "normal";
+  }
+  // 唯一事件写成非 ultra 是数据错误：强制按罕见处理，但要在控制台喊一声，别让它静默通过。
+  function auditTiers(list) {
+    if (typeof console === "undefined" || !console.warn) return 0;
+    let n = 0;
+    for (const e of (list || [])) {
+      if (e && e.unique && e.tier !== "ultra") {
+        n++;
+        console.warn("[Narrative] 唯一事件必须写 tier:\"ultra\"，已按罕见处理：" + e.id
+          + "（当前 tier=" + (e.tier || "未声明") + "）");
+      }
+    }
+    return n;
+  }
   function memberSecLevel(state, member) {
     const a = member && member.assignment;
     if (!a || !a.nodeId || !state || !state.starMap) return null;
@@ -288,7 +318,7 @@
   // 按 activity 抽取（确定性 rng）。
   // · chainOnly 事件不进随机池（只由上一阶段成功接续）。
   // · secLevels 白名单按成员所在星域 secLevel 过滤（低安/00 海盗事件）。
-  // · 有 tier 字段的活动走分档；无 tier 的旧活动保留纯 weight，向后兼容。
+  // · 档位一律按三档制：先掷档（60/30/10），档内按 weight 加权。见 TIER_SHARE 上方注释。
   function pick(activity, rng, state, member) {
     if (!rng) return null;
     const sec = memberSecLevel(state, member);
@@ -302,18 +332,46 @@
       && (!e.secLevels || (sec && e.secLevels.indexOf(sec) >= 0))
       && !(e.unique && uniqueLocked(state, e.unique)));
     if (!pool.length) return null;
-    const tiered = pool.some(e => e.tier);
-    if (!tiered) {
-      let total = 0; for (const e of pool) total += e.weight;
-      let r = rng() * total;
-      for (const e of pool) { r -= e.weight; if (r <= 0) return e; }
-      return pool[pool.length - 1];
+
+    // 先分桶。唯一事件都在 ultra，rare 档可能为空 —— 空档见下方回落逻辑。
+    const bands = { normal: [], rare: [], ultra: [] };
+    for (const e of pool) bands[tierOf(e)].push(e);
+    const hasNormal = bands.normal.length > 0;
+    const hasRare = bands.rare.length > 0;
+    const hasUltra = bands.ultra.length > 0;
+
+    // 单档池（现存的 combat/train/explore/refine… 只有普通事件）：不掷档位、只掷权重，
+    //   行为与「纯 weight 加权」完全一致，也不多消耗一次 rng。
+    let tier;
+    if (hasNormal && !hasRare && !hasUltra) tier = "normal";
+    else if (!hasNormal && hasRare && !hasUltra) tier = "rare";
+    else if (!hasNormal && !hasRare && hasUltra) tier = "ultra";
+    else {
+      const r = rng();
+      tier = (r < TIER_SHARE.normal) ? "normal"
+        : (r < TIER_SHARE.normal + TIER_SHARE.rare) ? "rare" : "ultra";
+      // 抽到空档 → 回落到普通（普通是这个回落的兜底档，除非它本身也空）
+      if (!bands[tier].length) tier = hasNormal ? "normal" : (hasRare ? "rare" : "ultra");
     }
-    let r = rng(), acc = 0, tier = "ultra";
-    for (const t of TIERS) { acc += t[1]; if (r <= acc) { tier = t[0]; break; } }
-    const sub = pool.filter(e => (e.tier || "normal") === tier);
-    const use = sub.length ? sub : pool;
-    return use[Math.floor(rng() * use.length) % use.length];
+    return weightPick(bands[tier], rng);
+  }
+
+  // 档内抽取：weight 是档内相对权重；权重全 0 时退化为等概率（防退化成永远抽第一条）。
+  function weightPick(list, rng) {
+    if (!list || !list.length) return null;
+    let total = 0;
+    for (const e of list) { const w = Number(e.weight); if (w > 0) total += w; }
+    if (!(total > 0)) return list[Math.floor(rng() * list.length) % list.length];
+    let r = rng() * total;
+    let last = null;
+    for (const e of list) {
+      const w = Number(e.weight);
+      if (!(w > 0)) continue;
+      last = e;
+      r -= w;
+      if (r <= 0) return e;
+    }
+    return last;
   }
 
   // 门槛报错要把 id 翻成中文名（2026-12-02）：玩家不该在按钮提示里看到 vein_guide 这种内部键。
@@ -686,12 +744,17 @@
       if (!e || !e.id || BY_ID[e.id]) continue;
       EVENTS.push(e); BY_ID[e.id] = e; n++;
     }
+    if (n) auditTiers(list);
     return n;
   }
+
+  // 启动自检：events.js 自带的那批事件里若把 unique 写成非罕见，先喊一声（mining-events 注册时另查）。
+  auditTiers(EVENTS);
 
   return {
     EVENTS, pick, applyEvent, resolveOption, applyDeltas, applySkill,
     checkRequire, findById, byActivity, countsByActivity,
-    chanceOf, interpolate, registerEvents, TIERS,
+    chanceOf, interpolate, registerEvents,
+    TIER_ORDER, TIER_SHARE, TIER_CN, tierOf, auditTiers,
   };
 });

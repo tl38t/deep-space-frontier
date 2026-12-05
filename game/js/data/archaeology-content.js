@@ -27,8 +27,13 @@
 })(typeof self !== "undefined" ? self : this, function () {
   "use strict";
 
-  // ISK→星币锚点（与 cargo-bridge 的 ISK_TO_CREDITS 同式，1 代最低档部署费 138000 ISK ↔ 3000 credits）
-  const ISK_TO_CREDITS = 1 / 46;
+  // ISK→星币锚点。★ 2026-12-04：唯一真源改为 data/resources.js 的 ISK_TO_CREDITS
+  //   （1 代最低档部署费 138000 ISK ↔ 3000 credits），本文件不再单独硬编码。
+  const ISK_TO_CREDITS = (function () {
+    const R = (typeof window !== "undefined" && window.NSK && window.NSK.Data) ? window.NSK.Data.Resources : null;
+    const v = R ? Number(R.ISK_TO_CREDITS) : NaN;
+    return (v > 0) ? (1 / v) : (1 / 46);
+  })();
   const isk = (n) => Math.max(1, Math.round(n * ISK_TO_CREDITS));
 
   // ---- 五档基础率（1 代 ARCHAEOLOGY_TIERS，1:1 对应本作 band 1-5）----

@@ -19,6 +19,28 @@
 })(typeof self !== "undefined" ? self : this, function () {
   "use strict";
 
+  // ================================================================
+  // ★ 2026-12-04：1 代 ISK → 本作星币 的**唯一汇率出口**
+  // ----------------------------------------------------------------
+  // 来历（不是拍出来的）：1 代最低档行星部署费 138,000 ISK  ↔  本作统一部署费 3,000 星币
+  //   ⇒ 138000 / 3000 = 46，即 **46 ISK = 1 星币**。
+  // 本文件是资源/经济数据的最底层（index.html 最先加载），故汇率放这里做单一真源。
+  //
+  // ⚠️ 凡是「数值取自 1 代 isk/iskDrop/constructionCost.isk」的星币，
+  //    **必须**除以本汇率再落库；否则相对本作自建价（模块 4,000 / 部署 3,000）会贵 46 倍。
+  //    已知必须换算的位置：
+  //      · 战斗星币 —— engine/combat.js creditDropOf / prepareNode（逐杀 iskDrop）
+  //      · 击杀任务 —— data/factions.js killCreditsOf（iskDrop × 40）
+  //      · 舰船强化星币 —— engine/ship-enhancement.js getCost（1 代 SHIP_ENHANCEMENT_ISK_BY_TIER）
+  //      · 打捞回收 —— engine/cargo-bridge.js ISK_TO_CREDITS（读本常量）
+  //      · 考古 —— data/archaeology-content.js isk()
+  // 本作**自建**价（结构舱 MODULE_BUILD_COST、科技 tech.js cost、装备蓝图 BLUEPRINT_PRICE_BY_BAND）
+  //   与 1 代 ISK 无对应关系，**不走**本换算。
+  // ================================================================
+  const ISK_TO_CREDITS = 46;
+  // 1 代 ISK 金额 → 本作星币（四舍五入，最小 0；调用方自行决定是否兜底 1）
+  function iskToCredits(n) { return Math.round((Number(n) || 0) / ISK_TO_CREDITS); }
+
   // 顶层资源（HUD 常驻）
   //   ⚠️ 2026-12-01 两套账彻底分离（1 代 core/actions.js:211 原式）：
   //     · 声望 = 每势力独立的 state.factions[].rep（八档门槛，见 data/reputation.js），**不可花费**；
@@ -428,5 +450,5 @@
     "planet_lava", "planet_gas", "planet_ice", "planet_plasma", "planet_bio", "planet_mag",
     "ga_moon", "pt_moon", "hf_moon", "os_moon", "pm_moon", "rb_moon"];
 
-  return { TOP, ORE, GAS, MINERAL, MOON_ORE, COMPONENT, BLUEPRINT, AMMO, PLANET, TACTIC, TITAN, CARGO, COSMIC, CHIP, DS_MAT, dsMatKey, ENC, encKey, deepDataKey, ALL, HUD_ORDER, startingResources, meta };
+  return { TOP, ORE, GAS, MINERAL, MOON_ORE, COMPONENT, BLUEPRINT, AMMO, PLANET, TACTIC, TITAN, CARGO, COSMIC, CHIP, DS_MAT, dsMatKey, ENC, encKey, deepDataKey, ALL, HUD_ORDER, startingResources, meta, ISK_TO_CREDITS, iskToCredits };
 });

@@ -197,6 +197,18 @@
     return Array.isArray(state && state.ownedBlueprints) && state.ownedBlueprints.indexOf(key) >= 0;
   }
 
+  // 实际售价（2026-12-04 外交线「市场准入」乘区）
+  //   只折售价，不动声望门槛 / 舰基等级 / 已拥有判定；下限 1（折扣再深也不会白送）。
+  //   check / buy 必须共用同一函数 —— 否则会出现「按钮亮着但买不动」。
+  function priceOf(state, item) {
+    if (!item) return 0;
+    const base = Math.max(0, Number(item.price) || 0);
+    const N = G();
+    const Th = (N && N.Engine) ? N.Engine.Tech : null;
+    const m = (Th && Th.shopPriceMult) ? Th.shopPriceMult(state) : 1;
+    return Math.max(1, Math.round(base * m));
+  }
+
   // 单件可购性判定（UI 显示与 buy 共用同一套规则，避免「按钮亮着但买不动」）
   //   → { ok, why, tone } tone: "ok" | "owned" | "lock"
   function check(state, item) {
@@ -209,7 +221,7 @@
     if (item.kind === "ship" && item.bodyLevel > ((state && state.base && state.base.bodyLevel) || 0))
       return { ok: false, why: "需舰基 Lv." + (item.bodyLevel + 1), tone: "lock" };
     const have = balanceOf(state, item);
-    if (have < item.price) return { ok: false, why: curMeta(item.currency).name + "不足", tone: "lock" };
+    if (have < priceOf(state, item)) return { ok: false, why: curMeta(item.currency).name + "不足", tone: "lock" };
     return { ok: true, why: "购买", tone: "ok" };
   }
 
@@ -232,12 +244,13 @@
       if (body < it.bodyLevel) return { ok: false, item: it, err: "舰基核心等级不足（需 Lv." + (it.bodyLevel + 1) + "）" };
     }
     const have = balanceOf(state, it);
-    if (have < it.price) {
-      return { ok: false, item: it, err: curMeta(it.currency).name + "不足（需 " + it.price + "，当前 " + Math.floor(have) + "）" };
+    const paid = priceOf(state, it);
+    if (have < paid) {
+      return { ok: false, item: it, err: curMeta(it.currency).name + "不足（需 " + paid + "，当前 " + Math.floor(have) + "）" };
     }
-    if (!spend(state, it, it.price)) return { ok: false, item: it, err: "账目异常，扣款失败" };
+    if (!spend(state, it, paid)) return { ok: false, item: it, err: "账目异常，扣款失败" };
     state.ownedBlueprints.push(it.key);
-    return { ok: true, item: it, paid: it.price, currency: it.currency };
+    return { ok: true, item: it, paid: paid, currency: it.currency };
   }
 
   // —— 老档迁移 A（设计稿 §3，一次性回落，幂等，不升 STATE_VERSION）——
@@ -256,6 +269,6 @@
 
   return {
     SUSPENDED, NEUTRAL_HOME,
-    items, catalog, check, buy, migrate, relationOf, curMeta, relText, balanceOf,
+    items, catalog, check, buy, migrate, relationOf, curMeta, relText, balanceOf, priceOf,
   };
 });

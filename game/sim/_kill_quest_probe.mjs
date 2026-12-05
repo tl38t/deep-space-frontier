@@ -19,9 +19,12 @@ let FAILS = 0, N = 0;
 const ok = (c, m) => { N++; console.log((c ? "PASS  " : "FAIL  ") + m); if (!c) FAILS++; };
 const eq = (a, b, m) => ok(a === b, m + "  [实际 " + a + " / 期望 " + b + "]");
 
-// ---------- A. 星币逐值 = iskDrop × 40 × 难度系数 ----------
+// ---------- A. 星币逐值 = iskDrop × 40 × 难度系数 ÷ 46 ----------
+// ★ 2026-12-04：iskDrop 是 1 代 ISK，必须 ÷46 换成本作星币（data/resources.js ISK_TO_CREDITS）。
+//   旧断言编码的是「直接当星币用」的口径，与真实战斗收益（band1 一轮 670 星币）差 46 倍。
 console.log("\n[A] killCreditsOf 逐值（band × 难度档）");
 const DIFFS = ["D", "C", "B", "A", "S"];
+const RATE = 46;
 const iskOf = (b) => {
   const fl = Pirates.fleetFor(b, "angel");
   const nm = fl && fl.ships && fl.ships.find(s => s.kind === "normal");
@@ -30,8 +33,8 @@ const iskOf = (b) => {
 for (let b = 1; b <= 7; b++) {
   const isk = iskOf(b);
   for (const d of DIFFS) {
-    const exp = Math.max(1, Math.round(isk * F.KILL_QTY * F.KILL_CREDIT_MULT[d]));
-    eq(F.killCreditsOf(b, d), exp, "band" + b + " " + d + " = " + isk + "×40×" + F.KILL_CREDIT_MULT[d]);
+    const exp = Math.max(1, Math.round(isk * F.KILL_QTY * F.KILL_CREDIT_MULT[d] / RATE));
+    eq(F.killCreditsOf(b, d), exp, "band" + b + " " + d + " = " + isk + "×40×" + F.KILL_CREDIT_MULT[d] + "÷" + RATE);
   }
 }
 eq(F.KILL_QTY, 40, "qty 统一 40");

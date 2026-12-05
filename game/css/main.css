@@ -756,6 +756,40 @@ button:disabled { transform: none; }
 .raid-diff-preview { flex:1 1 100%; color:#8399a2; font-size:10px; line-height:1.5; }
 .raid-diff-preview i { color:var(--warn); font-style:normal; }
 @media (hover:none) { .raid-diff-btn:active:not(:disabled) { background:rgba(79,196,211,.3); } }
+
+/* ★ 12-04 掉落预览（折叠面板；数据来自 Engine.Combat.combatDropPreview） */
+.raid-drop-preview { margin:10px 0 2px; border:1px solid rgba(79,196,211,.28); border-radius:5px;
+  background:rgba(10,20,30,.34); }
+.raid-drop-preview > summary { cursor:pointer; list-style:none; display:flex; align-items:baseline; gap:8px;
+  padding:8px 11px; border-radius:5px; }
+.raid-drop-preview > summary::-webkit-details-marker { display:none; }
+.raid-drop-preview > summary::before { content:"▸"; color:var(--acc); font-size:10px; }
+.raid-drop-preview[open] > summary::before { content:"▾"; }
+.raid-drop-preview[open] > summary { border-bottom:1px solid rgba(79,196,211,.2); border-radius:5px 5px 0 0; }
+.rdp-title { color:#cbdce0; font-size:11px; font-weight:600; }
+.rdp-sub { color:#7b9099; font-size:10px; }
+.raid-drop-preview > div { padding:8px 11px 10px; }
+.rdp-group-title { color:#9fd8e4; font-size:10px; font-weight:600; letter-spacing:.04em;
+  margin:6px 0 4px; }
+.rdp-group-title:first-child { margin-top:0; }
+.rdp-table { width:100%; border-collapse:collapse; font-size:10px; margin-bottom:4px; }
+.rdp-table th { text-align:left; color:#7b9099; font-weight:500; padding:3px 5px; white-space:nowrap;
+  border-bottom:1px solid rgba(255,255,255,.08); }
+.rdp-table td { padding:3px 5px; color:#b8cbd2; border-bottom:1px solid rgba(255,255,255,.04); }
+.rdp-table td:first-child { color:#d3e3e8; white-space:nowrap; }
+.rdp-table tr.rdp-boss td { color:#e8c98a; }
+.rdp-table td i.rdp-na { color:#5d7079; font-style:normal; }
+.rdp-table td.rdp-sub-cell { color:#6f858e; font-size:9px; border-bottom:none; padding-top:0; }
+.rdp-table td i.rdp-no { color:#4e6068; font-style:normal; font-size:9px; }
+.rdp-dim { color:#7b9099; font-size:10px; line-height:1.6; margin:4px 0; }
+.rdp-note { color:#8fa6ae; font-size:10px; line-height:1.6; margin-top:6px; padding-top:6px;
+  border-top:1px dashed rgba(255,255,255,.08); }
+.rdp-note.warn { color:var(--warn); border-top:none; padding-top:0; }
+.rdp-note b, .rdp-dim b { color:#d3e3e8; }
+@media (max-width:520px) {
+  .rdp-table { font-size:9.5px; }
+  .rdp-table th, .rdp-table td { padding:2px 3px; }
+}
 .ds-head { display:flex; align-items:baseline; justify-content:space-between; font-size:11px; margin-bottom:8px; }
 .ds-head b { color:#d6e8ea; }
 .ds-head span { color:#7c929b; font-size:10px; }
@@ -2213,6 +2247,77 @@ img.res-img { width: 1.15em; height: 1.15em; object-fit: contain; vertical-align
   background: rgba(214, 138, 74, .07); border-radius: 0 4px 4px 0;
   color: #c99a6c; font-size: 11px; line-height: 1.6; }
 .rt-d-note strong { color: #e9b57f; font-weight: 700; }
+
+/* ================================================================
+   科技页 2026-12-04 改版：功能线标签页 + PC 横排 / 手机竖排 + 循环研究
+   · 标签栏横向可滚动（手机上 9 个 tab 一定放不下，别折行 —— 折行会把画布顶下去）
+   · 每条线内部列 = 前置深度，PC 走绝对定位画布（.research-tree）
+   · 手机走 .rt-flow 单列流，节点用 .rt-node--flow 覆盖掉绝对定位
+   ================================================================ */
+.rt-tabs { display: flex; gap: 6px; margin: 8px 0 2px; padding: 2px 0 6px;
+  overflow-x: auto; overflow-y: hidden; -webkit-overflow-scrolling: touch;
+  border-bottom: 1px solid var(--line); }
+.rt-tabs::-webkit-scrollbar { height: 4px; }
+.rt-tabs::-webkit-scrollbar-thumb { background: #253a46; border-radius: 2px; }
+.rt-tab { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 6px;
+  padding: 7px 12px; border-radius: 7px 7px 0 0; cursor: pointer;
+  background: #0b151d; border: 1px solid var(--line); border-bottom: none;
+  color: #8fa6b6; font-size: 13px; font-weight: 600; letter-spacing: .5px;
+  border-top: 2px solid var(--rt-tab-c, #253a46); transition: color .12s, background .12s; }
+.rt-tab:hover { color: #d6e8f4; background: #101d27; }
+.rt-tab.on { color: #eaf6ff; background: #122530; box-shadow: inset 0 -2px 0 var(--acc); }
+.rt-tab-n { font-family: var(--font-tech); font-size: 10px; font-weight: 600;
+  letter-spacing: .5px; opacity: .62; }
+.rt-tab--cycle { border-top-color: #6a4f8c; }
+.rt-tab--cycle.on { box-shadow: inset 0 -2px 0 #a98bdd; }
+
+/* ---- 手机竖排：单列流 ---- */
+.rt-flow-wrap { margin-top: 8px; }
+.rt-flow { display: flex; flex-direction: column; gap: 4px; }
+.rt-flow-tier { display: flex; flex-direction: column; gap: 8px; }
+.rt-flow-tier-h { display: flex; align-items: baseline; gap: 8px; margin: 10px 0 2px;
+  padding-left: 8px; border-left: 3px solid var(--acc);
+  font-size: 12px; font-weight: 700; letter-spacing: 1px; color: #9fc4d8; }
+.rt-flow-tier-h span { font-family: var(--font-tech); font-size: 10px; font-weight: 600;
+  opacity: .55; letter-spacing: 1px; }
+.rt-flow-empty { padding: 18px; text-align: center; color: #5b7686; }
+
+/* 竖排节点：覆盖掉 .rt-node 的绝对定位与固定尺寸（style 属性此时为空） */
+.rt-node--flow { position: relative; left: auto !important; top: auto !important;
+  width: auto !important; height: auto !important; min-height: 72px;
+  padding: 10px 12px; gap: 3px; }
+.rt-node--flow .rt-node-name { white-space: normal; }
+.rt-node--flow .rt-node-sub,
+.rt-node--flow .rt-node-eff { white-space: normal; }
+.rt-node-pre { margin-top: 3px; font-size: 10px; color: #6f8798; line-height: 1.5; }
+.rt-node--locked .rt-node-pre { color: #556a78; }
+
+/* ---- 循环研究 ∞ ---- */
+.rt-cycle-panel { margin-top: 8px; }
+.rt-cycle-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 10px; margin-top: 10px; }
+.rt-cycle-card { display: flex; gap: 10px; padding: 11px 12px; cursor: pointer;
+  background: #0c1a24; border: 1.5px solid #24404e; border-radius: 9px;
+  transition: transform .12s, box-shadow .12s, border-color .12s; }
+.rt-cycle-card:hover { transform: translateY(-1px); box-shadow: 0 4px 14px rgba(0,0,0,.55); border-color: #3d6f86; }
+.rt-cycle-card--active { border-color: #6ad0ff; background: #0f2f3b; animation: rt-node-pulse 1.8s infinite; }
+.rt-cycle-card--locked { background: #0a141a; border-color: #1f313b; }
+.rt-cycle-card--locked .rt-cycle-eff,
+.rt-cycle-card--locked .rt-cycle-sub { color: #5d7381; }
+.rt-cycle-ico { flex: 0 0 30px; font-size: 19px; line-height: 1.2; text-align: center;
+  color: #a98bdd; }
+.rt-cycle-body { min-width: 0; flex: 1; }
+.rt-cycle-name { display: flex; align-items: baseline; gap: 8px;
+  font-size: 13px; font-weight: 600; color: #dbe9f6; }
+.rt-cycle-lv { margin-left: auto; font-family: var(--font-tech); font-size: 11px;
+  color: #9fd0ff; letter-spacing: .5px; }
+.rt-cycle-eff { margin-top: 2px; font-size: 11px; color: #7fa9d6; }
+.rt-cycle-sub { margin-top: 4px; font-size: 10px; color: #6f8798; }
+.rt-modal-box--cycle { border-color: #4a3a63; }
+@media (max-width: 720px) {
+  .rt-cycle-grid { grid-template-columns: 1fr; }
+  .rt-pack-head { position: static !important; width: auto !important; margin-bottom: 6px; }
+}
 .research-active-top .btn, .research-active-top .sm { margin-left: auto; }
 
 /* 手机端：画布横向滚动时露出右侧渐隐，提示「还能往右拖」 */
@@ -2473,6 +2578,8 @@ img.res-img { width: 1.15em; height: 1.15em; object-fit: contain; vertical-align
 .shop-card-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .shop-price { color: #c2e9ec; font: 700 11px/1.2 var(--font-tech); white-space: nowrap; }
 .shop-price small { color: #7d9ba3; font-size: 9px; font-weight: 400; }
+/* 外交线「市场准入」折后价：原价划掉，折后价保持主色 */
+.shop-price-old { margin-left: 4px; color: #5f7683; font-size: 10px; font-weight: 400; }
 .shop-card-foot .sm { min-height: 28px; padding: 4px 10px; font-size: 10px; }
 .shop-state { padding: 3px 6px; border: 1px solid rgba(120,150,160,.35); border-radius: 2px;
   color: #8fa8b0; font: 600 9px/1.3 var(--font-tech); white-space: nowrap; }

@@ -38,6 +38,30 @@
   // （增强剂旧「逐舱段激活」经济参数已废弃；新系统见 engine/booster.js，瓶身由反应实验室制造。）
 
   let state = null;
+
+  // ── 存档体检（2026-12-04 技术债 #59）─────────────────────────────
+  //   以前存档写失败是全静默的：Store.save 返回 false、Persistence.save 还返回 true，
+  //   调用点又全都不看返回值 ⇒ 本地存储满了玩家也毫无察觉，直到重开游戏发现白玩。
+  //   现在 5 秒自动存档后读一次 saveStats()：失败就喊一次（不刷屏），
+  //   体积越过 256KB 软阈值也提示一次（那是「存档里混进大块异常数据」的信号）。
+  let saveFailWarned = false;      // 失败播报只在「从好变坏」时报一次，恢复后自动复位
+  let saveSizeWarned = false;      // 体积提示每局一次
+  function saveHealthCheck() {
+    const St = (Core && typeof Core.saveStats === "function") ? Core.saveStats() : null;
+    if (!St) return;
+    if (St.ok === false) {
+      if (!saveFailWarned) {
+        saveFailWarned = true;
+        toast("⚠ 存档写入失败：本地存储可能已满。请先到「设置 · 导出存档」备份，再清理浏览器空间");
+      }
+      return;
+    }
+    saveFailWarned = false;
+    if (St.nearLimit && !saveSizeWarned) {
+      saveSizeWarned = true;
+      toast("存档已涨到 " + St.kb + " KB（正常约 35KB），可能混入了异常数据；建议到「设置·导出存档」留个底");
+    }
+  }
   let tab = "starmap";
   let factionSubtab = "factions";
   let curSystem = null;      // 星系视图当前选中系统（独立 Tab）
@@ -465,8 +489,27 @@
         '<span class="dim">安全越低，海盗越强、剿匪赏金越丰</span></div>';
     }
 
+    // 画布外扩（2026-12-04 修「星图最外圈 orbit 出界」）：
+    //   行星轨道 = 72 + (i+1)*40 + rand()*10，第 3 颗最大 202，加半径 18 = 220，
+    //   而画布是 0..400（中心 200）—— 最外圈天体被裁掉一截，它下沿的名字（+size+13）
+    //   更是整块落在画布外看不见。月岩区上限 196 同理。
+    //   ⚠️ 不改 data/starmap.js 的生成公式：orbit 会写进 state.starMap.bodies，
+    //      改系数会让新档与旧档天体位置不一致（且可能改动 RNG 序列）。
+    //   这里只按真实外接半径把 viewBox 外扩，坐标一律不动，pad=0 时与改前逐像素相同。
+    //   外接半径 = 轨道 + 天体半径 + 名字/在岗徽章的余量（名字在下方 ~21、徽章在上方 ~16）。
+    let vbPad = 0;
+    for (const b of bodies) {
+      const r = b.orbit || 0;
+      if (!r) continue;
+      const halfW = (b.kind === "belt") ? Math.max(8, (b.size || 0) * 0.6) : 0;
+      const need = (b.kind === "belt") ? r + halfW + 22 : r + (b.size || 0) + 24;
+      if (need - 200 > vbPad) vbPad = need - 200;
+    }
+    vbPad = Math.ceil(vbPad);
+    const vb = (-vbPad) + " " + (-vbPad) + " " + (400 + vbPad * 2) + " " + (400 + vbPad * 2);
+
     // 主区：放大的星系图；右栏集中显示在岗成员与战斗据点情报。
-    html += '<div class="system-layout"><div class="system-main"><div class="system-wrap"><svg class="sys-svg" viewBox="0 0 400 400" preserveAspectRatio="xMidYMid meet">';
+    html += '<div class="system-layout"><div class="system-main"><div class="system-wrap"><svg class="sys-svg" viewBox="' + vb + '" preserveAspectRatio="xMidYMid meet">';
     for (const b of bodies) if (b.orbit > 0) html += '<circle cx="200" cy="200" r="' + b.orbit + '" class="orbit"/>';
     for (const b of bodies) {
       const col = kindColor(b.kind);
@@ -514,7 +557,7 @@
         const act0 = ' data-act="body:' + node.id + ":" + b.id + '"';
         html += '<g class="sys-body gas click"' + act0 + '>'
           + '<circle class="gas-hit" cx="' + gx.toFixed(1) + '" cy="' + gy.toFixed(1) + '" r="' + (b.size + 10) + '" fill="transparent"/>'
-          + sceneImageSvg(b.id, gx, gy, Math.min(60, b.size * 2.65), "assets/system-concepts/gas-cloud-concept.png", "gas-image")
+          + sceneImageSvg(b.id, gx, gy, Math.min(60, b.size * 2.65), "assets/system-concepts/gas-cloud-concept.webp", "gas-image")
           + labelHitRect(b.name, gx, gy + b.size + 18)
           + workerBadge(gx, gy + b.size + 35, bodyWorkers(node.id, b.id))
           + '<text class="sys-label" x="' + gx.toFixed(1) + '" y="' + (gy + b.size + 18).toFixed(1) + '" text-anchor="middle">' + esc(b.name) + "</text></g>";
@@ -528,7 +571,7 @@
         const drImageId = "derelict-" + b.id;
         html += '<g class="sys-body derelict click"' + act0 + ' transform="translate(' + x + "," + y + ')">'
           + '<circle class="derelict-hit" r="18" fill="transparent"/>'
-          + sceneImageSvg(drImageId, 0, 0, 36, "assets/system-concepts/derelict-field-concept.png", "derelict-image")
+          + sceneImageSvg(drImageId, 0, 0, 36, "assets/system-concepts/derelict-field-concept.webp", "derelict-image")
           + '<circle class="derelict-scan" r="16.5" fill="none"/>'
           + '<path class="derelict-orbit" d="M-17 -2 A17 17 0 0 1 -5 -16 M5 16 A17 17 0 0 1 17 2" fill="none"/>'
           + labelHitRect(b.name, 0, 29)
@@ -976,9 +1019,9 @@
     if (!body) return;
     const acts = bodyActs(body.kind);
     const sceneArt = {
-      belt: { src: "assets/system-concepts/asteroid-belt-concept.png", alt: "恒星周围的碎岩与矿尘带", stamp: "MINERAL FIELD" },
-      derelict: { src: "assets/system-concepts/derelict-field-concept.png", alt: "解体舰船及周边漂浮的金属残骸", stamp: "ARCHAEOLOGY SITE" },
-      gas: { src: "assets/system-concepts/gas-cloud-concept.png", alt: "青蓝色电离气云与发光丝带", stamp: "GAS SIGNATURE" },
+      belt: { src: "assets/system-concepts/asteroid-belt-concept.webp", alt: "恒星周围的碎岩与矿尘带", stamp: "MINERAL FIELD" },
+      derelict: { src: "assets/system-concepts/derelict-field-concept.webp", alt: "解体舰船及周边漂浮的金属残骸", stamp: "ARCHAEOLOGY SITE" },
+      gas: { src: "assets/system-concepts/gas-cloud-concept.webp", alt: "青蓝色电离气云与发光丝带", stamp: "GAS SIGNATURE" },
     }[body.kind];
     let html = '<div class="pop-body"><h3>' + esc(body.name) + ' <span class="tag">' + kindCN(body.kind) + "</span></h3>";
     if (sceneArt) html += '<div class="sys-scene-art"><img src="' + sceneArt.src + '" alt="' + sceneArt.alt + '" loading="lazy" decoding="async"><div class="sys-scene-stamp"><span>目标影像</span><b>' + sceneArt.stamp + '</b></div></div>';
@@ -2138,7 +2181,7 @@
     const artState = engaged ? "engaged" : "ready";
     const artEyebrow = engaged ? "FRIENDLY FLEET ENGAGED" : "HOSTILE SIGNAL";
     return '<div class="raid-keyart ' + artState + '">'
-      + '<img src="assets/system-concepts/raid-encounter-concept.png" alt="">'
+      + '<img src="assets/system-concepts/raid-encounter-concept.webp" alt="">'
       + '<div class="raid-keyart-stamp">' + raidSiteIconHtml(raid, "in-keyart") + '<i></i><span>' + artEyebrow + '</span></div>'
       + '<span class="raid-keyart-code">CONTACT / ' + esc(nodeId) + '</span>'
       + '<div class="raid-keyart-title"><small>RAIDER ENCOUNTER · THREAT BAND ' + String(raid.band).padStart(2, "0") + '</small>'
@@ -2183,8 +2226,116 @@
         ? '精英：敌 HP <i>×1.5</i> · 伤害 <i>×1.5</i> · 闪避 <i>×1.3</i> · 燃料 <i>×1.5</i> · 掉率 <i>×1.2</i> · 经验 <i>×1.5</i>'
         : '标准敌人强度 · 无额外加成') + '</div>'
       + '</div>';
-    if (dsTab) return tabsHtml + diffHtml + raidDeathspaceBody(nodeId, raid);
-    return tabsHtml + diffHtml + raidBeltBody(nodeId, raid);
+    if (dsTab) return tabsHtml + diffHtml + raidDeathspaceBody(nodeId, raid) + raidDropPreviewHtml(nodeId, true);
+    return tabsHtml + diffHtml + raidBeltBody(nodeId, raid) + raidDropPreviewHtml(nodeId, false);
+  }
+
+  // ★ 2026-12-04 掉落预览（照 1 代 combat-drop-preview 折叠面板的形态）：
+  //   数据全部来自 Engine.Combat.combatDropPreview，与真实结算同常量，UI 不自己算概率。
+  //   折叠时不渲染（details 关闭即不写 innerHTML），避免每次 refreshRaidDlg 都重算一遍。
+  function raidDropPreviewHtml(nodeId, dsTab) {
+    const CP = (Engine.Combat && Engine.Combat.combatDropPreview) ? Engine.Combat.combatDropPreview : null;
+    if (!CP) return "";
+    const pv = CP(state, nodeId, dsTab ? "ds" : "belt");
+    const head = '<summary><span class="rdp-title">掉落预览</span>'
+      + '<span class="rdp-sub">' + (pv && pv.valid
+        ? (pv.mode === "ds" ? "死亡空间 · 与实收同一张表" : "海盗星带 · 与实收同一张表")
+        : "数据不可用") + '</span></summary>';
+    let body = "";
+    const pct = function (v) {
+      if (v == null) return '<i class="rdp-na">—</i>';
+      const n = Number(v) || 0;
+      if (n <= 0) return '<i class="rdp-no">无</i>';
+      const p = n * 100;
+      const s = p >= 10 ? p.toFixed(0) : p >= 1 ? p.toFixed(1) : p.toFixed(2);
+      return s + "%";
+    };
+    const num = function (v, d) {
+      const n = Number(v) || 0;
+      return (Math.round(n * Math.pow(10, d)) / Math.pow(10, d)).toString();
+    };
+    if (!pv || !pv.valid) {
+      body = '<div class="rdp-note warn">⚠ 本据点没有可预览的掉落表（' + esc(pv ? (pv.reason || "unknown") : "engine-missing") + '）。</div>';
+      return '<details class="raid-drop-preview">' + head + body + '</details>';
+    }
+
+    if (pv.mode === "belt") {
+      // ★ 12-04：星币/战术材料改回 1 代逐杀口径后，「每波」不再是有效单位。
+      //   面板主口径改成「每轮 20 波期望」，下面再按舰种列出每艘敌舰的确定收益。
+      body += '<div class="rdp-group-title">每轮期望（' + pv.perRound.waves + ' 波，逐杀结算）</div>'
+        + '<table class="rdp-table"><thead><tr><th>项目</th><th>每轮 ' + pv.perRound.waves + ' 波</th></tr></thead><tbody>';
+      if (pv.perRound.credits == null) {
+        body += '<tr><td colspan="2"><i class="rdp-na">编队池数据缺失，无法折算</i></td></tr>';
+      } else {
+        const k = pv.perRound.kills;
+        body += '<tr><td>星币</td><td><b>' + fmt(pv.perRound.credits) + '</b></td></tr>'
+          + '<tr><td>' + esc(resName(pv.tacticKey)) + '</td><td><b>' + num(pv.perRound.tacticQty, 1) + '</b> 件</td></tr>'
+          + '<tr><td class="rdp-sub-cell" colspan="2">按 ' + num(k.normal, 1) + ' 艘普通 · ' + num(k.elite, 1) +
+          ' 艘精英 · 1 艘首领折算</td></tr>';
+      }
+      body += '</tbody></table>'
+        + '<div class="rdp-dim">星币已含悬赏倍率 ×' + num(pv.iskMult, 2) + '、战利品协议 ×' + num(pv.bountyMult, 2)
+        + (pv.elite ? '、精英难度 ×' + num(pv.dropMult, 2) : '') + ' 与当前在岗成员的信用加成。</div>';
+
+      body += '<div class="rdp-group-title">每次击杀（星币为实数，战术材料为期望件数）</div>'
+        + '<table class="rdp-table"><thead><tr><th>敌舰</th><th>星币</th><th>战术材料</th></tr></thead><tbody>';
+      for (const c of pv.channels) {
+        body += '<tr' + (c.kind === "boss" ? ' class="rdp-boss"' : '') + '><td>' + esc(c.label) + '</td>'
+          + '<td>' + fmt(c.credits) + '</td>'
+          + '<td>' + num(c.tactic, 2) + ' 件</td></tr>';
+      }
+      body += '</tbody></table>';
+
+      body += '<div class="rdp-group-title">逐杀稀有掉落（每次击杀该类型敌舰的期望）</div>'
+        + '<table class="rdp-table"><thead><tr><th>敌舰</th><th>潜能芯片</th><th>加密数据</th><th>静默蓝图</th><th>货柜</th><th>副本密钥</th></tr></thead><tbody>';
+      for (const c of pv.channels) {
+        body += '<tr' + (c.kind === "boss" ? ' class="rdp-boss"' : '') + '><td>' + esc(c.label) + '</td>'
+          + '<td>' + pct(c.chip) + '</td>'
+          + '<td>' + pct(c.enc) + '</td>'
+          + '<td>' + pct(c.bp) + '</td>'
+          + '<td>' + pct(c.cargo) + '</td>'
+          + '<td>' + pct(c.ticket) + '</td></tr>';
+      }
+      body += '</tbody></table>';
+      const meta = [];
+      if (pv.enc && pv.enc.key) meta.push("加密数据：<b>" + esc(resName(pv.enc.key)) + "</b>");
+      if (pv.bp) meta.push("静默蓝图：本安等装备池随机一件");
+      if (pv.ticket && pv.ticket.name) meta.push("副本密钥：<b>" + esc(pv.ticket.name) + "</b>");
+      if (meta.length) body += '<div class="rdp-dim">' + meta.join(" · ") + '</div>';
+      body += '<div class="rdp-note">货柜基础掉率可被「打捞臂」放大，上限 50%。'
+        + (pv.elite ? '精英难度：<b>全部掉落通道 + 星币 + 战术材料均 ×' + num(pv.dropMult, 2) + '</b>（1 代 getEliteDropMult 同口径），表内数值已含该倍率。' : '')
+        + '安等 band' + pv.band + (pv.enc ? '' : '：本安等不掉加密数据') + '。</div>';
+    } else {
+      body += '<div class="rdp-group-title">' + esc(pv.site.name) + ' · ' + pv.site.dedTier + '/10 · ' + pv.site.maxWave + ' 层</div>'
+        + '<table class="rdp-table"><thead><tr><th>项目</th><th>数值</th></tr></thead><tbody>'
+        + '<tr><td>每层功勋</td><td>' + num(pv.lp.perWave, 0) + ' 🎖</td></tr>'
+        + '<tr><td>全通奖励</td><td>' + num(pv.lp.clear, 0) + ' 🎖</td></tr>'
+        + '<tr><td>每本合计</td><td><b>' + num(pv.lp.perBook, 0) + ' 🎖</b></td></tr>'
+        + (pv.ticket ? '<tr><td>通行密钥</td><td>' + esc(pv.ticket.name || pv.ticket.key) + ' · 持有 ' + pv.ticket.have + '</td></tr>' : '')
+        + '</tbody></table>';
+
+      body += '<div class="rdp-group-title">逐层掉落（每层击破 BOSS 时结算）</div>'
+        + '<table class="rdp-table"><thead><tr><th>层</th><th>首领</th><th>' + esc(pv.cores.label || "校准核心") + '</th></tr></thead><tbody>';
+      for (let i = 0; i < pv.waves.length; i++) {
+        const w = pv.waves[i];
+        body += '<tr><td>' + (i + 1) + '</td><td>' + esc(w.name) + '</td><td>' + pct(w.coreChance) + '</td></tr>';
+      }
+      body += '</tbody></table>';
+      const notes = [];
+      notes.push("每本期望核心 " + num(pv.cores.sum, 2) + " 件");
+      notes.push("协议 " + pct(pv.protocol.chance) + "/层（每本期望 " + num(pv.protocol.expected, 2) + " 件）");
+      if (pv.titan) {
+        const parts = Object.keys(pv.titan).map(function (k) { return esc(resName(k)) + " ×" + pv.titan[k]; });
+        notes.push("泰坦材料（每本清场固定）：" + parts.join(" · "));
+      }
+      for (const p of pv.probes) {
+        notes.push(esc(resName(p.probe)) + "：首领 " + pct(p.bossChance) + " / 普通 " + pct(p.normalChance) + "（每次 ×" + p.qty + "）");
+      }
+      body += '<div class="rdp-dim">' + notes.join("<br>") + '</div>';
+      body += '<div class="rdp-note">副本内不结算星币与货柜，产出集中在功勋、核心、协议' + (pv.titan ? '与泰坦材料' : '') + '。'
+        + (pv.elite ? '精英难度已开：敌舰更强，<b>核心/协议掉落率 ×' + num(pv.dropMult, 2) + '</b>（表内已含）。' : '') + '</div>';
+    }
+    return '<details class="raid-drop-preview">' + head + body + '</details>';
   }
 
   // 原海盗星带派遣体（逻辑从 raidDispatchBody 原样拆出）
@@ -2388,77 +2539,66 @@
     return p(d.getHours()) + ":" + p(d.getMinutes());
   }
 
-  // 只读模型：把 state 算成 { regions, nodes(带 x/y), edges, width, height }，不写 state
-  // 多棵科技树（2026-11-29）：照 1 代 shell-render.js 的「同画布分区」——
-  // 每个 PACK 独占一段 Y 区，区头带标题，区内再按列排，**跨区不画连线**（1 代 :3576-3587）。
-  // 主树区起点 = 0，节点 y 从 RT.TOP(92) 起算，与改造前完全一致（零回归）。
-  function techTreeModel() {
+  // 只读模型：**一条功能线** → { line, nodes(带 x/y), edges, cols, width, height }，不写 state
+  // 2026-12-04 用户拍板：科技页由「一张画布堆两棵树」改成「功能线标签页」。
+  //   · 每条线内部**按前置深度分层**（列号 = tier），与 1 代按 era 分列同构：
+  //     era0 在最左、前置从左流向右，1 代 shell-render.js 的列序也是这个流向。
+  //   · 跨线前置（如 作战理论 ← 系统工程）不在本线画连线 —— 画了会从画布外飞进来；
+  //     详情面板照旧逐条列出前置与当前等级。
+  //   · 手机端不用这套坐标（见 rtFlowHtml），这里算出来只服务 PC。
+  let techLineKey = "combat";      // 当前标签页（模块级：重绘后保留）
+  let rtNarrowBound = false;
+
+  function rtIsNarrow() { return typeof window !== "undefined" && window.innerWidth <= 720; }
+
+  function techLineModel(key) {
     const T = Data.Tech;
-    const packs = (T && T.PACKS) ? T.PACKS : [{ key: "main", label: "主研究树", code: "MAIN", color: "#0d1c24" }];
-    const views = Engine.Tech.list(state, Date.now());
-
-    // 先按分区归组（缺省 main），保持 PACKS 顺序
-    const byPack = {};
-    for (const p of packs) byPack[p.key] = [];
+    const line = (T && T.lineDef) ? T.lineDef(key) : null;
+    const views = Engine.Tech.list(state, Date.now())
+      .filter(v => ((T && T.lineOf) ? T.lineOf(v.node) : "combat") === key);
+    const memo = {};
+    // 先算出每条节点的原始深度，再**压缩空层**：
+    //   跨线前置会把某些节点顶到 tier 1，若本线没有 tier 0 的根，第一列就空了。
+    //   空列在画布上是一整条「后续版本开放」的假象，手机端还会让「第 1 层」跳号。
+    //   压缩后层号 = 用到的深度按升序重编号，语义仍是「前置先后」，位置连续。
+    const rawTiers = [];
     for (const v of views) {
-      const pk = (T && T.packOf) ? T.packOf(v.node) : "main";
-      if (!byPack[pk]) byPack[pk] = [];
-      byPack[pk].push(v);
+      v.rawTier = (T && T.tierOf) ? T.tierOf(v.node, memo) : 0;
+      if (rawTiers.indexOf(v.rawTier) < 0) rawTiers.push(v.rawTier);
     }
-
+    rawTiers.sort((a, b) => a - b);
+    const tierMap = {};
+    rawTiers.forEach((t, i) => { tierMap[t] = i; });
+    let maxTier = 0;
+    for (const v of views) {
+      const tv = tierMap[v.rawTier] || 0;
+      v.tier = tv;
+      if (tv > maxTier) maxTier = tv;
+    }
+    const cols = views.length ? maxTier + 1 : 1;
     const nodes = [];
     const byId = {};
-    const regions = [];
-    let cursorY = 0;
-    let lastBottom = 0;
-    let maxCols = 1;
-
-    for (const p of packs) {
-      const list = byPack[p.key] || [];
-      const cols = (T && T.colsOf) ? T.colsOf(p.key) : ((T && T.COLS) ? T.COLS : []);
-      const regionTop = cursorY;
-      const bodyTop = regionTop + RT.TOP;      // RT.TOP 已含「区标题条 + 列头条」的高度
-      const rowCursor = {};
-
-      for (const v of list) {
-        const ci = (T && T.colOf) ? T.colOf(v.node) : 0;
-        const row = rowCursor[ci] || 0;
-        rowCursor[ci] = row + 1;
-        v.col = ci;
-        v.row = row;
-        v.pack = p.key;
-        v.x = RT.COL_X0 + ci * RT.COL_W + (RT.COL_W - RT.BOX_W) / 2;
-        v.y = bodyTop + row * RT.ROW_H;
-        nodes.push(v);
-        byId[v.id] = v;
-      }
-
-      let maxRows = 0;
-      for (const ci in rowCursor) if (rowCursor[ci] > maxRows) maxRows = rowCursor[ci];
-      const regionH = RT.TOP + Math.max(1, maxRows) * RT.ROW_H + RT.PAD_B;
-
-      regions.push({
-        key: p.key, label: p.label, code: p.code, color: p.color, desc: p.desc || "",
-        cols: cols,
-        top: regionTop, headH: RT.PACK_HEAD_H, nodeTop: bodyTop,
-        height: regionH, count: list.length,
-      });
-
-      if (cols.length > maxCols) maxCols = cols.length;
-      lastBottom = regionTop + regionH;
-      cursorY = lastBottom + RT.PACK_GAP;
+    const rowCursor = {};
+    for (const v of views) {
+      const ci = v.tier;
+      const row = rowCursor[ci] || 0;
+      rowCursor[ci] = row + 1;
+      v.col = ci;
+      v.row = row;
+      v.x = RT.COL_X0 + ci * RT.COL_W + (RT.COL_W - RT.BOX_W) / 2;
+      v.y = RT.TOP + row * RT.ROW_H;
+      nodes.push(v);
+      byId[v.id] = v;
     }
+    let maxRows = 0;
+    for (const ci in rowCursor) if (rowCursor[ci] > maxRows) maxRows = rowCursor[ci];
 
-    // 连线：跨列用 1 代的贝塞尔（从方块右中到方块左中）；
-    // 同列用竖直短线 —— 我们的列内是竖排链，套 1 代的横向贝塞尔会绕到画布外面去，
-    // 看起来像「线从图外飞进来」。1 代没有这个问题是因为它跨列才是常规前置。
-    // ⚠️ 跨区（主树 ↔ 发明树）一律不画边，与 1 代同一口径；前置关系在详情面板里以文字呈现。
+    // 连线：跨列用 1 代贝塞尔（方块右中 → 左中）；同列用竖直短线（同列是竖排链）。
     const edges = [];
     for (const v of nodes) {
       for (const req of (v.node.requires || [])) {
         const from = byId[req.id];
         if (!from) continue;
-        if ((from.pack || "main") !== (v.pack || "main")) continue;   // 跨区跳过
         const need = req.level || 1;
         const edgeState = from.level >= need ? "met" : "unmet";
         if (from.col === v.col) {
@@ -2484,19 +2624,68 @@
     }
 
     return {
-      packs: packs,
-      regions: regions,
+      line: line,
       nodes: nodes,
       edges: edges,
-      width: RT.COL_X0 * 2 + maxCols * RT.COL_W,
-      height: lastBottom + RT.PAD_B,
+      cols: cols,
+      maxTier: maxTier,
+      width: RT.COL_X0 * 2 + cols * RT.COL_W,
+      height: RT.TOP + Math.max(1, maxRows) * RT.ROW_H + RT.PAD_B,
     };
   }
 
+  // 标签页：一条线一个按钮，右侧带「已完成 / 总数」。循环研究单独一格（∞）。
+  function rtTabsHtml() {
+    const T = Data.Tech;
+    const lines = (T && T.LINES) ? T.LINES : [];
+    const views = Engine.Tech.list(state, Date.now());
+    const all = {};
+    for (const v of views) {
+      const k = (T && T.lineOf) ? T.lineOf(v.node) : "combat";
+      all[k] = all[k] || { n: 0, done: 0 };
+      all[k].n += 1;
+      if (v.status === "completed") all[k].done += 1;
+    }
+    const cyc = Engine.Tech.cycleList(state, Date.now());
+    const cycLv = cyc.reduce((s, c) => s + (c.level || 0), 0);
+    let h = '<div class="rt-tabs" role="tablist">';
+    for (const l of lines) {
+      const st = all[l.key] || { n: 0, done: 0 };
+      const on = l.key === techLineKey;
+      h += '<button class="rt-tab' + (on ? " on" : "") + '" type="button" role="tab" aria-selected="' + (on ? "true" : "false") +
+        '" data-act="techTab:' + esc(l.key) + '" style="--rt-tab-c:' + l.color + '">' +
+        esc(l.label) +
+        '<span class="rt-tab-n">' + st.done + "/" + st.n + "</span></button>";
+    }
+    const cycOn = techLineKey === "cycle";
+    h += '<button class="rt-tab rt-tab--cycle' + (cycOn ? " on" : "") + '" type="button" role="tab" aria-selected="' + (cycOn ? "true" : "false") +
+      '" data-act="techTab:cycle">循环<span class="rt-tab-n">∞ ' + cycLv + "</span></button>";
+    h += "</div>";
+    return h;
+  }
+
+  // 手机 / 窄屏：单列纵排。不画贝塞尔（竖排画线会绕成一团），
+  // 前置改成「第 N 层」分组 + 节点内一行前置摘要，信息量不减。
+  function rtFlowHtml(m) {
+    if (!m.nodes.length) return '<div class="rt-flow-empty">这条线还没有节点。</div>';
+    let h = '<div class="rt-flow">';
+    for (let tier = 0; tier <= m.maxTier; tier += 1) {
+      const row = m.nodes.filter(v => v.tier === tier).sort((a, b) => a.row - b.row);
+      if (!row.length) continue;
+      h += '<div class="rt-flow-tier"><div class="rt-flow-tier-h">第 ' + (tier + 1) + ' 层<span>' + row.length + " 项</span></div>";
+      for (const v of row) h += rtNodeHtml(v, true);
+      h += "</div>";
+    }
+    h += "</div>";
+    return h;
+  }
+
   // 单个方块（照 1 代 renderResearchNodeHtml：徽章 / 状态旗 / 名称 / 状态行 / 效果行 / 等级 pip）
-  function rtNodeHtml(v) {
+  //   flow=true 时用于手机竖排：去掉绝对定位与固定尺寸，改成整行卡片，并补一行前置摘要。
+  function rtNodeHtml(v, flow) {
     let cls = "rt-node rt-node--" + v.status;
     if (v.isSingle) cls += " rt-node--single";
+    if (flow) cls += " rt-node--flow";
     const badge = v.isSingle ? '<span class="rt-badge rt-badge--single">单级</span>' : "";
     const flag = v.status === "active" ? '<span class="rt-flag rt-flag--active">研究中</span>' : "";
     const levelText = v.isSingle
@@ -2509,8 +2698,21 @@
     const pips = v.levelMarks.length
       ? '<div class="rt-node-pips">' + v.levelMarks.map(m => '<span class="rt-pip rt-pip--' + m + '"></span>').join("") + "</div>"
       : "";
-    return '<div class="' + cls + '"' +
-      ' style="left:' + v.x + "px;top:" + v.y + "px;width:" + RT.BOX_W + "px;height:" + RT.BOX_H + 'px;"' +
+    // 竖排模式的前置摘要：竖排没有连线，必须用文字补回来（跨线前置也在这里露出）
+    let preLine = "";
+    if (flow) {
+      const reqs = v.node.requires || [];
+      preLine = reqs.length
+        ? '<div class="rt-node-pre">前置：' + reqs.map(r => {
+            const pn = Data.Tech.byId(r.id);
+            const own = Engine.Tech.levelOf(state, r.id);
+            const need = r.level || 1;
+            return esc((pn ? pn.name : r.id) + " Lv." + need) + (own >= need ? " ✔" : " ✖Lv." + own);
+          }).join(" · ") + "</div>"
+        : '<div class="rt-node-pre">前置：无（根节点）</div>';
+    }
+    const style = flow ? "" : ' style="left:' + v.x + "px;top:" + v.y + "px;width:" + RT.BOX_W + "px;height:" + RT.BOX_H + 'px;"';
+    return '<div class="' + cls + '"' + style +
       ' data-act="techOpen:' + esc(v.id) + '"' +
       ' role="button" tabindex="0"' +
       ' title="' + esc(v.node.name + " · " + statusText) + '">' +
@@ -2518,6 +2720,7 @@
       '<div class="rt-node-name">' + esc(v.node.name) + "</div>" +
       '<div class="rt-node-sub">' + esc(levelText + " ｜ " + statusText) + "</div>" +
       '<div class="rt-node-eff">' + esc(v.shortEffect) + "</div>" +
+      preLine +
       pips +
       "</div>";
   }
@@ -2526,6 +2729,7 @@
   function techDetailHtml() {
     if (!techDetailId) return "";
     const Tech = Engine.Tech;
+    if (Tech.isCycleId && Tech.isCycleId(techDetailId)) return cycleDetailHtml(techDetailId);
     const v = Tech.nodeView(state, techDetailId, Date.now());
     if (!v) return "";
     const n = v.node;
@@ -2593,12 +2797,145 @@
       "</div>";
   }
 
+  // 循环研究详情（∞ 无上限：显示当前等级 / 下一级效果与代价 / 累计科研进度门）
+  function cycleDetailHtml(id) {
+    const Tech = Engine.Tech;
+    const cid = Tech.cycleIdOf(id);
+    const v = Tech.cycleView(state, cid, Date.now());
+    if (!v) return "";
+    const gate = Tech.cycleGate(state);
+    const keepPct = Math.round((v.savedProgress || 0) * 100);
+    const hasKeep = keepPct > 0 && v.status !== "active";
+    const secText = hasKeep
+      ? fmtSpan(v.needSec) + "（已保留 " + keepPct + "%，原本 " + fmtSpan(v.sec) + "）"
+      : fmtSpan(v.sec);
+    const perTxt = (v.per > 0 ? "+" : "−") + Math.abs(v.per * 100).toFixed(1) + "%/级";
+
+    let actions;
+    if (v.status === "active") {
+      actions = '<div class="rt-d-row">研究中 · 剩余 ' + fmtSpan(v.remainSec) + "（" + fmtClock(state.tech.active.endsAt) + " 完成）</div>" +
+        '<div class="rt-d-note">取消后<strong>不退还</strong>已花的 ' + v.cost + " 星币，但会保留当前 " +
+        Math.round(v.progress * 100) + "% 的进度，下次接着研究。</div>" +
+        '<div class="rt-d-actions"><button class="btn" type="button" data-act="' + techActId("techCancel", id) + '">取消研究</button></div>';
+    } else {
+      actions = (hasKeep
+        ? '<div class="rt-d-note">已保留 ' + keepPct + "% 进度：这次只需再花 " + fmtSpan(v.needSec) +
+          "，但重新开始仍要支付全额 " + v.cost + " 星币（取消不退）。</div>"
+        : "") +
+        '<div class="rt-d-actions"><button class="btn primary"' + (v.canStart ? "" : " disabled") +
+        ' data-act="' + techActId("techStart", id) + '">' + (v.canStart ? (hasKeep ? "继续研究" : "开始研究") : esc(v.reason)) + "</button></div>";
+    }
+
+    return '<div class="rt-modal-backdrop" data-act="techClose"></div>' +
+      '<div class="rt-modal-box rt-modal-box--cycle">' +
+        '<button class="rt-modal-close" type="button" data-act="techClose" aria-label="关闭">×</button>' +
+        '<div class="rt-d-name">∞ ' + esc(v.name) + "</div>" +
+        '<div class="rt-d-meta">' + esc("分类：循环研究 ｜ 类型：无限成长（无等级上限）") + "</div>" +
+        '<div class="rt-d-tag">' + esc("状态：" + v.statusLabel + " ｜ 当前 Lv." + v.level) + "</div>" +
+        '<div class="rt-d-desc">每一级永久 ' + esc(perTxt) + '，与同组科技纯加法汇总（科研内部不复利）。</div>' +
+        '<div class="rt-d-lab">当前效果</div>' +
+        '<div class="rt-d-eff-row rt-d-eff-row--owned">' + esc(v.effect.replace("/ 级", "") + " × Lv." + v.level + " ⇒ 合计 " + (v.per * v.level * 100).toFixed(1) + "%") + "</div>" +
+        '<div class="rt-d-lab">下一等级</div>' +
+        '<div class="rt-d-row">' + esc("Lv." + v.targetLevel + " ｜ 研究时间 " + secText + " ｜ 花费 " + v.cost + " 星币") + "</div>" +
+        '<div class="rt-d-lab">解锁条件</div>' +
+        '<div class="rt-d-pre-row--' + (gate.unlocked ? "met" : "unmet") + '">' +
+          esc((gate.unlocked ? "✔ " : "✖ ") + "累计科研时长 " + fmtSpan(gate.gotSec) + " / " + fmtSpan(gate.gateSec)) + "</div>" +
+        '<div class="rt-d-note">循环研究与普通科技<strong>共用同一个研究槽位</strong>：开始循环研究时，普通科技必须停下来。</div>' +
+        actions +
+      "</div>";
+  }
+
+  // PC / 宽屏：功能线画布（列 = 前置深度，列内竖排，贝塞尔连线）
+  function rtCanvasHtml(m) {
+    const line = m.line || {};
+    let bands = "";
+    let heads = "";
+    for (let i = 0; i < m.cols; i += 1) {
+      const x = RT.COL_X0 + i * RT.COL_W;
+      bands += '<div class="rt-era-band" style="left:' + x + "px;top:0;width:" + (RT.COL_W - 8) + "px;height:" + m.height + 'px;"></div>';
+      const cnt = m.nodes.filter(n => n.col === i).length;
+      heads += '<div class="rt-era-head" style="left:' + x + "px;top:" + RT.PACK_HEAD_H + "px;width:" + (RT.COL_W - 8) + "px;background:" + (line.color || "#1f3d4a") + ';">' +
+        esc("第 " + (i + 1) + " 层") + '<span class="rt-era-code">' + esc(cnt + " 项") + "</span></div>";
+    }
+    const packHead = '<div class="rt-pack-head" style="left:' + RT.COL_X0 + "px;top:0;width:" + (m.width - RT.COL_X0 * 2) + "px;border-left-color:" + (line.color || "#4fc4d3") + ';">' +
+      "<b>" + esc(line.label || "科技线") + "</b>" +
+      '<span class="rt-pack-code">' + esc((line.code || "") + " · " + m.nodes.length + " 节点") + "</span>" +
+      (line.desc ? '<span class="rt-pack-desc">' + esc(line.desc) + "</span>" : "") +
+      "</div>";
+    const defs = '<defs>' + ["met", "unmet"].map(s =>
+      '<marker id="rt-arw-' + s + '" markerWidth="9" markerHeight="9" refX="6" refY="4.5" orient="auto">' +
+        '<path d="M0,0 L9,4.5 L0,9 Z" fill="' + RT_EDGE_COLOR[s] + '"></path>' +
+      "</marker>"
+    ).join("") + "</defs>";
+    const paths = m.edges.map(e =>
+      '<path class="rt-edge rt-edge--' + e.state + '" d="' + e.path + '"' +
+        ' data-from="' + esc(e.from) + '" data-to="' + esc(e.to) + '"' +
+        ' data-required-level="' + e.requiredLevel + '"' +
+        ' marker-end="url(#rt-arw-' + e.state + ')"></path>'
+    ).join("");
+    return '<div class="research-tree" id="nsk-rt"><div class="rt-stage" style="width:' + m.width + "px;height:" + m.height + 'px;">' +
+      bands +
+      '<svg class="rt-edges" width="' + m.width + '" height="' + m.height + '" viewBox="0 0 ' + m.width + " " + m.height + '" aria-hidden="true">' +
+        defs + paths +
+      "</svg>" +
+      packHead + heads +
+      m.nodes.map(v => rtNodeHtml(v, false)).join("") +
+      "</div></div>";
+  }
+
+  // data-act 的 `cmd:a:b` 只拆三段（onAction 里 `const [cmd,a,b] = act.split(":")`），
+  // 所以「循环研究 id 带 cycle: 前缀」不能直接塞进 a —— 会被截成 "cycle"。
+  // 统一在这里换成语义化命令，把前缀留给处理函数补。
+  function techActId(cmd, id) {
+    const T = Engine.Tech;
+    if (T && T.isCycleId && T.isCycleId(id)) return cmd + "Cycle:" + T.cycleIdOf(id);
+    return cmd + ":" + id;
+  }
+
+  // 循环研究卡片（照 1 代 ∞ 面板的信息密度：名称 / 等级 / 效果 / 下一级耗时）
+  function rtCycleCardHtml(c) {
+    const pips = [];
+    const show = Math.max(5, Math.min(10, c.level + 1));
+    for (let i = 1; i <= show; i += 1) {
+      if (i <= c.level) pips.push("filled");
+      else if (c.status === "active" && i === c.targetLevel) pips.push("active");
+      else pips.push("empty");
+    }
+    const over = c.level > show - 1;
+    const statusText = c.statusLabel + (c.level > 0 ? " ｜ 下一级 Lv." + c.targetLevel : "");
+    return '<div class="rt-cycle-card rt-cycle-card--' + c.status + '" data-act="techOpenCycle:' + esc(c.cycleId) + '" role="button" tabindex="0">' +
+      '<div class="rt-cycle-ico">' + esc(c.icon || "∞") + "</div>" +
+      '<div class="rt-cycle-body">' +
+        '<div class="rt-cycle-name">' + esc(c.name) +
+          '<span class="rt-cycle-lv">Lv.' + c.level + (over ? "+" : "") + "</span></div>" +
+        '<div class="rt-cycle-eff">' + esc(c.effect) + "</div>" +
+        '<div class="rt-node-pips">' + pips.map(m => '<span class="rt-pip rt-pip--' + m + '"></span>').join("") + "</div>" +
+        '<div class="rt-cycle-sub">' + esc(statusText) + " ｜ 下一级 " + fmtSpan(c.needSec) + " ｜ " + c.cost + " 星币</div>" +
+      "</div></div>";
+  }
+
+  function cyclePanelHtml() {
+    const Tech = Engine.Tech;
+    const gate = Tech.cycleGate(state);
+    const list = Tech.cycleList(state, Date.now());
+    let h = '<div class="panel rt-cycle-panel">';
+    h += '<div class="row"><b>循环研究 ∞</b>' +
+      '<span class="tag' + (gate.unlocked ? " good" : "") + '">' + (gate.unlocked ? "已解锁" : "未解锁") + "</span>" +
+      '<span class="dim">累计科研 ' + fmtSpan(gate.gotSec) + " / " + fmtSpan(gate.gateSec) +
+      (gate.unlocked ? "" : "（还差 " + fmtSpan(gate.leftSec) + "）") + "</span></div>";
+    h += '<div class="dim" style="margin-top:4px">照 1 代口径：五条无限分支，每级 +0.5%（后勤为 −0.5% 耗油），首级 ' +
+      fmtSpan(Data.Tech.CYCLE_BASE_SEC) + "、之后每级 ×1.1，等级无上限；与普通研究**共用同一个研究槽位**。</div>";
+    h += '<div class="rt-cycle-grid">' + list.map(rtCycleCardHtml).join("") + "</div>";
+    h += "</div>";
+    return h;
+  }
+
   function viewTech() {
     const Tech = Engine.Tech;
     if (!Tech) return "<h2>科技</h2><div class='panel dim'>科技模块未加载。</div>";
     Tech.ensure(state);
+    bindRtResize();
     const now = Date.now();
-    const model = techTreeModel();
     const active = state.tech.active;
 
     let html = "<h2>科技树</h2>";
@@ -2609,84 +2946,91 @@
       '<span class="tag good">' + Tech.squadCapacity(state) + " 人 / 据点</span>" +
       '<span class="dim">基础 1 人，每完成一级「战斗编制」+1</span></div>';
     if (active) {
-      const av = Tech.nodeView(state, active.id, now);
+      // 进行中的可能是一条普通科技，也可能是循环研究（id 带 cycle: 前缀）
+      const isCyc = Tech.isCycleId(active.id);
+      const av = isCyc
+        ? Tech.cycleView(state, Tech.cycleIdOf(active.id), now)
+        : Tech.nodeView(state, active.id, now);
       const left = Math.max(0, Math.ceil((active.endsAt - now) / 1000));
       const pct = (Tech.progress(state, now) * 100).toFixed(1);
       const keepNote = (av && av.savedProgress > 0)
         ? "　其中 " + Math.round(av.savedProgress * 100) + "% 是上次取消时保留的"
         : "";
+      const nm = av ? (isCyc ? av.name : av.node.name) : active.id;
+      const tgtTag = av && (isCyc || !av.isSingle)
+        ? '<span class="tag">' + (isCyc ? "→ Lv." : "目标 Lv.") + av.targetLevel + "</span>" : "";
       html += '<div class="research-active">' +
-        '<div class="research-active-top"><b>' + esc(av ? av.node.name : active.id) + "</b>" +
-        (av && !av.isSingle ? '<span class="tag">目标 Lv.' + av.targetLevel + "</span>" : "") +
+        '<div class="research-active-top"><b>' + esc(nm) + "</b>" + tgtTag +
         '<span class="dim">剩余 ' + fmtSpan(left) + " · " + fmtClock(active.endsAt) + " 完成</span>" +
-        '<button class="sm" type="button" data-act="techCancel:' + esc(active.id) + '">取消研究</button></div>' +
+        '<button class="sm" type="button" data-act="' + techActId("techCancel", active.id) + '">取消研究</button></div>' +
         '<div class="research-progress-track"><div class="research-progress-fill" style="width:' + pct + '%"></div></div>' +
         '<div class="dim" style="margin-top:5px">总进度 ' + pct + "%" + keepNote +
         "　·　取消不退星币，已走的进度会保留</div>" +
         "</div>";
     } else {
-      html += '<div class="research-active is-empty">当前没有进行中的研究 —— 点树上的方块，在详情里开始。</div>';
+      html += '<div class="research-active is-empty">当前没有进行中的研究 —— 点线上的方块，在详情里开始。</div>';
     }
     html += '<div class="dim" style="margin-top:6px">研究按真实时间推进，离线期间同样计入；一次只能研究一项。</div></div>';
 
-    // 科技树画布（多棵科技树纵向分区；区内横向分列 + 列内竖排 + 贝塞尔连线；窄屏横向滚动）
-    // 每区 = 区标题条 → 列头条 → 节点。区标题条是「多棵树」的视觉边界（照 1 代 rt-invention-head）。
-    let packHeads = "";
-    let bands = "";
-    let heads = "";
-    let empties = "";
-    for (const reg of model.regions) {
-      packHeads += '<div class="rt-pack-head" style="left:' + RT.COL_X0 + "px;top:" + reg.top + "px;width:" + (model.width - RT.COL_X0 * 2) + "px;border-left-color:" + reg.color + ';">' +
-        "<b>" + esc(reg.label) + "</b>" +
-        '<span class="rt-pack-code">' + esc(reg.code + " · " + reg.count + " 节点") + "</span>" +
-        (reg.desc ? '<span class="rt-pack-desc">' + esc(reg.desc) + "</span>" : "") +
-        "</div>";
-      for (let i = 0; i < reg.cols.length; i += 1) {
-        const c = reg.cols[i];
-        const x = RT.COL_X0 + i * RT.COL_W;
-        bands += '<div class="rt-era-band" style="left:' + x + "px;top:" + reg.top + "px;width:" + (RT.COL_W - 8) + "px;height:" + reg.height + "px;" + '"></div>';
-        const cnt = model.nodes.filter(n => n.pack === reg.key && n.col === i).length;
-        heads += '<div class="rt-era-head" style="left:' + x + "px;top:" + (reg.top + RT.PACK_HEAD_H) + "px;width:" + (RT.COL_W - 8) + "px;background:" + c.color + ';">' +
-          esc(c.label) + '<span class="rt-era-code">' + esc(c.code + " · " + cnt) + "</span></div>";
-        if (!model.nodes.some(n => n.pack === reg.key && n.col === i)) {
-          empties += '<div class="rt-empty" style="left:' + (x + 16) + "px;top:" + (reg.nodeTop + 6) + "px;width:" + (RT.COL_W - 32) + 'px;">后续版本开放</div>';
-        }
+    // 功能线标签页（2026-12-04）：一条线一个 tab，循环研究单独一格
+    html += rtTabsHtml();
+
+    if (techLineKey === "cycle") {
+      html += cyclePanelHtml();
+    } else {
+      const m = techLineModel(techLineKey);
+      if (!m.nodes.length) {
+        html += '<div class="panel dim">这条线还没有节点。</div>';
+      } else if (rtIsNarrow()) {
+        // 手机 / 窄屏：单列纵排（不画连线，前置写在卡里）
+        html += '<div class="rt-flow-wrap">' + rtFlowHtml(m) + "</div>";
+        html += '<div class="rt-legend">' +
+          '<span class="rt-lg rt-lg--available">可研究</span>' +
+          '<span class="rt-lg rt-lg--active">研究中</span>' +
+          '<span class="rt-lg rt-lg--completed">已完成</span>' +
+          '<span class="rt-lg rt-lg--locked">前置未满足</span>' +
+          "</div>";
+      } else {
+        html += rtCanvasHtml(m);
+        html += '<div class="rt-legend">' +
+          '<span class="rt-lg rt-lg--available">可研究</span>' +
+          '<span class="rt-lg rt-lg--active">研究中</span>' +
+          '<span class="rt-lg rt-lg--completed">已完成</span>' +
+          '<span class="rt-lg rt-lg--locked">前置未满足</span>' +
+          '<span class="rt-lg-dim">连线亮起 = 前置已满足；暗线 = 还没修到要求等级</span>' +
+          "</div>";
       }
     }
-    const defs = '<defs>' + ["met", "unmet"].map(s =>
-      '<marker id="rt-arw-' + s + '" markerWidth="9" markerHeight="9" refX="6" refY="4.5" orient="auto">' +
-        '<path d="M0,0 L9,4.5 L0,9 Z" fill="' + RT_EDGE_COLOR[s] + '"></path>' +
-      "</marker>"
-    ).join("") + "</defs>";
-    const paths = model.edges.map(e =>
-      '<path class="rt-edge rt-edge--' + e.state + '" d="' + e.path + '"' +
-        ' data-from="' + esc(e.from) + '" data-to="' + esc(e.to) + '"' +
-        ' data-required-level="' + e.requiredLevel + '"' +
-        ' marker-end="url(#rt-arw-' + e.state + ')"></path>'
-    ).join("");
-
-    html += '<div class="research-tree" id="nsk-rt"><div class="rt-stage" style="width:' + model.width + "px;height:" + model.height + 'px;">' +
-      bands +
-      '<svg class="rt-edges" width="' + model.width + '" height="' + model.height + '" viewBox="0 0 ' + model.width + " " + model.height + '" aria-hidden="true">' +
-        defs + paths +
-      "</svg>" +
-      packHeads + heads + empties +
-      model.nodes.map(rtNodeHtml).join("") +
-      "</div></div>";
-
-    // 图例（1 代没有图例，但本作状态少、颜色语义需要一句话点明）
-    html += '<div class="rt-legend">' +
-      '<span class="rt-lg rt-lg--available">可研究</span>' +
-      '<span class="rt-lg rt-lg--active">研究中</span>' +
-      '<span class="rt-lg rt-lg--completed">已完成</span>' +
-      '<span class="rt-lg rt-lg--locked">前置未满足</span>' +
-      '<span class="rt-lg-dim">连线亮起 = 前置已满足；暗线 = 还没修到要求等级</span>' +
-      "</div>";
 
     html += '<div class="research-detail" id="nsk-tech-detail">' + techDetailHtml() + "</div>";
     html += protocolPanelHtml();
     html += implantPanelHtml();
     return html;
+  }
+
+  // 断点跨越时重绘一次：横排 ↔ 竖排是两套 DOM，CSS 换不了。
+  //   只在 720px 边界翻转时触发，拖动窗口不会每帧重绘。
+  //   ⚠️ renderView 是整页重建，会把 window.scrollY 与画布横向 scrollLeft 一起清掉。
+  //   这两者在两套布局里含义不同但都该保住：窗口滚动位置是「玩家看到哪一行」，
+  //   画布 scrollLeft 是「玩家横着浏到哪一列」。不恢复的话，拖一下窗口就跳回首屏。
+  function bindRtResize() {
+    if (rtNarrowBound || typeof window === "undefined") return;
+    rtNarrowBound = true;
+    let last = window.innerWidth <= 720;
+    window.addEventListener("resize", function () {
+      const nowNarrow = window.innerWidth <= 720;
+      if (nowNarrow === last) return;
+      last = nowNarrow;
+      if (tab !== "tech") return;
+      const sy = window.scrollY || window.pageYOffset || 0;
+      const box = document.getElementById("nsk-rt");
+      const sl = box ? box.scrollLeft : 0;
+      renderView();
+      // 竖排是单列流，scrollLeft 恒 0，写也没意义（照 1 代「隐藏窗格 scrollLeft 恒 0」的同一观察）
+      const box2 = document.getElementById("nsk-rt");
+      if (box2 && !nowNarrow && sl > 0) box2.scrollLeft = sl;
+      if (sy > 0) window.scrollTo(0, sy);
+    });
   }
 
   // 植入体面板（2026-11-29，1 代 state.implants）：账号级永久被动，拥有即生效、不占装备槽。
@@ -3002,12 +3346,17 @@
     const r = FS.check(state, it);
     const owned = r.tone === "owned";
     const cur = FS.curMeta(it.currency);
-    const tip = it.name + "\n" + it.tag + "\n" + it.desc + "\n价格：" + it.price + " " + cur.name
+    // 外交线「市场准入」：显示折后价，原价留一行划线（判定与扣款都走 FS.priceOf）
+    const paid = FS.priceOf ? FS.priceOf(state, it) : it.price;
+    const cut = paid < it.price;
+    const tip = it.name + "\n" + it.tag + "\n" + it.desc + "\n价格：" + paid + " " + cur.name
+      + (cut ? "（原价 " + it.price + "，外交折扣 " + Math.round((1 - paid / it.price) * 100) + "%）" : "")
       + (it.relMin ? "\n声望门槛：" + (FS.relText ? FS.relText(it.relMin) : it.relMin) : "") + "\n归属键：" + it.key;
     return '<article class="shop-card' + (owned ? " owned" : "") + (r.tone === "lock" ? " locked" : "") + '">'
       + '<div class="shop-card-head"><b>' + esc(it.name) + '</b><span class="shop-tag">' + esc(it.tag) + '</span></div>'
       + '<p class="shop-card-desc" title="' + esc(tip) + '">' + esc(it.desc) + '</p>'
-      + '<div class="shop-card-foot"><span class="shop-price">' + esc(cur.icon || "") + " " + fmt(it.price)
+      + '<div class="shop-card-foot"><span class="shop-price">' + esc(cur.icon || "") + " " + fmt(paid)
+      + (cut ? ' <s class="shop-price-old">' + fmt(it.price) + "</s>" : "")
       + ' <small>' + esc(cur.name) + '</small></span>'
       + (owned
         ? '<span class="shop-state ok">已拥有</span>'
@@ -3203,7 +3552,16 @@
       + (st.backend === "tap" ? " · TapTap 沙盒单键上限 1MB / 总量 10MB，已自动写入 tap.setStorage" : "")
       + (st.backend === "memory" ? " · ⚠ 当前环境不支持持久化，进度只保留在本次会话" : "")
       + (err ? " · ⚠ 最近异常：" + esc(err) : "")
-      + "</div></div>";
+      + "</div>"
+      // 写入失败的显式告警（#59）：以前只有 console 里能看到，玩家全无感知。
+      + (function () {
+        const Sx = (Core && typeof Core.saveStats === "function") ? Core.saveStats() : null;
+        if (!Sx) return "";
+        if (Sx.ok === false) return '<div class="dim" style="color:#e2695b">⚠ 最近一次写入失败（本地存储已满或不可写）。请先「导出存档」留底，再清理浏览器空间。</div>';
+        if (Sx.nearLimit) return '<div class="dim" style="color:#e9b57f">⚠ 存档已越过 ' + Math.round(Sx.softLimit / 1024) + " KB 异常告警线（当前 " + Sx.kb + " KB，正常约 35KB）；建议先导出备份，再检查是否混入了大块静态数据。</div>";
+        return "";
+      })()
+      + "</div>";
 
     // —— 手动存档 ——
     html += '<div class="panel"><div class="row"><b>手动存档</b>'
@@ -4868,20 +5226,29 @@
       } else toast(r.err || "派遣失败");
       renderView();
     }
+    else if (cmd === "techTab") {
+      // 切功能线（或循环 ∞）：关掉可能跨页残留的详情弹窗
+      techLineKey = a || "combat";
+      techDetailId = null;
+      renderView();
+    }
     else if (cmd === "techOpen") { techDetailId = a; renderView(); }
     else if (cmd === "techClose") { techDetailId = null; renderView(); }
-    else if (cmd === "techStart") {
-      const r = Engine.Tech.start(state, a, Date.now());
+    else if (cmd === "techOpenCycle") { techDetailId = "cycle:" + a; renderView(); }
+    else if (cmd === "techStart" || cmd === "techStartCycle") {
+      const tid = cmd === "techStartCycle" ? "cycle:" + a : a;
+      const r = Engine.Tech.start(state, tid, Date.now());
       if (!r.ok) toast(r.err || "无法开始研究");
       else {
-        toast("开始研究「" + r.node.name + "」，" + fmtSpan((r.fullSec || r.node.sec) * (1 - (r.base || 0))) + "后完成" +
+        toast("开始研究「" + r.node.name + "」，" + fmtSpan((r.fullSec || 0) * (1 - (r.base || 0))) + "后完成" +
           (r.base > 0 ? "（承接已保留的 " + Math.round(r.base * 100) + "% 进度）" : ""));
         techDetailId = null;
       }
       renderView();
     }
-    else if (cmd === "techCancel") {
-      const r = Engine.Tech.cancel(state, Date.now(), a);
+    else if (cmd === "techCancel" || cmd === "techCancelCycle") {
+      const tid = cmd === "techCancelCycle" ? "cycle:" + a : a;
+      const r = Engine.Tech.cancel(state, Date.now(), tid);
       if (!r.ok) toast(r.err || "没有可取消的研究");
       else toast("已取消「" + (r.node ? r.node.name : r.id) + "」：保留 " +
         Math.round(r.progress * 100) + "% 进度，星币不退");
@@ -4956,7 +5323,10 @@
         const here = state.base.nodeId;
         const raid = (Data.Raids && Data.Raids.raidAt) ? Data.Raids.raidAt(state.starMap, here) : null;
         if (raid) openRaidDispatch(here, a);
-        else { toast("剿匪需前往星图上标有 ⚔ 的据点"); tab = "starmap"; renderTabs(); renderView(); }
+        // 文案口径（2026-12-04 修）：星图自 2026-11-01 起**不再画 ⚔ 角标**（207 个环会把图糊成噪点），
+        //   旧文案却仍叫玩家「去星图上找标有 ⚔ 的据点」——指路指向一个已经不存在的图元。
+        //   现在据点信息只在「点开星图节点后的弹窗」里（⚔ 名字 + 派遣剿匪按钮），照实际路径写。
+        else { toast("本星系没有海盗据点 —— 在星图上点开一个星系，再从弹窗点「派遣剿匪」"); tab = "starmap"; renderTabs(); renderView(); }
         return;
       }
       Engine.Dispatch.assign(state, a, b, { nodeId: state.base.nodeId });
@@ -5766,7 +6136,10 @@
       renderHUD();
     }, 250);
     setInterval(() => { renderView(); }, 1000);
-    setInterval(() => { if (Persistence) Persistence.save(state); else Core.save(state); }, 5000);
+    setInterval(() => {
+      if (Persistence) Persistence.save(state); else Core.save(state);
+      saveHealthCheck();
+    }, 5000);
     // 启动存档冲突（本地 vs 云端）弹窗
     if (res && res.needsChoice) showCloudConflict(res.conflict);
   }
