@@ -175,29 +175,49 @@
     state.ammo = state.ammo.filter(s => (s.qty || 0) > 0);
   }
 
-  // 本作迁移：旧档 state.res.ammo_* 三计数 → T1 实例栈（每型一栈）。
+  // 本作迁移：旧档 state.res.ammo_* 三计数 → T1 实例栈（每型一栈）+ 启动对齐。
   // 迁移条件：state.ammo 为空且未打 bootstrapped 标志；res 三键任一 >0。
-  // res 三键保留为缓存镜像（战斗写回同步），不 delete——避免 UI/探针读点瞬间失效。
+  // res 三键保留为**总量权威**（战斗读点 / UI / 探针都读它），不 delete。
   function migrateFromRes(state) {
     if (!state || typeof state !== "object") return;
     ensure(state);
     seedSeq(state);
     normalize(state);
-    if (state.ammoBootstrapped) return;
-    if (state.ammo.length === 0) {
-      for (const t of TYPES) {
-        const qty = Number(state.res && state.res[RES_OF[t]]) || 0;
-        if (qty > 0) add(state, { type: t, tier: "T1", qty: qty });
+    if (!state.ammoBootstrapped) {
+      if (state.ammo.length === 0) {
+        for (const t of TYPES) {
+          const qty = Number(state.res && state.res[RES_OF[t]]) || 0;
+          if (qty > 0) add(state, { type: t, tier: "T1", qty: qty });
+        }
+      }
+      state.ammoBootstrapped = true;
+    }
+    // ★ 12-06 启动对齐（幂等，每次读档都跑）：只在 res 键**缺失或 ≤0** 而栈里还有货时用栈补，
+    //   用于救「被旧 syncMirror 覆盖 bug 抹成 0 的 T1 库存」（此时 T2 明细还在栈里）。
+    //   ⚠️ 不在 res 有值时用栈上抬 —— 迁移留下的 T1 栈是过期快照，上抬会把已消耗的弹药补回来。
+    if (!state.res) return;
+    for (const t of TYPES) {
+      const k = RES_OF[t];
+      const cur = Number(state.res[k]);
+      if (!isFinite(cur) || cur <= 0) {
+        const stacked = getSelectedCount(state, t);
+        if (stacked > 0) state.res[k] = stacked;
       }
     }
-    state.ammoBootstrapped = true;
-    syncMirror(state);
   }
 
-  // 缓存镜像：把实例栈的「已装载总量」写回 state.res.ammo_*，供未改造的读点（UI chip/探针）读取。
+  // 缓存镜像（2026-12-06 起 = **纯 no-op**，只保留调用点兼容）。
+  // ⚠️ 用户实测「一千多导弹进战斗立刻清空」的根因就在这个函数：
+  //   本作弹药是**双源**——T1 生产只写 res 计数、根本不进实例栈（production.js res 分支），
+  //   只有 T2 走栈（ammoStack 分支）。旧实现 `res.ammo_* = 栈已装载合计` 会：
+  //     ① 把只存 res 的 T1 库存整个抹成 0（实测 {1200, 栈空} → 扣 30 后 1170 → **0**）；
+  //     ② 一次覆盖三型，激光/炮台陪着归零 → 引擎下一 tick 读到 stock=0 判 allDry 直接撤离。
+  //   改成「只上抬」仍不够：T1 栈是迁移留下的一次性快照，会过期（res 已打到 500、栈还写 1000），
+  //   上抬等于把已消耗的弹药**补回来**（免费弹）。故彻底不写回。
+  //   res 是**总量权威**，由生产 / 拾取 / 战斗扣减各自显式记账；
+  //   受损档（res 被旧 bug 抹成 0、T2 明细还在）由 migrateFromRes 的启动对齐救回。
   function syncMirror(state) {
     if (!state || typeof state !== "object" || !state.res) return;
-    for (const t of TYPES) state.res[RES_OF[t]] = getSelectedCount(state, t);
   }
 
   // 每船「优先高级弹药」开关：默认 true（1 代全局优先高级）；关闭后该船只用 T1 栈。

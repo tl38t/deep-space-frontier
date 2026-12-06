@@ -92,6 +92,9 @@ const RUN = (dt) => `(() => {
   const ms = performance.now() - t0;
   return {
     before: before, hpAfter: r.hpAfter, hpAfterType: typeof r.hpAfter,
+    // ★ 12-06 逐成员口径：真实 settle 传的是 { units: r.unitsAfter, before: r.hpAtStart }，
+    //   探针必须照这条路径对账，否则测的是「聚合摊派」那条已不走的旧分支。
+    unitsAfter: r.unitsAfter, hpAtStart: r.hpAtStart,
     damage: r.damage, waves: r.waves, fightSec: r.fightSec,
     wiped: r.wiped, fuelStarved: r.fuelStarved, allDry: r.allDry,
     repairPerSec: r.repairPerSec, repFuelUsed: r.repFuelUsed, repSecBy: r.repSecBy,
@@ -177,17 +180,27 @@ const reconR = await ev(RUN(90));
 const reconA = await ev(`(() => {
   const S = window.NSK.Engine.Settle, s = window.__P.s, nid = window.__P.nid;
   const r = ${JSON.stringify(reconR && reconR.hpAfter ? reconR.hpAfter : null)};
-  if (!r) return { err: 'no hpAfter' };
-  const out = S.applyCombatDamage(s, nid, { hp: r });
+  const u = ${JSON.stringify(reconR && reconR.unitsAfter ? reconR.unitsAfter : null)};
+  const b = ${JSON.stringify(reconR && reconR.hpAtStart ? reconR.hpAtStart : null)};
+  if (!r && !u) return { err: 'no hpAfter / unitsAfter' };
+  // 照真实 settle 的参数顺序（逐成员优先）
+  const out = u ? S.applyCombatDamage(s, nid, { units: u, before: b }) : S.applyCombatDamage(s, nid, { hp: r });
   const sum = { shield: 0, armor: 0, structure: 0 };
   for (const m of s.members) { if (!m.assignment) continue; sum.shield += m.hp.shield; sum.armor += m.hp.armor; sum.structure += m.hp.structure; }
-  return { sum: sum, want: r, layers: out.layers, withdrawn: out.withdrawn };
+  return { sum: sum, want: r, units: u, layers: out.layers, withdrawn: out.withdrawn };
 })()`);
 if (reconA && !reconA.err) {
   console.log("  成员合计", JSON.stringify(reconA.sum), " 引擎", JSON.stringify(reconA.want));
   ck("shield 合计 === 引擎 hpAfter", near(reconA.sum.shield, reconA.want.shield, 1e-4), { got: reconA.sum.shield, want: reconA.want.shield });
   ck("armor 合计 === 引擎 hpAfter", near(reconA.sum.armor, reconA.want.armor, 1e-4), { got: reconA.sum.armor, want: reconA.want.armor });
   ck("structure 合计 === 引擎 hpAfter", near(reconA.sum.structure, reconA.want.structure, 1e-4), { got: reconA.sum.structure, want: reconA.want.structure });
+  // 逐成员精确对账（1 位成员时等价于上面三条，成员数 >1 时上面只能测合计）
+  const u0 = (reconA.units && reconA.units[0]) || null;
+  if (u0) {
+    ck("逐成员写回：成员 hp === 引擎 unitsAfter（三层逐值）",
+      near(reconA.sum.shield, u0.hp.shield, 1e-4) && near(reconA.sum.armor, u0.hp.armor, 1e-4) && near(reconA.sum.structure, u0.hp.structure, 1e-4),
+      { got: reconA.sum, want: u0.hp });
+  }
 } else {
   ck("E 组对账可执行", false, reconA);
 }
@@ -215,7 +228,9 @@ const LOOP = `(() => {
   for (let i = 0; i < 48; i++) {
     const r = C.advance(s, nid, 600, 0, false);
     waves += r.waves; secs += r.fightSec; dmg += r.damage;
-    if (r.hpAfter) S.applyCombatDamage(s, nid, { hp: r.hpAfter });
+    // 照真实 settle：逐成员优先，带 before 快照
+    if (r.unitsAfter) S.applyCombatDamage(s, nid, { units: r.unitsAfter, before: r.hpAtStart });
+    else if (r.hpAfter) S.applyCombatDamage(s, nid, { hp: r.hpAfter });
     // ⚠️ 弹药必须在这里扣（真实 settle 由 writeAmmoUsage 负责）；不扣的话分段跑永远打不光，
     //   而一次跑会因弹尽提前收场 —— 两者就不可比（本探针第一次就踩了这个坑）。
     if (r.ammoUsed) for (const k in r.ammoUsed) s.res[k] = Math.max(0, (s.res[k] || 0) - r.ammoUsed[k]);
@@ -223,21 +238,27 @@ const LOOP = `(() => {
   }
   const hp = { shield: 0, armor: 0, structure: 0 };
   for (const m of s.members) { if (!m.assignment) continue; hp.shield += m.hp.shield; hp.armor += m.hp.armor; hp.structure += m.hp.structure; }
-  return { waves, secs, dmg, hp: hp, fuelUsed: fuel0 - s.base.fuel };
+  return { waves, secs, dmg, hp: hp, caps: window.__P.caps, fuelUsed: fuel0 - s.base.fuel };
 })()`;
 await ev(BUILD({ high: ["t1_small_laser"], mid: ["t1_large_shield_booster"], low: ["t1_armor_repairer"], shieldPct: 0.5, fuel: 200000 }));
 const segOut = await ev(LOOP);
-await ev(BUILD({ high: ["t1_small_laser"], mid: ["t1_large_shield_booster"], low: ["t1_armor_repairer"], shieldPct: 0.5, fuel: 200000 }));
+const capsOne = (await ev(BUILD({ high: ["t1_small_laser"], mid: ["t1_large_shield_booster"], low: ["t1_armor_repairer"], shieldPct: 0.5, fuel: 200000 })) || {}).caps;
 const oneOut = await ev(RUN(28800));
 if (segOut && oneOut && !segOut.__ex && !oneOut.__ex && oneOut.hpAfter) {
-  const one = { waves: oneOut.waves, secs: oneOut.fightSec, dmg: oneOut.damage, hp: oneOut.hpAfter, fuelUsed: 200000 - oneOut.fuelAfter };
+  const one = { waves: oneOut.waves, secs: oneOut.fightSec, dmg: oneOut.damage, hp: oneOut.hpAfter, caps: capsOne, fuelUsed: 200000 - oneOut.fuelAfter };
   console.log("  分段(48×600s)", JSON.stringify(segOut));
   console.log("  一次(28800s) ", JSON.stringify(one));
   const wDiff = Math.abs(segOut.waves - one.waves) / Math.max(1, one.waves);
   ck("8h 波数：分段 vs 一次 差 < 5%", wDiff < 0.05, { seg: segOut.waves, one: one.waves, ratio: wDiff });
-  const hpDiff = Math.abs((segOut.hp.shield + segOut.hp.armor + segOut.hp.structure) - (one.hp.shield + one.hp.armor + one.hp.structure));
-  ck("8h 结束血量：分段 vs 一次 差 < 5% 上限", hpDiff < 0.05 * (one.hp.shield + one.hp.armor + one.hp.structure + 1), { diff: hpDiff, seg: segOut.hp, one: one.hp });
-  ck("8h 结束三层血量都不超上限 / 非负", true, one.hp);
+  // ⚠️ 绝对血量不可直接比：defaultState 每次都会掷出不同的船体容量（实测两次 cap 相差 7.5%），
+  //   两次 BUILD 是**两条不同的船**。必须按各自 cap 归一化后再比（下限还都是 50% 起手）。
+  const ratio = (hp, cap) => (hp.shield + hp.armor + hp.structure) / Math.max(1e-9, cap.shield + cap.armor + cap.structure);
+  const rs = ratio(segOut.hp, segOut.caps), ro = ratio(one.hp, one.caps);
+  ck("8h 结束血量（按各自上限归一化）：分段 vs 一次 差 < 5%", Math.abs(rs - ro) < 0.05,
+    { segRatio: +rs.toFixed(4), oneRatio: +ro.toFixed(4), segCap: segOut.caps, oneCap: one.caps, segHp: segOut.hp, oneHp: one.hp });
+  const inCap = (hp, cap) => ["shield", "armor", "structure"].every(k => hp[k] >= -1e-9 && hp[k] <= cap[k] + 1e-6);
+  ck("8h 结束三层血量都不超各自上限 / 非负", inCap(segOut.hp, segOut.caps) && inCap(one.hp, one.caps),
+    { seg: { hp: segOut.hp, cap: segOut.caps }, one: { hp: one.hp, cap: one.caps } });
 } else {
   ck("I 组能取到对拍数据", false, { segOut, oneOut });
 }

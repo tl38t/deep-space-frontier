@@ -138,15 +138,17 @@
       const AS = (typeof window !== "undefined" && window.NSK && window.NSK.Core)
         ? window.NSK.Core.AmmoStacks : null;
       const tier = opts.tier === "T2" ? "T2" : "T1";
+      const k0 = AMMO_KEY[opts.type];
+      const q0 = Math.max(1, Math.round(Number(opts.qty) || 1));
       if (AS && AS.add) {
         // 1 代原式：tier/props/name 原样传入；addAmmo 自动并入同型同档堆，T1/T2 严格分离。
         AS.add(state, { type: opts.type, tier: tier, props: opts.props, qty: opts.qty, name: opts.name });
-        AS.syncMirror(state);
+        // ★ 12-06：res 是总量权威，两条分支都要显式加（旧实现主分支靠 syncMirror 覆盖，
+        //   会把同键里已有的 T1 库存抹掉，见 ammo-stacks.js syncMirror 注释）。
+        state.res[k0] = (Number(state.res[k0]) || 0) + q0;
       } else {
         // 兜底：实例模块未加载（不应发生）时退回计数镜像，保持旧行为
-        const k = AMMO_KEY[opts.type];
-        let q = Math.max(1, Math.round(Number(opts.qty) || 1));
-        state.res[k] = (Number(state.res[k]) || 0) + q;
+        state.res[k0] = (Number(state.res[k0]) || 0) + q0;
       }
     };
     if (!window.IMPLANT_DB) window.IMPLANT_DB = {};

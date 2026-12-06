@@ -93,9 +93,11 @@ const ok = (n, c, e) => { if (c) { pass++; console.log("PASS", n, e || ""); } el
 }
 
 // 7. T2 制造配方存在且 tier/weapon 字段正确
+//    ⚠️ 2026-12-06：弹药配方已从 Recipes.COMPONENT 拆出独立 Recipes.AMMO（迁回制造车间时拆表），
+//    本断言原来读 COMPONENT 恒 0 —— 已跟到新表，防再次读错源。
 {
-  const comp = Data.Recipes.COMPONENT;
-  const t2s = comp.filter(r => r.tier === "T2" && r.cat === "ammo");
+  const AMMO = Data.Recipes.AMMO || [];
+  const t2s = AMMO.filter(r => r.tier === "T2");
   ok("制造:T2三配方", t2s.length === 3, "n=" + t2s.length);
   ok("制造:字段齐全", t2s.every(r => r.weapon && r.out && r.qty > 0 && r.dur > 0), JSON.stringify(t2s.map(r => r.id)));
 }

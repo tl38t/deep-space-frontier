@@ -113,7 +113,7 @@
 <!-- 装备实例层（2026-11-28）：须先于 store.js 加载，normalize 迁移 fitted 时惰性取用 -->
 <script src="js/core/equip-instances.js?v=3"></script>
 <!-- 弹药实例栈（2026-11-28）：须先于 store.js 加载，normalize 迁移旧 res 三计数时使用 -->
-<script src="js/core/ammo-stacks.js?v=1"></script>
+<script src="js/core/ammo-stacks.js?v=2"></script>
 <script src="js/core/store.js?v=63"></script>
 <!-- 星图瘦身（2026-12-04）：store.js 的编码/解码在运行时懒取本模块，故紧邻其后加载 -->
 <script src="js/core/starmap-slim.js?v=1"></script>
@@ -128,11 +128,11 @@
 <script src="js/data/archaeology.js?v=1"></script>
 <script src="js/data/archaeology-content.js?v=2"></script>
 <script src="js/data/ships.js?v=69"></script>
-<script src="js/data/equipment.js?v=13"></script>
+<script src="js/data/equipment.js?v=14"></script>
 <script src="js/data/icon-map.js?v=2"></script>
 <script src="js/data/titans.js?v=1"></script>
 <script src="js/data/pirates.js?v=13"></script>
-<script src="js/data/recipes.js?v=25"></script>
+<script src="js/data/recipes.js?v=26"></script>
 <script src="js/data/raids.js?v=5"></script>
 <script src="js/data/deathspace.js?v=4"></script>
 <script src="js/data/planets.js?v=1"></script>
@@ -148,7 +148,7 @@
 <script src="js/lib/eveidle/data/ammo.js?v=1"></script>
 <script src="js/lib/eveidle/data/cargo.js?v=1"></script>
 <!-- 货柜桥：把 cargo 的 1 代资源 id 代理到本作 state.res（必须在 cargo.js 之后、Engine 之前） -->
-<script src="js/engine/cargo-bridge.js?v=15"></script>
+<script src="js/engine/cargo-bridge.js?v=16"></script>
 <!-- 打捞臂：salvageEfficiency 此前是零消费死字段，这里接被动货柜加成 + 主动组件打捞 -->
 <script src="js/engine/salvage.js?v=2"></script>
 <script src="js/lib/eveidle/data/boosters.js?v=1"></script>
@@ -166,7 +166,7 @@
 <script src="js/engine/base.js?v=20"></script>
 <!-- 舱段势力进化引擎：惰性取 Base / Settle，放这里保证读档清洗时已就绪 -->
 <script src="js/engine/module-evolution.js?v=1"></script>
-<script src="js/engine/dispatch.js?v=20"></script>
+<script src="js/engine/dispatch.js?v=21"></script>
 <script src="js/engine/npc.js?v=4"></script>
 <script src="js/engine/booster.js?v=7"></script>
 <script src="js/engine/invention.js?v=6"></script>
@@ -175,11 +175,11 @@
 <!-- 脑突触加速（2026-11-30 广告系统）：纯乘区模块，settle/combat/production/invention 惰性取 -->
 <script src="js/engine/ad-buff.js?v=1"></script>
 <script src="js/engine/research-ad.js?v=1"></script>
-<script src="js/engine/production.js?v=60"></script>
+<script src="js/engine/production.js?v=61"></script>
 <script src="js/engine/faction-shop.js?v=5"></script>
 <script src="js/engine/faction.js?v=28"></script>
-  <script src="js/engine/combat.js?v=82"></script>
-<script src="js/engine/deathspace.js?v=11"></script>
+  <script src="js/engine/combat.js?v=85"></script>
+<script src="js/engine/deathspace.js?v=13"></script>
   <script src="js/engine/logistics.js?v=7"></script>
   <script src="js/engine/sites.js?v=5"></script>
 <!-- Narrative 层（零 API，静态事件库，须先于 settle 加载） -->
@@ -188,7 +188,7 @@
 <!-- 剧情：数据（story.js 由 story-editor.html 生成）+ 运行时（播放状态机/头像解析/分支） -->
 <script src="js/narrative/story.js?v=3"></script>
 <script src="js/narrative/story-runtime.js?v=2"></script>
-<script src="js/engine/settle.js?v=109"></script>
+<script src="js/engine/settle.js?v=115"></script>
 <script src="js/engine/ship-enhancement.js?v=5"></script>
 <script src="js/engine/enhancement-chance.js?v=1"></script>
 <!-- 装备等级强化：实例级 level + 成本/成功率/预览（1 代生效版口径） -->
@@ -210,6 +210,6 @@
 <script src="js/ui/baseinfo.js?v=4"></script>
 <script src="js/ui/workbench.js?v=48"></script>
 <script src="js/ui/ad-buff-widget.js?v=2"></script>
-<script src="js/ui/app.js?v=239"></script>
+<script src="js/ui/app.js?v=241"></script>
 </body>
 </html>

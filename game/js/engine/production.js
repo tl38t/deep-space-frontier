@@ -522,11 +522,13 @@
           log.push({ out: it.out, qty: Math.max(0, ((state.base && state.base.fuel) || 0) - before), outType: "fuel" });
         } else if (it.outType === "ammoStack") {
           // T2 弹药实例栈（2026-11-28）：1 代 manufacturing.js:334 addAmmo({type,tier,qty})。
+          // ★ 12-06：res 计数必须**显式加**——旧实现靠 syncMirror 把 res 覆盖成「栈合计」，
+          //   那会把同一资源键里已有的 T1 库存一起抹掉（T1 生产走 res 分支、不进栈）。
           const AS = (typeof window !== "undefined" && window.NSK && window.NSK.Core)
             ? window.NSK.Core.AmmoStacks : null;
           const ty = it.weapon || (it.out === "ammo_missile" ? "missile" : it.out === "ammo_cannon" ? "cannon" : "laser");
-          if (AS && AS.add) { AS.add(state, { type: ty, tier: it.tier || "T1", qty: outQty }); AS.syncMirror(state); }
-          else gain(state.res, it.out, outQty);   // 模块缺失兜底
+          if (AS && AS.add) AS.add(state, { type: ty, tier: it.tier || "T1", qty: outQty });
+          gain(state.res, it.out, outQty);   // 总量权威 = res（T1 计数 + T2 栈，同键合计）
           log.push({ out: it.out, qty: outQty, outType: "ammoStack", tier: it.tier });
         } else {
           gain(state.res, it.out, outQty);

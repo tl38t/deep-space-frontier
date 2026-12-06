@@ -364,6 +364,8 @@
     const loss = { shield: 0, armor: 0, structure: 0 };
     // ★ 12-06：一本的维修燃料 / 维修秒数（三层合计）。两者都只在「真的在修」时累加。
     let repFuel = 0, repSec = 0;
+    // ★ 12-06 逐成员一本失血（id → 三层）：折叠前用它判「一本会不会打穿某艘船」。
+    const unitLoss = {};
     // ★ 12-04：闭式折叠的 fleet 不经过 prepareNode，需在此显式按难度缩放，
     //   与在线逐波（prepareNode 内已缩放）同口径，避免离线按普通难度算。
     //   P.elite 是 prepareNode 按 nodeId 读出的同一倍率对象（普通档 null），直接复用。
@@ -377,13 +379,21 @@
       sec += o.sec;
       net += o.net;
       if (o.loss) { loss.shield += o.loss.shield; loss.armor += o.loss.armor; loss.structure += o.loss.structure; }
+      for (const pu of (o.perUnit || [])) {
+        if (!pu || pu.id == null) continue;
+        const key = String(pu.id);
+        const acc2 = unitLoss[key] || (unitLoss[key] = { shield: 0, armor: 0, structure: 0 });
+        acc2.shield += (pu.loss && pu.loss.shield) || 0;
+        acc2.armor += (pu.loss && pu.loss.armor) || 0;
+        acc2.structure += (pu.loss && pu.loss.structure) || 0;
+      }
       repFuel += o.repFuel || 0;
       repSec += o.repSec || 0;
       for (const ty of Combat.AMMO_TYPES) {
         ammo[ty] += (P.ammoRate[ty] || 0) * o.sec;
       }
     }
-    return { sec: sec, net: net, ammo: ammo, waves: site.waves.length, loss: loss, repFuel: repFuel, repSec: repSec };
+    return { sec: sec, net: net, ammo: ammo, waves: site.waves.length, loss: loss, repFuel: repFuel, repSec: repSec, unitLoss: unitLoss };
   }
 
   // 我方满血池（每本之间回血 → 每本独立预算，不受上一本承伤影响）
@@ -499,14 +509,24 @@
 
     // ---- 逐波真仿真：焦点 + 短 dt（在线看血条）----
     if (focus && dt <= Combat.SIM_MAX_SEC) {
-      // ★ 12-06 分层血量状态：一本内多波之间必须逐波推进三层血量（旧实现每波都拿
-      //   members 的现值当血池 ⇒ 同一 tick 内每波都以为自己满血，分层修理也拿不到真上限）。
-      const hpState = { shield: 0, armor: 0, structure: 0 };
-      for (const m of (P.members || [])) {
-        const h = m.hp || {};
-        hpState.shield += Math.max(0, h.shield || 0);
-        hpState.armor += Math.max(0, h.armor || 0);
-        hpState.structure += Math.max(0, h.structure || 0);
+      // ★ 12-06 逐单位血量状态（1 代 legion-combat-squad 编队口径：每艘船各自三层血池）。
+      //   一本内多波之间必须逐波推进 —— 旧实现每波都拿 members 的现值当血池，
+      //   同一 tick 内每波都以为自己满血，分层修理也拿不到真上限。
+      const unitHp = [];
+      for (const u of (P.units || [])) {
+        unitHp.push({
+          id: u.id,
+          hp: {
+            shield: Math.max(0, u.hp.shield || 0),
+            armor: Math.max(0, u.hp.armor || 0),
+            structure: Math.max(0, u.hp.structure || 0),
+          },
+        });
+      }
+      // 起手快照：settle 判「掉哪层」用（多波推进会把成员血量同步，现值已不是本 tick 起手）
+      const unitsBefore = {};
+      for (const x of unitHp) {
+        unitsBefore[String(x.id)] = { shield: x.hp.shield, armor: x.hp.armor, structure: x.hp.structure };
       }
       let remaining = dt;
       let guard = 0;
@@ -521,14 +541,34 @@
         //   volleyEnemies 真抽签，波打穿由 r.waves 判定（无需预探测 remainSec，首次逐敌状态还没建）。
         const segSec = remaining;
         const r = Combat.advanceCore(state, nodeId, segSec, 0, true,
-          "ds_wave_" + run.wave, state.res, hpState, ov);
+          "ds_wave_" + run.wave, state.res, { units: unitHp }, ov);
         absorb(r);
-        // ★ 12-06：三层血量由引擎账本回传（含真回血），逐波接管
+        // ★ 12-06：逐单位血量由引擎账本回传（含真回血），逐波接管并同步回成员
+        if (r.unitsAfter) {
+          const byId = {};
+          for (const x of unitHp) byId[String(x.id)] = x;
+          const memById = {};
+          for (const m of (state.members || [])) memById[String(m.id)] = m;
+          for (const ua of r.unitsAfter) {
+            const x = byId[String(ua.id)];
+            if (!x || !ua.hp) continue;
+            x.hp.shield = Math.max(0, ua.hp.shield || 0);
+            x.hp.armor = Math.max(0, ua.hp.armor || 0);
+            x.hp.structure = Math.max(0, ua.hp.structure || 0);
+            // 同步回成员：下一波 prepareNode 才能看到谁已打穿（1 代打穿即移出目标池/停止开火）
+            const mem = memById[String(ua.id)];
+            if (mem) {
+              mem.hp = mem.hp || {};
+              mem.hp.shield = x.hp.shield;
+              mem.hp.armor = x.hp.armor;
+              mem.hp.structure = x.hp.structure;
+            }
+          }
+          acc.unitsAfter = r.unitsAfter;
+          acc.unitsBefore = unitsBefore;
+        }
         if (r.hpAfter) {
-          hpState.shield = Math.max(0, r.hpAfter.shield || 0);
-          hpState.armor = Math.max(0, r.hpAfter.armor || 0);
-          hpState.structure = Math.max(0, r.hpAfter.structure || 0);
-          acc.hp = { shield: hpState.shield, armor: hpState.armor, structure: hpState.structure };
+          acc.hp = { shield: Math.max(0, r.hpAfter.shield || 0), armor: Math.max(0, r.hpAfter.armor || 0), structure: Math.max(0, r.hpAfter.structure || 0) };
         }
         // ★ 12-06：维修秒数按层累加（防御经验）＋ 维修燃料扣费。必须写在下面的 break 之前 ——
         //   本段就算收场，修过的秒数与烧掉的油仍要记账。
@@ -561,6 +601,19 @@
     let k = Math.floor(dt / book.sec);
     k = Math.min(k, kTickets, MAX_RESUME);
     if (book.net > 0) k = Math.min(k, Math.floor(poolOf(P) / book.net));   // 每本回血 → 单本承伤不能打死本队
+    // ★ 12-06 逐成员安全阀：一本就会把**某一艘船**打穿 → 不折叠（1 代「打不穿就停」）。
+    //   聚合池会被厚船的平均值掩盖，折叠会把薄船算成活着的。
+    if (book.unitLoss) {
+      for (const u of (P.units || [])) {
+        const l = book.unitLoss[String(u.id)];
+        if (!l) continue;
+        for (const lk of ["shield", "armor", "structure"]) {
+          const per = l[lk] || 0;
+          if (per > 1e-9 && (u.hp[lk] || 0) / per <= 1) { k = 0; break; }
+        }
+        if (k <= 0) break;
+      }
+    }
     for (const ty of Combat.AMMO_TYPES) {
       const rate = book.ammo[ty] || 0;
       if (!(rate > 0)) continue;
@@ -611,6 +664,31 @@
         armor: Math.max(0, hp0.armor - (book.loss.armor || 0)),
         structure: Math.max(0, hp0.structure - (book.loss.structure || 0)),
       };
+    }
+    // ★ 12-06 逐成员写回（1 代编队：每艘船各自血池）：用一本的**逐成员失血**扣，
+    //   薄船会被单独打穿（settle 据此撤离），不再按队均比例摊平。没有逐成员数据时退回聚合 hp。
+    if (book.unitLoss && Array.isArray(P.units) && P.units.length) {
+      const ua = [], ub = {};
+      for (const u of P.units) {
+        const h = u.hp || {};
+        const b0 = {
+          shield: Math.max(0, h.shield || 0),
+          armor: Math.max(0, h.armor || 0),
+          structure: Math.max(0, h.structure || 0),
+        };
+        ub[String(u.id)] = b0;
+        const l = book.unitLoss[String(u.id)] || { shield: 0, armor: 0, structure: 0 };
+        ua.push({
+          id: u.id,
+          hp: {
+            shield: Math.max(0, b0.shield - (l.shield || 0)),
+            armor: Math.max(0, b0.armor - (l.armor || 0)),
+            structure: Math.max(0, b0.structure - (l.structure || 0)),
+          },
+        });
+      }
+      acc.unitsAfter = ua;
+      acc.unitsBefore = ub;
     }
     acc.fightSec += book.sec * k;
     // ★ 12-06：维修秒数（三层合计）× k —— 折叠路径的防御经验锚（与逐波逐层累加同口径，

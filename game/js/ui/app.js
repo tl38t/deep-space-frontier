@@ -851,214 +851,6 @@
       + '" preserveAspectRatio="xMidYMid meet" aria-hidden="true"><image href="' + sprite.src + '" x="0" y="0" width="1086" height="1448" preserveAspectRatio="none"/></svg>';
   }
 
-  // 单条三防血条（label + 百分比宽度填充）。cur/max 任一非法都退化为空条，不抛错。
-  // ⚠️ 以下 bhpRow / battlePanelBlock 是 2026-12-06 重构前的「常驻展开」旧实现，
-  //    已无调用方（保留仅为回退参考）。现行入口是 battleObserveEntry → 战场弹窗。
-  function bhpRow(label, key, cur, max) {
-    const c = Number(cur) || 0, m = Number(max) || 0;
-    const pct = m > 0 ? Math.max(0, Math.min(100, (c / m) * 100)) : 0;
-    return '<div class="bhp-row"><span>' + label + '</span>'
-      + '<div class="bhp ' + key + '"><i style="width:' + pct.toFixed(1) + '%"></i></div></div>';
-  }
-
-  // 战斗观测面板：本节点有参战成员时读实时战报（state.battles），
-  // 战斗结束后回退到 settle 写下的上一场快照（state.lastBattles），避免整块消失。
-  // 数据全部是 settle 每 tick 写入的标量，renderView 1Hz 刷新，开销与帧率无关。
-  function battlePanelBlock(node) {
-    const fighters = state.members.filter(function (m) {
-      return !m.destroyed && m.assignment && m.assignment.type === "combat" && m.assignment.nodeId === node.id;
-    });
-    // ★ 2026-12-06：船被打穿/断弹撤离后 assignment 被清空，原本 fighters 为空 ⇒ 整块面板消失，
-    //   玩家永远看不到「刚才那一仗」。改为优先实时战报，无实时则回退 settle 写下的上一场快照。
-    const live = (state.battles && state.battles[node.id]) || null;
-    const past = (state.lastBattles && state.lastBattles[node.id]) || null;
-    if (!fighters.length && !live && !past) return "";
-    const bt = live || past || {};
-    const ended = !fighters.length && !live && !!past;
-    // ⚠️ 敌方编队必须用「节点级」raid.band（高档节点 = 星域档 +1），不能用星域档：
-    //    prepareNode() 用的是 Raids.raidAt(...).band，两边取错会在高档节点上差一整档，
-    //    面板显示的敌舰与实际交战对象不是同一批。
-    const raidR = (Data.Raids && Data.Raids.raidAt) ? Data.Raids.raidAt(state.starMap, node.id) : null;
-    const raid = Data.StarMap.pirateRaid(state.starMap, node.id);
-    const Pirates = Data.Pirates;
-    const band = (raidR && raidR.band) || (raid && raid.band) || 1;
-    const faction = (raidR && raidR.faction) || (raid && raid.faction);
-    // ★ 2026-11-27 P0：必须按「当前这一波」的 compId 取编队（每波抽签，各安等池不同）。
-    //   取默认编队会让面板显示的敌舰与实际交战对象不是同一批。
-    const curComp = (state.combatWavePlan && state.combatWavePlan[node.id] && state.combatWavePlan[node.id].compId)
-      || (ended && past.compId) || null;
-    const fleet = (Pirates && faction) ? Pirates.fleetFor(band, faction, curComp) : null;
-    // ★ 2026-11-27 P1a：敌方血条读**逐敌真实血量**（state.combatEnemies），不再用进度百分比摊算。
-    //   长度与当前波编队不符（刚推进波/旧档）→ 退回旧进度口径，避免把上一波的残血画到新编队上。
-    //   2026-12-06：已结束的战斗从快照读最后一波逐敌血量。
-    const enArr = (state.combatEnemies && state.combatEnemies[node.id])
-      || (ended && Array.isArray(past.enemies) ? past.enemies : null) || null;
-    const enOk = Array.isArray(enArr) && fleet && enArr.length === fleet.ships.length;
-    // ★ 2026-11-27 P1b 索敌模式：门禁用轻量判定（只扫成员舰种，不跑装配扫描），
-    //   同一份 curMode 既喂给血量快照（高亮目标）也喂给下方按钮（选中态），两边绝不打架。
-    const tUnlocked = (Engine.Combat && Engine.Combat.targetUnlockedFor)
-      ? Engine.Combat.targetUnlockedFor(state, node.id) : false;
-    const curMode = (Engine.Combat && Engine.Combat.targetModeOf)
-      ? Engine.Combat.targetModeOf(state, node.id, tUnlocked) : "formation";
-    const snap = (fleet && Engine.Combat && Engine.Combat.fleetSnapshot)
-      ? Engine.Combat.fleetSnapshot(fleet, enOk ? enArr : (bt.progress || 0), curMode) : null;
-
-    let html = '<h3>战斗观测 · ' + esc(node.name) + (ended ? ' <span class="tag warn">已结束</span>' : '') + '</h3><div class="battle-panel">';
-
-    const prep = (Engine.Combat && Engine.Combat.prepareNode) ? Engine.Combat.prepareNode(state, node.id, curComp) : null;
-
-    const MAXW = (Engine.Combat && Engine.Combat.MAX_WAVE) || 20;
-    const curWave = Math.max(1, Math.min(MAXW, Math.round((state.combatWave && state.combatWave[node.id]) || (ended && past.wave) || 1)));
-    const clears = (state.combatClears && state.combatClears[node.id]) || 0;
-    const isBossP = curComp === "boss";
-
-    html += '<div class="battle-head">'
-      + '<span class="tag ' + (isBossP ? 'bad' : 'good') + '">第 ' + curWave + ' / ' + MAXW + ' 波'
-      + (isBossP ? ' · BOSS' : '') + '</span>'
-      + (clears ? '<span class="tag warn">已肃清 ' + fmt(clears) + ' 轮</span>' : '')
-      + (bt.waveSec && isFinite(bt.waveSec) ? '<span class="tag">一波 ' + (Math.round(bt.waveSec * 10) / 10) + ' 秒</span>' : '')
-      + (bt.simmed ? '<span class="tag live">逐轮仿真</span>' : '<span class="tag">闭式结算</span>')
-      + '<span class="dim">我方火力 ' + fmt(Math.round(bt.squadDps || 0)) + '/s'
-      + (bt.weaponDps && bt.squadDps
-          ? '（' + fmt(Math.round(bt.weaponDps)) + ' 武器）'
-          : '')
-      + '　敌方火力 ' + (Math.round((bt.incomingDps || 0) * 10) / 10) + '/s（均值）</span>'
-      + (bt.dmgReduction ? '<span class="tag">减伤 ' + Math.round(bt.dmgReduction * 100) + '%</span>' : '')
-      + (bt.repairPerSec ? '<span class="tag">维修 ' + (Math.round(bt.repairPerSec * 10) / 10) + '/s</span>' : '')
-      + '</div>';
-
-    // ★ 2026-11-27 P1b 索敌模式（1 代 capital-combat.js CAPITAL_TARGETING_MODES）
-    //   门禁对回 1 代「只有旗舰才能设索敌」→ 本作映射为「队内最高舰级 >= 4（战列及以上）」。
-    //   未解锁时不显示按钮列（只给一行说明），避免玩家点了没反应。
-    const TMODES = (Engine.Combat && Engine.Combat.TARGET_MODES) || [];
-    if (TMODES.length) {
-      html += '<div class="battle-target"><span class="dim">索敌</span>';
-      if (!tUnlocked) {
-        html += '<span class="tag">按编队顺序</span>'
-          + '<span class="dim">队内配有战列舰（旗舰档）后解锁：优先精英 / BOSS / 最高火力 / 最低生命</span>';
-      } else {
-        for (const tm of TMODES) {
-          html += '<button class="sm ' + (tm.id === curMode ? 'primary' : 'ghost')
-            + '" data-act="tgt:' + node.id + ':' + tm.id + '" title="' + esc(tm.desc) + '">'
-            + esc(tm.name) + '</button>';
-        }
-        if (prep && prep.repairSuppr > 0) {
-          html += '<span class="tag bad" title="BOSS 抑制我方维修">抑制维修 '
-            + Math.round(prep.repairSuppr * 100) + '%</span>';
-        }
-      }
-      html += '</div>';
-    }
-
-    // ★ 2026-11-27 打捞臂（1 代同位素标记打捞臂，engine/salvage.js）
-    //   1 代口径：只有在出战舰真的装备了打捞臂时才显示这个开关（否则玩家开了也没效果）。
-    //   关 = 仅被动放大货柜掉率；开 = 每击杀耗 1/2/3 个同位素，50% 掉同数量舰船组件。
-    const SV = (Engine.Salvage && Engine.Salvage.infoOf) ? Engine.Salvage.infoOf(state, node.id) : null;
-    if (SV && SV.arm) {
-      const isoLack = SV.active && SV.iso <= 0;
-      html += '<div class="battle-salvage">'
-        + '<span class="dim">打捞臂</span>'
-        + '<span class="tag good" title="装备即生效：放大货柜掉率">效率 +' + Math.round(SV.efficiency * 100) + '%</span>'
-        + '<button class="sm ' + (SV.active ? 'primary' : 'ghost') + '" data-act="salvage:toggle"'
-        + ' title="开启后每击杀一艘消耗 1（普通）/2（精英）/3（BOSS）个同位素，'
-        + '以 ' + Math.round(SV.componentChance * 100) + '% 概率掉同数量的舰船组件；掷不中也扣同位素">'
-        + (SV.active ? '主动打捞 开' : '主动打捞 关') + '</button>'
-        + '<span class="dim">组件 ' + Math.round(SV.componentChance * 100) + '% · 同位素 ' + fmt(SV.iso) + '</span>'
-        + (isoLack ? '<span class="tag bad">同位素不足</span>' : '')
-        + (bt.parts ? '<span class="tag">已获组件 ' + fmt(bt.parts) + '</span>' : '')
-        + '</div>';
-    }
-
-    // 弹药状态：只列本场真正在消耗的弹种（某弹种打空 → 该型武器哑火；全空 → 整队撤退）
-    if (prep && prep.weapons && prep.weapons.length) {
-      html += '<div class="battle-ammo">';
-      for (const t of Engine.Combat.AMMO_TYPES) {
-        const rate = (prep.ammoRate && prep.ammoRate[t]) || 0;
-        if (rate <= 0) continue;
-        const key = Engine.Combat.AMMO_OF[t];
-        const cur = state.res[key] || 0;
-        const sec = cur / rate;
-        html += '<span class="ammo-chip' + (cur <= 0 ? ' empty' : '') + '">'
-          + esc(Engine.Combat.AMMO_CN[t]) + ' <b>' + fmt(Math.floor(cur)) + '</b>'
-          + '<i class="dim"> · ' + (cur <= 0 ? '已断弹' : Math.floor(sec) + ' 秒') + '</i></span>';
-      }
-      html += '</div>';
-    }
-
-    html += '<div class="battle-arena">';
-
-    // 左：我方参战舰船
-    html += '<div class="battle-side"><div class="battle-kicker">我方参战 · ' + fighters.length + ' 艘'
-      + (ended ? '（已撤离）' : '') + '</div>';
-    if (ended) html += '<div class="dim">本场舰船已撤离返港，以下为最后一战快照。</div>';
-    for (const m of fighters) {
-      const max = Data.Ships.maxHpOf(m, state);
-      const ship = Data.Ships.shipById(m.shipId);
-      // 每船「优先高级弹药」开关（2026-11-28）：开=T2 优先（伤害/命中×1.10），关=只用 T1。
-      // 1 代 loaded 是栈级开关，本作按用户拍板下沉到每船；缺省 true=照搬 1 代全局优先高级。
-      const AS = window.NSK && window.NSK.Core ? window.NSK.Core.AmmoStacks : null;
-      const pref = AS ? AS.prefOf(state, m.id) : true;
-      const hasT2 = AS ? (Engine.Combat.AMMO_TYPES.some(t => AS.getSelectedHasT2(state, t))) : false;
-      const t2note = pref ? (hasT2 ? "T2 优先 · 伤害/命中 +10%" : "T2 优先 · 暂无高级弹") : "仅用 T1";
-      html += '<div class="battle-unit">'
-        + '<div class="battle-unit-head"><b>' + esc((ship && ship.name) || "舰船") + '</b>'
-        + '<span class="dim">' + esc(m.name) + '</span></div>'
-        + bhpRow("盾", "shield", m.hp.shield, max.shield)
-        + bhpRow("甲", "armor", m.hp.armor, max.armor)
-        + bhpRow("构", "structure", m.hp.structure, max.structure)
-        + '<div class="battle-ammo-pref"><span class="wh-toggle' + (pref ? ' on' : '') + '"'
-        + ' data-act="ammoPref:' + esc(m.id) + '" title="' + esc(t2note) + '">高级弹</span>'
-        + '<i class="dim">' + esc(t2note) + '</i></div>'
-        + '</div>';
-    }
-    html += '</div>';
-
-    // 右：敌方编队
-    html += '<div class="battle-side">';
-    if (snap) {
-      html += '<div class="battle-kicker">' + esc(snap.factionName || "") + ' · ' + esc(snap.title || "编队")
-        + ' · 剩 ' + (snap.ships.length - snap.cleared) + ' 艘</div>';
-      snap.ships.forEach(function (s, i) {
-        const isTarget = (i === snap.targetIdx);
-        html += '<div class="battle-unit enemy' + (isTarget ? ' target' : '') + (s.cleared ? ' down' : '') + '">'
-          + '<div class="battle-unit-head"><b>' + esc(s.name) + '</b>'
-          + '<span class="battle-kind ' + s.kind + '">' + s.kindCn + '</span></div>'
-          + bhpRow("盾", "shield", s.hp.shield, s.maxHp.shield)
-          + bhpRow("甲", "armor", s.hp.armor, s.maxHp.armor)
-          + bhpRow("构", "structure", s.hp.structure, s.maxHp.structure)
-          + (s.cleared ? '<div class="battle-cleared">已清场</div>' : '')
-          + '</div>';
-      });
-    } else {
-      html += '<div class="battle-kicker">敌方编队</div><div class="dim">正在扫描海盗信号…</div>';
-    }
-    html += '</div></div>';
-
-    html += '<div class="battle-foot">'
-      + '<span class="dim">本场累计 ' + fmt(Math.round(bt.waves || 0)) + ' 波'
-      + (snap ? ' · 本轮清场 ' + snap.cleared + ' 艘' : '')
-      + (bt.simmed && ((bt.hits || 0) + (bt.misses || 0)) > 0 ? ' · 本次齐射 命中 ' + bt.hits + ' / 未中 ' + bt.misses : '')
-      + '</span>'
-      // 战报两本账分开显示：⛁ 星币（肃清悬赏） / 🎖 功勋（LP，买蓝图用）
-      + '<span><b class="good">+' + fmt(Math.round(bt.credits || 0)) + ' ⛁</b>'
-      + (bt.rep ? '<span class="dim">　+' + fmt(Math.round(bt.rep)) + ' 🎖</span>' : '')
-      + (bt.cargo ? '<span class="dim">　🎁 货柜 ×' + fmt(bt.cargo) + '</span>' : '')
-      + '</span>'
-      + '</div>';
-    // ★ 2026-11-27 P3 生涯统计（1 代 statistics.combat 子集）
-    const SC = (state.stats && state.stats.combat) || null;
-    if (SC) {
-      html += '<div class="battle-foot" style="border-top:none;padding-top:0">'
-        + '<span class="dim">生涯 · 最深 ' + (SC.maxWave || 0) + "/20 波 · 肃清 " + fmt(SC.rounds || 0) + " 轮"
-        + " · 累计 " + fmt(SC.waves || 0) + " 波</span>"
-        + '<span class="dim">BOSS ' + fmt(SC.bossKills || 0) + " · 精英 " + fmt(SC.eliteKills || 0)
-        + " · 战败 " + fmt(SC.defeats || 0) + "</span></div>";
-    }
-
-    html += '</div>';
-    return html;
-  }
-
   // ============================================================================
   // 战斗观测重构（2026-12-06）：默认只渲染一行入口按钮，点开才生成 1 代式战场 DOM。
   // 关闭 = 销毁 DOM；日志弹窗的技能经验直接读 settle 写入的 state.battles[node].skillXp。
@@ -1123,10 +915,22 @@
     const MAXW = (Engine.Combat && Engine.Combat.MAX_WAVE) || 20;
     const wave = Math.max(1, Math.min(MAXW, Math.round((state.combatWave && state.combatWave[nodeId]) || (ended && past.wave) || 1)));
     return { node: node, bt: bt, ended: ended, fighters: fighters, snap: snap, wave: wave, MAXW: MAXW,
+      // ★ 12-06：撤离原因（旧快照没有该字段 ⇒ null ⇒ 面板回落到通用文案）
+      endReason: (ended && past && past.endReason) || null,
       band: band, curComp: curComp, tUnlocked: tUnlocked, curMode: curMode, faction: faction };
   }
 
   function boPct(c, m) { const mm = Number(m) || 0; return mm > 0 ? Math.max(0, Math.min(100, Math.round((Number(c) || 0) / mm * 100))) : 0; }
+
+  // ★ 2026-12-06：撤离原因文案唯一出口。settle 在撤离瞬间把原因写进上一场快照的 endReason，
+  //   这里只负责翻译：hull = 结构被打穿 / ammo = 弹药耗尽 / recall = 指挥官召回 / 其它 = 旧快照。
+  //   ⚠️ 原因不自己推断（例如用「结构是否为 0」猜）—— 分不清「打穿」和「召回」，且旧档成员已被清空。
+  function boEndReasonText(why) {
+    if (why === "hull") return "舰体结构被打穿，已撤离返港，等待船坞修复。以下是最后一战快照。";
+    if (why === "ammo") return "弹药耗尽，已撤离返港（战利品保留）。以下是最后一战快照。";
+    if (why === "recall") return "由指挥官召回返港。以下是最后一战快照。";
+    return "本场舰船已撤离返港，以下是最后一战快照。";
+  }
   function boBars(hp, max) {
     return [["盾","shield","shield"],["甲","armor","armor"],["构","structure","hull"]].map(function (x) {
       const p = boPct(hp[x[1]], max[x[1]]);
@@ -1175,9 +979,6 @@
 
     html += '<div class="bo-wave">'
       + '<span class="bo-tag good">第 ' + d.wave + ' / ' + d.MAXW + ' 波' + (d.curComp === "boss" ? ' · BOSS' : '') + '</span>'
-      + (bt.waveSec && isFinite(bt.waveSec) ? '<span class="bo-tag">一波 ' + (Math.round(bt.waveSec * 10) / 10) + ' 秒</span>' : '')
-      + (bt.simmed ? '<span class="bo-tag">逐轮仿真</span>' : '<span class="bo-tag">闭式结算</span>')
-      + (d.ended ? '<span class="bo-tag warn">已结束 · 最后一战快照</span>' : '')
       + '<button class="bo-tag btn" data-act="battle:log">📜 战斗日志</button>'
       + '<span class="bo-tele">我方 <b>' + fmt(Math.round(bt.squadDps || 0)) + '/s</b> · 敌方 <b>'
       + (Math.round((bt.incomingDps || 0) * 10) / 10) + '/s</b> · 命中 ' + fmt(bt.hits || 0) + ' / 未中 ' + fmt(bt.misses || 0) + '</span></div>';
@@ -1225,7 +1026,7 @@
         + '<span class="wh-toggle' + (pref ? ' on' : '') + '" data-act="ammoPref:' + esc(m.id) + '">高级弹</span>'
         + '</div>' + boBars(m.hp, mx) + '</div>';
     }
-    if (!fighters.length) html += '<div class="bo-empty">本场舰船已撤离返港，以下是最后一战快照。</div>';
+    if (!fighters.length) html += '<div class="bo-empty">' + esc(d.ended ? boEndReasonText(d.endReason) : "本场舰船已撤离返港，以下是最后一战快照。") + '</div>';
     // 图位留空（用户拍板：不拷 1 代敌舰图，先占位）
     // 2026-12-06 修：原来这句用了 .bo-stats，与「战斗日志」弹窗的 .bo-stats（grid 网格）同名，
     // 后写的 grid 规则把这一行拆成两列（「高级弹｜仅 T1」「· 导弹｜0」）。改独立类 .bo-ammoline。

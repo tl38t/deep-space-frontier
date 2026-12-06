@@ -203,13 +203,18 @@ function runOnce(shipId, withTrait, focus, over) {
     }
     const o = over || {};
     const list = PROBE_ENEMIES.map(e => ({ k: e.k, hp: e.hp.slice() }));
-    const opts = {
-      hpPool: o.hpPool !== undefined ? o.hpPool : pool,
-      shield: o.shield !== undefined ? o.shield : sh,
-      armor: o.armor !== undefined ? o.armor : ar,
-      structure: o.structure !== undefined ? o.structure : str,
-      emergencyRepair: P.emergencyRepair || 0,
-    };
+    // ★ 12-06 逐单位改造：账本入参从「聚合三层 / hpPool」改成**逐成员血量数组**。
+    //   · o.mul：把每个单位的血量整体放大/缩小（替代旧的 hpPool 无限大）
+    //   · o.shield/armor/structure：只对**单成员**夹具生效，直接指定该单位的起手三层
+    let unitsOv = null;
+    if (o.shield !== undefined || o.armor !== undefined || o.structure !== undefined) {
+      unitsOv = [{ id: P.units[0].id, hp: { shield: o.shield || 0, armor: o.armor || 0, structure: o.structure || 0 } }];
+    } else if (o.mul !== undefined) {
+      unitsOv = P.units.map(u => ({ id: u.id, hp: {
+        shield: u.hp.shield * o.mul, armor: u.hp.armor * o.mul, structure: u.hp.structure * o.mul,
+      } }));
+    }
+    const opts = unitsOv ? { units: unitsOv } : {};
     const res = { ammo_laser: 1e6, ammo_missile: 1e6, ammo_cannon: 1e6 };
     const r = focus
       ? C.volleyEnemies(P, list, res, 60, "formation", opts)     // ③ 顺序不同
@@ -221,9 +226,10 @@ function runOnce(shipId, withTrait, focus, over) {
 }
 
 {
-  // ④ 血池必须放开（hpPool 极大）：默认 hpPool = 我方三防和，双方都会「被打满血池就地撤退」，
-  //    net 被夹成同一个数（540.6），偏导只表现为撤退更晚 —— 首版比 net 因此假红。
-  const BIG = { hpPool: 1e9 };
+  // ④ 血池必须放开：逐单位账本下「会不会被打穿」由每个单位自己的血池决定，
+  //    故这里用 mul 把每艘船的血量放大 1000 倍（不是旧的 hpPool = 1e9）。
+  //    否则 60s 内单舰就会被自己那点血打穿，net 被夹成血池本身，偏导只表现为撤退更晚。
+  const BIG = { mul: 1000 };
   const a = runOnce("firmament", true, false, BIG);
   const b = runOnce("firmament", false, false, BIG);
   ok("闭式:偏导让 60s 承伤下降", a.net < b.net - 1e-6, "有=" + a.net.toFixed(3) + " 无=" + b.net.toFixed(3));
@@ -241,7 +247,7 @@ function runOnce(shipId, withTrait, focus, over) {
 
 // ---------- 9. 应激装甲：盾空后进甲段才回修，且 traitRep 不进 layerEaten ----------
 {
-  const over = { shield: 0, armor: 5000, structure: 5000, hpPool: 1e12 };
+  const over = { shield: 0, armor: 5000, structure: 5000 };
   const a = runOnce("heavy_bastion", true, false, over);
   const b = runOnce("heavy_bastion", false, false, over);
   ok("应激:有特性 → traitRep > 0", a.traitRep > 0, "traitRep=" + a.traitRep.toFixed(3));

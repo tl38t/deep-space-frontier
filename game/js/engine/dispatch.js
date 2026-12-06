@@ -124,9 +124,23 @@
     return { ok: false, err: "未知工作类型" };
   }
 
+  // ★ 2026-12-06：手动召回也要记「本场结束原因」，否则战斗观测只能看到「已撤离」而说不出为什么。
+  //   唯一实现在 Settle.noteCombatEndReason（惰性取，避免加载顺序耦合）；取不到就地退化。
+  //   ⚠️ 先到先得：已被打穿撤出的节点不会被召回覆盖成 recall。
+  function _noteEndReason(state, nodeId, why) {
+    if (!state || !nodeId || !why) return;
+    const E = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine : null;
+    const S = E && E.Settle;
+    if (S && S.noteCombatEndReason) { S.noteCombatEndReason(state, nodeId, why); return; }
+    if (!state.combatEndReason || typeof state.combatEndReason !== "object") state.combatEndReason = {};
+    if (!state.combatEndReason[nodeId]) state.combatEndReason[nodeId] = why;
+  }
+
   function recall(state, memberId) {
     const m = findMember(state, memberId);
     if (!m) return { ok: false, err: "成员不存在" };
+    if (m.assignment && m.assignment.type === "combat" && m.assignment.nodeId)
+      _noteEndReason(state, m.assignment.nodeId, "recall");
     m.assignment = null;
     m.status = "idle";
     return { ok: true };

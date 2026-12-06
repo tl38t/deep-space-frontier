@@ -24,17 +24,20 @@
   // ⚠️ 1 代 SMELTING_RECIPES：每周期耗 1 矿石、产 1 矿材，dur 10/20/35/60/90/130/190，
   //    精炼等级门禁 1/10/20/40/55/70/85。本作精炼在舰基端跑（无指定成员），制造门禁轴统一为
   //    bodyLevel（舰基等级 0~3），故把 1 代「精炼技能档」语义落到 bodyLevel 轴：
-  //    fe/ni/bo 恒可；mx/no→Lv2 星堡；zr→Lv3 星城；px/morph→Lv4 深空要塞。
+  //    fe/ni/mx 恒可；bo/no→Lv2 星堡；zr→Lv3 星城；px/morph→Lv4 深空要塞。
   // in 必须是对象 { 矿: 每批耗量=1 }（与 1 代 consumeOre→qty:1 一致），qty=1（1 代 baseOutput=1，非曾误用的 5）。
   // 精炼经验对回 1 代（2026-11-06）：1 代 SMELTING_RECIPES 每周期(=每批)发 recipe.baseXP，
   // XP = cycles × baseXP。本作每批 = 1 代 1 周期，故 xp 取 1 代 baseXP 真值（凡晶石10/灼烧30/水硼70/
   // 斜长140/干焦230/灰岩370/艾克诺580）；morph 与 px 同属 Lv4 深空要塞档 → 同 580。
   // ⚠️ 1 代另发 shipEngineering（工业舰工程）经验，本作 12 技能体系无对应键，依规不移植（只发 refine）。
+  // ✅ 2026-12-07 修正交叉接错：1 代 水硼砂带→类晶体胶矿(mx) 35s/70xp/L20，斜长岩带→同位聚合体(bo) 60s/140xp/L40。
+  //    本作此版原先 mx/bo 的 dur/xp/门禁**整体对调**（bo 35s/L0、mx 60s/L1），导致第四阶 bo 比第三阶 mx 还便宜。
+  //    全库物料映射一致按「类晶体胶矿→mx_alloy、同位聚合体→bo_alloy」（见下方部件段与 cargo-bridge.js:45），故以映射为准还原。
   const SMELT = [
     { id: "smelt_fe_alloy",    in: { fe_ore: 1 }, out: "fe_alloy",    qty: 1, dur: 10,  bodyLevelReq: 0, xp: 10 },
     { id: "smelt_ni_alloy",    in: { ni_ore: 1 }, out: "ni_alloy",    qty: 1, dur: 20,  bodyLevelReq: 0, xp: 30 },
-    { id: "smelt_bo_alloy",    in: { bo_ore: 1 }, out: "bo_alloy",    qty: 1, dur: 35,  bodyLevelReq: 0, xp: 70 },
-    { id: "smelt_mx_alloy",    in: { mx_ore: 1 }, out: "mx_alloy",    qty: 1, dur: 60,  bodyLevelReq: 1, xp: 140 },
+    { id: "smelt_mx_alloy",    in: { mx_ore: 1 }, out: "mx_alloy",    qty: 1, dur: 35,  bodyLevelReq: 0, xp: 70 },
+    { id: "smelt_bo_alloy",    in: { bo_ore: 1 }, out: "bo_alloy",    qty: 1, dur: 60,  bodyLevelReq: 1, xp: 140 },
     { id: "smelt_no_alloy",    in: { no_ore: 1 }, out: "no_alloy",    qty: 1, dur: 90,  bodyLevelReq: 1, xp: 230 },
     { id: "smelt_zr_alloy",    in: { zr_ore: 1 }, out: "zr_alloy",    qty: 1, dur: 130, bodyLevelReq: 2, xp: 370 },
     { id: "smelt_px_alloy",    in: { px_ore: 1 }, out: "px_alloy",    qty: 1, dur: 190, bodyLevelReq: 3, xp: 580 },
@@ -126,15 +129,14 @@
   //   产物分流由 Production.enqueueAmmo 决定，不在这里写逻辑。
   //   数值全保留原值（2026-10-31 / 11-28 定稿），只挪挂点。
   const AMMO = [
-    // T1（每批 200 发，够 3 门武器打约 1 分钟）
-    { id: "mk_ammo_laser",   name: "聚能弹药",     in: { mx_alloy: 2 }, out: "ammo_laser",   qty: 200, dur: 15, xp: 8,  cat: "ammo" },
-    { id: "mk_ammo_missile", name: "导弹弹药",     in: { ni_alloy: 2 }, out: "ammo_missile", qty: 200, dur: 15, xp: 8,  cat: "ammo" },
-    { id: "mk_ammo_cannon",  name: "炮台弹药",     in: { fe_alloy: 2 }, out: "ammo_cannon",  qty: 200, dur: 15, xp: 8,  cat: "ammo" },
-    // T2 高级弹药（1 代 ammunition.js:10-12 对应）：tier 走实例栈。
-    // 1 代成本用镓/铂（本作无对应资源），此处映射本作高阶合金 zr/px，配比/耗时为提议值待标定。
-    { id: "mk_ammo_laser_t2",   name: "聚焦相位激光弹", in: { mx_alloy: 6, zr_alloy: 2 }, out: "ammo_laser",   qty: 100, dur: 45, xp: 24, cat: "ammo", tier: "T2", weapon: "laser" },
-    { id: "mk_ammo_missile_t2", name: "高级导弹弹药",   in: { ni_alloy: 6, px_alloy: 2 }, out: "ammo_missile", qty: 100, dur: 45, xp: 24, cat: "ammo", tier: "T2", weapon: "missile" },
-    { id: "mk_ammo_cannon_t2",  name: "高级炮台弹药",   in: { fe_alloy: 6, zr_alloy: 2 }, out: "ammo_cannon",  qty: 100, dur: 45, xp: 24, cat: "ammo", tier: "T2", weapon: "cannon" },
+    // T1（1 代 ammunition.js:5-7 逐值）：10s / 8xp / 50 发；料 = 三钛 + 稀有气体 / 重金属 / 纯三钛
+    { id: "mk_ammo_laser",   name: "聚能弹药",     in: { fe_alloy: 4, planet_gas: 3 },  out: "ammo_laser",   qty: 50, dur: 10, xp: 8,  cat: "ammo" },
+    { id: "mk_ammo_missile", name: "导弹弹药",     in: { fe_alloy: 5, planet_lava: 1 }, out: "ammo_missile", qty: 50, dur: 10, xp: 8,  cat: "ammo" },
+    { id: "mk_ammo_cannon",  name: "炮台弹药",     in: { fe_alloy: 4 },                 out: "ammo_cannon",  qty: 50, dur: 10, xp: 8,  cat: "ammo" },
+    // T2 高级弹药（1 代 ammunition.js:10-12 逐值）：25s / 20xp / 30 发；料 = 三钛 8~10 + 镓/铂（本作 ga_moon / pt_moon）
+    { id: "mk_ammo_laser_t2",   name: "聚焦相位激光弹", in: { fe_alloy: 8,  ga_moon: 2 }, out: "ammo_laser",   qty: 30, dur: 25, xp: 20, cat: "ammo", tier: "T2", weapon: "laser" },
+    { id: "mk_ammo_missile_t2", name: "高级导弹弹药",   in: { fe_alloy: 10, ga_moon: 2 }, out: "ammo_missile", qty: 30, dur: 25, xp: 20, cat: "ammo", tier: "T2", weapon: "missile" },
+    { id: "mk_ammo_cannon_t2",  name: "高级炮台弹药",   in: { fe_alloy: 8,  pt_moon: 2 }, out: "ammo_cannon",  qty: 30, dur: 25, xp: 20, cat: "ammo", tier: "T2", weapon: "cannon" },
   ];
 
   // 按 id 查

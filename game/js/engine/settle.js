@@ -29,10 +29,11 @@
   const Core = (typeof window !== "undefined" ? window.NSK.Core : null);
   const Data = (typeof window !== "undefined" ? window.NSK.Data : null);
 
-  // 弹药实例栈写回（2026-11-28）：把战斗账本 ammoUsed 按 ammoTier2 分摊扣 T2/T1 栈。
-  //   · 实例栈缺失（旧档/探针夹具无 apt）时退回纯 res 镜像扣减，行为与改造前一致。
-  //   · T2 分摊量 from Combat.advance.ammoTier2（段首按每船开关快照的比例）。
-  //   · 扣完 syncMirror 回写 res.ammo_*，UI chip 与探针读点无需改。
+  // 弹药写回（2026-11-28，12-06 修正口径）：res.ammo_* 是**总量权威**，实例栈只是 T2 明细。
+  //   · 扣减：res 一律按 used 扣；T2 明细按 ammoTier2（**数量**，from Combat.advance.ammoTier2）
+  //     扣 T2 栈，剩余部分扣 T1 栈（T1 通常不在栈里 → applyDelta 无匹配即跳过，不影响 res）。
+  //   · ⚠️ 12-06 修：末尾 syncMirror 曾无条件 `res = 栈合计`，把只存 res 的 T1 库存清零
+  //     （用户实测：1200 发导弹进战斗立刻清空）。现 syncMirror 只上抬、不拉低，见 ammo-stacks.js。
   function writeAmmoUsage(state, ammoUsed, ammoTier2) {
     if (!state || !ammoUsed) return;
     const AS = (typeof window !== "undefined" && window.NSK && window.NSK.Core)
@@ -56,7 +57,8 @@
       }
       state.res[k] = Math.max(0, (Number(state.res[k]) || 0) - used);
     }
-    if (canStack) AS.syncMirror(state);
+    // ⚠️ 12-06：此处**不得**再调 syncMirror 写回 res —— res 就是权威，栈是 T2 明细。
+    //   旧实现在这里 `res = 栈合计`，导致纯 T1 库存在每 tick 结算后被清零。
   }
   const Dispatch = (typeof window !== "undefined" ? window.NSK.Engine.Dispatch : null);
   const Production = (typeof window !== "undefined" ? window.NSK.Engine.Production : null);
@@ -476,6 +478,19 @@
     if (state.combatWave) delete state.combatWave[nodeId];
     if (state.combatWavePlan) delete state.combatWavePlan[nodeId];
     if (state.combatEnemies) delete state.combatEnemies[nodeId];   // ★ P1a 逐敌状态
+    // ★ 12-06：撤离原因已由 saveBattleSnapshot 收进快照（调用顺序保证），这里兜底清掉 ——
+    //   否则「本场没有战报、快照早退」时原因会残留，下一场结束时被误读成上一场的原因。
+    if (state.combatEndReason) delete state.combatEndReason[nodeId];
+  }
+
+  // ★ 2026-12-06：战斗结束原因（面板要回答「为什么回港」）。
+  //   写在 state.combatEndReason[nodeId]，由 saveBattleSnapshot 收进上一场快照后清除。
+  //   why：hull = 结构被打穿撤离 / ammo = 弹药耗尽撤离 / recall = 指挥官召回
+  //   ⚠️ 先到先得：已被打穿的节点不会被随后的「召回」覆盖成 recall。
+  function noteCombatEndReason(state, nodeId, why) {
+    if (!state || !nodeId || !why) return;
+    if (!state.combatEndReason || typeof state.combatEndReason !== "object") state.combatEndReason = {};
+    if (!state.combatEndReason[nodeId]) state.combatEndReason[nodeId] = why;
   }
 
   // ★ 2026-12-06：把「本场」战报连同最后一波编队/逐敌血量存成上一场快照。
@@ -486,10 +501,70 @@
     if (!b) return;
     state.lastBattles = state.lastBattles || {};
     const snap = Object.assign({}, b, { ended: true, endedAt: now });
+    // 结束原因一并入快照（见 noteCombatEndReason），面板据此说明撤离原因
+    if (state.combatEndReason && state.combatEndReason[nodeId]) {
+      snap.endReason = state.combatEndReason[nodeId];
+      delete state.combatEndReason[nodeId];
+    }
     if (state.combatWavePlan && state.combatWavePlan[nodeId]) snap.compId = state.combatWavePlan[nodeId].compId;
     if (state.combatWave && state.combatWave[nodeId]) snap.wave = state.combatWave[nodeId];
     if (state.combatEnemies && state.combatEnemies[nodeId]) snap.enemies = state.combatEnemies[nodeId].slice();
     state.lastBattles[nodeId] = snap;
+  }
+
+  // ★ 12-06 逐成员写回（1 代 legion-combat-squad 编队口径）。
+  //   引擎给的就是**每个成员自己**的三层终值，直接写，**不再按比例摊**——
+  //   摊派会把「某艘船被打穿」摊成「全员各掉一点」，1 代的「单舰撤离」机制就消失了。
+  //   结构归零 → 该成员当场撤出剿匪返港（其余成员继续打）。
+  function applyCombatDamageUnits(state, nodeId, unitsIn, beforeIn) {
+    const KEYS = ["shield", "armor", "structure"];
+    const fighters = (state.members || []).filter(function (m) {
+      return m && !m.destroyed && m.assignment && m.assignment.type === "combat" && m.assignment.nodeId === nodeId;
+    });
+    if (!fighters.length) return { withdrawn: [], layers: {} };
+    const byId = {};
+    for (const m of fighters) byId[String(m.id)] = m;
+    const hitLayers = { shield: false, armor: false, structure: false };
+    const withdrawn = [];
+    const layers = {};
+    for (const ua of unitsIn) {
+      if (!ua || ua.id == null) continue;
+      const m = byId[String(ua.id)];
+      if (!m || !ua.hp) continue;
+      m.hp = m.hp || {};
+      // before 优先用引擎给的「本 tick 起手血量」——多段推进已把成员血量同步过，
+      //   用当前值会把前几段的掉血漏掉（防御经验按掉层发，会少发）。
+      const b0 = (beforeIn && beforeIn[String(ua.id)]) ? beforeIn[String(ua.id)] : m.hp;
+      for (const k of KEYS) {
+        const before = Math.max(0, Number(b0[k]) || 0);
+        const after = Math.max(0, Number(ua.hp[k]) || 0);
+        if (before - after > 1e-6) hitLayers[k] = true;
+        m.hp[k] = after;
+      }
+    }
+    let hit = 0;
+    for (const k of KEYS) if (hitLayers[k]) hit++;
+    for (const m of fighters) {
+      m.hp = m.hp || {};
+      layers[m.id] = hit;
+      // 浮点容差：血池封顶后 damage 恰等于血池，逐项相减会残留 ~1e-13，不能因此判定「还有结构」
+      if ((m.hp.structure || 0) <= 1e-6) {
+        m.hp.structure = 0;
+        m.assignment = null;
+        m.status = "idle";
+        // ★ 12-06：结构打穿 = 本节点的撤离原因（面板要说清「为什么回港」）
+        noteCombatEndReason(state, nodeId, "hull");
+        // ⚠️ 模块顶部的 Data 是**加载时快照**（settle.js 可能先于 data/*.js 加载 → null），
+        //   撤离原因这里必须现取，否则早加载环境（探针 / 首屏重排）会 TypeError。
+        const D = (typeof window !== "undefined" && window.NSK && window.NSK.Data) ? window.NSK.Data : null;
+        const ship = (D && D.Ships && D.Ships.shipById) ? D.Ships.shipById(m.shipId) : null;
+        pushReport(state, "战斗撤离", [
+          m.name + " 的" + ((ship && ship.name) || "舰船") + "结构被打穿，已撤出剿匪返港，等待船坞修复。",
+        ]);
+        withdrawn.push(m.id);
+      }
+    }
+    return { withdrawn: withdrawn, layers: layers };
   }
 
   // 战斗受击：把该节点本段的三层结算结果写回参战成员。
@@ -505,6 +580,8 @@
   // O(参战成员 × 3)，与离线时长无关。
   function applyCombatDamage(state, nodeId, payload) {
     const obj = (payload && typeof payload === "object") ? payload : null;
+    // ★ 12-06 逐成员口径（1 代编队：每艘船各自血池）：引擎直接给每个成员自己的三层终值。
+    if (obj && Array.isArray(obj.units)) return applyCombatDamageUnits(state, nodeId, obj.units, obj.before || null);
     const afterIn = (obj && obj.hp && typeof obj.hp === "object") ? obj.hp : null;
     const legacy = (!obj) ? Math.max(0, Number(payload) || 0) : Math.max(0, Number(obj.damage) || 0);
     if (!afterIn && !(legacy > 0)) return { withdrawn: [], layers: {} };
@@ -598,7 +675,12 @@
         m.hp.structure = 0;
         m.assignment = null;
         m.status = "idle";
-        const ship = Data.Ships.shipById ? Data.Ships.shipById(m.shipId) : null;
+        // ★ 12-06：结构打穿 = 本节点的撤离原因（面板要说清「为什么回港」）
+        noteCombatEndReason(state, nodeId, "hull");
+        // ⚠️ 模块顶部的 Data 是**加载时快照**（settle.js 可能先于 data/*.js 加载 → null），
+        //   撤离原因这里必须现取，否则早加载环境（探针 / 首屏重排）会 TypeError。
+        const D = (typeof window !== "undefined" && window.NSK && window.NSK.Data) ? window.NSK.Data : null;
+        const ship = (D && D.Ships && D.Ships.shipById) ? D.Ships.shipById(m.shipId) : null;
         pushReport(state, "战斗撤离", [
           m.name + " 的" + ((ship && ship.name) || "舰船") + "结构被打穿，已撤出剿匪返港，等待船坞修复。",
         ]);
@@ -756,7 +838,10 @@
           if (dr.drops) for (const k in dr.drops) if (dr.drops[k] > 0) state.res[k] = (state.res[k] || 0) + dr.drops[k];
           let dsLayers = null;
           // ★ 12-06：优先用引擎的三层终值；死亡空间折叠路径可能只有标量 → 退回旧口径
-          if (dr.hp || dr.damage > 0) {
+          // ★ 12-06：优先逐成员口径（每艘船各自血池）；死亡空间折叠路径可能只有聚合三层 → 退回旧口径
+          if (dr.unitsAfter) {
+            dsLayers = (applyCombatDamage(state, nid, { units: dr.unitsAfter, before: dr.unitsBefore }) || {}).layers;
+          } else if (dr.hp || dr.damage > 0) {
             dsLayers = (applyCombatDamage(state, nid, dr.hp ? { hp: dr.hp } : dr.damage) || {}).layers;
           }
           // 密钥掉落：据点精英/BOSS 5%（用普通战斗的击坠账本在下方另记，这里只处理副本内不重复掉）
@@ -880,7 +965,9 @@
         // ★ 12-06：入参改传引擎的三层终值 r.hpAfter（分层真回血后，净效果不再是单一标量）。
         //   旧卫语句 `r.damage > 0` 会漏掉「伤害被维修完全抵掉、血条净涨」的那种 tick。
         let hitLayers = null;
-        if (r.hpAfter) hitLayers = (applyCombatDamage(state, nid, { hp: r.hpAfter }) || {}).layers;
+        // ★ 12-06：优先走逐成员口径（每艘船各自血池，结构归零的成员单独撤离）
+        if (r.unitsAfter) hitLayers = (applyCombatDamage(state, nid, { units: r.unitsAfter, before: r.hpAtStart }) || {}).layers;
+        else if (r.hpAfter) hitLayers = (applyCombatDamage(state, nid, { hp: r.hpAfter }) || {}).layers;
         else if (r.damage > 0) hitLayers = (applyCombatDamage(state, nid, r.damage) || {}).layers;
         // 战斗经验：与死亡空间共用 grantCombatSkillXp（1 代副本战斗与普通战斗是同一条经验循环）
         // ★ 12-04：精英难度经验烈度透传（普通档 r.difficulty=null ⇒ ×1）
@@ -912,6 +999,7 @@
         b.hits = r.hits;
         b.misses = r.misses;
         if (r.allDry) {
+          noteCombatEndReason(state, nid, "ammo");
           saveBattleSnapshot(state, nid, now);
           resetWaveOf(state, nid);
           withdrawSquad(state, nid, "弹药耗尽，剿匪小队已撤离返港（保留已得战利品）。");
@@ -1383,7 +1471,9 @@
     settle, moveBase, levelOf, skillBonus, skillLvOf, skillBonusOf, skillBuffLv, xpForLevel, XP_RATE, BASE_MINE, LV_THRESHOLD, MAX_OFFLINE_SECONDS,
     defenseCapBonus, DEFENSE_CAP_PER_LEVEL,
     // ★ 12-06 导出：三防写回成员的唯一咽喉（探针要能对账「舰队合计 === 引擎 hpAfter」）
-    applyCombatDamage,
+    applyCombatDamage, noteCombatEndReason,
+    // ★ 12-06 导出：弹药扣减唯一咽喉（探针要对账「res 扣量 === 账本 ammoUsed」「T1 不被 syncMirror 吞」）
+    writeAmmoUsage,
     passionMult, xpMultOf, enqueuePending, processScheduledEvents, scheduleEvent, MAX_PENDING_EVENTS, grantBatchXp, recipeBatchXp, BATCH_XP_RATIO,
     debuffMultOf, addDebuff, grantMiningYield, miningEfficiencyOf, EVENT_INTERVAL, EVENT_HIT_CHANCE,
     MINING_XP_RATE, GAS_XP_RATE, miningXpRate,
