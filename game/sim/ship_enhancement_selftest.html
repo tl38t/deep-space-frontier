@@ -178,12 +178,12 @@ iframe{position:absolute;left:-9999px;top:0;width:1280px;height:2000px;border:0}
     var stC2 = richState();
     if (ships.T) { var tsC2 = SH.shipById(ships.T); if (tsC2 && tsC2.requiresTech) stC2.tech.levels[tsC2.requiresTech] = 1; }
     var mC2 = mkMember("mC2", ships.A, 0); stC2.members.push(mC2);
-    var plan = SH.bodyLevelPlan(stC2.base.bodyLevel);
+    var mCap = E.Base.queueCap(stC2, "manufacture");
     stC2.base.industry.enhanceQueue = [];
-    for (var i = 0; i < plan.manufacture; i++) stC2.base.industry.enhanceQueue.push({ dummy: 1 });
+    for (var i = 0; i < mCap; i++) stC2.base.industry.enhanceQueue.push({ dummy: 1 });
     var r2 = P.enhanceShip(stC2, "mC2", 1);
     ok("C2 槽位满拒绝入队", r2 && !r2.ok && /槽位/.test(r2.err || ""), JSON.stringify(r2));
-    ok("C2 拒绝后未入队", stC2.base.industry.enhanceQueue.length === plan.manufacture);
+    ok("C2 拒绝后未入队", stC2.base.industry.enhanceQueue.length === mCap);
 
     // C3 忙碌成员拒绝
     var stC3 = richState();

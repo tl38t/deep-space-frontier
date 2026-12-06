@@ -68,7 +68,9 @@
   const DMG_VAR_MIN = 0.90;      // 1 代 calcCombatDamageVariance：0.90 + (r1+r2)*0.10
   const DMG_VAR_SPAN = 0.20;     // 浮动区间宽度（三角分布）
   // 以下为防溢出安全阀（不是数值标定，是保证不出负数/无敌）：
-  const REPAIR_CAP = 0.50;       // 维修最多抵消敌方火力的比例
+  // ★ 12-06：REPAIR_CAP（维修最多抵消 50% 火力）**已删除** —— 1 代没有这个概念，
+  //   维修只受「各层 maxHp」与「燃料」约束（1 代 combat.js:2088-2102）。
+  //   删掉后「能否无伤」只取决于维修量与敌方火力的比较，不再有硬顶。
   const DMG_RED_CAP = 0.50;      // 损伤控制减伤总上限（1 代 combat.js:1584 / offline-combat.js:1188 均 Math.min(0.5, dc)）
   // ★ 时基：一轮 = 几秒。这是全文件唯一的时间刻度，改它等于整体时间膨胀。
   //   1 代 = setInterval(runScheduledGameTick, 1000) 每秒一回合（js/core/tick.js:172 → combatTick）。
@@ -271,6 +273,13 @@
       weapons: [], dpsByType: { laser: 0, missile: 0, cannon: 0 },
       ammoRate: { laser: 0, missile: 0, cannon: 0 },
       repair: 0, dmgRed: 0, fuelPerVolley: 0, xRepair: 0,
+      // ★ 12-06 分层修理（1 代 combat.js:2088-2102 口径）：维修器按 combat.target 各修自己那层。
+      //   repairBy      = 每秒恢复量（每层独立，已乘全部乘区）
+      //   repairFuelBy  = 每秒燃料（只在「该层真的在修」时计耗）
+      //   repairFuelVolley = 每齐射燃料原值（不除 ROUND_SEC，供经验/账面口径）
+      repairBy: { shield: 0, armor: 0, structure: 0 },
+      repairFuelBy: { shield: 0, armor: 0, structure: 0 },
+      repairFuelVolley: 0,
     };
     const fit = m && m.fitted;
     if (!fit) return out;
@@ -297,7 +306,9 @@
         const c = eq.combat;
         // 装备等级强化倍率（1 代 selectors.js:3051/2755：基础伤害与维修量乘 resolved.multiplier）。
         const eqMult = (EI && EI.effectMultiplierOf) ? EI.effectMultiplierOf(state, ref) : 1;
-        out.fuelPerVolley += (c.fuelCost || 0);   // 1 代每齐射燃料 = Σ参战装备 combat.fuelCost（武器+维修+损伤控制）
+        // ★ 12-06：维修装备的燃料**不再**进每齐射固定扣（1 代 combat.js:2091/2098 只在「实际修了」时
+        //   spend fuelCost）。武器与损伤控制仍是每齐射固定扣。维修那份走 repairFuelBy，见下方 repair 分支。
+        if (c.kind !== "repair") out.fuelPerVolley += (c.fuelCost || 0);
         if (c.kind === "weapon") {
           const skKey = SKILL_OF_WEAPON[c.weaponType];
           const lv = (Settle && Settle.skillLvOf && skKey) ? Settle.skillLvOf(state, m, skKey) : 1;
@@ -340,10 +351,15 @@
           }
           out.ammoRate[c.weaponType] = (out.ammoRate[c.weaponType] || 0) + (c.ammoCost || 0) / ROUND_SEC;
         } else if (c.kind === "repair") {
-          // 增强剂维修乘区：1 代 repairMultiplier 分 shield/armor/structure 三层；本作维修为单一池（不分层），
-          // 故取三层平均值作为整池乘区（与 1 代「维修器按层恢复」语义近似，且任一维修增强剂都生效）。
-          const rpm = (eff && eff.repairMultiplier) ? (eff.repairMultiplier.shield + eff.repairMultiplier.armor + eff.repairMultiplier.structure) / 3 : 1;
-          out.repair += (c.amount || 0) * eqMult / ROUND_SEC * rpm; // 1 代每轮恢复绝对值 → 每秒，再乘强化倍率与增强剂
+          // ★ 12-06 回到 1 代分层（combat.js:2088-2102）：每件维修器只修自己 combat.target 那一层，
+          //   增强剂 repairMultiplier 也按层取（旧实现取三层平均，是自创）。
+          const tgt = (c.target === "armor" || c.target === "structure") ? c.target : "shield";
+          const rpm = (eff && eff.repairMultiplier && eff.repairMultiplier[tgt]) ? eff.repairMultiplier[tgt] : 1;
+          const perSec = (c.amount || 0) * eqMult / ROUND_SEC * rpm;   // 1 代每轮恢复绝对值 → 每秒
+          out.repairBy[tgt] += perSec;
+          out.repair += perSec;                                        // 兼容：三层之和
+          out.repairFuelBy[tgt] += (c.fuelCost || 0) / ROUND_SEC;
+          out.repairFuelVolley += (c.fuelCost || 0);
         }
       }
     }
@@ -414,14 +430,25 @@
     //   故 shieldRepair + armorRepair 合并进同一加数（两件势力 DCU 各 +1% / +3%）。
     //   fittedBonuses 一次扫三槽 + rig，结果复用给下方减伤，避免每成员重复扫两遍。
     const ArchB = (Arch && Arch.fittedBonuses) ? Arch.fittedBonuses(m, state) : null;
-    const eqRepair = ArchB ? ((ArchB.shieldRepair || 0) + (ArchB.armorRepair || 0)) : 0;
-    out.repair *= (1 + (shipB.structureRepair || 0) + (shipB.armorRepair || 0) + eqRepair);
-    // 1 代主树补完·战场维修理论（2026-11-30）：repair 科研乘子（1 代 archaeology.js:206），
+    // ★ 12-06 分层：1 代 selectors.js:2681-2694 是「每层各吃 bonuses[target+"Repair"]」。
+    //   本作船体只有 structureRepair / armorRepair 两个活键；装备侧 ArchB 有 shieldRepair / armorRepair。
+    //   旧实现把 shieldRepair + armorRepair 合成一个加数再乘整池，是自创的平均口径。
+    const repMul = {
+      shield: 1 + (ArchB ? (ArchB.shieldRepair || 0) : 0),
+      armor: 1 + (shipB.armorRepair || 0) + (ArchB ? (ArchB.armorRepair || 0) : 0),
+      structure: 1 + (shipB.structureRepair || 0),
+    };
+    // 1 代主树补完·战场维修理论（archaeology.js:206）+ 植入体维修量：都是**全局**乘区，三层各乘一次。
     //   只乘主动维修池、不进 X 型回流/xRepair（后者是独立修理流，不进任何维修乘区）。
-    if (Th && Th.repairMult) { const tr = Th.repairMult(state); if (tr !== 1) out.repair *= tr; }
-    // 植入体维修量乘区（1 代 repair 脑插 ×1.10，独立乘区）
-    if (impB && impB.repair && impB.repair !== 1) out.repair *= impB.repair;
-    out.repair += out.xRepair;   // X 型「装甲回流」独立修理流，不进上面任何维修乘区
+    let gRepair = 1;
+    if (Th && Th.repairMult) { const tr = Th.repairMult(state); if (tr !== 1) gRepair *= tr; }
+    if (impB && impB.repair && impB.repair !== 1) gRepair *= impB.repair;
+    for (const rk of ["shield", "armor", "structure"]) {
+      if (out.repairBy[rk]) out.repairBy[rk] *= repMul[rk] * gRepair;
+    }
+    // X 型「装甲回流」：1 代 lifesteal 回的是装甲层，故只进 armor，且不进任何维修乘区。
+    if (out.xRepair) out.repairBy.armor += out.xRepair;
+    out.repair = out.repairBy.shield + out.repairBy.armor + out.repairBy.structure;
     out.emergencyRepair = out.repair > 0 ? (shipB.structureEmergencyRepair || 0) : 0;
     out.dmgRed = ArchB ? (ArchB.globalDamageReduction || 0) : 0;
     return out;
@@ -525,6 +552,10 @@
     const ammoTier2Rate = { laser: 0, missile: 0, cannon: 0 };
     const ammoAllRate = { laser: 0, missile: 0, cannon: 0 };
     let repairRaw = 0, dmgRedRaw = 0, modCreditSum = 0, fuelPerVolley = 0, emergencyRepairSum = 0;
+    // ★ 12-06 分层修理聚合（1 代 combat.js:2088-2102）：三层各自累计，不再合并成单池。
+    const repairByTotal = { shield: 0, armor: 0, structure: 0 };
+    const repairFuelByTotal = { shield: 0, armor: 0, structure: 0 };
+    let repairFuelVolleyTotal = 0;
     // 指挥塔全局加成只算一次（驻塔者不参战，是远程指挥）
     const cmdBuff = stationCommandBuff(state);
 
@@ -538,6 +569,11 @@
       const f = scanFit(m, fleet.evasion, fleet.split, cmdBuff, state);
       fuelPerVolley += f.fuelPerVolley;
       emergencyRepairSum += f.emergencyRepair || 0;
+      for (const rk of ["shield", "armor", "structure"]) {
+        repairByTotal[rk] += (f.repairBy && f.repairBy[rk]) || 0;
+        repairFuelByTotal[rk] += (f.repairFuelBy && f.repairFuelBy[rk]) || 0;
+      }
+      repairFuelVolleyTotal += f.repairFuelVolley || 0;
       for (const t of AMMO_TYPES) {
         dpsByType[t] += f.dpsByType[t] || 0;
         ammoRate[t] += f.ammoRate[t] || 0;
@@ -560,6 +596,17 @@
       dmgRedRaw += f.dmgRed;
     }
     if (!cnt) return null;
+
+    // ★ 12-06：参战成员三层上限之和 —— 修理封顶的唯一真值（maxHpOf 必须传 state，
+    //   否则漏掉防御技能 / rig 谐振 / 科研 / 芯片的容量乘区）。
+    const hpCaps = { shield: 0, armor: 0, structure: 0 };
+    for (const m of members) {
+      const mx = (Data.Ships && Data.Ships.maxHpOf) ? Data.Ships.maxHpOf(m, state) : null;
+      if (!mx) continue;
+      hpCaps.shield += Math.max(0, mx.shield || 0);
+      hpCaps.armor += Math.max(0, mx.armor || 0);
+      hpCaps.structure += Math.max(0, mx.structure || 0);
+    }
 
     // ★ 舰体固有特性（2026-11-30）：三条全部按队伍聚合（不叠加，各取最优一条）。
     //   ⚠️ 结构过载**不在这里算倍率** —— 它取决于「我方自己当前的结构比」，只能由承伤账本
@@ -610,10 +657,19 @@
     // ★ P1b 抑制修理（1 代 combat.js:284-290）：存活 boss 带 repairSuppr ⇒ 我方回复 ×(1 - repairSuppr)
     const repairSuppr = fleetRepairSuppr(fleet);
     const repairRawEff = repairRaw * (1 - repairSuppr);
-    const repairPerSec = Math.min(REPAIR_CAP * incomingRaw, repairRawEff);
+    // ★ 12-06：删掉 REPAIR_CAP = 0.50 的「维修最多抵消 50% 火力」硬顶 —— 1 代没有这个概念，
+    //   维修只受 maxHp 封顶与燃料约束（combat.js:2088-2102）。三层各自被抑制修理折一次。
+    const supMul = 1 - repairSuppr;
+    const repairByEff = {
+      shield: repairByTotal.shield * supMul,
+      armor: repairByTotal.armor * supMul,
+      structure: repairByTotal.structure * supMul,
+    };
+    const repairPerSec = repairRawEff;   // 展示口径：三层之和（未扣封顶，因为封顶已删）
     // 偏导护盾（满盾起手的乘区）：只用于面板与探针估算，真正结算在 fireLedger 里按实时盾量判。
     const deflFactor = deflectionFactor(capTraits.deflection, hitsPerRound, 1);
-    const incomingDps = Math.max(0, incomingRaw * (1 - dmgReduction) * deflFactor - repairPerSec);
+    // 面板净伤害：满盾起手时伤害先打盾，故只看盾的净速率（负则夹 0）。
+    const incomingDps = Math.max(0, incomingRaw * (1 - dmgReduction) * deflFactor - repairByEff.shield);
 
     // 每波掉落（成员星币倍率进掉落，声望不吃）
     // ⚠️ 科技树·战利品协议是赏金**唯一**活乘区；精通点的 combatYieldMult 是死代码（本作不接）。
@@ -681,6 +737,17 @@
       hitsPerRound: hitsPerRound,
       repairRaw: repairRaw,
       repairRawEff: repairRawEff,      // P1b：已扣抑制修理（emergencyRepair 分支要用这个）
+      // ★ 12-06：成员三层上限之和（账本修理封顶与压力测试用）
+      hpCaps: hpCaps,
+      // ★ 12-06 分层修理（每秒恢复量，已扣抑制修理）：战斗账本按层作用，settle 不再看到单一池。
+      repairBy: repairByEff,
+      // 维修燃料（每秒，只在「该层真的在修」时计耗）：精英难度燃料 ×dm.fuel（1 代 calcFuelMult 同源）。
+      repairFuelBy: {
+        shield: repairFuelByTotal.shield * (dm ? dm.fuel : 1),
+        armor: repairFuelByTotal.armor * (dm ? dm.fuel : 1),
+        structure: repairFuelByTotal.structure * (dm ? dm.fuel : 1),
+      },
+      repairFuelVolley: repairFuelVolleyTotal * (dm ? dm.fuel : 1),
       repairSuppr: repairSuppr,        // P1b：boss 抑制修理强度（UI 提示用）
       auraMult: auraMult,              // P1b：编队光环倍率（UI 提示用）
       incomingRaw: incomingRaw,
@@ -1110,10 +1177,15 @@
   // 门禁判定：该据点参战成员里最高舰级是否 >= 4（战列及以上）。
   // 与 prepareNode 里的 maxTier 同口径（同一个成员过滤条件），但不需要跑完整装配扫描 —— UI 点击时用。
   function targetUnlockedFor(state, nodeId) {
+    // ★ 2026-12-06 修复：本文件是纯 factory 作用域，没有外部 Data 绑定，必须走 _Data()。
+    //   此前这里直接用裸 Data → 战斗一开始 bhp 面板调用即抛 ReferenceError，
+    //   renderView 中断 → 整个星系页空白（玩家以为「进不去战斗界面」）。
+    const Data = _Data();
+    const Ships = (Data && Data.Ships) ? Data.Ships : null;
     for (const m of ((state && state.members) || [])) {
       if (!m || m.destroyed || !m.assignment) continue;
       if (m.assignment.type !== "combat" || m.assignment.nodeId !== nodeId) continue;
-      const cls = (Data.Ships && Data.Ships.shipClassOf) ? Data.Ships.shipClassOf(m.shipId) : 1;
+      const cls = (Ships && Ships.shipClassOf) ? Ships.shipClassOf(m.shipId) : 1;
       if (cls >= TARGET_UNLOCK_TIER) return true;
     }
     return false;
@@ -1273,6 +1345,117 @@
     return { raw: raw, suppr: Math.min(0.95, suppr), hitsPerRound: hits };
   }
 
+  // ★ 12-06 三层血量分段闭式 —— 1 代 combat.js:2088-2102 分层修理的连续化口径。
+  //   1 代：每轮「伤害按盾→甲→构逐层溢出」后「每件维修器修自己 combat.target 那层，满则不修」。
+  //   本作战斗早已连续化（fireSegments 按秒推进），故等价成净速率模型：
+  //     · 承伤层 L = 第一个还有血的层，伤害全打在它身上
+  //     · L 的净速率 = rep[L] − dmgRate（> 0 表示在掉）
+  //     · L 打穿后它的 rep 继续有效（修了立刻被打掉）⇒ 溢出给内层前先扣掉 rep[L]
+  //     · 非承伤层按各自 rep 涨，封顶 caps（1 代「满则不修」）
+  //   段内四大速率都是常数 ⇒ 拐点只有「某层归零 / 某层涨满 / 时间到」，段数 ≤ 3×2，
+  //   与 dt 无关 —— 离线 O(1) 红线守住。
+  // 返回 { hp, sec, withdrew, repSec }；repSec = 每层「真的在修」的秒数（燃料账与防御经验用）。
+  function evolveLayers(hpIn, capsIn, repIn, dmgRate, sec) {
+    const hp = {
+      shield: Math.max(0, (hpIn && hpIn.shield) || 0),
+      armor: Math.max(0, (hpIn && hpIn.armor) || 0),
+      structure: Math.max(0, (hpIn && hpIn.structure) || 0),
+    };
+    const caps = {
+      shield: Math.max(0, (capsIn && capsIn.shield) || 0),
+      armor: Math.max(0, (capsIn && capsIn.armor) || 0),
+      structure: Math.max(0, (capsIn && capsIn.structure) || 0),
+    };
+    const rep = {
+      shield: Math.max(0, (repIn && repIn.shield) || 0),
+      armor: Math.max(0, (repIn && repIn.armor) || 0),
+      structure: Math.max(0, (repIn && repIn.structure) || 0),
+    };
+    const repSec = { shield: 0, armor: 0, structure: 0 };
+    const total = Math.max(0, sec || 0);
+    let left = total;
+    let dmg = Math.max(0, dmgRate || 0);
+    let withdrew = false;
+    let guard = 0;
+
+    // 推进 step 秒：承伤层按带符号净速率，其它层按各自 rep 涨（封顶），并记「在修」秒数。
+    function advance(li, k, net, step) {
+      if (net > 0) hp[k] = Math.max(0, hp[k] - net * step);
+      else if (net < 0) hp[k] = Math.min(caps[k], hp[k] - net * step);
+      // 承伤层「在修」：该层未满，或正被伤害打着（打就未满 ⇒ 修）
+      if (rep[k] > 0 && (dmg > 1e-12 || hp[k] < caps[k] - 1e-9)) repSec[k] += step;
+      for (let i = 0; i < 3; i++) {
+        if (i === li) continue;
+        const kk = LAYER_ORDER[i];
+        if (!(rep[kk] > 0) || hp[kk] >= caps[kk] - 1e-9) continue;
+        hp[kk] = Math.min(caps[kk], hp[kk] + rep[kk] * step);
+        repSec[kk] += step;
+      }
+    }
+    // 稳态收尾：内层按各自 rep 涨到满（若还剩时间）
+    function fillInner(li, secLeft) {
+      let tRest = 0;
+      for (let i = 0; i < 3; i++) {
+        const kk = LAYER_ORDER[i];
+        if (i === li || hp[kk] >= caps[kk] - 1e-9 || !(rep[kk] > 0)) continue;
+        const t = (caps[kk] - hp[kk]) / rep[kk];
+        if (t > tRest) tRest = t;
+      }
+      if (!(tRest > 1e-12) || !(secLeft > 1e-12)) return;
+      const s = Math.min(tRest, secLeft);
+      for (let i = 0; i < 3; i++) {
+        const kk = LAYER_ORDER[i];
+        if (i === li || hp[kk] >= caps[kk] - 1e-9 || !(rep[kk] > 0)) continue;
+        hp[kk] = Math.min(caps[kk], hp[kk] + rep[kk] * s);
+        repSec[kk] += s;
+      }
+    }
+
+    while (left > 1e-9 && guard++ < 12) {
+      let li = -1;
+      for (let i = 0; i < 3; i++) { if (hp[LAYER_ORDER[i]] > 1e-9) { li = i; break; } }
+      if (li < 0) { withdrew = true; break; }         // 三层全空 = 结构被打穿
+      const k = LAYER_ORDER[li];
+      const net = dmg - rep[k];
+      const tDown = net > 1e-12 ? hp[k] / net : Infinity;
+      const tUp = net < -1e-12 ? (caps[k] - hp[k]) / (-net) : Infinity;
+
+      let step = Math.min(tDown, tUp);
+      let why = tDown <= tUp ? "down" : "up";
+      if (!isFinite(step)) {
+        // net 恰为 0：该层血量不动，本段唯一的变化是内层涨满
+        let tRest = 0;
+        for (let i = 0; i < 3; i++) {
+          const kk = LAYER_ORDER[i];
+          if (i === li || hp[kk] >= caps[kk] - 1e-9 || !(rep[kk] > 0)) continue;
+          const t = (caps[kk] - hp[kk]) / rep[kk];
+          if (t > tRest) tRest = t;
+        }
+        step = tRest;
+        why = "steady";
+      }
+      if (!(step > 1e-12) || step >= left - 1e-12) {
+        // 走不完（dt 先到）或已稳态：整段推进后收尾
+        advance(li, k, net, left);
+        left = 0;
+        break;
+      }
+      advance(li, k, net, step);
+      left -= step;
+      if (why === "down") {
+        // 该层已空：它的修理量抵消了一部分伤害，剩余溢出给内层（1 代逐层口径的连续化）
+        dmg = Math.max(0, dmg - rep[k]);
+        if (k === "structure") { withdrew = true; break; }
+        continue;
+      }
+      // why === up / steady：承伤层已满且 rep ≥ dmg ⇒ 伤害被它完全吸收，内层不再受击
+      fillInner(li, left);
+      left = 0;
+      break;
+    }
+    return { hp: hp, sec: Math.max(0, total - left), withdrew: withdrew, repSec: repSec };
+  }
+
   // 我方承伤账本。三段累计量足以精确还原净伤：
   //   net = Σ(raw×(1−减伤) − 维修) = rawSec×(1−减伤) − repSec   ← (1−减伤) 是常数，可提出求和号
   // hpPool：本次最多还能挨多少净伤（advance 逐段传 hpLeft）→ 打空即止，不再需要
@@ -1280,20 +1463,83 @@
   function fireLedgerNew(P, profile, opts) {
     const o = opts || {};
     const pool = o.hpPool;
+    // ★ 12-06：三层实时血量（1 代分层修理的载体）。hpBudget 若传对象则用它 —— 外层 advance
+    //   在多次段推进之间必须逐段维护，否则每段都以为自己满血（旧注释同源问题）。
+    //   三者都没传时（drainEnemies 的探针式调用）退回「参战成员当前血量之和」，与 advanceCore 同源。
+    const hpIn = (o.hp && typeof o.hp === "object") ? o.hp : null;
+    let hp0;
+    if (hpIn) {
+      hp0 = {
+        shield: Math.max(0, hpIn.shield || 0),
+        armor: Math.max(0, hpIn.armor || 0),
+        structure: Math.max(0, hpIn.structure || 0),
+      };
+    } else if (typeof o.shield === "number" || typeof o.armor === "number" || typeof o.structure === "number") {
+      hp0 = {
+        shield: Math.max(0, o.shield || 0),
+        armor: Math.max(0, o.armor || 0),
+        structure: Math.max(0, o.structure || 0),
+      };
+    } else {
+      hp0 = { shield: 0, armor: 0, structure: 0 };
+      for (const m of ((P && P.members) || [])) {
+        const h = m.hp || {};
+        hp0.shield += Math.max(0, h.shield || 0);
+        hp0.armor += Math.max(0, h.armor || 0);
+        hp0.structure += Math.max(0, h.structure || 0);
+      }
+    }
+    // 上限：优先 o.caps → P.hpCaps（prepareNode 聚合）→ 退回初值（等价于「只降不升」）。
+    //   ⚠️ 有修理时必须拿到真上限，否则修到「本段起手血量」就停。
+    let caps0;
+    if (o.caps && typeof o.caps === "object") {
+      caps0 = {
+        shield: Math.max(0, o.caps.shield || 0),
+        armor: Math.max(0, o.caps.armor || 0),
+        structure: Math.max(0, o.caps.structure || 0),
+      };
+    } else if (P && P.hpCaps) {
+      caps0 = {
+        shield: Math.max(0, P.hpCaps.shield || 0),
+        armor: Math.max(0, P.hpCaps.armor || 0),
+        structure: Math.max(0, P.hpCaps.structure || 0),
+      };
+    } else {
+      caps0 = { shield: hp0.shield, armor: hp0.armor, structure: hp0.structure };
+    }
+    // 上限不得低于当前血量（否则「满血」会被判成超上限、修理永远不触发）
+    for (const k of LAYER_ORDER) if (caps0[k] < hp0[k]) caps0[k] = hp0[k];
+    const repBy = {
+      shield: Math.max(0, (P && P.repairBy && P.repairBy.shield) || 0),
+      armor: Math.max(0, (P && P.repairBy && P.repairBy.armor) || 0),
+      structure: Math.max(0, (P && P.repairBy && P.repairBy.structure) || 0),
+    };
+    const repFuelBy = {
+      shield: Math.max(0, (P && P.repairFuelBy && P.repairFuelBy.shield) || 0),
+      armor: Math.max(0, (P && P.repairFuelBy && P.repairFuelBy.armor) || 0),
+      structure: Math.max(0, (P && P.repairFuelBy && P.repairFuelBy.structure) || 0),
+    };
     return {
       rawSec: 0, repSec: 0, net: 0, wiped: false,
       // ★ 舰体固有特性（2026-11-30）：
       //   dmgSec     = 实打在我方身上的伤害（已含减伤与偏导）
-      //   repSec     = 维修池回复
+      //   repSec     = 维修量（三层合计）
       //   traitRep   = 应激装甲回复（**不进 layerEaten**：它只修甲，不该让层判定回退）
       //   layerEaten = dmgSec − repSec（层判定 / 紧急维修看它）
       //   net        = layerEaten − traitRep（最终净伤，advanceCore 直接用）
       trait: (P && P.capitalTrait) || null,
       dmgSec: 0, traitRep: 0, layerEaten: 0,
       hpPool: (pool === undefined || pool === null || !isFinite(pool)) ? Infinity : Math.max(0, pool),
-      shield: Math.max(0, o.shield || 0),
-      armor: Math.max(0, o.armor || 0),
-      structure: Math.max(0, o.structure || 0),
+      shield: hp0.shield,
+      armor: hp0.armor,
+      structure: hp0.structure,
+      // ★ 12-06 分层状态
+      hp: hp0,
+      caps: caps0,
+      repBy: repBy,
+      repFuelBy: repFuelBy,
+      repSecBy: { shield: 0, armor: 0, structure: 0 },   // 每层「真的在修」累计秒数
+      repFuelUsed: 0,                                    // 维修燃料累计（settle / advance 扣）
       emergency: Math.max(0, o.emergencyRepair || 0),
       red: Math.max(0, Math.min(1, (P && P.dmgReduction) || 0)),
       repairRaw: Math.max(0, (P && P.repairRaw) || 0),
@@ -1310,24 +1556,36 @@
   //   两者都用**段首累计量**判定，段内视为常数（段数 ≤6 舰×3 层，与 dt 无关）。
   function fireLedgerTick(led, list) {
     const st = aliveFire(led.profile, list);
-    let mult = 1;
-    if (led.emergency > 0 && led.structure > 0) {
-      const eaten = Math.max(0, led.layerEaten - led.shield - led.armor);   // 穿透盾/甲打到结构的净伤
-      if (Math.max(0, led.structure - eaten) / led.structure < 0.7) mult = 1 + led.emergency;
-    }
     const tr = led.trait || {};
-    // 盾余量夹在 [0, 满盾]：维修过冲会让 layerEaten 变负，此处不能让「盾余量」超过满盾。
-    const shieldLeft = Math.max(0, Math.min(led.shield, led.shield - led.layerEaten));
-    const inArmor = !(shieldLeft > 0) && led.layerEaten < led.shield + led.armor;
+    // ★ 12-06：层判定改用**实时血量**（led.hp），不再用「累计净伤 vs 初始层边界」——
+    //   有真回血时累计量不再单调，层边界会算错。
+    const shieldLeft = Math.max(0, (led.hp && led.hp.shield) || 0);
+    const inArmor = !(shieldLeft > 0) && ((led.hp && led.hp.armor) || 0) > 0;
     const defl = deflectionFactor(tr.deflection, st.hitsPerRound, shieldLeft);
     const dmgRate = st.raw * (1 - led.red) * defl;
-    const rep = Math.min(REPAIR_CAP * st.raw, led.repairRaw * mult * (1 - st.suppr));
-    // 应激装甲：按「本段真正会打在甲上的伤害」的 restoreRate 恢复，并受「每轮上限」约束。
-    const repT = inArmor ? reactiveArmorRepairRate(tr.reactive, Math.max(0, dmgRate - rep), led.armor) : 0;
-    return { raw: st.raw, rep: rep, repT: repT, dmgRate: dmgRate, netRate: dmgRate - rep - repT };
+    // 应急维修（1 代 structureEmergencyRepair）：按实时结构比 < 0.7 提升维修速率。
+    let mult = 1;
+    const stCap0 = (led.caps && led.caps.structure) || 0;
+    const stNow0 = (led.hp && led.hp.structure) || 0;
+    if (led.emergency > 0 && stCap0 > 0 && stNow0 / stCap0 < 0.7) mult = 1 + led.emergency;
+    // ★ 12-06 分层修理：每层各自乘「应急维修 × 抑制修理」。REPAIR_CAP 封顶已删（1 代无此概念）。
+    const supMul = 1 - st.suppr;
+    const repBy = {
+      shield: Math.max(0, (led.repBy && led.repBy.shield) || 0) * mult * supMul,
+      armor: Math.max(0, (led.repBy && led.repBy.armor) || 0) * mult * supMul,
+      structure: Math.max(0, (led.repBy && led.repBy.structure) || 0) * mult * supMul,
+    };
+    const rep = repBy.shield + repBy.armor + repBy.structure;
+    // 应激装甲：按「本段真正会打在甲上的伤害」的 restoreRate 恢复，只修装甲层。
+    let repT = 0;
+    if (inArmor) {
+      repT = reactiveArmorRepairRate(tr.reactive, Math.max(0, dmgRate - repBy.armor), (led.hp && led.hp.armor) || 0);
+      repBy.armor += repT;
+    }
+    return { raw: st.raw, rep: rep, repBy: repBy, repT: repT, dmgRate: dmgRate, netRate: dmgRate - rep - repT };
   }
 
-  // tick = fireLedgerTick 的返回值（含 dmgRate / repT，故不能再拆成 (raw, rep) 两个参数）
+  // tick = fireLedgerTick 的返回值（含 dmgRate / repBy，故不能再拆成 (raw, rep) 两个参数）
   function fireLedgerPost(led, tick, sec) {
     if (!(sec > 0)) return;
     const raw = (tick && tick.raw) || 0;
@@ -1338,22 +1596,27 @@
     led.repSec += rep * sec;
     led.traitRep += repT * sec;
     led.dmgSec += rate * sec;
-    // ⚠️ 两者都**不夹 0**：无特性时 traitRep=0 且 dmgSec=rawSec*(1-red) ⇒
-    //   layerEaten === 旧版 led.net，逐位一致（维修过冲可让累计净伤为负，fireLedgerCap 会据此放宽
-    //   avail，这是既有语义，不在本次特性实现里改）。应激装甲的回复单独记在 traitRep，
-    //   不参与层判定（只修甲，不该让「打到结构」的进度回退）。
+    // ★ 12-06：三层血量由 evolveLayers 推进（唯一写点），并按「真的在修」的秒数累计维修燃料。
+    const ev = evolveLayers(led.hp, led.caps, (tick && tick.repBy) || led.repBy, rate, sec);
+    led.hp = ev.hp;
+    for (const k of LAYER_ORDER) {
+      const s = (ev.repSec && ev.repSec[k]) || 0;
+      led.repSecBy[k] += s;
+      led.repFuelUsed += ((led.repFuelBy && led.repFuelBy[k]) || 0) * s;
+    }
+    if (ev.withdrew) led.wiped = true;
+    // ⚠️ 两者都**不夹 0**：无特性时 traitRep=0 且 dmgSec=rawSec*(1-red) ⇒ layerEaten === 旧版 led.net。
+    //   应急维修与应激装甲的回复单独记在 traitRep，不参与层判定（只修甲，不该让「打到结构」的进度回退）。
     led.layerEaten = led.dmgSec - led.repSec;
     led.net = led.layerEaten - led.traitRep;
   }
 
-  // 本段最多能走多久：血池先空就在中途截断
-  function fireLedgerCap(led, netRate, sec) {
-    if (!isFinite(led.hpPool) || !(netRate > 0)) return { sec: sec, cut: false };
-    const avail = led.hpPool - led.net;
-    if (!(avail > 0)) return { sec: 0, cut: true };
-    const tE = avail / netRate;
-    if (tE < sec) return { sec: Math.max(0, tE), cut: true };
-    return { sec: sec, cut: false };
+  // 本段最多能走多久：三层血量推演，结构先碎就在中途截断。
+  // ★ 12-06：不再用「单池净伤 / netRate」——分层后有修理时每层净速率不同，必须逐层推。
+  function fireLedgerCap(led, tick, sec) {
+    if (!(sec > 0)) return { sec: 0, cut: false };
+    const ev = evolveLayers(led.hp, led.caps, (tick && tick.repBy) || led.repBy, (tick && tick.dmgRate) || 0, sec);
+    return { sec: ev.sec, cut: ev.withdrew };
   }
 
   function enemiesFromFleet(fleet) {
@@ -1565,7 +1828,7 @@
       //   旧办法（先按满编算 fireSec，再 pool/incoming 截断）在火力变量化后不成立：
       //   敌舰陆续阵亡 ⇒ 后半段承伤速率更低，同一个 pool 能撑的秒数变长。
       const tick = fireLedgerTick(led, next);
-      const cap = fireLedgerCap(led, tick.netRate, Math.max(0, tEnd - t));
+      const cap = fireLedgerCap(led, tick, Math.max(0, tEnd - t));
       const step = cap.sec;
 
       if (tLayer <= step + 1e-12) {
@@ -1738,6 +2001,9 @@
       postVolleyFire(led, before, next, ti, res2.killed, roundDmg, roundSecTotal);
 
       // 血池打空：本条腿是随机路径，结果不作数 —— 交给 advanceCore 用解析式重推（保证确定性）
+      // ★ 12-06：分层后「结构被打穿」由账本自己在 fireLedgerPost 里判定（led.wiped），
+      //   旧的 led.net >= hpPool 判据在真回血下会永远不成立（净伤可为 0），故两个都留。
+      if (led.wiped) break;
       if (isFinite(led.hpPool) && led.net >= led.hpPool - 1e-9) { led.wiped = true; break; }
 
       // 相位重构（焦点路径）：每 every 轮回一次。⚠️ 用**本段内**轮序，不是 1 代整场 roundSeq
@@ -1826,10 +2092,22 @@
 
     // 血池：参战成员当前剩余三防分层统计（盾→甲→构，供紧急维修结构比判定）
     let pool = 0, shieldTotal = 0, armorTotal = 0, structureTotal = 0;
+    // ★ 12-06：三层上限之和（修理封顶用）。maxHpOf 必须传 state（含技能/rig/科研容量乘区）。
+    let capShield = 0, capArmor = 0, capStructure = 0;
     for (const m of P.members) {
       const sh = (m.hp && m.hp.shield) || 0, ar = (m.hp && m.hp.armor) || 0, st = (m.hp && m.hp.structure) || 0;
       pool += Math.max(0, sh) + Math.max(0, ar) + Math.max(0, st);
       shieldTotal += Math.max(0, sh); armorTotal += Math.max(0, ar); structureTotal += Math.max(0, st);
+      const Data0 = _Data();
+      const mx = (Data0 && Data0.Ships && Data0.Ships.maxHpOf) ? Data0.Ships.maxHpOf(m, state) : null;
+      if (mx) {
+        capShield += Math.max(0, mx.shield || 0);
+        capArmor += Math.max(0, mx.armor || 0);
+        capStructure += Math.max(0, mx.structure || 0);
+      }
+    }
+    if (!(capShield > 0) && !(capArmor > 0) && !(capStructure > 0)) {
+      capShield = shieldTotal; capArmor = armorTotal; capStructure = structureTotal;
     }
 
     // ★ P1c：承伤账本参数。hpBudget 由外层逐段传（多段循环里 hpLeft 已被前几段吃掉），
@@ -1837,7 +2115,11 @@
     //   不再是 P1a 那套「满编火力 × 总时长当上界」的事后补算（火力递减后那个上界偏大）。
     const ledOpts = {
       hpPool: (typeof hpBudget === "number" && isFinite(hpBudget)) ? hpBudget : pool,
+      // ★ 12-06：hpBudget 支持传**三层对象**（advance 逐段维护的血量状态）。
+      //   只传数字时（deathspace / 探针旧调用）退回成员当前值 —— 与旧行为等价（每波取满血）。
+      hp: (hpBudget && typeof hpBudget === "object") ? hpBudget : null,
       shield: shieldTotal, armor: armorTotal, structure: structureTotal,
+      caps: { shield: capShield, armor: capArmor, structure: capStructure },
       emergencyRepair: P.emergencyRepair || 0,
     };
 
@@ -1968,6 +2250,11 @@
       rep: 0,
       waveHp: wHp,
       damage: damage,
+      // ★ 12-06：本段结束后的三层血量与维修燃料消耗（外层 advance 逐段接管）
+      hpAfter: led && led.hp ? { shield: led.hp.shield, armor: led.hp.armor, structure: led.hp.structure } : null,
+      repFuelUsed: (led && led.repFuelUsed) || 0,
+      repFuelBy: (led && led.repFuelBy) ? { shield: led.repFuelBy.shield, armor: led.repFuelBy.armor, structure: led.repFuelBy.structure } : null,
+      repSecBy: (led && led.repSecBy) ? led.repSecBy : null,
       fightSec: fireSec,
       wiped: wiped,
       fuelStarved: fuelStarved,
@@ -1985,7 +2272,10 @@
       weaponDps: P.weaponDps,
       fleetDps: P.fleetDps,
       incomingDps: avgIncoming,
-      repairPerSec: P.repairPerSec,
+      // ★ 12-06：改报**本段真的修出来的量 / 本段时长**（0 表示这一段根本没修：满血或没装维修器）。
+      //   旧口径是 P.repairPerSec（潜在能力值），会让人以为「一直在修」，与燃料账也对不上。
+      repairPerSec: (led && fireSec > 1e-9) ? (Math.max(0, led.repSec) / fireSec) : (P.repairPerSec || 0),
+      repairBy: (led && led.repBy) ? { shield: led.repBy.shield, armor: led.repBy.armor, structure: led.repBy.structure } : (P.repairBy || null),
       dmgReduction: P.dmgReduction,
       band: P.band,
       combatants: P.combatants,
@@ -2124,10 +2414,33 @@
   function waveOutcomeOfFleet(Pc, f, dryMask, mode) {
     const list = enemiesFromFleet(f);
     if (!list) return null;
+    // ★ 12-06：折叠段的承伤改成分层 —— 取「起手三层」与「打完三层」的差，而不是单池净伤。
+    //   修理能盖住时差为 0（旧单池净伤会被 repSec 冲成负数再被 max(0) 抹平，口径不同）。
+    const before = { shield: 0, armor: 0, structure: 0 };
+    for (const m of (Pc.members || [])) {
+      const h = m.hp || {};
+      before.shield += Math.max(0, h.shield || 0);
+      before.armor += Math.max(0, h.armor || 0);
+      before.structure += Math.max(0, h.structure || 0);
+    }
     const rr = drainEnemies(Pc, list, Infinity, INF_AMMO_RES, dryMask, normalizeTargetMode(mode), { hpPool: Infinity });
     if (enemiesAliveCount(rr.next) > 0) return null;    // 打不穿（无火力 / 某层打不动 / 回血抵过输出）
     if (!isFinite(rr.fireSec)) return null;
-    return { sec: rr.fireSec, net: rr.ledger ? Math.max(0, rr.ledger.net) : 0 };
+    const after = (rr.ledger && rr.ledger.hp) || before;
+    const loss = {
+      shield: Math.max(0, before.shield - (after.shield || 0)),
+      armor: Math.max(0, before.armor - (after.armor || 0)),
+      structure: Math.max(0, before.structure - (after.structure || 0)),
+    };
+    return {
+      sec: rr.fireSec, net: loss.shield + loss.armor + loss.structure, loss: loss,
+      // ★ 12-06：本编队一轮的**维修燃料**（只在真的在修时产生）。折叠段要按它扣燃料，
+      //   否则离线折叠完全不烧维修燃料 = 「免费修理」（与逐段路径口径分叉）。
+      repFuel: (rr.ledger && rr.ledger.repFuelUsed) || 0,
+      // ★ 12-06：本编队一轮的**维修秒数**（三层合计，只计「真的在修」的秒）。折叠段靠它发防御经验
+      //   （1 代 combat.js:2098 修一次 +1 的连续化），否则副本折叠路径永远不涨修理经验。
+      repSec: (rr.ledger && rr.ledger.repSec) || 0,
+    };
   }
 
   // 某个编队对我方的有效每秒伤害（与 prepareNode 同口径，但可对任意编队求值）
@@ -2140,8 +2453,9 @@
       const base = (Number(s.baseDamage) || 0) * (Number(s.auraDamage) ? 1 : aura);
       raw += base * hc / ROUND_SEC;
     }
-    const repRaw = (P.repairRawEff !== undefined ? P.repairRawEff : P.repairRaw);
-    const repair = Math.min(REPAIR_CAP * raw, repRaw);
+    // ★ 12-06：REPAIR_CAP 封顶已删（1 代无此概念）。这里是**估算**口径：维修三层之和直接抵扣，
+    //   实际是否溢到内层由 evolveLayers 按层判 —— 本函数只用于面板/压力测试的近似值。
+    const repair = (P.repairRawEff !== undefined ? P.repairRawEff : P.repairRaw) || 0;
     // 偏导护盾（满盾起手）：与 prepareNode.incomingDps 同一乘区，避免面板与实际结算两套口径。
     const defl = deflectionFactor(P.capitalTrait && P.capitalTrait.deflection, hits, 1);
     return Math.max(0, raw * (1 - P.dmgReduction) * defl - repair);
@@ -2173,7 +2487,8 @@
     const sf = function (f) { return (dm && Pirates.scaleFleet) ? Pirates.scaleFleet(f, dm) : f; };
     const np = MAX_WAVE - 1;                       // 普通波数量（第 20 波是 boss）
     const tMode = normalizeTargetMode(mode);
-    let wSec = 0, wHp = 0, wDmg = 0;
+    let wSec = 0, wHp = 0, wDmg = 0, wRepFuel = 0;
+    const wLoss = { shield: 0, armor: 0, structure: 0 };
     const wAmmo = { laser: 0, missile: 0, cannon: 0 };
     for (const c of pool) {
       const f = sf(Pirates.fleetFor(band, faction, c.id));
@@ -2184,6 +2499,12 @@
       wSec += c.chance * o.sec;
       wHp += c.chance * f.totalHp;
       wDmg += c.chance * o.net;
+      wRepFuel += c.chance * (o.repFuel || 0);
+      if (o.loss) {
+        wLoss.shield += c.chance * o.loss.shield;
+        wLoss.armor += c.chance * o.loss.armor;
+        wLoss.structure += c.chance * o.loss.structure;
+      }
       for (const ty of AMMO_TYPES) {
         if (dryMask && dryMask[ty]) continue;
         wAmmo[ty] += c.chance * (Pi.ammoRate[ty] || 0) * o.sec;
@@ -2191,7 +2512,11 @@
     }
     if (!(wSec > 0)) return null;
 
-    let sec = wSec * np, hp = wHp * np, dmgTaken = wDmg * np;
+    let sec = wSec * np, hp = wHp * np, dmgTaken = wDmg * np, repFuel = wRepFuel * np;
+    // ★ 12-06：每轮三层失血量（折叠 k 轮就按它线性扣三层，不再用单池标量）
+    const dmgLoss = {
+      shield: wLoss.shield * np, armor: wLoss.armor * np, structure: wLoss.structure * np,
+    };
     const ammo = { laser: 0, missile: 0, cannon: 0 };
     for (const ty of AMMO_TYPES) ammo[ty] = wAmmo[ty] * np;
 
@@ -2216,6 +2541,12 @@
       sec += ob.sec;
       hp += bf.totalHp;
       dmgTaken += ob.net;
+      repFuel += ob.repFuel || 0;
+      if (ob.loss) {
+        dmgLoss.shield += ob.loss.shield;
+        dmgLoss.armor += ob.loss.armor;
+        dmgLoss.structure += ob.loss.structure;
+      }
       for (const ty of AMMO_TYPES) {
         if (dryMask && dryMask[ty]) continue;
         ammo[ty] += (Pb.ammoRate[ty] || 0) * ob.sec;
@@ -2225,7 +2556,7 @@
         kills[k] += 1;
       }
     }
-    return { sec: sec, hp: hp, dmgTaken: dmgTaken, ammo: ammo, waves: MAX_WAVE, kills: kills };
+    return { sec: sec, hp: hp, dmgTaken: dmgTaken, dmgLoss: dmgLoss, ammo: ammo, waves: MAX_WAVE, kills: kills, repFuel: repFuel };
   }
 
   // ------------------------------------------------------------------
@@ -2710,29 +3041,33 @@
       lastFight = r;
     }
 
+    // ★ 12-06：三层血量状态（舰队总量）。多段循环必须逐段推进 —— 否则每段都以为自己满血，
+    //   离线大 dt 会算出远超血池的总承伤。分层后不能再只记总和：修理按层作用，层边界决定溢出。
+    //   ⚠️ 必须声明在 `if (dt > 0)` **之外** —— 末尾 return 要读它（hpAfter）。
+    const hpState = { shield: 0, armor: 0, structure: 0 };
+    for (const m of (P0.members || [])) {
+      const h = m.hp || {};
+      hpState.shield += Math.max(0, h.shield || 0);
+      hpState.armor += Math.max(0, h.armor || 0);
+      hpState.structure += Math.max(0, h.structure || 0);
+    }
+    const hpSum = function () { return hpState.shield + hpState.armor + hpState.structure; };
+
     if (dt > 0) {
       // 燃料能撑多久（1 代「燃料耗尽即停火」）：唯一燃料池 base.fuel，与编队无关，一次算
       let remaining = dt;
       const fuelPool = (state.base && typeof state.base.fuel === "number") ? state.base.fuel : 0;
       let fuelStarvedAhead = false;
       const fuelPerVolley = P0.fuelPerVolley || 0;
-      if (fuelPerVolley > 0) {
-        const capLv = maxCapacitorLevel(state);
-        const capMult = 1 / (1 + capLv * 0.02);
-        const perSec = fuelPerVolley * capMult / ROUND_SEC;
-        if (perSec > 0) {
-          const maxByFuel = fuelPool / perSec;
-          if (maxByFuel < remaining) { remaining = Math.max(0, maxByFuel); fuelStarvedAhead = true; }
-        }
+      // ★ 12-06：武器燃料「每秒」提成块内变量 —— 折叠段也要按它扣燃料（见下方 fold 分支）。
+      const capLv0 = maxCapacitorLevel(state);
+      const perSecFuel = fuelPerVolley * (1 / (1 + capLv0 * 0.02)) / ROUND_SEC;
+      if (perSecFuel > 0) {
+        const maxByFuel = fuelPool / perSecFuel;
+        if (maxByFuel < remaining) { remaining = Math.max(0, maxByFuel); fuelStarvedAhead = true; }
       }
 
-      // 我方血池余量（三防总和）。多段循环必须逐段扣 —— 否则每段都以为自己满血，
-      // 离线大 dt 会算出远超血池的总承伤（1 代不会，它逐波扣血）。
-      let hpLeft = 0;
-      for (const m of (P0.members || [])) {
-        const h = m.hp || {};
-        hpLeft += Math.max(0, h.shield || 0) + Math.max(0, h.armor || 0) + Math.max(0, h.structure || 0);
-      }
+      // ★ 12-06：三层血量状态已在 `if (dt > 0)` 之前初始化（见上），这里不再重复声明。
 
       let guard = 0;
       let dryMask = null;   // 逐段由 fireSegments 自行处理；折叠时按全弹种有弹算
@@ -2758,13 +3093,30 @@
               if (limit < foldSec) foldSec = limit;
             }
             let k = Math.floor(foldSec / e.sec);
-            // 血池约束：折叠不能打出超过我方血池的承伤
-            if (e.dmgTaken > 0) k = Math.min(k, Math.floor(hpLeft / e.dmgTaken));
+            // ★ 12-06 三层血约束：每层各自能撑几轮，取最小（修理能盖住某层 ⇒ 该层不设限）。
+            const dl = e.dmgLoss || { shield: 0, armor: 0, structure: 0 };
+            for (const lk of LAYER_ORDER) {
+              const per = dl[lk] || 0;
+              if (per > 1e-9) k = Math.min(k, Math.floor(Math.max(0, hpState[lk]) / per));
+            }
+            // ★ 12-06 燃料约束（修掉「折叠段不烧燃料」的老 bug）：一轮燃料 = 武器每秒×轮时长 + 维修燃料。
+            //   旧实现只用 `maxByFuel` 截断 remaining，却从不真正扣 —— 燃料永不减少 ⇒ 离线可以无限续航。
+            const waveFuel = perSecFuel * e.sec + (Number(e.repFuel) || 0);
+            const fuelNowFold = (state.base && typeof state.base.fuel === "number") ? state.base.fuel : 0;
+            if (waveFuel > 1e-12) k = Math.min(k, Math.floor(fuelNowFold / waveFuel));
             if (k >= 2) {                                  // ≥2 轮才值得折叠（1 轮交给下面的逐波更准）
+              if (waveFuel > 1e-12) {
+                acc.repFuelUsed = (acc.repFuelUsed || 0) + (Number(e.repFuel) || 0) * k;
+                const leftFuel = fuelNowFold - waveFuel * k;
+                setCombatFuel(state, Math.max(0, leftFuel));
+                if (leftFuel <= 1e-9) acc.fuelStarved = true;
+              }
               acc.waves += k * e.waves;
               acc.damage += e.dmgTaken * k;
               acc.fightSec += e.sec * k;
-              hpLeft = Math.max(0, hpLeft - e.dmgTaken * k);
+              for (const lk of LAYER_ORDER) {
+                hpState[lk] = Math.max(0, hpState[lk] - (dl[lk] || 0) * k);
+              }
               for (const ty of AMMO_TYPES) {
                 if (!(e.ammo[ty] > 0)) continue;
                 const kk = AMMO_OF[ty];
@@ -2790,7 +3142,8 @@
               // ★ P1a：整轮折叠跨过 k 轮 → 逐敌状态必须作废（下轮按新编队满血重建）
               if (state.combatEnemies) delete state.combatEnemies[nodeId];
               remaining -= k * e.sec;
-              if (hpLeft <= 1e-9) { acc.wiped = true; break; }   // 血打空 → 当场撤离
+              if (hpSum() <= 1e-9) { acc.wiped = true; break; }   // 血打空 → 当场撤离
+              if (acc.fuelStarved) break;                        // 燃料烧光 → 本场停火（1 代同）
               continue;
             }
           }
@@ -2807,13 +3160,41 @@
         const segSec = Math.min(need, remaining);
         if (segSec <= 1e-9) break;
 
-        const r = advanceCore(state, nodeId, segSec, wHp, focus, curComp, resView, hpLeft);
+        const r = advanceCore(state, nodeId, segSec, wHp, focus, curComp, resView, hpState);
         absorb(r, P.ammoTier2Share);
         wHp = r.waveHp || 0;
         remaining -= (r.fightSec || 0);
-        hpLeft = Math.max(0, hpLeft - (r.damage || 0));
+        // ★ 12-06：三层血量由账本演化后回传（不再用「总伤害标量」逐段相减）
+        if (r.hpAfter) {
+          hpState.shield = Math.max(0, r.hpAfter.shield || 0);
+          hpState.armor = Math.max(0, r.hpAfter.armor || 0);
+          hpState.structure = Math.max(0, r.hpAfter.structure || 0);
+        } else {
+          // 兜底（无武器/无账本等早退路径）：退化成旧的总量扣减
+          const tot = Math.max(0, hpSum() - (r.damage || 0));
+          const rec = hpSum() > 1e-9 ? tot / hpSum() : 0;
+          hpState.shield *= rec; hpState.armor *= rec; hpState.structure *= rec;
+        }
+        // ★ 12-06：维修燃料按「本段真的有哪几层在修」的秒数扣（1 代 combat.js:2098 每次修理 spend 的连续化）。
+        //   advanceCore 内部已扣过武器燃料，这里只追加维修那份；烧光即本场停火（1 代 clamp 到 0 后门禁停火）。
+        //   ⚠️ 必须写在下面的 break 之前 —— 本段就算收场（打穿/撤离），修过的燃料仍要记账。
+        if (r.repSecBy) {
+          acc.repSecBy = acc.repSecBy || { shield: 0, armor: 0, structure: 0 };
+          for (const lk of LAYER_ORDER) acc.repSecBy[lk] += Math.max(0, r.repSecBy[lk] || 0);
+        }
+        const repFuel = r.repFuelUsed || 0;
+        if (repFuel > 0 && !acc.fuelStarved) {
+          acc.repFuelUsed = (acc.repFuelUsed || 0) + repFuel;
+          const fuelNow = (state.base && typeof state.base.fuel === "number") ? state.base.fuel : 0;
+          if (repFuel >= fuelNow - 1e-9) {
+            setCombatFuel(state, 0);
+            acc.fuelStarved = true;
+          } else {
+            setCombatFuel(state, fuelNow - repFuel);
+          }
+        }
         if (acc.allDry || acc.wiped || acc.fuelStarved) break;
-        if (hpLeft <= 1e-9) { acc.wiped = true; break; }
+        if (hpSum() <= 1e-9) { acc.wiped = true; break; }
 
         const cleared = r.waves || 0;
         // 浮点兜底：分段误差可能让 wHp 差一点点没到 fleetHp，此时仍应判定打穿，
@@ -2901,6 +3282,9 @@
       rep: acc.rep,
       waveHp: wHp,
       damage: acc.damage,
+      // ★ 12-06：本 tick 结束时我方三层血量（舰队合计）。settle 靠它把血量**按层**写回成员
+      //   （分层真回血后，单一的 acc.damage 标量无法表达「某层净涨」）。
+      hpAfter: { shield: hpState.shield, armor: hpState.armor, structure: hpState.structure },
       fightSec: acc.fightSec,
       wiped: acc.wiped,
       fuelStarved: acc.fuelStarved,
@@ -2919,7 +3303,10 @@
       weaponDps: Pf.weaponDps,
       fleetDps: Pf.fleetDps,
       incomingDps: (lastFight && lastFight.incomingDps) || Pf.incomingDps,
-      repairPerSec: Pf.repairPerSec,
+      repairPerSec: (lastFight && lastFight.repairPerSec) || Pf.repairPerSec,
+      // ★ 12-06：本 tick 真的修出来的量 / 真的在修的秒数（燃料账据此对账）
+      repFuelUsed: acc.repFuelUsed || 0,
+      repSecBy: acc.repSecBy || null,
       dmgReduction: Pf.dmgReduction,
       band: band,
       combatants: Pf.combatants,
@@ -2927,6 +3314,8 @@
       // 参战装备每齐射燃料（未乘电容折扣）：settle 用 r.fuelPerVolley × capMult × 0.3
       // 复刻 1 代电容管理经验（combat.js:1771 volleyFuel×0.3）。装配不变 ⇒ 取 P0 即可。
       fuelPerVolley: P0.fuelPerVolley || 0,
+      // ★ 12-06：维修燃料每层每秒（只在「该层真的在修」时计耗）。UI 可显示「维修燃料 x/s」。
+      repairFuelBy: P0.repairFuelBy || null,
       drops: Object.keys(dropsTotal).length ? dropsTotal : null,
       wave: state.combatWave[nodeId] || 1,
       clears: state.combatClears[nodeId] || 0,
@@ -3015,7 +3404,7 @@
     // 1 代原式常量（不是标定值）
     COUNTER_MULT, HIT_EXP, DMG_VAR_MIN, DMG_VAR_SPAN,
     // 安全阀
-    REPAIR_CAP, DMG_RED_CAP, ROUND_SEC, SIM_MAX_ROUNDS, SIM_MAX_SEC, SEG_GUARD,
+    DMG_RED_CAP, ROUND_SEC, SIM_MAX_ROUNDS, SIM_MAX_SEC, SEG_GUARD,
     AMMO_TYPES, AMMO_OF, AMMO_CN, COUNTER_OF, LAYER_ORDER,
     SKILL_OF_WEAPON, weaponSkillOf,
     hitCoeff, counterMult, layerAt, layerDps, fullWaveSec,

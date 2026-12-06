@@ -79,15 +79,6 @@
     { id: "mk_supercapital_integrated_hull",name:"超级旗舰综合舰体组件",in:{ fe_alloy: 340, zr_alloy: 17, px_alloy: 11, morph_alloy: 1, rb_moon: 3, planet_mag: 8 },        out: "supercapital_integrated_hull",qty:1, dur: 630, xp: 650 },
     { id: "mk_supercapital_power_core",    name: "超级旗舰动力控制核心",in:{ fe_alloy: 255, zr_alloy: 11, px_alloy: 9, morph_alloy: 1, rb_moon: 2, planet_plasma: 7, ultra_pure_poly_gas: 1 }, out:"supercapital_power_core",qty:1,dur:450,xp:460 },
     { id: "mk_supercapital_functional_system",name:"超级旗舰舰船功能组件",in:{ fe_alloy: 170, zr_alloy: 7, px_alloy: 6, morph_alloy: 1, rb_moon: 2, planet_mag: 6, poly_gas: 2 }, out:"supercapital_functional_system",qty:1,dur:270,xp:280 },
-    // 弹药（2026-10-31）：与部件共用总装船坞槽位；每批 200 发，够 3 门武器打约 1 分钟；1 代无对应项，保留。
-    { id: "mk_ammo_laser",   in: { mx_alloy: 2 }, out: "ammo_laser",   qty: 200, dur: 15, xp: 8, cat: "ammo" },
-    { id: "mk_ammo_missile", in: { ni_alloy: 2 }, out: "ammo_missile", qty: 200, dur: 15, xp: 8, cat: "ammo" },
-    { id: "mk_ammo_cannon",  in: { fe_alloy: 2 }, out: "ammo_cannon",  qty: 200, dur: 15, xp: 8, cat: "ammo" },
-    // T2 高级弹药（2026-11-28，1 代 ammunition.js:10-12 对应）：tier 走实例栈，不吃 ×1.2 折算。
-    // 1 代成本用镓/铂（本作无对应资源），此处映射本作高阶合金 zr/px，配比/耗时为提议值待标定。
-    { id: "mk_ammo_laser_t2",   in: { mx_alloy: 6, zr_alloy: 2 }, out: "ammo_laser",   qty: 100, dur: 45, xp: 24, cat: "ammo", tier: "T2", weapon: "laser" },
-    { id: "mk_ammo_missile_t2", in: { ni_alloy: 6, px_alloy: 2 }, out: "ammo_missile", qty: 100, dur: 45, xp: 24, cat: "ammo", tier: "T2", weapon: "missile" },
-    { id: "mk_ammo_cannon_t2",  in: { fe_alloy: 6, zr_alloy: 2 }, out: "ammo_cannon",  qty: 100, dur: 45, xp: 24, cat: "ammo", tier: "T2", weapon: "cannon" },
     // ===== 泰坦部件（④ 泰坦子系统，2026-11-10）：9 部件 + 3 子总成。tags: titan / asm / requiresTech =====
     // 9 部件：in=泰坦合金，requiresTech="titan_materials"（由科技树节点解锁制造许可）
     { id: "mk_titan_hull_plate", name:"泰坦舰体装甲板", titan:true, requiresTech:"titan_materials", in:{ titan_struct_alloy:20 }, out:"titan_hull_plate", qty:1, dur:600, xp:300 },
@@ -125,12 +116,34 @@
     { id: "fuel_t3", name: "超纯燃料单元", level: 55, in: { high_purity_fullerene: 2, planet_gas: 50 }, out: "fuel", qty: 550, dur: 50, xp: 150 },
   ];
 
+  // 弹药制造（2026-12-06 迁入制造车间）：1 代弹药属「装备工程」产线 ——
+  //   ammunition.js `AMMO_ENG_RECIPES` 的 category 为 ammunition / fuel，技能一律映射
+  //   equipmentEngineering（actions.js:1328、offline.js:1103），与装备 / 燃料 / 探针同面板同队列。
+  //   本作对应「制造车间」（equipQueue / plan.equip），与燃料同队列；此前错挂总装船坞（manufactureQueue），
+  //   现迁回。⚠️ 与燃料不同的是产出物：
+  //     · T1（tier 缺省）→ 写 state.res 计数（outType "res"），资源键 ammo_laser/missile/cannon；
+  //     · T2（tier:"T2"）→ 写实例栈 state.ammo（outType "ammoStack"），不吃 ×1.2 折算。
+  //   产物分流由 Production.enqueueAmmo 决定，不在这里写逻辑。
+  //   数值全保留原值（2026-10-31 / 11-28 定稿），只挪挂点。
+  const AMMO = [
+    // T1（每批 200 发，够 3 门武器打约 1 分钟）
+    { id: "mk_ammo_laser",   name: "聚能弹药",     in: { mx_alloy: 2 }, out: "ammo_laser",   qty: 200, dur: 15, xp: 8,  cat: "ammo" },
+    { id: "mk_ammo_missile", name: "导弹弹药",     in: { ni_alloy: 2 }, out: "ammo_missile", qty: 200, dur: 15, xp: 8,  cat: "ammo" },
+    { id: "mk_ammo_cannon",  name: "炮台弹药",     in: { fe_alloy: 2 }, out: "ammo_cannon",  qty: 200, dur: 15, xp: 8,  cat: "ammo" },
+    // T2 高级弹药（1 代 ammunition.js:10-12 对应）：tier 走实例栈。
+    // 1 代成本用镓/铂（本作无对应资源），此处映射本作高阶合金 zr/px，配比/耗时为提议值待标定。
+    { id: "mk_ammo_laser_t2",   name: "聚焦相位激光弹", in: { mx_alloy: 6, zr_alloy: 2 }, out: "ammo_laser",   qty: 100, dur: 45, xp: 24, cat: "ammo", tier: "T2", weapon: "laser" },
+    { id: "mk_ammo_missile_t2", name: "高级导弹弹药",   in: { ni_alloy: 6, px_alloy: 2 }, out: "ammo_missile", qty: 100, dur: 45, xp: 24, cat: "ammo", tier: "T2", weapon: "missile" },
+    { id: "mk_ammo_cannon_t2",  name: "高级炮台弹药",   in: { fe_alloy: 6, zr_alloy: 2 }, out: "ammo_cannon",  qty: 100, dur: 45, xp: 24, cat: "ammo", tier: "T2", weapon: "cannon" },
+  ];
+
   // 按 id 查
   function find(type, id) {
     const tbl = type === "smelt" ? SMELT : type === "component" ? COMPONENT
+      : type === "ammo" ? AMMO
       : type === "invent" ? INVENT : type === "fuel" ? FUEL : null;
     return tbl ? tbl.find(r => r.id === id) || null : null;
   }
 
-  return { SMELT, COMPONENT, INVENT, FUEL, find };
+  return { SMELT, COMPONENT, AMMO, INVENT, FUEL, find };
 });

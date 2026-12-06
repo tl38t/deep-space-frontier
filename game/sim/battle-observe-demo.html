@@ -1,0 +1,357 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>战斗观测 · 1代式面板 Demo（设计预览）</title>
+<style>
+  :root{
+    --bg:#070b12; --panel:#0d131d; --panel2:#111a26; --border:#1c2a3c;
+    --text:#cdd6e4; --muted:#71839a; --gold:#f5c542; --blue:#4aa3ff;
+    --green:#5ad19a; --red:#ff6b6b; --orange:#ff9f43; --purple:#b78bff;
+    --shield:#4aa3ff; --armor:#ffb142; --hull:#ff5b6e;
+  }
+  *{box-sizing:border-box;}
+  body{margin:0;background:radial-gradient(1000px 500px at 50% -10%,#10203a 0%,var(--bg) 60%);
+    color:var(--text);font-family:"Segoe UI","PingFang SC","Microsoft YaHei",system-ui,sans-serif;
+    padding:24px 16px;min-height:100vh;}
+  .wrap{max-width:860px;margin:0 auto;}
+  .hint{background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:12px 16px;
+    font-size:12.5px;color:var(--muted);line-height:1.7;margin-bottom:18px;}
+  .hint b{color:var(--gold);}
+  .hint code{background:#0a0f18;padding:1px 5px;border-radius:4px;color:var(--blue);}
+
+  /* ===== 星系页右侧栏（收起态：只有标题按钮） ===== */
+  .aside{background:var(--panel);border:1px solid var(--border);border-radius:10px;overflow:hidden;}
+  .observe-entry{display:flex;align-items:center;gap:10px;width:100%;padding:12px 16px;
+    background:linear-gradient(180deg,#121d2b,#0d1622);border:0;border-bottom:1px solid transparent;
+    color:var(--text);font-size:14px;font-weight:600;cursor:pointer;text-align:left;transition:.12s;}
+  .observe-entry:hover{border-bottom-color:var(--border);background:#16233a;}
+  .observe-entry:active{transform:translateY(1px);}
+  .observe-entry .oe-icon{font-size:16px;}
+  .observe-entry .oe-name{color:var(--blue);}
+  .observe-entry .oe-live{margin-left:auto;font-size:11px;font-weight:500;color:var(--green);
+    background:rgba(90,209,154,.12);border:1px solid rgba(90,209,154,.35);border-radius:10px;padding:2px 9px;}
+  .observe-entry .oe-live.ended{color:var(--muted);background:#111922;border-color:var(--border);}
+  .observe-entry .oe-caret{margin-left:6px;color:var(--muted);font-size:12px;}
+  .aside-note{padding:10px 16px;font-size:12px;color:var(--muted);border-top:1px solid var(--border);}
+
+  /* ===== 弹窗 modal ===== */
+  .backdrop{position:fixed;inset:0;background:rgba(3,6,12,.76);backdrop-filter:blur(4px);
+    display:none;align-items:center;justify-content:center;z-index:9999;padding:20px;}
+  .backdrop.show{display:flex;}
+  .modal{width:min(880px,97vw);max-height:90vh;overflow:auto;background:
+    radial-gradient(ellipse at 50% 0%,#121e2c 0%,var(--panel) 55%);
+    border:1px solid #2b3f58;border-radius:14px;box-shadow:0 24px 80px rgba(0,0,0,.7);}
+  .m-head{display:flex;align-items:center;gap:12px;padding:14px 18px;border-bottom:1px solid var(--border);
+    position:sticky;top:0;background:var(--panel);z-index:3;}
+  .m-title{font-size:16px;font-weight:700;}
+  .m-sub{font-size:12px;color:var(--muted);margin-left:6px;font-weight:400;}
+  .m-close{margin-left:auto;background:transparent;border:1px solid var(--border);color:var(--muted);
+    width:30px;height:30px;border-radius:7px;cursor:pointer;font-size:17px;}
+  .m-close:hover{color:var(--text);border-color:var(--blue);}
+  .m-body{padding:16px 18px 22px;}
+
+  /* ===== 波次/火力行 ===== */
+  .wave-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:14px;}
+  .tag{font-size:11.5px;border:1px solid var(--border);background:#111b28;color:var(--muted);
+    border-radius:6px;padding:3px 9px;}
+  .tag.good{color:var(--green);border-color:rgba(90,209,154,.35);}
+  .tag.bad{color:var(--red);border-color:rgba(255,107,107,.35);}
+  .tag.warn{color:var(--orange);border-color:rgba(255,159,67,.35);}
+  .telemetry{font-size:12px;color:var(--muted);margin-left:auto;}
+  .telemetry b{color:var(--text);font-weight:600;}
+
+  /* ===== 核心战场：左我方 / 中锁定 / 右敌方 ===== */
+  .arena{display:grid;grid-template-columns:1fr 64px 1fr;gap:10px;align-items:stretch;margin-bottom:14px;}
+  .side{background:linear-gradient(180deg,#0e1a26,#0a111a);border:1px solid var(--border);
+    border-radius:10px;padding:12px;min-width:0;}
+  .side.player{border-color:#23405e;}
+  .side.enemy{border-color:#5a2a2a;}
+  .side-kicker{font-size:9.5px;letter-spacing:1px;color:var(--muted);margin-bottom:6px;}
+  .side-name{font-size:14px;font-weight:700;margin-bottom:8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  .side.player .side-name{color:var(--blue);}
+  .side.enemy .side-name{color:var(--red);}
+  .side-type{font-size:11px;color:var(--muted);margin-top:-4px;margin-bottom:8px;}
+
+  /* 环形血条（1代 combat-health-ring 复刻） */
+  .ring-wrap{display:flex;align-items:center;gap:12px;margin:6px 0 10px;}
+  .ring{position:relative;width:120px;height:120px;flex:0 0 120px;}
+  .ring svg{width:100%;height:100%;transform:rotate(-90deg);}
+  .ring .track{fill:none;stroke:#1a2636;stroke-width:7;}
+  .ring .val{fill:none;stroke-width:7;stroke-linecap:round;transition:stroke-dashoffset .3s;}
+  .ring .val.shield{stroke:var(--shield);} .ring .val.armor{stroke:var(--armor);} .ring .val.hull{stroke:var(--hull);}
+  .ring-core{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;
+    font-size:11px;text-align:center;color:var(--muted);}
+  .ring-core .ico{font-size:20px;color:var(--blue);}
+  .ring-core .wave{font-size:10px;color:var(--gold);margin-top:2px;}
+  .ring-legend{display:flex;flex-direction:column;gap:5px;font-size:11px;}
+  .ring-legend span{display:flex;align-items:center;gap:6px;}
+  .ring-legend i{width:8px;height:8px;border-radius:2px;display:inline-block;}
+  .ring-legend .shield i{background:var(--shield);} .ring-legend .armor i{background:var(--armor);} .ring-legend .hull i{background:var(--hull);}
+
+  /* 条形血条（1代 health-bar-row 复刻） */
+  .bars{display:flex;flex-direction:column;gap:5px;}
+  .bar-row{display:grid;grid-template-columns:30px 1fr 96px;align-items:center;gap:6px;font-size:10px;}
+  .bar-row .lb{color:var(--muted);}
+  .bar-track{height:6px;background:#16212f;border-radius:4px;overflow:hidden;}
+  .bar-fill{height:100%;border-radius:4px;}
+  .bar-fill.shield{background:var(--shield);} .bar-fill.armor{background:var(--armor);} .bar-fill.hull{background:var(--hull);}
+  .bar-row .pct{text-align:right;color:var(--muted);font-variant-numeric:tabular-nums;}
+
+  .ship-art{height:88px;margin-top:10px;border:1px dashed #24344a;border-radius:8px;display:flex;
+    align-items:center;justify-content:center;font-size:42px;color:#3f5670;background:#080e16;}
+  .side-stats{font-size:11px;color:var(--muted);margin-top:8px;}
+  .side-stats b{color:var(--text);}
+
+  /* 中间锁定十字 */
+  .lock{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;}
+  .reticle{width:44px;height:44px;border:1px solid #3a5674;border-radius:50%;position:relative;
+    box-shadow:inset 0 0 14px rgba(74,163,255,.15);}
+  .reticle::before,.reticle::after{content:"";position:absolute;background:#4a6f92;}
+  .reticle::before{left:50%;top:-6px;bottom:-6px;width:1px;transform:translateX(-50%);}
+  .reticle::after{top:50%;left:-6px;right:-6px;height:1px;transform:translateY(-50%);}
+  .reticle span{position:absolute;inset:12px;border:1px solid var(--blue);border-radius:50%;}
+  .lock-text{font-size:9.5px;color:var(--muted);text-align:center;line-height:1.4;}
+
+  /* 敌方编队卡（1代 combat-enemy-card 复刻） */
+  .formation-label{font-size:9.5px;letter-spacing:1px;color:var(--muted);margin:12px 0 6px;}
+  .enemy-cards{display:flex;flex-direction:column;gap:6px;}
+  .ecard{border:1px solid #33404f;border-radius:7px;background:#0b131d;padding:7px 9px;}
+  .ecard.target{border-color:var(--blue);box-shadow:0 0 0 1px rgba(74,163,255,.25);}
+  .ecard.elite{border-color:var(--purple);} .ecard.boss{border-color:var(--red);}
+  .ecard.down{opacity:.3;filter:grayscale(1);}
+  .ecard-head{display:flex;align-items:center;gap:6px;margin-bottom:5px;font-size:11px;}
+  .ecard-icon{font-size:14px;} .ecard-name{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  .ecard-kind{margin-left:auto;font-size:9px;color:var(--muted);}
+  .mini{display:grid;grid-template-columns:22px 1fr 30px;gap:4px;align-items:center;font-size:9px;margin-top:3px;}
+  .mini .tr{height:4px;background:#16212f;border-radius:3px;overflow:hidden;}
+  .mini .fl{height:100%;} .mini .fl.shield{background:var(--shield);}
+  .mini .fl.armor{background:var(--armor);} .mini .fl.hull{background:var(--hull);}
+  .mini .pv{text-align:right;color:var(--muted);}
+
+  /* 底部战利品 */
+  .loot-row{display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:10px 0 0;border-top:1px solid var(--border);
+    font-size:12px;color:var(--muted);}
+  .loot-row b{color:var(--gold);font-size:14px;}
+
+  /* ===== 战斗日志弹窗（套在战场弹窗之上） ===== */
+  .log-backdrop{position:fixed;inset:0;background:rgba(3,6,12,.8);backdrop-filter:blur(5px);
+    display:none;align-items:center;justify-content:center;z-index:10000;padding:20px;}
+  .log-backdrop.show{display:flex;}
+  .log-modal{width:min(760px,96vw);max-height:86vh;overflow:auto;background:var(--panel);
+    border:1px solid var(--border);border-radius:14px;box-shadow:0 24px 70px rgba(0,0,0,.65);}
+  .log-sec{padding:16px 18px;border-bottom:1px solid var(--border);}
+  .log-sec:last-child{border-bottom:0;}
+  .sec-title{font-size:13px;font-weight:700;color:var(--gold);letter-spacing:.4px;
+    display:flex;align-items:center;gap:8px;margin-bottom:12px;}
+  .sec-title::before{content:"";width:4px;height:14px;background:var(--gold);border-radius:2px;}
+  .stat-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:10px;}
+  .stat{background:var(--panel2);border:1px solid var(--border);border-radius:8px;padding:10px 12px;}
+  .stat .k{font-size:11px;color:var(--muted);margin-bottom:5px;}
+  .stat .v{font-size:16px;font-weight:700;font-variant-numeric:tabular-nums;}
+  .stat.gold .v{color:var(--gold);} .stat.green .v{color:var(--green);} .stat.blue .v{color:var(--blue);}
+  .stat.warn .v{color:var(--red);}
+  .xp-row{display:grid;grid-template-columns:130px 1fr 170px;gap:10px;align-items:center;
+    font-size:11.5px;margin-bottom:8px;}
+  .xp-bar{height:6px;background:#16212f;border-radius:4px;overflow:hidden;}
+  .xp-bar span{display:block;height:100%;background:linear-gradient(90deg,#2e6fb5,var(--blue));}
+  .xp-val{text-align:right;color:var(--green);}
+  .xp-val small{color:var(--muted);margin-left:6px;}
+  .loot-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:8px;}
+  .loot-card{display:flex;align-items:center;gap:8px;background:var(--panel2);border:1px solid var(--border);
+    border-radius:8px;padding:8px 10px;font-size:11.5px;}
+  .loot-card .ic{font-size:18px;} .loot-card .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  .loot-card .qt{margin-left:auto;color:var(--gold);font-weight:700;}
+  .log-empty{font-size:12px;color:var(--muted);padding:16px 0;text-align:center;}
+
+  @media (max-width:720px){
+    .arena{grid-template-columns:1fr;}
+    .lock{flex-direction:row;padding:6px 0;}
+    .reticle{width:34px;height:34px;}
+    .xp-row{grid-template-columns:90px 1fr 120px;font-size:10.5px;}
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="hint">
+    <b>设计预览 · 战斗观测重构</b><br>
+    ① 星系页右侧栏默认只有一行「战斗观测 · 星系名」入口按钮，<b>战场 DOM 完全不生成</b>。<br>
+    ② 点入口 → 弹出 1 代式战场（左我方环形血条 / 中锁定十字 / 右敌舰大图+编队卡）+ 战斗日志按钮。<br>
+    ③ 关闭弹窗 → <b>DOM 立即销毁</b>，下次打开重新渲染。<br>
+    数据字段全部用本作真实结构：<code>state.battles</code> <code>state.combatEnemies</code> <code>state.stats.combat</code>。
+  </div>
+
+  <!-- 收起态：星系页右侧栏里的入口 -->
+  <div class="aside">
+    <button class="observe-entry" id="entry" onclick="openBattle()">
+      <span class="oe-icon">⚔</span>
+      <span>战斗观测 · <span class="oe-name">落日幽谷</span></span>
+      <span class="oe-live" id="oeLive">战斗中</span>
+      <span class="oe-caret">▸</span>
+    </button>
+    <div class="aside-note">点击上方标题打开战斗画面 · 关闭后不占用渲染</div>
+  </div>
+</div>
+
+<!-- 战场弹窗：初始 DOM 里不存在内容，点开才 innerHTML 生成 -->
+<div class="backdrop" id="backdrop"></div>
+<!-- 日志弹窗：同样按需生成 -->
+<div class="log-backdrop" id="logBackdrop"></div>
+
+<script>
+/* ===== 本作真实数据形态（样例） ===== */
+const state = {
+  battles: { "node_7": { waves:5, credits:172, rep:1, hits:38, misses:11, squadDps:69, weaponDps:69, incomingDps:16.6, waveSec:15, simmed:false, progress:0.34 } },
+  combatWave: { "node_7": 6 },
+  combatEnemies: { "node_7": [
+    {k:"scout",hp:[240,300,180],max:[240,300,180],name:"苍穹劫团侦察兵",kind:"normal"},
+    {k:"scout",hp:[240,300,300],max:[240,300,300],name:"苍穹劫团侦察兵",kind:"normal"},
+    {k:"cruiser",hp:[900,1200,800],max:[900,1200,800],name:"苍穹劫团战斗巡洋舰",kind:"elite"}
+  ]},
+  combatTargeting: { "node_7": "strongest" },
+  res: { missile:820, laser:1500, fuel:420 },
+  stats: { combat:{ maxWave:6, rounds:0, waves:24, bossKills:0, eliteKills:3, defeats:6 } },
+  ships: [{ name:"星矛级", hp:{shield:180,armor:420,structure:760}, max:{shield:300,armor:600,structure:1000} }]
+};
+const NODE = "node_7";
+const b = state.battles[NODE];
+const SC = state.stats.combat;
+const en = state.combatEnemies[NODE];
+const me = state.ships[0];
+const MAXW = 20;
+
+function pct(c,m){ return m>0 ? Math.max(0,Math.min(100,Math.round(c/m*100))) : 0; }
+function esc(s){ return String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
+
+function barRows(hp,max){
+  return [["盾","shield","shield"],["甲","armor","armor"],["构","structure","hull"]].map(([lb,k,cls])=>{
+    const p=pct(hp[k],max[k]);
+    return '<div class="bar-row"><span class="lb">'+lb+'</span><div class="bar-track">'
+      +'<div class="bar-fill '+cls+'" style="width:'+p+'%"></div></div>'
+      +'<span class="pct">'+Math.round(hp[k])+' / '+max[k]+' ('+p+'%)</span></div>';
+  }).join("");
+}
+function miniBars(e){
+  return [["盾","shield"],["甲","armor"],["构","hull"]].map(([lb,cls],i)=>{
+    const key=["shield","armor","structure"][i], p=pct(e.hp[i],e.max[i]);
+    return '<div class="mini"><span>'+lb+'</span><div class="tr"><div class="fl '+cls+'" style="width:'+p+'%"></div></div>'
+      +'<span class="pv">'+p+'%</span></div>';
+  }).join("");
+}
+function ringSvg(hp,max){
+  const rings=[["shield",72],["armor",61],["hull",50]];
+  return rings.map(([cls,r])=>{
+    const C=2*Math.PI*r, key=cls==="hull"?"structure":cls;
+    const p=Math.max(0,Math.min(1,hp[key]/max[key]));
+    return '<circle class="track" cx="60" cy="60" r="'+r+'"></circle>'
+      +'<circle class="val '+cls+'" cx="60" cy="60" r="'+r+'" stroke-dasharray="'+C.toFixed(1)+'" stroke-dashoffset="'+(C*(1-p)).toFixed(1)+'"></circle>';
+  }).join("");
+}
+
+function battleHtml(){
+  const wave=state.combatWave[NODE]||1;
+  const targetIdx=0;
+  const cards=en.map((e,i)=>{
+    const kind=e.kind==="boss"?"BOSS":e.kind==="elite"?"精英":"普通";
+    return '<div class="ecard '+(e.kind||"normal")+(i===targetIdx?" target":"")+'">'
+      +'<div class="ecard-head"><span class="ecard-icon">👾</span><span class="ecard-name">'+esc(e.name)+'</span>'
+      +'<span class="ecard-kind">'+kind+'</span></div>'+miniBars(e)+'</div>';
+  }).join("");
+  const t=en[targetIdx];
+  return ''
+  +'<div class="m-head"><div><span class="m-title">⚔ 战斗观测</span>'
+    +'<span class="m-sub">落日幽谷 · 苍穹劫团</span></div>'
+    +'<button class="m-close" onclick="closeBattle()" title="关闭">✕</button></div>'
+  +'<div class="m-body">'
+    +'<div class="wave-row">'
+      +'<span class="tag good">第 '+wave+' / '+MAXW+' 波</span>'
+      +'<span class="tag">一波 '+b.waveSec+' 秒</span>'
+      +'<span class="tag">闭式结算</span>'
+      +'<button class="tag" style="cursor:pointer;color:var(--blue)" onclick="openLog()">📜 战斗日志</button>'
+      +'<span class="telemetry">我方 <b>'+Math.round(b.squadDps)+'/s</b> · 敌方 <b>'+b.incomingDps+'/s</b> · 命中 '+b.hits+'/未中 '+b.misses+'</span>'
+    +'</div>'
+    +'<div class="arena">'
+      +'<div class="side player"><div class="side-kicker">PILOT VESSEL</div>'
+        +'<div class="side-name">'+esc(me.name)+'</div>'
+        +'<div class="ring-wrap"><div class="ring"><svg viewBox="0 0 120 120">'+ringSvg(me.hp,me.max)+'</svg>'
+          +'<div class="ring-core"><span class="ico">◈</span><span>WAVE '+wave+'</span></div></div>'
+          +'<div class="ring-legend"><span class="shield"><i></i>护盾 '+pct(me.hp.shield,me.max.shield)+'%</span>'
+          +'<span class="armor"><i></i>装甲 '+pct(me.hp.armor,me.max.armor)+'%</span>'
+          +'<span class="hull"><i></i>结构 '+pct(me.hp.structure,me.max.structure)+'%</span></div></div>'
+        +'<div class="bars">'+barRows(me.hp,me.max)+'</div>'
+        +'<div class="ship-art">🚀</div>'
+        +'<div class="side-stats">高级弹 <b>T2 优先</b> · 导弹 <b>'+state.res.missile+'</b></div>'
+      +'</div>'
+      +'<div class="lock"><div class="reticle"><span></span></div>'
+        +'<div class="lock-text">LOCKED<br>TARGET 1/'+en.length+'</div></div>'
+      +'<div class="side enemy"><div class="side-kicker">HOSTILE FORMATION</div>'
+        +'<div class="side-name">'+esc(t.name)+'</div>'
+        +'<div class="side-type">'+(t.kind==="elite"?"精英":"普通")+' · 护盾/装甲/结构</div>'
+        +'<div class="bars">'+barRows({shield:t.hp[0],armor:t.hp[1],structure:t.hp[2]},{shield:t.max[0],armor:t.max[1],structure:t.max[2]})+'</div>'
+        +'<div class="ship-art">👾</div>'
+        +'<div class="formation-label">敌方编队</div><div class="enemy-cards">'+cards+'</div>'
+      +'</div>'
+    +'</div>'
+    +'<div class="loot-row"><span>本场累计 <b>'+b.waves+'</b> 波 · 清场 <b>0</b> 艘</span>'
+      +'<span>💠 <b>+'+b.credits+'</b> · 🎖 <b>+'+b.rep+'</b></span>'
+      +'<span>生涯 最深 '+SC.maxWave+'/20 · 累计 '+SC.waves+' 波 · 精英 '+SC.eliteKills+' · 战败 '+SC.defeats+'</span></div>'
+  +'</div>';
+}
+
+function logHtml(){
+  const fmt=n=>Number(n||0).toLocaleString();
+  return ''
+  +'<div class="m-head"><div><span class="m-title">📜 战斗日志</span>'
+    +'<span class="m-sub">本场累计 · 在线+离线合并</span></div>'
+    +'<button class="m-close" onclick="closeLog()" title="关闭">✕</button></div>'
+  +'<div class="log-sec"><div class="sec-title">战斗统计</div><div class="stat-grid">'
+    +stat("清剿波次",fmt(b.waves),"gold")+stat("星系",fmt(1),"")
+    +stat("击杀",fmt(12),"")+stat("精英 / BOSS",SC.eliteKills+" / "+SC.bossKills,"")
+    +stat("星币 / 功勋",fmt(b.credits)+" / "+fmt(b.rep),"green")
+    +stat("命中 / 未中",b.hits+" / "+b.misses,"blue")
+    +stat("被击败",fmt(SC.defeats),SC.defeats>0?"warn":"")
+  +'</div></div>'
+  +'<div class="log-sec"><div class="sec-title">战斗技能经验（战斗授予）</div>'
+    +xpRow("🛡 防御",420,68,"Lv7")+xpRow("🚀 导弹",1180,42,"Lv9 → Lv10 ↑升级")
+    +xpRow("⚡ 电容管理",260,31,"Lv5")+'</div>'
+  +'<div class="log-sec"><div class="sec-title">获得产物</div><div class="loot-grid">'
+    +loot("🎁","货柜",3)+loot("🔩","合金板",18)+loot("💾","加密数据",2)
+    +loot("⚙","舰船组件",1)+'</div></div>';
+}
+function stat(k,v,cls){ return '<div class="stat '+cls+'"><div class="k">'+k+'</div><div class="v">'+v+'</div></div>'; }
+function xpRow(n,xp,p,lv){ return '<div class="xp-row"><span>'+n+'</span><div class="xp-bar"><span style="width:'+p+'%"></span></div>'
+  +'<span class="xp-val">+'+fmt(xp)+'<small>'+lv+'</small></span></div>'; }
+function loot(ic,nm,qt){ return '<div class="loot-card"><span class="ic">'+ic+'</span><span class="nm">'+nm+'</span><span class="qt">×'+qt+'</span></div>'; }
+function fmt(n){ return Number(n||0).toLocaleString(); }
+
+function openBattle(){
+  const bd=document.getElementById("backdrop");
+  bd.innerHTML='<div class="modal">'+battleHtml()+'</div>';
+  bd.classList.add("show");
+}
+function closeBattle(){
+  closeLog();
+  const bd=document.getElementById("backdrop");
+  bd.classList.remove("show");
+  bd.innerHTML="";   // 销毁 DOM
+}
+function openLog(){
+  const bd=document.getElementById("logBackdrop");
+  bd.innerHTML='<div class="log-modal">'+logHtml()+'</div>';
+  bd.classList.add("show");
+}
+function closeLog(){
+  const bd=document.getElementById("logBackdrop");
+  bd.classList.remove("show");
+  bd.innerHTML="";   // 销毁 DOM
+}
+document.addEventListener("keydown",e=>{
+  if(e.key!=="Escape") return;
+  if(document.getElementById("logBackdrop").classList.contains("show")) closeLog();
+  else if(document.getElementById("backdrop").classList.contains("show")) closeBattle();
+});
+</script>
+</body>
+</html>

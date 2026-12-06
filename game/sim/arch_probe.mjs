@@ -1260,18 +1260,21 @@ ok("词条修正O(1):多倍率词条不增加结算耗时", traitRatio < 3, "无
   const r3 = P.buildEquipment(sb3, "analyzer_t1");
   ok("装备:原料不足被拒", r3.ok === false && r3.err.indexOf("原料不足") === 0, JSON.stringify(r3));
 
-  // 27d) 独立产线：造船占满总装坞不影响装备；装备自己按 plan.equip 卡槽位（起始档 1/1）
+  // 27d) 独立产线：造船占满总装坞不影响装备；装备槽位走 Base.queueCap（起始档 2/2 = 舱段基线 2，已装 1 个同类 +0）
   const sb4 = Engine.State.defaultState(now, Data);
   for (const k in eq.cost) sb4.res[k] = (sb4.res[k] || 0) + (eq.cost[k] || 0) * 4 + 400;
   const SMALL_SHIP = "rookie_corvette";
   const smallCost = Data.Ships.shipById(SMALL_SHIP).cost || {};
   for (const k in smallCost) sb4.res[k] = (sb4.res[k] || 0) + smallCost[k] * 4 + 400;
-  const bs = P.buildShip(sb4, SMALL_SHIP); // 占 1 个总装槽（起始档 manufacture=1）
-  ok("装备:先造舰占满总装坞", bs.ok && P.manufactureUsed(sb4) === 1, "used=" + P.manufactureUsed(sb4));
+  const capM = Engine.Base.queueCap(sb4, "manufacture");
+  for (let i = 0; i < capM; i++) P.buildShip(sb4, SMALL_SHIP); // 占满总装槽（起始档 2 个）
+  ok("装备:先造舰占满总装坞", P.manufactureUsed(sb4) === capM, "used=" + P.manufactureUsed(sb4) + " cap=" + capM);
   const rEq = P.buildEquipment(sb4, "analyzer_t1");
   ok("装备:总装坞满不影响装备入队（独立产线）", rEq.ok === true && (sb4.base.industry.equipQueue || []).length === 1, JSON.stringify(rEq).slice(0, 80));
+  const capE = Engine.Base.queueCap(sb4, "equip");
+  for (let i = 1; i < capE; i++) P.buildEquipment(sb4, "analyzer_t1"); // 塞到差 1 个满
   const rEq2 = P.buildEquipment(sb4, "analyzer_t1");
-  ok("装备:制造车间槽满(1/1)时被拒", rEq2.ok === false && rEq2.err.indexOf("制造车间槽位已满") > -1, JSON.stringify(rEq2));
+  ok("装备:制造车间槽满(" + capE + "/" + capE + ")时被拒", rEq2.ok === false && rEq2.err.indexOf("制造车间槽位已满") > -1, JSON.stringify(rEq2));
 
   // 27e) 蓝图门禁（1 代 ownedBlueprints 原样）：2026-11-28 势力商店上线，BP_GRANT_ALL 关闭，
   //      新档只带初始免费集 2 键，其余 requiresBlueprint 装备必须先在商店买断。

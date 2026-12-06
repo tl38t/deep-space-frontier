@@ -377,14 +377,17 @@
   }
 
   // 各级本体电网基础容量（energy）。总供能预算 = 本项 + 已装能源舱数 × ENERGY_OUTPUT。MVP 提议值，待标定。
-  // booster = 反应实验室制造队列槽位（增强剂制造）。起步 1 槽可用（与精炼/总装同级），随本体升级扩容。
-  // equip = 制造车间队列槽位（装备制造，2026-11-03 从总装坞独立出来）。曲线与 booster 一致（1/1/2/3）。
+  // ⚠️ smelt / manufacture / equip 三条队列的槽位真值走 Base.queueCap()（= 本表[q] + 已装同类舱段数−1），
+  //    本表这三列只是「每个该类舱段自带的基线槽位」，不再随本体核心等级递增（2026-12-06 用户定）：
+  //    精炼环 / 总装船坞 / 制造车间各 2 槽，故全等级均为 2；后续从势力商店买蓝图造出同类舱段装上，每多一个 +1 槽。
+  //    旧曲线 Lv3/Lv4 的 3 槽随本体升级移除——「升级」指多装舱段，不再是升核心。
+  // booster = 反应实验室基线槽位（增强剂制造）。invent = 科研舱基线槽位。本次不动。
   const BODY_LEVELS = [
     // 燃料池不设容量上限（2026-11-26 定案）：唯一来源是制造车间制造（2026-11-27 迁回），本体升级不改变燃料容量。
-    { lv: 1, name: "空间站",   smelt: 1, manufacture: 1, invent: 0, booster: 1, equip: 1, energy: 80 },
-    { lv: 2, name: "星堡",     smelt: 2, manufacture: 2, invent: 1, booster: 1, equip: 1, energy: 180 },
-    { lv: 3, name: "星城",     smelt: 3, manufacture: 3, invent: 2, booster: 2, equip: 2, energy: 320 },
-    { lv: 4, name: "深空要塞", smelt: 3, manufacture: 3, invent: 3, booster: 3, equip: 3, energy: 520 },
+    { lv: 1, name: "空间站",   smelt: 2, manufacture: 2, invent: 0, booster: 1, equip: 2, energy: 80 },
+    { lv: 2, name: "星堡",     smelt: 2, manufacture: 2, invent: 1, booster: 1, equip: 2, energy: 180 },
+    { lv: 3, name: "星城",     smelt: 2, manufacture: 2, invent: 2, booster: 2, equip: 2, energy: 320 },
+    { lv: 4, name: "深空要塞", smelt: 2, manufacture: 2, invent: 3, booster: 3, equip: 2, energy: 520 },
   ];
 
   // ============================================================

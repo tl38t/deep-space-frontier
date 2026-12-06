@@ -188,6 +188,10 @@
         ? Data.Equipment.FREE_BLUEPRINT_KEYS.slice() : [];
       st.shopMigrated = true;
     }
+    // 舱段势力进化（2026-12-05）：新档补独立蓝图/改造字段（不进 ownedBlueprints）
+    const ME = (typeof window !== "undefined" && window.NSK && window.NSK.Engine)
+      ? window.NSK.Engine.ModuleEvolution : null;
+    if (ME && ME.ensure) ME.ensure(st);
 
     return st;
   }
@@ -381,7 +385,9 @@
   }
 
   // usedNames（可选）：名册已有名字数组，用于同团去重（makeName 会就地追加本次结果）
-  function makeMember(Data, rng, nodeId, usedNames) {
+  // state（可选，12-06 加）：只用于把「科研 HP / 植入体三围」乘区算进初始 hp 池。
+  //   开局 defaultState 阶段 state 还不存在 → 传 null（那时也没有科研/植入体，口径等价）。
+  function makeMember(Data, rng, nodeId, usedNames, state) {
     // 先随机性别（用户 12-01 拍板）：名字池（Data.Names 的 *F）与立绘（v1/reveal=女，v2/v4=男）都据此挑选。
     const gender = rng() < 0.5 ? "female" : "male";
     const pid = Data.Names.PERSONALITIES[Math.floor(rng() * Data.Names.PERSONALITIES.length)].id;
@@ -407,7 +413,7 @@
     // 替换 7 抽象桩为具名舰后，默认落到 rookie_corvette(启程级)/raylight(雷光级 T1 驱逐)
     const shipId = rng() < 0.34 ? "raylight" : "rifter";
     // 上限含防御技能容量：招募期成员尚未落库，用临时对象喂 maxHpOf（skills 已过 clampSkills 钳制）
-    const hp = Data.Ships.maxHpOf({ shipId: shipId, skills: skills });
+    const hp = Data.Ships.maxHpOf({ shipId: shipId, skills: skills }, state || null);
     const name = Data.Names.makeName(rng, {
       childhood: bs.childhood ? bs.childhood.id : null,  // 出身决定命名制度（中文/罗马/西/法/德/日/部落/无籍代号）
       used: usedNames,
@@ -446,7 +452,7 @@
   // 招募一名新成员（名册 < 20）。cost 暂为 0（经济平衡待架构跑通后标定）
   function recruitMember(state, Data, rng) {
     if (state.members.length >= 20) return { ok: false, err: "名册已满（20）" };
-    const m = makeMember(Data, rng, state.base.nodeId, state.members.map(x => x.name));
+    const m = makeMember(Data, rng, state.base.nodeId, state.members.map(x => x.name), state);
     state.members.push(m);
     state.counters.recruited = (state.counters.recruited || 0) + 1;
     return { ok: true, member: m };

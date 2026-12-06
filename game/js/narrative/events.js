@@ -565,7 +565,7 @@
     // 「舰船需维修」：按当前最大三防的给定比例扣血，交给已有 Repair 回路（不新建机制）。
     if (payload.damageFrac && member && member.hp) {
       const Ships = _Ships();
-      const max = (Ships && Ships.maxHpOf) ? Ships.maxHpOf(member) : null;
+      const max = (Ships && Ships.maxHpOf) ? Ships.maxHpOf(member, state) : null;
       for (const layer of ["shield", "armor", "structure"]) {
         const full = max ? (max[layer] || 0) : (Number(member.hp[layer]) || 0);
         member.hp[layer] = Math.max(0, (Number(member.hp[layer]) || 0) - full * payload.damageFrac);

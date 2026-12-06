@@ -97,6 +97,23 @@
       }
     }
   }
+  // 队列槽位唯一出口（2026-12-06）：走 Base.queueCap（含已装同类舱段的 +1 加成）。
+  // Node 探针里 Base 可能为 null（load-time 捕获），故惰性取；取不到回退到 bodyLevelPlan 保底。
+  function _baseEngine() {
+    if (typeof window !== "undefined" && window.NSK && window.NSK.Engine && window.NSK.Engine.Base)
+      return window.NSK.Engine.Base;
+    if (Base) return Base;
+    if (typeof require === "function") {
+      try { return require("./base.js"); } catch (e) { return null; }
+    }
+    return null;
+  }
+  function _queueCap(state, queueType, fallbackPlan) {
+    const B = _baseEngine();
+    if (B && typeof B.queueCap === "function") return B.queueCap(state, queueType);
+    return fallbackPlan[queueType] || 0;
+  }
+
   // 总装船坞（manufacture）槽位由「部件制造队列」+「造船队列」+「强化队列」+「舱段建造队列」共享
   function manufactureUsed(state) {
     const ind = state.base.industry;
@@ -130,10 +147,10 @@
       return { ok: true };
     }
     const plan = Ship.bodyLevelPlan(state.base.bodyLevel);
-    const slots = queueType === "smelt" ? plan.smelt : queueType === "manufacture" ? plan.manufacture : plan.invent;
+    const slots = _queueCap(state, queueType, plan);
     // manufacture 槽位由「部件制造队列」与「造船队列」共享（同为总装船坞）
     const used = queueType === "manufacture" ? manufactureUsed(state) : state.base.industry[queueType + "Queue"].length;
-    if (used >= slots) return { ok: false, err: "生产线槽位已满（需升级舰基）" };
+    if (used >= slots) return { ok: false, err: "生产线槽位已满（需加装对应舱段）" };
 
     const tbl = queueType === "smelt" ? Data.Recipes.SMELT
       : queueType === "manufacture" ? Data.Recipes.COMPONENT
@@ -185,15 +202,46 @@
     // 本作沿用装备同一映射 equipGateLevel ⇒ 核心 Lv1 / Lv1 / Lv3。顺序同 buildEquipment：等级在槽位之前。
     const gate = equipGateLevel(r.level || 1);
     if (state.base.bodyLevel < gate) return { ok: false, err: "核心等级不足（需 Lv." + (gate + 1) + "）" };
-    const plan = Data.Ships.bodyLevelPlan(state.base.bodyLevel);
     const eqQueue = state.base.industry.equipQueue || (state.base.industry.equipQueue = []);
-    if (eqQueue.length >= plan.equip) return { ok: false, err: "制造车间槽位已满（需升级舰基）" };
+    if (eqQueue.length >= _queueCap(state, "equip", Data.Ships.bodyLevelPlan(state.base.bodyLevel)))
+      return { ok: false, err: "制造车间槽位已满（需加装制造车间舱段）" };
     const inCost = (Booster && Booster.discountedCost) ? Booster.discountedCost(state, r.in || {}, "equip") : (r.in || {});
     if (!r.in || !canAfford(state.res, inCost)) return { ok: false, err: "原料不足" };
     spend(state.res, inCost);   // 入队即扣第 1 批（与既有队列同口径）
     const durationMult = Base && Base.queueDurationMultiplier ? Base.queueDurationMultiplier(state, "equip") : 1;
     eqQueue.push({
       recipeId: recipeId, dur: r.dur * durationMult, out: "fuel", qty: r.qty, outType: "fuel",
+      in: inCost, startedAt: Date.now(), repeat: repeat || 1, done: 0,
+    });
+    return { ok: true };
+  }
+
+  // 弹药制造（2026-12-06 迁回制造车间）：1 代弹药属「装备工程」产线 ——
+  //   ammunition.js `AMMO_ENG_RECIPES` category:"ammunition"，技能统一映射 equipmentEngineering
+  //   （actions.js:1328），与装备 / 燃料 / 探针同面板同队列。本作即制造车间（equipQueue / plan.equip）。
+  //   此前错挂总装船坞（manufactureQueue），与燃料 11-26 的错误同型，一并迁回。
+  //   产出分流：T1 → state.res 计数；T2 → 实例栈 state.ammo（由 applyQueue 的 ammoStack 分支写入）。
+  //   ME（蓝图材料效率）只对 T1 三条生效（invention.keyForRecipe 按 mk_ammo_ 前缀识别），
+  //   故这里沿用 "manufacture" 作 queueType 传给 ME 查询，保持旧存档的蓝图进度键不变。
+  function enqueueAmmo(state, recipeId, repeat) {
+    const r = ((Data.Recipes && Data.Recipes.AMMO) || []).find(x => x.id === recipeId);
+    if (!r) return { ok: false, err: "配方不存在" };
+    // 等级门禁：1 代 AMMO_ENG_RECIPES 的 level 全为 1（T2 亦同）⇒ equipGateLevel(1) = 核心 Lv1。
+    const gate = equipGateLevel(r.level || 1);
+    if (state.base.bodyLevel < gate) return { ok: false, err: "核心等级不足（需 Lv." + (gate + 1) + "）" };
+    const eqQueue = state.base.industry.equipQueue || (state.base.industry.equipQueue = []);
+    if (eqQueue.length >= _queueCap(state, "equip", Data.Ships.bodyLevelPlan(state.base.bodyLevel)))
+      return { ok: false, err: "制造车间槽位已满（需加装制造车间舱段）" };
+    // 报价：配给剂折扣（equip 口径）→ 再叠 ME（顺序同 1 代，禁反，避免重复叠折扣）
+    const inCost0 = (Booster && Booster.discountedCost) ? Booster.discountedCost(state, r.in || {}, "equip") : (r.in || {});
+    const I0 = _Invention();
+    const inCost = I0 ? I0.applyMeReduction(inCost0, I0.meReductionForRecipe(state, "manufacture", recipeId)) : inCost0;
+    if (!r.in || !canAfford(state.res, inCost)) return { ok: false, err: "原料不足" };
+    spend(state.res, inCost);   // 入队即扣第 1 批（与既有队列同口径）
+    const durationMult = Base && Base.queueDurationMultiplier ? Base.queueDurationMultiplier(state, "equip") : 1;
+    eqQueue.push({
+      recipeId: recipeId, dur: r.dur * durationMult, out: r.out, qty: r.qty,
+      outType: r.tier ? "ammoStack" : "res", tier: r.tier || null, weapon: r.weapon || null,
       in: inCost, startedAt: Date.now(), repeat: repeat || 1, done: 0,
     });
     return { ok: true };
@@ -349,6 +397,12 @@
     const mm = (M && M.industryTimeMult) ? M.industryTimeMult(state) : 1;     // 精通点·工业调度（耗时乘区）
     const Tech = (typeof window !== "undefined" && window.NSK && window.NSK.Engine && window.NSK.Engine.Tech) ? window.NSK.Engine.Tech : null;
     const smeltYieldMult = (Tech && Tech.smeltYieldMult) ? Tech.smeltYieldMult(state) : 1;   // 科技树·精炼工艺（仅 smelt 产出）
+    // 2026-12-05 舱段势力进化：矿业「富矿环」产出倍率 + 研究院「研习型」经验倍率。
+    // 两者都只读已安装实例（未装上的改造不生效），同类技能取最高不连乘。
+    const _ME = (typeof window !== "undefined" && window.NSK && window.NSK.Engine)
+      ? window.NSK.Engine.ModuleEvolution : null;
+    const meYield = (queueType === "smelt" && _ME && _ME.refineYieldMult) ? _ME.refineYieldMult(state) : 1;
+    const meXp = (_ME && _ME.xpMultOfMember) ? _ME.xpMultOfMember : null;
     const techManu = (Tech && Tech.manuSpeedFactor) ? Tech.manuSpeedFactor(state) : 1;       // 科技树·柔性产线（仅 manufacture 耗时）
     // 1 代主树补完·材料科学/生产工程（2026-11-30）：allMfg+booster+shipComp+shipAsm 加法汇总进制造耗时
     //   （1 代 manufacturing.js:170/353、selectors.js:1348 是 ÷(1+Σ)）。作用于制造类队列，不碰冶炼/考古。
@@ -440,7 +494,7 @@
           const rng = Core.makeRng(seed);
           if (rng() < dblChance) outQty = it.qty * 2;
         }
-        if (queueType === "smelt") outQty = outQty * smeltYieldMult * (impB ? impB.refiningEff : 1);   // 科技树·精炼工艺（在双倍之后叠加，连乘）× 植入体·冶炼增效
+        if (queueType === "smelt") outQty = outQty * smeltYieldMult * meYield * (impB ? impB.refiningEff : 1);   // 科技树·精炼工艺 × 富矿环（连乘）× 植入体·冶炼增效
         // 植入体·增强剂增效（1 代 boosterEff ×1.06，独立乘区，作用于增强剂产出量）。
         // 舰船那枚（shipMfgEff）走耗时侧见 effDur —— 舰船是单件产出，乘数量无意义。
         if (impB && queueType === "booster" && impB.boosterEff !== 1) outQty = outQty * impB.boosterEff;
@@ -486,7 +540,8 @@
         if (Sx && Sx.grantBatchXp && Base && Base.stationWorker) {
           const w = Base.stationWorker(state, queueType);
           if (w) {
-            const xpAmt = (Sx.recipeBatchXp ? Sx.recipeBatchXp(state, queueType, it) : (it.dur || 0) * 0.35);
+            const xpAmt = (Sx.recipeBatchXp ? Sx.recipeBatchXp(state, queueType, it) : (it.dur || 0) * 0.35)
+              * (meXp ? meXp(state, w.member, w.skill) : 1);
             Sx.grantBatchXp(state, w.member, w.skill, xpAmt);
           }
         }
@@ -534,8 +589,8 @@
       return { ok: false, err: "需先成立军团（军团系统）" };
     if (ship.requiresStarMap && !state.starMapDone)
       return { ok: false, err: "需先完成星图主线" };
-    const plan = Ship.bodyLevelPlan(state.base.bodyLevel);
-    if (manufactureUsed(state) >= plan.manufacture) return { ok: false, err: "总装船坞槽位已满（需升级舰基）" };
+    if (manufactureUsed(state) >= _queueCap(state, "manufacture", Ship.bodyLevelPlan(state.base.bodyLevel)))
+      return { ok: false, err: "总装船坞槽位已满（需加装总装船坞舱段）" };
     // 精密配给剂舰船材料折扣（与 1 代 getShipBuildingQuote kind:"assembly" 同口径）
     // ★ A4（2026-11-29）：1 代 materialCost（加密数据/深层数据）与 componentCost 同走 assembly 报价折扣，
     //   本作 shipBuildCost() 合并两表后整份过折扣，口径一致；无稀有材料的舰船结果不变。
@@ -563,8 +618,8 @@
     const queued = (ind.moduleQueue || []).reduce((n, it) => n + (it.moduleType === type ? Math.max(0, (it.repeat || 1) - (it.done || 0)) : 0), 0);
     const cap = Ship.MODULE_INSTANCE_CAP;
     if (owned + queued >= cap) return { ok: false, err: "同类舱段已达上限 " + cap + "（含队列中）" };
-    const plan = Ship.bodyLevelPlan(state.base.bodyLevel);
-    if (manufactureUsed(state) >= plan.manufacture) return { ok: false, err: "总装船坞槽位已满（需升级舰基）" };
+    if (manufactureUsed(state) >= _queueCap(state, "manufacture", Ship.bodyLevelPlan(state.base.bodyLevel)))
+      return { ok: false, err: "总装船坞槽位已满（需加装总装船坞舱段）" };
     const n = Math.max(1, Math.min(repeat || 1, cap - owned - queued));
     const shipCost = (Booster && Booster.discountedCost) ? Booster.discountedCost(state, cost, "ship") : cost;
     if (!canAfford(state.res, shipCost)) return { ok: false, err: "材料不足" };
@@ -596,17 +651,28 @@
     const effDur = it.dur / pm * mm * buildFm * techManu;
       while (guard < MAX_BATCHES) {
         if ((now - it.startedAt) / 1000 < effDur) break;
-        const r = (Base && Base.finishModuleBuild) ? Base.finishModuleBuild(state, it.moduleType) : { ok: false };
+        // 2026-12-05：同一条施工队列兼容「造舱段」与「舱段势力进化改造」
+        const MEq = (typeof window !== "undefined" && window.NSK && window.NSK.Engine)
+          ? window.NSK.Engine.ModuleEvolution : null;
+        const isEvo = it.kind === "evolution";
+        const r = isEvo
+          ? ((MEq && MEq.finish) ? MEq.finish(state, it) : { ok: false })
+          : ((Base && Base.finishModuleBuild) ? Base.finishModuleBuild(state, it.moduleType) : { ok: false });
         if (!r.ok) break;   // 异形项（类型已删）丢弃，不阻塞后续槽位
         const def = Data.Ships.baseModuleByType(it.moduleType);
-        log.push({ moduleType: it.moduleType, name: def ? def.name : it.moduleType });
+        log.push({ moduleType: it.moduleType, name: isEvo ? (r.branch ? r.branch.name + " Lv." + r.level : "进化改造") : (def ? def.name : it.moduleType) });
         it.done += 1;
         it.startedAt += Math.round(effDur * 1000);
         // 驻舱工头制造经验：与造船同口径，真产出才涨。
         const Sx = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Settle : null;
         if (Sx && Sx.grantBatchXp && Base && Base.stationWorker) {
           const w = Base.stationWorker(state, "build");
-          if (w) Sx.grantBatchXp(state, w.member, w.skill, (def ? Data.Ships.moduleBuildTime(it.moduleType) : 45) * 0.35);
+          if (w) {
+            // 进化改造的经验基数取它自己的施工秒数；造舱段仍按该舱段的建造时长。
+            const xpBase = isEvo ? (it.dur || 1800) : (def ? Data.Ships.moduleBuildTime(it.moduleType) : 45);
+            const meMul = (MEq && MEq.xpMultOfMember) ? MEq.xpMultOfMember(state, w.member, w.skill) : 1;
+            Sx.grantBatchXp(state, w.member, w.skill, xpBase * 0.35 * meMul);
+          }
         }
         if (it.done >= (it.repeat || 1)) break;
         guard += 1;
@@ -663,9 +729,9 @@
     }
     const gate = equipGateLevel(Eq.level);
     if (state.base.bodyLevel < gate) return { ok: false, err: "核心等级不足（需 Lv." + (gate + 1) + "）" };
-    const plan = Data.Ships.bodyLevelPlan(state.base.bodyLevel);
     const eqUsed = (state.base.industry.equipQueue || []).length;
-    if (eqUsed >= plan.equip) return { ok: false, err: "制造车间槽位已满（需升级舰基）" };
+    if (eqUsed >= _queueCap(state, "equip", Data.Ships.bodyLevelPlan(state.base.bodyLevel)))
+      return { ok: false, err: "制造车间槽位已满（需加装制造车间舱段）" };
     // 精密配给剂装备材料折扣（与 1 代 getEquipEngBuildingQuote 同口径）
     const eqCost = (Booster && Booster.discountedCost) ? Booster.discountedCost(state, Eq.cost, "equip") : Eq.cost;
     // 成本可能混入考古文物（`art:` 前缀，改装件吃校准基体，1 代 RIG_TIER_META.calib）：
@@ -710,9 +776,8 @@
     if (!p || !p.craft) return { ok: false, err: "该探针不可制造（仅考古稀有掉落）" };
     const gate = equipGateLevel(p.level);
     if (state.base.bodyLevel < gate) return { ok: false, err: "核心等级不足（需 Lv." + (gate + 1) + "）" };
-    const plan = Data.Ships.bodyLevelPlan(state.base.bodyLevel);
-    if ((state.base.industry.equipQueue || []).length >= plan.equip)
-      return { ok: false, err: "制造车间槽位已满（需升级舰基）" };
+    if ((state.base.industry.equipQueue || []).length >= _queueCap(state, "equip", Data.Ships.bodyLevelPlan(state.base.bodyLevel)))
+      return { ok: false, err: "制造车间槽位已满（需加装制造车间舱段）" };
     const cost = probeCostOf(probeId) || {};
     if (!canAfford(state.res, cost)) return { ok: false, err: "原料不足" };
     spend(state.res, cost);   // 入队即扣第 1 批（与其余队列同口径）
@@ -830,7 +895,9 @@
         if (Sx && Sx.grantBatchXp && Base && Base.stationWorker) {
           const w = Base.stationWorker(state, "build");
           if (w) {
-            const xpAmt = (Sx.recipeBatchXp ? Sx.recipeBatchXp(state, "build", it) : (ship.buildTime || it.dur || 0) * 0.35);
+            const EM = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.ModuleEvolution : null;
+            const xpAmt = (Sx.recipeBatchXp ? Sx.recipeBatchXp(state, "build", it) : (ship.buildTime || it.dur || 0) * 0.35)
+              * (EM && EM.xpMultOfMember ? EM.xpMultOfMember(state, w.member, w.skill) : 1);
             Sx.grantBatchXp(state, w.member, w.skill, xpAmt);
           }
         }
@@ -861,8 +928,8 @@
     if (!ship) return { ok: false, err: "舰船不存在" };
     if (ship.requiresTech != null && techLevelOf(state, ship.requiresTech) < 1)
       return { ok: false, err: "需先完成科技「" + techNameOf(ship.requiresTech) + "」" };
-    const plan = Ship.bodyLevelPlan(state.base.bodyLevel);
-    if (manufactureUsed(state) >= plan.manufacture) return { ok: false, err: "总装船坞槽位已满（需升级舰基）" };
+    if (manufactureUsed(state) >= _queueCap(state, "manufacture", Ship.bodyLevelPlan(state.base.bodyLevel)))
+      return { ok: false, err: "总装船坞槽位已满（需加装总装船坞舱段）" };
     const ES = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.ShipEnhancement : null;
     if (!ES) return { ok: false, err: "强化系统未就绪" };
     const curL = Math.max(0, Math.floor(Number(shipInst.enhancementLevel) || 0));
@@ -934,7 +1001,9 @@
           if (Sx && Sx.grantBatchXp && Base && Base.stationWorker) {
             const w = Base.stationWorker(state, "build");
             if (w) {
-              const xpAmt = (Sx.recipeBatchXp ? Sx.recipeBatchXp(state, "build", it) : (it.dur || 30) * 0.35);
+              const EM = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.ModuleEvolution : null;
+              const xpAmt = (Sx.recipeBatchXp ? Sx.recipeBatchXp(state, "build", it) : (it.dur || 30) * 0.35)
+                * (EM && EM.xpMultOfMember ? EM.xpMultOfMember(state, w.member, w.skill) : 1);
               Sx.grantBatchXp(state, w.member, w.skill, xpAmt);
             }
           }
@@ -992,8 +1061,8 @@
       uid = EI.create(state, ref, [], 0);
       inst = state.equipInstances[uid];
     }
-    const plan = Ship.bodyLevelPlan(state.base.bodyLevel);
-    if (manufactureUsed(state) >= plan.manufacture) return { ok: false, err: "总装船坞槽位已满（需升级舰基）" };
+    if (manufactureUsed(state) >= _queueCap(state, "manufacture", Ship.bodyLevelPlan(state.base.bodyLevel)))
+      return { ok: false, err: "总装船坞槽位已满（需加装总装船坞舱段）" };
     const curL = EI.levelOf(state, uid);
     const cost = EE.costOf(inst.itemId, curL + 1);
     if (!cost || !canAfford(state.res, cost.res) || !equipDonorOk(state, cost))
@@ -1043,7 +1112,8 @@
           const Sx = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Settle : null;
           if (Sx && Sx.grantBatchXp && Base && Base.stationWorker) {
             const w = Base.stationWorker(state, "build");
-            if (w) Sx.grantBatchXp(state, w.member, w.skill, EE.successXp(it.itemId, curL));
+            const EM = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.ModuleEvolution : null;
+            if (w) Sx.grantBatchXp(state, w.member, w.skill, EE.successXp(it.itemId, curL) * (EM && EM.xpMultOfMember ? EM.xpMultOfMember(state, w.member, w.skill) : 1));
           }
           log.push({ memberId: m.id, uid: it.uid, itemId: it.itemId, level: curL + 1, ok: true });
         } else {
@@ -1189,5 +1259,5 @@
     });
   }
 
-  return { enqueue, enqueueFuel, enqueueStudy, boosterSpeedFor, penaltySecOf, boostSecOf, applyStallOf, processAll, processQueue, processBuildQueue, processModuleQueue, processEnhanceQueue, enhanceEquipment, processEquipEnhanceQueue, buildShip, enqueueModule, enhanceShip, buildEquipment, probeCostOf, buildProbe, equipGateLevel, fitEquipment, fitInstance, unfitEquipment, buildStatus, manufactureUsed, queueStatus, canAfford, canAffordWithArt, spend, spendWithArt, gain, dismantleEquipment, dismantlePreview, recoverRate };
+  return { enqueue, enqueueFuel, enqueueAmmo, enqueueStudy, boosterSpeedFor, penaltySecOf, boostSecOf, applyStallOf, processAll, processQueue, processBuildQueue, processModuleQueue, processEnhanceQueue, enhanceEquipment, processEquipEnhanceQueue, buildShip, enqueueModule, enhanceShip, buildEquipment, probeCostOf, buildProbe, equipGateLevel, fitEquipment, fitInstance, unfitEquipment, buildStatus, manufactureUsed, queueStatus, canAfford, canAffordWithArt, spend, spendWithArt, gain, dismantleEquipment, dismantlePreview, recoverRate };
 });

@@ -53,7 +53,7 @@
     const used = (state.members || []).map(m => m.name);
     for (let i = 0; i < n; i++) {
       // makeMember 生成完整成员对象（id/技能/出身/词条/舰船/人生目的），仅暂存候选，不进名册
-      out.push(St.makeMember(Data, genRng(state), state.base.nodeId, used));
+      out.push(St.makeMember(Data, genRng(state), state.base.nodeId, used, state));
     }
     return out;
   }

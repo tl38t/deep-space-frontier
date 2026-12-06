@@ -36,13 +36,21 @@ function ok(name, cond, extra) {
   else { fail++; fails.push(name); console.log("  FAIL  " + name + (extra !== undefined ? "  → " + JSON.stringify(extra) : "")); }
 }
 
-// bodyLevel: 0→1 槽 / 1→2 槽 / 2~3→3 槽（Data.Ships.bodyLevelPlan）
-function state0(bodyLevel) {
+// 2026-12-06：槽位走 Base.queueCap = bodyLevelPlan(基线恒 2) + 已装同类舱段数−1。
+//   extraSmelt=n 表示额外装 n 个精炼环（每多 1 个 +1 槽），用于复现「3 槽并发」场景。
+function state0(bodyLevel, extraSmelt) {
   const st = Engine.State.defaultState(1234567890, Data);
   if (Engine.Base && Engine.Base.normalize) Engine.Base.normalize(st);
   st.base.bodyLevel = bodyLevel == null ? 2 : bodyLevel;
   st.res.fe_ore = 5000; st.res.ni_ore = 5000; st.res.bo_ore = 5000; st.res.px_ore = 5000;
   st.base.industry.smeltQueue.length = 0;
+  for (let i = 0; i < (extraSmelt || 0); i++) {
+    st.base.modules.owned.push({ id: "module_smelt_probe_" + i, type: "smelt" });
+    // 装到一个空闲非核心格（用 hull 的可用格，避开已占）
+    const used = new Set(st.base.modules.installed.map(e => e.slotId));
+    const free = Engine.Base.stateSlots(st).find(s => !s.core && !used.has(s.id));
+    if (free) st.base.modules.installed.push({ slotId: free.id, moduleId: "module_smelt_probe_" + i });
+  }
   return st;
 }
 const snap = (st, ks) => ks.reduce((o, k) => (o[k] = st.res[k] || 0, o), {});
@@ -55,8 +63,8 @@ console.log("== 工业队列并行槽位探针 ==");
 // ---------- ① 三槽并发：每一项都要动 ----------
 console.log("[① 三槽并发推进]");
 {
-  const st = state0(2);                             // 星城：smelt 3 槽
-  ok("槽位 = 3（星城）", Data.Ships.bodyLevelPlan(st.base.bodyLevel).smelt === 3);
+  const st = state0(2, 1);                          // 基线 2 + 额外 1 个精炼环 = 3 槽
+  ok("槽位 = 3（基线 2 + 1 个额外精炼环）", Engine.Base.queueCap(st, "smelt") === 3, Engine.Base.queueCap(st, "smelt"));
   Prod.enqueue(st, "smelt", "smelt_fe_alloy", 10);  // 10s/批
   Prod.enqueue(st, "smelt", "smelt_ni_alloy", 10);  // 20s/批
   Prod.enqueue(st, "smelt", "smelt_bo_alloy", 10);  // 35s/批
@@ -116,7 +124,7 @@ console.log("[③ 缺料只影响自己]");
 console.log("[④ 离线一次结算 == 在线多次结算]");
 {
   const mk = () => {
-    const st = state0(2);
+    const st = state0(2, 1);  // 3 槽：三项同时起步，离线/在线才可比
     Prod.enqueue(st, "smelt", "smelt_fe_alloy", 30);
     Prod.enqueue(st, "smelt", "smelt_ni_alloy", 30);
     Prod.enqueue(st, "smelt", "smelt_bo_alloy", 30);

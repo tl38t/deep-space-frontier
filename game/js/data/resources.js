@@ -130,21 +130,21 @@
     integrated_hull:              { id: "integrated_hull",              name: "综合舰体组件",      icon: "🛡", img: "assets/icons/ship-components/base_hull.webp",      cat: "component", desc: "frigate 级综合舰体组件：舰船总装的结构主体。" },
     power_core:                   { id: "power_core",                   name: "动力控制核心",      icon: "⚙", img: "assets/icons/ship-components/base_powercore.webp", cat: "component", desc: "frigate 级动力控制核心：提供推进与能源。" },
     functional_system:            { id: "functional_system",            name: "舰船功能组件",      icon: "🔧", img: "assets/icons/ship-components/base_func.webp",      cat: "component", desc: "frigate 级舰船功能组件：承载武器与作战系统。" },
-    destroyer_integrated_hull:    { id: "destroyer_integrated_hull",    name: "驱逐舰综合舰体组件", icon: "🛡", img: "assets/icons/ship-components/base_hull.webp",      cat: "component", desc: "驱逐舰综合舰体组件：舰船总装的结构主体。" },
-    destroyer_power_core:         { id: "destroyer_power_core",         name: "驱逐舰动力控制核心", icon: "⚙", img: "assets/icons/ship-components/base_powercore.webp", cat: "component", desc: "驱逐舰动力控制核心：提供推进与能源。" },
-    destroyer_functional_system:  { id: "destroyer_functional_system",  name: "驱逐舰舰船功能组件", icon: "🔧", img: "assets/icons/ship-components/base_func.webp",      cat: "component", desc: "驱逐舰舰船功能组件：承载武器与作战系统。" },
-    cruiser_integrated_hull:      { id: "cruiser_integrated_hull",      name: "巡洋舰综合舰体组件", icon: "🛡", img: "assets/icons/ship-components/base_hull.webp",      cat: "component", desc: "巡洋舰综合舰体组件：舰船总装的结构主体。" },
-    cruiser_power_core:           { id: "cruiser_power_core",           name: "巡洋舰动力控制核心", icon: "⚙", img: "assets/icons/ship-components/base_powercore.webp", cat: "component", desc: "巡洋舰动力控制核心：提供推进与能源。" },
-    cruiser_functional_system:    { id: "cruiser_functional_system",    name: "巡洋舰舰船功能组件", icon: "🔧", img: "assets/icons/ship-components/base_func.webp",      cat: "component", desc: "巡洋舰舰船功能组件：承载武器与作战系统。" },
-    battleship_integrated_hull:   { id: "battleship_integrated_hull",   name: "战列舰综合舰体组件", icon: "🛡", img: "assets/icons/ship-components/base_hull.webp",      cat: "component", desc: "战列舰综合舰体组件：舰船总装的结构主体。" },
-    battleship_power_core:        { id: "battleship_power_core",        name: "战列舰动力控制核心", icon: "⚙", img: "assets/icons/ship-components/base_powercore.webp", cat: "component", desc: "战列舰动力控制核心：提供推进与能源。" },
-    battleship_functional_system: { id: "battleship_functional_system", name: "战列舰舰船功能组件", icon: "🔧", img: "assets/icons/ship-components/base_func.webp",      cat: "component", desc: "战列舰舰船功能组件：承载武器与作战系统。" },
-    capital_integrated_hull:      { id: "capital_integrated_hull",      name: "旗舰综合舰体组件",   icon: "🛡", img: "assets/icons/ship-components/base_hull.webp",      cat: "component", desc: "旗舰综合舰体组件：舰船总装的结构主体。" },
-    capital_power_core:           { id: "capital_power_core",           name: "旗舰动力控制核心",   icon: "⚙", img: "assets/icons/ship-components/base_powercore.webp", cat: "component", desc: "旗舰动力控制核心：提供推进与能源。" },
-    capital_functional_system:    { id: "capital_functional_system",    name: "旗舰舰船功能组件",   icon: "🔧", img: "assets/icons/ship-components/base_func.webp",      cat: "component", desc: "旗舰舰船功能组件：承载武器与作战系统。" },
-    supercapital_integrated_hull: { id: "supercapital_integrated_hull", name: "超级旗舰综合舰体组件", icon: "🛡", img: "assets/icons/ship-components/base_hull.webp",      cat: "component", desc: "超级旗舰综合舰体组件：舰船总装的结构主体。" },
-    supercapital_power_core:      { id: "supercapital_power_core",      name: "超级旗舰动力控制核心", icon: "⚙", img: "assets/icons/ship-components/base_powercore.webp", cat: "component", desc: "超级旗舰动力控制核心：提供推进与能源。" },
-    supercapital_functional_system:{ id: "supercapital_functional_system",name:"超级旗舰舰船功能组件",icon: "🔧", img: "assets/icons/ship-components/base_func.webp",      cat: "component", desc: "超级旗舰舰船功能组件：承载武器与作战系统。" },
+    destroyer_integrated_hull:    { id: "destroyer_integrated_hull",    name: "驱逐舰综合舰体组件", icon: "🛡", img: "assets/icons/ship-components/destroyer_hull.webp",      cat: "component", desc: "驱逐舰综合舰体组件：舰船总装的结构主体。" },
+    destroyer_power_core:         { id: "destroyer_power_core",         name: "驱逐舰动力控制核心", icon: "⚙", img: "assets/icons/ship-components/destroyer_powercore.webp", cat: "component", desc: "驱逐舰动力控制核心：提供推进与能源。" },
+    destroyer_functional_system:  { id: "destroyer_functional_system",  name: "驱逐舰舰船功能组件", icon: "🔧", img: "assets/icons/ship-components/destroyer_func.webp",      cat: "component", desc: "驱逐舰舰船功能组件：承载武器与作战系统。" },
+    cruiser_integrated_hull:      { id: "cruiser_integrated_hull",      name: "巡洋舰综合舰体组件", icon: "🛡", img: "assets/icons/ship-components/cruiser_hull.webp",      cat: "component", desc: "巡洋舰综合舰体组件：舰船总装的结构主体。" },
+    cruiser_power_core:           { id: "cruiser_power_core",           name: "巡洋舰动力控制核心", icon: "⚙", img: "assets/icons/ship-components/cruiser_powercore.webp", cat: "component", desc: "巡洋舰动力控制核心：提供推进与能源。" },
+    cruiser_functional_system:    { id: "cruiser_functional_system",    name: "巡洋舰舰船功能组件", icon: "🔧", img: "assets/icons/ship-components/cruiser_func.webp",      cat: "component", desc: "巡洋舰舰船功能组件：承载武器与作战系统。" },
+    battleship_integrated_hull:   { id: "battleship_integrated_hull",   name: "战列舰综合舰体组件", icon: "🛡", img: "assets/icons/ship-components/battleship_hull.webp",      cat: "component", desc: "战列舰综合舰体组件：舰船总装的结构主体。" },
+    battleship_power_core:        { id: "battleship_power_core",        name: "战列舰动力控制核心", icon: "⚙", img: "assets/icons/ship-components/battleship_powercore.webp", cat: "component", desc: "战列舰动力控制核心：提供推进与能源。" },
+    battleship_functional_system: { id: "battleship_functional_system", name: "战列舰舰船功能组件", icon: "🔧", img: "assets/icons/ship-components/battleship_func.webp",      cat: "component", desc: "战列舰舰船功能组件：承载武器与作战系统。" },
+    capital_integrated_hull:      { id: "capital_integrated_hull",      name: "旗舰综合舰体组件",   icon: "🛡", img: "assets/icons/ship-components/capital_hull.webp",      cat: "component", desc: "旗舰综合舰体组件：舰船总装的结构主体。" },
+    capital_power_core:           { id: "capital_power_core",           name: "旗舰动力控制核心",   icon: "⚙", img: "assets/icons/ship-components/capital_powercore.webp", cat: "component", desc: "旗舰动力控制核心：提供推进与能源。" },
+    capital_functional_system:    { id: "capital_functional_system",    name: "旗舰舰船功能组件",   icon: "🔧", img: "assets/icons/ship-components/capital_func.webp",      cat: "component", desc: "旗舰舰船功能组件：承载武器与作战系统。" },
+    supercapital_integrated_hull: { id: "supercapital_integrated_hull", name: "超级旗舰综合舰体组件", icon: "🛡", img: "assets/icons/ship-components/supercapital_hull.webp",      cat: "component", desc: "超级旗舰综合舰体组件：舰船总装的结构主体。" },
+    supercapital_power_core:      { id: "supercapital_power_core",      name: "超级旗舰动力控制核心", icon: "⚙", img: "assets/icons/ship-components/supercapital_powercore.webp", cat: "component", desc: "超级旗舰动力控制核心：提供推进与能源。" },
+    supercapital_functional_system:{ id: "supercapital_functional_system",name:"超级旗舰舰船功能组件",icon: "🔧", img: "assets/icons/ship-components/supercapital_func.webp",      cat: "component", desc: "超级旗舰舰船功能组件：承载武器与作战系统。" },
   };
 
   // 图纸（发明产出，可自用或交付势力）
@@ -155,9 +155,9 @@
   // 弹药（2026-10-31 新增，分 3 弹种照搬 1 代）：武器每轮开火各吃自己弹种的弹药。
   // 某弹种打空 → 该弹种武器哑火；全部弹种打空 → 整队撤退（断弹即撤，保留已得战利品）。
   const AMMO = {
-    ammo_laser:   { id: "ammo_laser",   name: "聚能弹药", icon: "🔆", cat: "ammo", desc: "激光武器专用弹药，由晶格聚合物压制。" },
-    ammo_missile: { id: "ammo_missile", name: "制导弹药", icon: "🚀", cat: "ammo", desc: "导弹发射器专用弹药，由银镍合金加工。" },
-    ammo_cannon:  { id: "ammo_cannon",  name: "射弹装药", icon: "💥", cat: "ammo", desc: "射弹炮专用装药，由标准钛材浇铸。" },
+    ammo_laser:   { id: "ammo_laser",   name: "聚能弹药", icon: "🔆", img: "assets/icons/ammunition/laser_crystal.webp", cat: "ammo", desc: "激光武器专用弹药，由晶格聚合物压制。" },
+    ammo_missile: { id: "ammo_missile", name: "制导弹药", icon: "🚀", img: "assets/icons/ammunition/missile.webp", cat: "ammo", desc: "导弹发射器专用弹药，由银镍合金加工。" },
+    ammo_cannon:  { id: "ammo_cannon",  name: "射弹装药", icon: "💥", img: "assets/icons/ammunition/turret_ammo.webp", cat: "ammo", desc: "射弹炮专用装药，由标准钛材浇铸。" },
   };
 
   // 战术材料（增强剂高阶配方消耗，step 2 战斗掉落才可得；此处仅注册键名与显示名，不进 HUD/初始库存）。

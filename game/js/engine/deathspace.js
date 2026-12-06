@@ -360,6 +360,10 @@
     const Pirates = _D() && _D().Pirates;
     if (!Combat || !Pirates || !Combat.waveOutcomeOfFleet) return null;
     let sec = 0, net = 0, ammo = { laser: 0, missile: 0, cannon: 0 };
+    // ★ 12-06：三层失血（分层修理后 net 是三层之和，但写回成员要按层，故单独累计）
+    const loss = { shield: 0, armor: 0, structure: 0 };
+    // ★ 12-06：一本的维修燃料 / 维修秒数（三层合计）。两者都只在「真的在修」时累加。
+    let repFuel = 0, repSec = 0;
     // ★ 12-04：闭式折叠的 fleet 不经过 prepareNode，需在此显式按难度缩放，
     //   与在线逐波（prepareNode 内已缩放）同口径，避免离线按普通难度算。
     //   P.elite 是 prepareNode 按 nodeId 读出的同一倍率对象（普通档 null），直接复用。
@@ -372,11 +376,14 @@
       if (!o || !(o.sec > 0)) return null;
       sec += o.sec;
       net += o.net;
+      if (o.loss) { loss.shield += o.loss.shield; loss.armor += o.loss.armor; loss.structure += o.loss.structure; }
+      repFuel += o.repFuel || 0;
+      repSec += o.repSec || 0;
       for (const ty of Combat.AMMO_TYPES) {
         ammo[ty] += (P.ammoRate[ty] || 0) * o.sec;
       }
     }
-    return { sec: sec, net: net, ammo: ammo, waves: site.waves.length };
+    return { sec: sec, net: net, ammo: ammo, waves: site.waves.length, loss: loss, repFuel: repFuel, repSec: repSec };
   }
 
   // 我方满血池（每本之间回血 → 每本独立预算，不受上一本承伤影响）
@@ -404,6 +411,8 @@
       // 战斗技能经验账本（settle 的 grantCombatSkillXp 消费）：
       //   1 代副本战斗与普通战斗共用同一段经验循环，故这里必须与 Combat.advance 同形暴露。
       combatants: null, fuelPerVolley: 0, band: 0, difficulty: null,
+      // ★ 12-06：维修账（与正常返回同形，settle 读不到就当 0）
+      repSecBy: null, repSec: 0, repFuelUsed: 0,
     };
     if (!run || !Combat) return EMPTY;
     const site = _siteById(run.siteId);
@@ -429,6 +438,21 @@
       // 与 Combat.advance 同形：参战成员技能键 + 每齐射燃料 + 安等（供 settle 统一发战斗经验）
       combatants: P.combatants || null, fuelPerVolley: P.fuelPerVolley || 0, band: site.band,
       difficulty: P.elite || null,   // ★ 12-04：与 Combat.advance 同形，供 settle 发经验烈度
+      // ★ 12-06：与 Combat.advance 同形暴露维修账（settle 的防御经验「修理动作 +1」要读它）。
+      //   逐波路径填 {shield,armor,structure} 秒数；折叠路径只有三层合计（见下方 repSec）。
+      repSecBy: null, repSec: 0, repFuelUsed: 0,
+    };
+    // ★ 12-06：维修燃料唯一扣费口。advanceCore 内部只扣**武器**那份（见 combat.js:2207），
+    //   维修那份必须由调用方扣 —— 普通据点由 Combat.advance 扣，副本这里自己扣，
+    //   否则副本内修理完全免费（并让「燃料耗尽即停火」对副本失效）。
+    const spendRepairFuel = function (amount) {
+      if (!(amount > 0) || !state.base) return;
+      const B = E && E.Base;
+      const now = (typeof state.base.fuel === "number") ? state.base.fuel : 0;
+      const left = Math.max(0, now - amount);
+      if (B && B.setFuel) B.setFuel(state, left); else state.base.fuel = left;
+      acc.repFuelUsed += Math.min(amount, now);
+      if (left <= 1e-9) acc.fuelStarved = true;
     };
     const absorb = function (r) {
       if (!r) return;
@@ -475,6 +499,15 @@
 
     // ---- 逐波真仿真：焦点 + 短 dt（在线看血条）----
     if (focus && dt <= Combat.SIM_MAX_SEC) {
+      // ★ 12-06 分层血量状态：一本内多波之间必须逐波推进三层血量（旧实现每波都拿
+      //   members 的现值当血池 ⇒ 同一 tick 内每波都以为自己满血，分层修理也拿不到真上限）。
+      const hpState = { shield: 0, armor: 0, structure: 0 };
+      for (const m of (P.members || [])) {
+        const h = m.hp || {};
+        hpState.shield += Math.max(0, h.shield || 0);
+        hpState.armor += Math.max(0, h.armor || 0);
+        hpState.structure += Math.max(0, h.structure || 0);
+      }
       let remaining = dt;
       let guard = 0;
       while (remaining > 1e-9 && guard++ < DS_GUARD && run.wave <= site.waves.length) {
@@ -488,10 +521,25 @@
         //   volleyEnemies 真抽签，波打穿由 r.waves 判定（无需预探测 remainSec，首次逐敌状态还没建）。
         const segSec = remaining;
         const r = Combat.advanceCore(state, nodeId, segSec, 0, true,
-          "ds_wave_" + run.wave, state.res, poolOf(P), ov);
+          "ds_wave_" + run.wave, state.res, hpState, ov);
         absorb(r);
+        // ★ 12-06：三层血量由引擎账本回传（含真回血），逐波接管
+        if (r.hpAfter) {
+          hpState.shield = Math.max(0, r.hpAfter.shield || 0);
+          hpState.armor = Math.max(0, r.hpAfter.armor || 0);
+          hpState.structure = Math.max(0, r.hpAfter.structure || 0);
+          acc.hp = { shield: hpState.shield, armor: hpState.armor, structure: hpState.structure };
+        }
+        // ★ 12-06：维修秒数按层累加（防御经验）＋ 维修燃料扣费。必须写在下面的 break 之前 ——
+        //   本段就算收场，修过的秒数与烧掉的油仍要记账。
+        if (r.repSecBy) {
+          if (!acc.repSecBy) acc.repSecBy = { shield: 0, armor: 0, structure: 0 };
+          for (const lk of ["shield", "armor", "structure"]) acc.repSecBy[lk] += Math.max(0, r.repSecBy[lk] || 0);
+        }
+        spendRepairFuel(r.repFuelUsed || 0);
         remaining -= (r.fightSec || 0);
         if (r.wiped || r.allDry) break;
+        if (r.fuelStarved) break;     // 燃料烧光 → 本场停火（1 代同口径，且避免剩余时间空转）
         if ((r.waves || 0) >= 1 || (P.fleetHp > 0 && (r.waveHp || 0) >= P.fleetHp - 1e-6)) {
           run.wave++;
           if (state.combatEnemies) delete state.combatEnemies[dk];
@@ -519,15 +567,29 @@
       const stock = Math.max(0, Number(state.res && state.res[Combat.AMMO_OF[ty]]) || 0);
       k = Math.min(k, Math.floor(stock / rate));
     }
-    if (Combat.fittedFuelCost && state.base && typeof state.base.fuel === "number") {
+    // 燃料：一本的耗油 = 武器每秒 × 一本时长 + 一本的维修燃料（★ 12-06 补上维修那份，
+    //   旧实现只算武器，副本折叠等于「修理免费」，与逐段路径口径分叉）。
+    let bookFuel = 0;
+    if (state.base && typeof state.base.fuel === "number") {
       const fuelPerVolley = P.fuelPerVolley || 0;
       if (fuelPerVolley > 0) {
         const capLv = Combat.maxCapacitorLevel ? Combat.maxCapacitorLevel(state) : 1;
         const perSec = fuelPerVolley / (1 + capLv * 0.02) / Combat.ROUND_SEC;
-        if (perSec > 0) k = Math.min(k, Math.floor(state.base.fuel / (perSec * book.sec)));
+        if (perSec > 0) bookFuel += perSec * book.sec;
       }
+      bookFuel += Math.max(0, book.repFuel || 0);
+      if (bookFuel > 1e-12) k = Math.min(k, Math.floor(state.base.fuel / bookFuel));
     }
     if (k <= 0) return acc;
+
+    // 真扣燃料（唯一写入口 Engine.Base.setFuel，与 Combat.advance 同源）
+    if (bookFuel > 1e-12) {
+      const B = E && E.Base;
+      const left = Math.max(0, state.base.fuel - bookFuel * k);
+      if (B && B.setFuel) B.setFuel(state, left); else state.base.fuel = left;
+      acc.repFuelUsed += Math.max(0, book.repFuel || 0) * k;
+      if (left <= 1e-9) acc.fuelStarved = true;
+    }
 
     // 一次算完 k 本：纯乘除，与 dt 大小无关（O(1)）
     acc.waves += k * book.waves;
@@ -535,7 +597,25 @@
     //   所以打完 k 本后成员的剩余血量 = 血池 − 最后一本的承伤。曾经写成 book.net×k，
     //   会让离线折叠把整队当场打穿（k 本伤害累加），与「副本内每本回血」直接矛盾。
     acc.damage += book.net;
+    // ★ 12-06：三层失血单独报给 settle（按层写回成员，血条才会「各修各层」）
+    if (book.loss) {
+      const hp0 = { shield: 0, armor: 0, structure: 0 };
+      for (const m of (P.members || [])) {
+        const h = m.hp || {};
+        hp0.shield += Math.max(0, h.shield || 0);
+        hp0.armor += Math.max(0, h.armor || 0);
+        hp0.structure += Math.max(0, h.structure || 0);
+      }
+      acc.hp = {
+        shield: Math.max(0, hp0.shield - (book.loss.shield || 0)),
+        armor: Math.max(0, hp0.armor - (book.loss.armor || 0)),
+        structure: Math.max(0, hp0.structure - (book.loss.structure || 0)),
+      };
+    }
     acc.fightSec += book.sec * k;
+    // ★ 12-06：维修秒数（三层合计）× k —— 折叠路径的防御经验锚（与逐波逐层累加同口径，
+    //   一本内每波各自满血起手，故一本的维修秒数 × k 即 k 本的合计）。
+    acc.repSec = (acc.repSec || 0) + Math.max(0, book.repSec || 0) * k;
     for (const ty of Combat.AMMO_TYPES) {
       if (book.ammo[ty] > 0) acc.ammoUsed[Combat.AMMO_OF[ty]] = book.ammo[ty] * k;
     }

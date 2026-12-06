@@ -226,6 +226,28 @@
     const module = installation(state, slotId);
     return module ? Ships.baseModuleByType(module.type) : null;
   }
+  // 队列槽位唯一出口（舱段蓝图设计稿 §⑤）：
+  //   queueCap(state, q) = bodyLevelPlan[q] + max(0, 已装 q 类舱段数 − 1)
+  // 开局每类恰好 1 个已装舱段 ⇒ 加成 0 → 容量 = plan[q]（本次同步把 Lv1 的 smelt/manufacture/equip 提到 2）。
+  // 之后从势力商店买蓝图、船坞造出并装上第 2/3 个同类舱段，每多一个 +1 槽，这就是「后续舱段调整队列数量」。
+  // 拆下舱段后容量即时回落；正在跑的队列项不回滚，只是不能再入队（与拆能源舱降速同口径）。
+  function installedTypeCount(state, type) {
+    const modules = state && state.base && state.base.modules;
+    if (!modules || !Array.isArray(modules.installed) || !Array.isArray(modules.owned)) return 0;
+    let n = 0;
+    for (const inst of modules.installed) {
+      const m = modules.owned.find(x => x && x.id === inst.moduleId);
+      if (m && m.type === type) n++;
+    }
+    return n;
+  }
+  function queueCap(state, queueType) {
+    const lv = (state && state.base && state.base.bodyLevel) || 0;
+    const plan = Ships.bodyLevelPlan(lv);
+    const base = plan[queueType] || 0;
+    const extra = Math.max(0, installedTypeCount(state, queueType) - 1);
+    return base + extra;
+  }
   // 可用格拓扑 = 船型可用格（静态，含核心 [3,3]）。开罗化后格子是空容器，
   // 占用状态查 installed[].slotId（= cellId）。所有「相邻 / 组合」判定必须走这里。
   function stateSlots(state) {
@@ -529,6 +551,13 @@
     if (sp) multiplier *= sp.special.speedMult;
     // 成套组合（duration 类）乘区。
     multiplier *= comboEffectMult(state, "duration", queueType);
+    // 2026-12-05 孤星商社「速炼环」：与上面乘区同层，再一起夹到 0.65~1，
+    // 避免绕过总下限。只对精炼队列生效；改造了但没装上的环不生效（见 ME.refineSpeedMult）。
+    if (queueType === "smelt") {
+      const N = (typeof window !== "undefined" && window.NSK) ? window.NSK : null;
+      const ME = (N && N.Engine && N.Engine.ModuleEvolution) ? N.Engine.ModuleEvolution : null;
+      if (ME && ME.refineSpeedMult) multiplier *= ME.refineSpeedMult(state);
+    }
     return Math.max(0.65, Math.min(1, multiplier));
   }
 
@@ -618,6 +647,7 @@
     buyBlueprint, switchHull, uninstallModule, replaceModule, slotEffects,
     queueDurationMultiplier, comboXpMult, comboLogisticsMult, activeCombos, COMBOS, hullStatus,
     energyBudget, energyUsed, powerReport, powerMult, setFuel, grantFuel, upgradeCore,
+    installedTypeCount, queueCap,
     stationedAt, stationedOfType, stationWorker, stationSpeedMult, memberSkillLv,
     QUEUE_MODULE, QUEUE_SKILL, UNMANNED_PENALTY,
   };

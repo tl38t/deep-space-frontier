@@ -53,7 +53,12 @@
   function boosterItems() { const w = W(); return (w && w.BOOSTER_ITEMS) || {}; }
   function componentRecipes() {
     const w = W();
-    return (w && w.NSK && w.NSK.Data && w.NSK.Data.Recipes && w.NSK.Data.Recipes.COMPONENT) || [];
+    const R = w && w.NSK && w.NSK.Data && w.NSK.Data.Recipes;
+    if (!R) return [];
+    // 2026-12-06：弹药从 COMPONENT 拆到独立 AMMO 表（挂点迁到制造车间），
+    // 但蓝图 ME/TE 键仍按配方 id（mk_ammo_*）识别 → 这里必须合并，否则 T2 弹药会丢 ":T2" 后缀，
+    // 老存档已研究的蓝图进度会对不上。顺序：部件在前、弹药在后，不影响 find。
+    return [].concat(R.COMPONENT || [], R.AMMO || []);
   }
   function resName(id) {
     const w = W();

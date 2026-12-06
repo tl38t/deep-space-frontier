@@ -91,10 +91,10 @@ function hookErrors(){ ERRS=[]; try{ W().addEventListener("error",e=>ERRS.push(S
   ok("E8 完成后入库（初始1 + 新建2 = 3）", owned===3, "owned="+owned);
   ok("E9 队列清空", st.base.industry.moduleQueue.length===0);
 
-  // 共享总装槽：plan.manufacture 由 bodyLevel 决定，先塞满其它队列
+  // 共享总装槽：容量走 Base.queueCap（基线 2 + 已装同类舱段加成），先塞满其它队列
   const st2=mk();
-  const plan=S().bodyLevelPlan(st2.base.bodyLevel);
-  for(let i=0;i<plan.manufacture;i++) st2.base.industry.buildQueue.push({shipId:"rookie_corvette",dur:1,startedAt:Date.now(),repeat:1,done:0});
+  const mCap=B().queueCap(st2,"manufacture");
+  for(let i=0;i<mCap;i++) st2.base.industry.buildQueue.push({shipId:"rookie_corvette",dur:1,startedAt:Date.now(),repeat:1,done:0});
   const r3=P().enqueueModule(st2,"smelt",1);
   ok("E10 总装槽满时舱段入队被拒", !r3.ok && /槽位/.test(r3.err||""), JSON.stringify(r3));
 

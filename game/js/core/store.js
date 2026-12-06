@@ -131,6 +131,15 @@
       }
     } catch (e) { /* 迁移失败不阻断读档（下一轮会重试） */ }
 
+    // 舱段势力进化（2026-12-05）：旧档补 evolutionBlueprints / evolutions 字段。
+    // 与 ownedBlueprints 完全隔离（后者会被 FactionShop.migrate 清空重建）。
+    // store 层先于 engine 层加载，故惰性取；未就绪时跳过，引擎启动后会再清洗一次。
+    try {
+      const ME = (typeof window !== "undefined" && window.NSK && window.NSK.Engine)
+        ? window.NSK.Engine.ModuleEvolution : null;
+      if (ME && ME.ensure) ME.ensure(s);
+    } catch (e) { /* 清洗失败不阻断读档 */ }
+
     // 蓝图效率研究状态（2026-11-08）：旧档无 state.invention 时幂等补齐，
     // **不升 STATE_VERSION**（沿用 ensure*() 既有模式）。放在 members 校验之前，
     // 避免成员异常时整段规范化被提前 return 掉。
@@ -358,7 +367,9 @@
       if (!m.hp) {
         // 用 maxHpOf 而非 maxHp：缺失 hp 的旧档也应按「舰船 + 防御技能容量」建池，
         // 否则会被填成不含技能容量的旧值（虽然 refreshHpCaps 会补，但读档当帧 UI 会先闪一下）。
-        const hp = Ships ? (Ships.maxHpOf ? Ships.maxHpOf(m) : Ships.maxHp(m.shipId)) : { shield: 100, armor: 100, structure: 100 };
+        // ⚠️ 第二参必须传 s（state）：漏传会丢掉防御技能/rig/科研/植入体四层容量乘区，
+        //   旧档缺失 hp 的成员会被填成「偏小的池」，读档后血条直接顶到 100%。
+        const hp = Ships ? (Ships.maxHpOf ? Ships.maxHpOf(m, s) : Ships.maxHp(m.shipId)) : { shield: 100, armor: 100, structure: 100 };
         m.hp = { shield: hp.shield, armor: hp.armor, structure: hp.structure };
       }
       // 舰船装配（2026-10-31）：旧档成员补 fitted，避免 UI 读 undefined
@@ -541,6 +552,26 @@
         s.base.industry.manufactureQueue = mq.filter(function (it) { return !(it && it.outType === "fuel"); });
         const eq = s.base.industry.equipQueue || (s.base.industry.equipQueue = []);
         for (const it of carried) eq.push(it);
+      }
+    }
+
+    // 弹药队列归属迁移（2026-12-06）：弹药从总装船坞迁回制造车间（1 代弹药属「装备工程」产线，
+    // ammunition.js category:"ammunition" → 技能 equipmentEngineering，与燃料同面板同队列）。
+    // 旧档里可能还排着弹药的总装队列项（T1 是 outType:"res"、T2 是 outType:"ammoStack"，两者 out 都以
+    // ammo_ 开头）→ 整体平移到 equipQueue，否则继续占着总装槽位，而新入队的弹药进制造车间，账各算一半。
+    // 幂等：搬完 manufactureQueue 中不再有弹药项，重复读档不动作；不升 STATE_VERSION。
+    // ⚠️ 判据只看 out 前缀，不看 outType —— T1 的 outType 是 "res"，与普通部件项相同，必须按产物键分辨。
+    if (s.base && s.base.industry && Array.isArray(s.base.industry.manufactureQueue)) {
+      const mq2 = s.base.industry.manufactureQueue;
+      const carriedAmmo = mq2.filter(function (it) {
+        return it && typeof it.out === "string" && it.out.indexOf("ammo_") === 0;
+      });
+      if (carriedAmmo.length) {
+        s.base.industry.manufactureQueue = mq2.filter(function (it) {
+          return !(it && typeof it.out === "string" && it.out.indexOf("ammo_") === 0);
+        });
+        const eq2 = s.base.industry.equipQueue || (s.base.industry.equipQueue = []);
+        for (const it of carriedAmmo) eq2.push(it);
       }
     }
 

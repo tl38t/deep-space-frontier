@@ -505,7 +505,9 @@
     skillXpBonus: "神经训练",
   };
 
-  return { EQUIPMENT, byId, all, bySlot, byCategory, BONUS_LABELS,
+  // RIG_SERIES 一并导出（2026-12-06）：制造车间「改装件」二级子标签要按系列分组，
+  // 标签名只能取这里的 label（1 代 RIG_ENGINEERING_SERIES 同源），UI 禁再写一遍中文。
+  return { EQUIPMENT, byId, all, bySlot, byCategory, BONUS_LABELS, RIG_SERIES,
            SIGNATURE_DROP_IDS, getDeathspaceXWeaponEffect,
            bpKey, hasBlueprint, BP_GRANT_ALL, grantAllBlueprints,
            FREE_BLUEPRINT_KEYS, BLUEPRINT_PRICE_BY_BAND, blueprintBandOfLevel, shopPrice };

@@ -148,9 +148,29 @@
   //   ledger 需要的字段：fightSec / combatants([{id,keys}]) / fuelPerVolley / damage。
   //   hitLayers[成员id] = 本段实际掉血层数（0–3），防御经验按层计份（三合一技能对回三代技能）。
   //   锚点取 fightSec（齐射数 = fightSec/ROUND_SEC），O(1)，与离线时长无关。
-  function grantCombatSkillXp(state, ledger, memberById, band, hitLayers, adMult, xpMult) {
+  function grantCombatSkillXp(state, ledger, memberById, band, hitLayers, adMult, xpMult, nodeId) {
     const Combat = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Combat : null;
     if (!Combat || !ledger || !(ledger.fightSec > 0) || !ledger.combatants) return;
+    // ★ 2026-12-06：战斗技能经验记账（1 代 runLog.skillXp 口径 —— 在发经验处显式累加，
+    //   不用「开局快照差」：快照差会混入演训/采矿/考古等本作成员级经验，对不上账）。
+    //   startLv 取发经验前的等级，仅用于日志标「↑升级」；xp 用 grantBatchXp 的**实际写入量**
+    //   （含激情/词条/增强剂乘区），与技能面板上的真实数字严格一致。
+    //   账本挂在 state.battles[nodeId]，与战报同生命周期；快照/存档自动带上。
+    const giveXp = (m, key, amount) => {
+      if (!(amount > 0) || !m || !m.id || !nodeId) return;
+      const before = (m.skills && m.skills[key]) || 0;
+      const got = grantBatchXp(state, m, key, amount);
+      if (!(got > 0)) return;
+      // 普通据点路径的战报对象在本函数之后才建，这里按需建账，避免顺序依赖。
+      if (!state.battles) state.battles = {};
+      const b = state.battles[nodeId] || (state.battles[nodeId] = { waves: 0, credits: 0, rep: 0, lastTs: 0 });
+      if (!b.skillXp) b.skillXp = {};
+      let byKey = b.skillXp[m.id];
+      if (!byKey) byKey = b.skillXp[m.id] = {};
+      let e = byKey[key];
+      if (!e) e = byKey[key] = { xp: 0, startLv: levelOf(before) };
+      e.xp += got;
+    };
     // ★ 12-04 精英难度：技能经验显式烈度 ×1.5（1 代 station.js:1779 eliteIntensityMult）。
     //   叠加 HP×1.5 带来的 volley 自然 ×1.5 ⇒ 总 ×2.25；电容经验因 fuelPerVolley 已含 ×1.5
     //   再叠此烈度，与 1 代同幅。默认 1（普通档/旧调用零影响）。
@@ -167,17 +187,33 @@
     // 电容管理经验锚（1 代 combat.js:1771 `volleyFuel × 0.3`）：volleyFuel 已含电容折扣 capMult。
     const capLv = Combat.maxCapacitorLevel ? Combat.maxCapacitorLevel(state) : 0;
     const volleyFuel = (ledger.fuelPerVolley || 0) / (1 + capLv * 0.02);
+    // ★ 12-06 修理经验：1 代 combat.js:2088-2102 每「真的修了一次」给 defense +1。
+    //   连续化口径 = 实际修理秒数 ÷ ROUND_SEC（一层一算，同层多件维修器合并计一次，
+    //   避免堆装备把经验刷成 N 倍；满血没修则 0）。
+    //   两种账本形态都收：逐波/在线给 repSecBy（按层秒数），副本折叠给 repSec（三层合计秒数）。
+    let repairSec = 0;
+    if (ledger.repSecBy) {
+      for (const k of ["shield", "armor", "structure"]) repairSec += Math.max(0, ledger.repSecBy[k] || 0);
+    } else if (ledger.repSec > 0) {
+      repairSec = ledger.repSec;
+    }
+    const repairRounds = repairSec / Combat.ROUND_SEC;
     for (const c of ledger.combatants) {
       const m = memberById[c.id];
       if (!m || m.destroyed) continue;
-      for (const key of c.keys) grantBatchXp(state, m, key, COMBAT_VOLLEY_XP * volleys * inten * xpAd * xpTech * eliteXp);
+      for (const key of c.keys) giveXp(m, key, COMBAT_VOLLEY_XP * volleys * inten * xpAd * xpTech * eliteXp);
       // 受创才发的两项（1 代同源：受创事件触发）
       if (ledger.damage > 0) {
         const nl = hitLayers ? (hitLayers[m.id] || 0) : 1;
-        if (nl > 0) grantBatchXp(state, m, "defense", COMBAT_DEF_XP * volleys * inten * nl * xpAd * xpTech * eliteXp);
-        grantBatchXp(state, m, "piloting", COMBAT_DEF_XP * volleys * inten * xpAd * xpTech * eliteXp);
+        if (nl > 0) giveXp(m, "defense", COMBAT_DEF_XP * volleys * inten * nl * xpAd * xpTech * eliteXp);
+        giveXp(m, "piloting", COMBAT_DEF_XP * volleys * inten * xpAd * xpTech * eliteXp);
       }
-      grantBatchXp(state, m, "capacitor", volleyFuel * volleys * COMBAT_CAP_XP_RATIO * inten * xpAd * xpTech * eliteXp);
+      // ★ 12-06 修理经验（1 代 combat.js:2098）：修过才发，与上面「受创」项可叠加
+      //   （1 代也是双计：掉层涨三防技能、修理动作涨 defense）。
+      //   口径沿用本函数既有的「聚合量 → 全员」惯例（电容管理经验同样按全队 volleyFuel 发全员）；
+      //   1 代 defense 是账号级单技能，没有「谁的维修器」这一层，故不按成员拆。
+      if (repairRounds > 0) giveXp(m, "defense", COMBAT_DEF_XP * repairRounds * inten * xpAd * xpTech * eliteXp);
+      giveXp(m, "capacitor", volleyFuel * volleys * COMBAT_CAP_XP_RATIO * inten * xpAd * xpTech * eliteXp);
     }
   }
   function miningXpRate(node, isGas) {
@@ -442,34 +478,120 @@
     if (state.combatEnemies) delete state.combatEnemies[nodeId];   // ★ P1a 逐敌状态
   }
 
-  // 战斗受击：把该节点本 tick 的敌方总伤害平摊给参战成员，按 shield→armor→structure 扣除。
+  // ★ 2026-12-06：把「本场」战报连同最后一波编队/逐敌血量存成上一场快照。
+  //   必须在 resetWaveOf 之前调用（后者会删掉 combatWavePlan/combatEnemies）。
+  //   UI 的战斗观测面板在参战成员撤离后回退到这份快照，否则整块消失。
+  function saveBattleSnapshot(state, nodeId, now) {
+    const b = state.battles && state.battles[nodeId];
+    if (!b) return;
+    state.lastBattles = state.lastBattles || {};
+    const snap = Object.assign({}, b, { ended: true, endedAt: now });
+    if (state.combatWavePlan && state.combatWavePlan[nodeId]) snap.compId = state.combatWavePlan[nodeId].compId;
+    if (state.combatWave && state.combatWave[nodeId]) snap.wave = state.combatWave[nodeId];
+    if (state.combatEnemies && state.combatEnemies[nodeId]) snap.enemies = state.combatEnemies[nodeId].slice();
+    state.lastBattles[nodeId] = snap;
+  }
+
+  // 战斗受击：把该节点本段的三层结算结果写回参战成员。
   // 结构归零 → 舰体失去战力，撤出剿匪返港（不阵亡：人是活的，船进船坞修）。
-  // 返港后 status="idle"，下一 tick 由 Repair.tick 自动拉进修复泊位（复用 1-E 队列）。
-  // O(参战成员)，与离线时长无关（受击量由 Combat.advance 一次算出）。
-  function applyCombatDamage(state, nodeId, totalDamage) {
-    if (!(totalDamage > 0)) return { withdrawn: [], layers: {} };
+  //
+  // ★ 2026-12-06 分层真回血改造：入参从「一个总伤害标量」改为**引擎算出的三层终值**
+  //   （`{ hp: {shield, armor, structure} }`，即 Combat 的 `r.hpAfter`）。
+  //   原因：1 代是逐层「伤害 → 按 combat.target 修自己那层」，净效果不再是单一标量，
+  //   而且维修可能让某层**净涨**（血条真的往回涨），标量无法表达。
+  //   传数字时（死亡空间折叠等旧调用）退回旧口径：单池按 shield→armor→structure 溢出。
+  // 摊派：引擎只产出**舰队合计的三层值**，故按「每层现有量等比」写回各成员
+  //   （任意成员都不会被摊成负数，合计严格等于引擎值 —— 离线对账靠这一条）。
+  // O(参战成员 × 3)，与离线时长无关。
+  function applyCombatDamage(state, nodeId, payload) {
+    const obj = (payload && typeof payload === "object") ? payload : null;
+    const afterIn = (obj && obj.hp && typeof obj.hp === "object") ? obj.hp : null;
+    const legacy = (!obj) ? Math.max(0, Number(payload) || 0) : Math.max(0, Number(obj.damage) || 0);
+    if (!afterIn && !(legacy > 0)) return { withdrawn: [], layers: {} };
     const fighters = (state.members || []).filter(function (m) {
       return m && !m.destroyed && m.assignment && m.assignment.type === "combat" && m.assignment.nodeId === nodeId;
     });
     if (!fighters.length) return { withdrawn: [], layers: {} };
-    const share = totalDamage / fighters.length;
-    const withdrawn = [];
-    // layers[成员 id] = 本段实际掉血的层数（0–3）。1 代按层发防御经验（combat.js:2018-2020：
-    // 护盾掉血涨 shieldOperation、装甲掉血涨 armorReinforcement、结构掉血涨 hullEngineering 各 +1），
-    // 本作三合一为 defense，故「掉几层 = 发几份」是等价的忠实映射。
-    const layers = {};
+    const KEYS = ["shield", "armor", "structure"];
+    const before = { shield: 0, armor: 0, structure: 0 };
     for (const m of fighters) {
       m.hp = m.hp || {};
-      let dmg = share;
-      let hit = 0;
-      for (const key of ["shield", "armor", "structure"]) {
+      for (const k of KEYS) before[k] += Math.max(0, m.hp[k] || 0);
+    }
+    let target;
+    if (afterIn) {
+      target = { shield: 0, armor: 0, structure: 0 };
+      for (const k of KEYS) target[k] = Math.max(0, Number(afterIn[k]) || 0);
+    } else {
+      // 旧口径兜底：从一个标量里按 盾→甲→构 顺序溢出
+      target = { shield: before.shield, armor: before.armor, structure: before.structure };
+      let dmg = legacy;
+      for (const k of KEYS) {
         if (dmg <= 0) break;
-        const cur = Math.max(0, m.hp[key] || 0);
-        const take = Math.min(cur, dmg);
-        if (take > 0) hit++;
-        m.hp[key] = cur - take;
+        const take = Math.min(target[k], dmg);
+        target[k] -= take;
         dmg -= take;
       }
+    }
+    // 该层是否「本段有损失」（防御经验按层发；1 代 combat.js:2018-2020 掉哪层涨哪门）
+    const hitLayers = {};
+    for (const k of KEYS) hitLayers[k] = before[k] - target[k] > 1e-6;
+
+    // 逐层把各成员的现有量按比例调到 target[k]（可增可减，增的部分受各自上限约束）
+    const Ships = Data && Data.Ships;
+    const capOf = function (m) {
+      const mx = (Ships && Ships.maxHpOf) ? Ships.maxHpOf(m, state) : null;
+      return mx || null;
+    };
+    for (const k of KEYS) {
+      let cur = 0;
+      for (const m of fighters) cur += Math.max(0, m.hp[k] || 0);
+      const want = target[k];
+      if (!(cur > 1e-9)) {
+        // 全员该层为 0：只有引擎说应该回血时才按上限平分补回（修理过冲）
+        if (want > 1e-9) {
+          const per = want / fighters.length;
+          for (const m of fighters) {
+            const cap = capOf(m);
+            m.hp[k] = Math.max(0, Math.min(cap ? (cap[k] || 0) : per, per));
+          }
+        }
+        continue;
+      }
+      if (Math.abs(want - cur) <= 1e-9) continue;
+      const ratio = want / cur;
+      if (ratio < 1) {
+        for (const m of fighters) m.hp[k] = Math.max(0, Math.max(0, m.hp[k] || 0) * ratio);
+      } else {
+        // 净回血：按现有量比例分配增量，再逐成员夹到自己的上限，剩下的二次分配（最多 3 轮）
+        let rem = want - cur;
+        let guard = 0;
+        while (rem > 1e-9 && guard++ < 3) {
+          let room = 0;
+          const rooms = fighters.map(function (m) {
+            const cap = capOf(m);
+            const c = cap ? Math.max(0, cap[k] || 0) : Infinity;
+            const r = Math.max(0, c - Math.max(0, m.hp[k] || 0));
+            room += isFinite(r) ? r : 0;
+            return isFinite(r) ? r : 0;
+          });
+          if (!(room > 1e-9)) break;
+          const take = Math.min(rem, room);
+          for (let i = 0; i < fighters.length; i++) {
+            if (!(rooms[i] > 1e-9)) continue;
+            fighters[i].hp[k] = Math.max(0, fighters[i].hp[k] || 0) + take * (rooms[i] / room);
+          }
+          rem -= take;
+        }
+      }
+    }
+
+    const withdrawn = [];
+    const layers = {};
+    let hit = 0;
+    for (const k of KEYS) if (hitLayers[k]) hit++;
+    for (const m of fighters) {
+      m.hp = m.hp || {};
       layers[m.id] = hit;
       // 浮点容差：血池封顶后 damage 恰等于血池，逐项相减会残留 ~1e-13，不能因此判定「还有结构」
       if ((m.hp.structure || 0) <= 1e-6) {
@@ -633,7 +755,10 @@
           writeAmmoUsage(state, dr.ammoUsed, dr.ammoTier2);
           if (dr.drops) for (const k in dr.drops) if (dr.drops[k] > 0) state.res[k] = (state.res[k] || 0) + dr.drops[k];
           let dsLayers = null;
-          if (dr.damage > 0) dsLayers = applyCombatDamage(state, nid, dr.damage).layers;
+          // ★ 12-06：优先用引擎的三层终值；死亡空间折叠路径可能只有标量 → 退回旧口径
+          if (dr.hp || dr.damage > 0) {
+            dsLayers = (applyCombatDamage(state, nid, dr.hp ? { hp: dr.hp } : dr.damage) || {}).layers;
+          }
           // 密钥掉落：据点精英/BOSS 5%（用普通战斗的击坠账本在下方另记，这里只处理副本内不重复掉）
           const b = state.battles[nid] || (state.battles[nid] = { waves: 0, credits: 0, rep: 0, lastTs: 0 });
           b.waves += dr.waves || 0;
@@ -658,7 +783,7 @@
           }
           // ★ 战斗技能经验：1 代副本战斗和普通战斗是同一条循环（combat.js 同一段 tick 经验），
           //   此前这里直接 continue，导致「刷副本完全不涨战斗技能」。现与据点共用 grantCombatSkillXp。
-          grantCombatSkillXp(state, dr, memberById, dr.band || (dsSite && dsSite.band) || 1, dsLayers, adMult, dr.difficulty ? dr.difficulty.xp : 1);
+          grantCombatSkillXp(state, dr, memberById, dr.band || (dsSite && dsSite.band) || 1, dsLayers, adMult, dr.difficulty ? dr.difficulty.xp : 1, nid);
           continue;
         }
         const focus = (state.combatFocus === nid);
@@ -752,11 +877,14 @@
         }
         // 我方受击（离线同规则）：打到结构归零就当场撤离返港，下一 tick 进修复泊位
         // 返回值里的 layers 供下方防御经验按「实际掉血层数」加权（1 代每层各发一份）。
+        // ★ 12-06：入参改传引擎的三层终值 r.hpAfter（分层真回血后，净效果不再是单一标量）。
+        //   旧卫语句 `r.damage > 0` 会漏掉「伤害被维修完全抵掉、血条净涨」的那种 tick。
         let hitLayers = null;
-        if (r.damage > 0) hitLayers = applyCombatDamage(state, nid, r.damage).layers;
+        if (r.hpAfter) hitLayers = (applyCombatDamage(state, nid, { hp: r.hpAfter }) || {}).layers;
+        else if (r.damage > 0) hitLayers = (applyCombatDamage(state, nid, r.damage) || {}).layers;
         // 战斗经验：与死亡空间共用 grantCombatSkillXp（1 代副本战斗与普通战斗是同一条经验循环）
         // ★ 12-04：精英难度经验烈度透传（普通档 r.difficulty=null ⇒ ×1）
-        grantCombatSkillXp(state, r, memberById, r.band, hitLayers, adMult, r.difficulty ? r.difficulty.xp : 1);
+        grantCombatSkillXp(state, r, memberById, r.band, hitLayers, adMult, r.difficulty ? r.difficulty.xp : 1, nid);
         // 战报每 tick 刷新（含波内进度，供 UI 画编队血条）；只写标量，不拼字符串、不建数组
         const b = state.battles[nid] || (state.battles[nid] = { waves: 0, credits: 0, rep: 0, lastTs: 0 });
         b.waves += r.waves;
@@ -784,6 +912,7 @@
         b.hits = r.hits;
         b.misses = r.misses;
         if (r.allDry) {
+          saveBattleSnapshot(state, nid, now);
           resetWaveOf(state, nid);
           withdrawSquad(state, nid, "弹药耗尽，剿匪小队已撤离返港（保留已得战利品）。");
           delete state.battles[nid];
@@ -806,8 +935,16 @@
           SC.rounds = Math.floor(rsum);
         }
       }
-      // 战斗结束（节点已无参战成员）时清空该节点战报与余量，保证「本场」语义正确
-      for (const k in state.battles) { if (!combatNodes[k]) { delete state.battles[k]; resetWaveOf(state, k); } }
+      // 战斗结束（节点已无参战成员）时清空「本场」战报与余量，但留一份上一场快照。
+      // 面板只在「有存活 combat 成员」时才渲染，船被打穿/断弹撤离后 assignment 被清空 ⇒
+      // 整块面板消失，玩家从头到尾看不到战斗详情。快照让面板在战斗结束后仍能显示最后战况。
+      // ⚠️ 快照必须在 resetWaveOf（删 combatWavePlan/combatEnemies）之前取，否则丢最后一波编队。
+      for (const k in state.battles) {
+        if (combatNodes[k]) continue;
+        saveBattleSnapshot(state, k, now);
+        delete state.battles[k];
+        resetWaveOf(state, k);
+      }
       for (const k in state.combatWaveHp) { if (!combatNodes[k]) resetWaveOf(state, k); }
       if (state.combatEnemies) for (const k in state.combatEnemies) { if (!combatNodes[k]) resetWaveOf(state, k); }
     }
@@ -1073,7 +1210,10 @@
           // 开罗化成套「指挥演训所」：演训经验 ×组合乘区（运行时生效，不烘进队列）。
           const BX = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Base : (typeof Base !== "undefined" ? Base : null);
           const comboXp = (BX && BX.comboXpMult) ? BX.comboXpMult(state) : 1;
-          m.skills[sk] = (m.skills[sk] || 0) + XP_RATE.train * dt * passionMult(m, sk) * xpMultOf(state, m, sk) * comboXp;
+          // 2026-12-05 深空研究院「研习型演训舱」：按时间训练的经验也吃 +15%/级。
+          const EX = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.ModuleEvolution : null;
+          const meXp = (EX && EX.xpMultOfMember) ? EX.xpMultOfMember(state, m, sk) : 1;
+          m.skills[sk] = (m.skills[sk] || 0) + XP_RATE.train * dt * passionMult(m, sk) * xpMultOf(state, m, sk) * comboXp * meXp;
         }
       }
 
@@ -1173,8 +1313,12 @@
     if (!m || !key || key === "train" || !XP_RATE[key]) return 0;
     const gain = (xpAmount || 0);
     if (!m.skills) m.skills = {};
-    m.skills[key] = (m.skills[key] || 0) + gain * passionMult(m, key) * xpMultOf(state, m, key);
-    return gain;
+    // ★ 2026-12-06：返回**实际写入量**（含激情/词条乘区），供战斗日志记账。
+    //   此前返回乘区前的 gain，只有「这批发了多少」的语义，日志显示会与真实技能条对不上。
+    //   其它调用方均不接返回值，改口径无副作用。
+    const actual = gain * passionMult(m, key) * xpMultOf(state, m, key);
+    m.skills[key] = (m.skills[key] || 0) + actual;
+    return actual;
   }
 
   // 解析某队列项每批应得经验：优先用配方/舰船/装备自带的 xp（1 代移植真值，已是「每批完整经验」）。
@@ -1195,7 +1339,12 @@
           || ((Data.Recipes.FUEL || []).find(x => x.id === it.recipeId));
         rxp = r ? r.xp : null;
       } else if (queueType === "equip") {
-        const r = (Data.Equipment && Data.Equipment.byId) ? Data.Equipment.byId(it.recipeId) : null; rxp = r ? r.xp : null;
+        // 装备工程产线：装备（xp 在 equipment 表）；2026-12-06 弹药迁入本队列，
+        // 配方自带 xp（8/24），必须显式查表，否则会退化成回退公式，与配方真值不一致。
+        // ⚠️ 燃料（FUEL）历史上未纳入本分支、一直走回退公式，属既有口径，本轮不动。
+        const Eqm = (Data.Equipment && Data.Equipment.byId) ? Data.Equipment.byId(it.recipeId) : null;
+        const Am = (Data.Recipes && Data.Recipes.AMMO) ? Data.Recipes.AMMO.find(x => x.id === it.recipeId) : null;
+        const r = Eqm || Am; rxp = r ? r.xp : null;
       } else if (queueType === "build" || queueType === "ship") {
         const r = (Data.Ships && Data.Ships.shipById) ? Data.Ships.shipById(it.shipId) : null; rxp = r ? r.xp : null;
       } else if (queueType === "booster") {
@@ -1233,6 +1382,8 @@
   return {
     settle, moveBase, levelOf, skillBonus, skillLvOf, skillBonusOf, skillBuffLv, xpForLevel, XP_RATE, BASE_MINE, LV_THRESHOLD, MAX_OFFLINE_SECONDS,
     defenseCapBonus, DEFENSE_CAP_PER_LEVEL,
+    // ★ 12-06 导出：三防写回成员的唯一咽喉（探针要能对账「舰队合计 === 引擎 hpAfter」）
+    applyCombatDamage,
     passionMult, xpMultOf, enqueuePending, processScheduledEvents, scheduleEvent, MAX_PENDING_EVENTS, grantBatchXp, recipeBatchXp, BATCH_XP_RATIO,
     debuffMultOf, addDebuff, grantMiningYield, miningEfficiencyOf, EVENT_INTERVAL, EVENT_HIT_CHANCE,
     MINING_XP_RATE, GAS_XP_RATE, miningXpRate,

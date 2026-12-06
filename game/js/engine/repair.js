@@ -54,16 +54,19 @@
   }
 
   // 成员是否需修复（在港 idle + 三防未满 + 未阵亡）
-  function needsRepair(m) {
+  // ⚠️ 12-06：`state` 必传。maxHpOf 的第二参决定「防御技能容量 / rig 谐振 / 科研 HP / 植入体」四层乘区，
+  //   漏传 ⇒ 拿到的上限偏小 ⇒ 装容量件的船「修到 base 上限就停」且永远判不出还差多少。
+  //   （本文件 5 处 maxHpOf 曾全部漏传，2026-12-06 一并修）
+  function needsRepair(m, state) {
     if (!m || m.destroyed) return false;
     if (m.status === "dispatched" || m.status === "traveling") return false;
-    const max = Data.Ships.maxHpOf(m);
+    const max = Data.Ships.maxHpOf(m, state);
     return m.hp.shield < max.shield || m.hp.armor < max.armor || m.hp.structure < max.structure;
   }
 
   // 当前三防已损比例（0–1），用于排队优先级（越残越优先）
-  function damageRatio(m) {
-    const max = Data.Ships.maxHpOf(m);
+  function damageRatio(m, state) {
+    const max = Data.Ships.maxHpOf(m, state);
     const total = max.shield + max.armor + max.structure;
     const lost = (max.shield - m.hp.shield) + (max.armor - m.hp.armor) + (max.structure - m.hp.structure);
     return total > 0 ? lost / total : 0;
@@ -71,8 +74,8 @@
 
   // 预估剩余修复秒数（基于已损总量 / 修复速率）。state 用于泊位加速，四处调用必须一起传。
   function repairETA(m, state) {
-    if (!needsRepair(m)) return 0;
-    const max = Data.Ships.maxHpOf(m);
+    if (!needsRepair(m, state)) return 0;
+    const max = Data.Ships.maxHpOf(m, state);
     const totalMax = max.shield + max.armor + max.structure;
     const lost = (max.shield - m.hp.shield) + (max.armor - m.hp.armor) + (max.structure - m.hp.structure);
     return repairDuration(m.shipId, state) * (lost / totalMax);
@@ -86,8 +89,8 @@
     for (const m of state.members) {
       if (m.status !== "repairing" || m.destroyed) continue;
       active++;
-      const max = Data.Ships.maxHpOf(m);
-      const rate = totalMaxHp(m) / repairDuration(m.shipId, state); // 每秒回血量（按总三防均摊）
+      const max = Data.Ships.maxHpOf(m, state);
+      const rate = totalMaxHp(m, state) / repairDuration(m.shipId, state); // 每秒回血量（按总三防均摊）
       let heal = rate * dt;
       for (const key of ["shield", "armor", "structure"]) {
         if (heal <= 0) break;
@@ -105,15 +108,15 @@
     const free = bays - active;
     if (free > 0) {
       const waiting = state.members
-        .filter(m => needsRepair(m) && m.status !== "repairing")
-        .sort((a, b) => damageRatio(b) - damageRatio(a))
+        .filter(m => needsRepair(m, state) && m.status !== "repairing")
+        .sort((a, b) => damageRatio(b, state) - damageRatio(a, state))
         .slice(0, free);
       for (const m of waiting) m.status = "repairing";
     }
   }
 
-  function totalMaxHp(m) {
-    const max = Data.Ships.maxHpOf(m);
+  function totalMaxHp(m, state) {
+    const max = Data.Ships.maxHpOf(m, state);
     return max.shield + max.armor + max.structure;
   }
 
@@ -124,9 +127,9 @@
     const waiting = [];
     for (const m of (state.members || [])) {
       if (m.status === "repairing") {
-        repairing.push({ id: m.id, name: m.name, shipId: m.shipId, ratio: damageRatio(m), eta: repairETA(m, state) });
-      } else if (needsRepair(m)) {
-        waiting.push({ id: m.id, name: m.name, shipId: m.shipId, ratio: damageRatio(m), eta: repairETA(m, state) });
+        repairing.push({ id: m.id, name: m.name, shipId: m.shipId, ratio: damageRatio(m, state), eta: repairETA(m, state) });
+      } else if (needsRepair(m, state)) {
+        waiting.push({ id: m.id, name: m.name, shipId: m.shipId, ratio: damageRatio(m, state), eta: repairETA(m, state) });
       }
     }
     waiting.sort((a, b) => b.ratio - a.ratio); // 与 tick 补位一致：越残越优先

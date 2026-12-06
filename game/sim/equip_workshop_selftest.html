@@ -46,7 +46,7 @@ const LIVE=()=>W().NSK.Core.Persistence&&W().NSK.Core.Persistence.state;
   ok("加舱段后无坐标撞车", cellClash.length===0, cellClash.join(" | ")||"无重叠");
 
   const caps=S.BODY_LEVELS.map(b=>b.equip);
-  ok("BODY_LEVELS 容量 = 1/1/2/3", caps.join("/")==="1/1/2/3", caps.join("/"));
+  ok("BODY_LEVELS equip 基线恒 2（舱段才是容量主体）", caps.join("/")==="2/2/2/2", caps.join("/"));
 
   const st0=LIVE();
   ok("state.industry 有 equipQueue 数组", Array.isArray(st0.base.industry.equipQueue));
@@ -106,11 +106,13 @@ const LIVE=()=>W().NSK.Core.Persistence&&W().NSK.Core.Persistence.state;
   ok("加入队列后详情窗保持打开", !!q(".wb-rd-overlay.active"));
   ok("总装船坞占用未变（独立产线）", P.manufactureUsed(st)===mUsed0, "manuUsed="+mUsed0+"→"+P.manufactureUsed(st));
   ok("队列项 outType=equipment", st.base.industry.equipQueue[0].outType==="equipment", st.base.industry.equipQueue[0].outType);
-  ok("槽位上限来自 plan.equip", S.bodyLevelPlan(st.base.bodyLevel).equip===1, "plan.equip="+S.bodyLevelPlan(st.base.bodyLevel).equip);
+  const eCap = B.queueCap(st, "equip");
+  ok("槽位上限来自 Base.queueCap（起始 2）", eCap===2, "queueCap="+eCap);
 
-  // 槽位已满时再入队应被拒
+  // 槽位已满时再入队应被拒（当前已入 1 项，先补到差 1 个满）
+  for (var fi=1; fi<eCap; fi++) P.buildEquipment(st, eid, 1);
   const r2=P.buildEquipment(st, eid, 1);
-  ok("槽位满时拒绝入队（1/1）", r2&&r2.ok===false, (r2&&r2.err)||"");
+  ok("槽位满时拒绝入队（"+eCap+"/"+eCap+"）", r2&&r2.ok===false, (r2&&r2.err)||"");
 
   // === 6. 结算：把队首时间提前，跑一次 processAll，装备应入库 ===
   // ⚠️ effDur 含电网棕化(pm<1)与无人驻舱(×1.4)，远比 it.dur 长；倒退时间必须给足余量，

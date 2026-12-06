@@ -723,7 +723,8 @@
       const B3 = E3 ? E3.Base : null, S3 = E3 ? E3.Settle : null;
       if (B3 && B3.stationedOfType && S3 && S3.grantBatchXp) {
         const w = B3.stationedOfType(state, "invent");
-        if (w) S3.grantBatchXp(state, w, "research", 60);   // 与 60min 档同量级
+        const ME = (E3 && E3.ModuleEvolution) ? E3.ModuleEvolution : null;
+        if (w) S3.grantBatchXp(state, w, "research", 60 * (ME && ME.xpMultOfMember ? ME.xpMultOfMember(state, w, "research") : 1));   // 与 60min 档同量级
       }
       return { cycle: true, def: def, level: want, bonus: { [def.bonusKey]: def.per }, endedAt: a.endsAt };
     }
@@ -748,7 +749,8 @@
     const B2 = E2 ? E2.Base : null, S2 = E2 ? E2.Settle : null;
     if (B2 && B2.stationedOfType && S2 && S2.grantBatchXp) {
       const w = B2.stationedOfType(state, "invent");
-      if (w) S2.grantBatchXp(state, w, "research", rxp);
+      const ME = (E2 && E2.ModuleEvolution) ? E2.ModuleEvolution : null;
+      if (w) S2.grantBatchXp(state, w, "research", rxp * (ME && ME.xpMultOfMember ? ME.xpMultOfMember(state, w, "research") : 1));
     }
     return { node: node, bonus: node.bonus || {}, level: want, endedAt: a.endsAt };
   }

@@ -19,7 +19,7 @@
 })(typeof self !== "undefined" ? self : this, function () {
   "use strict";
 
-  let CTX = null;            // { getState, renderView, toast, resIcon, resName, esc, fmt }
+  let CTX = null;            // { getState, renderView, toast, resIcon, resName, esc, fmt, openItemDetail }
   let cur = null;            // { slotId, type, tab, recipeId, count, overlay }
   let rdOverlay = null;      // 二级「配方详情」弹窗 DOM：盖在工作台之上，独立承载材料表+批量控制，解决右栏详情被挤没
   const RD_PREFIX = "workbench:rd";
@@ -46,6 +46,16 @@
   function probeCraftable() { const D = Data(); const AC = D && D.ArchaeologyContent; return AC && AC.PROBES ? AC.PROBES.filter(p => !!p.craft) : []; }
   // 燃料配方（制造车间 · 燃料分类，对齐 1 代装备工程 fuel 分类）：id ∈ recipes.FUEL 即走 enqueueFuel。
   function fuelRecipe(id) { const R = Data() && Data().Recipes; const L = (R && R.FUEL) || []; return L.find(x => x.id === id) || null; }
+  // 弹药配方（制造车间 · 弹药分类，1 代属装备工程 ammunition）：id ∈ recipes.AMMO 即走 enqueueAmmo。
+  function ammoRecipe(id) { const R = Data() && Data().Recipes; const L = (R && R.AMMO) || []; return L.find(x => x.id === id) || null; }
+  // 产物图标（2026-12-06，唯一出口）：1 代按中文显示名映射表，本作经 Data.IconMap 解析。
+  //   传入 null / 未接线时返回空串，卡片自动退化为纯文字（不抛错）。
+  function iconOf(p) {
+    const D = Data();
+    const IM = (D && D.IconMap) ? D.IconMap : null;
+    if (!IM || !p) return "";
+    return '<span class="wb-ic">' + IM.img(p) + '</span> ';
+  }
   function eqName(id) {
     const p = probeDef(id); if (p) return p.name;
     const E = EData(); const e = E && E.byId ? E.byId(id) : null; return e ? e.name : id;
@@ -116,6 +126,8 @@
       tab: instType === "manufacture" ? "component" : instType === "invent" ? "study" : null,
       boosterCat: null,       // 反应实验室当前分类（null = 取第一个有配方的分类）
       equipCat: null,         // 制造车间当前分类（高槽/中槽/低槽/改装件）
+      equipSub: null,         // 制造车间二级子标签（功能类别 / 改装件系列；null = 「全部」）
+      equipSub2: null,        // 制造车间三级子标签（仅武器 / 护盾 / 维修三处；null = 「全部」）
       dcnt: {},               // 拆解回收页：每装备选中的拆解数量 { equipId: n }
       studyTier: 0,            // 0 = 全部；1..5 = 按蓝图档位筛选
       studyQuery: "",          // 蓝图名 / key 搜索
@@ -171,6 +183,7 @@
     if (cur.type === "booster") return (window.BOOSTER_RECIPES || []);
     if (cur.type === "equip") {
       if (cur.tab === "dismantle") return [];
+      if (equipCat() === "ammo") return R.AMMO || [];       // 2026-12-06：弹药迁入制造车间
       if (equipCat() === "fuel") return R.FUEL || [];
       const E = EData(); return E ? E.bySlot(equipCat()) : [];
     }
@@ -199,12 +212,14 @@
     const B = Base();
     const plan = Data().Ships.bodyLevelPlan(st.base.bodyLevel);
     const durMult = B.queueDurationMultiplier(st, cur.type);
+    // 2026-12-06：smelt/manufacture/equip 槽位走 Base.queueCap（含已装同类舱段的加成）；invent/booster 仍用本体曲线。
+    const capOf = t => (t === "invent" || t === "booster") ? (plan[t] || 0) : (B.queueCap ? B.queueCap(st, t) : (plan[t] || 0));
     let used, total;
-    if (cur.type === "smelt") { used = st.base.industry.smeltQueue.length; total = plan.smelt; }
-    else if (cur.type === "invent") { used = st.base.industry.inventQueue.length; total = plan.invent; }
-    else if (cur.type === "booster") { used = (st.base.industry.boosterQueue || []).length; total = plan.booster; }
-    else if (cur.type === "equip") { used = (st.base.industry.equipQueue || []).length; total = plan.equip; }
-    else { used = Prod().manufactureUsed(st); total = plan.manufacture; }
+    if (cur.type === "smelt") { used = st.base.industry.smeltQueue.length; total = capOf("smelt"); }
+    else if (cur.type === "invent") { used = st.base.industry.inventQueue.length; total = capOf("invent"); }
+    else if (cur.type === "booster") { used = (st.base.industry.boosterQueue || []).length; total = capOf("booster"); }
+    else if (cur.type === "equip") { used = (st.base.industry.equipQueue || []).length; total = capOf("equip"); }
+    else { used = Prod().manufactureUsed(st); total = capOf("manufacture"); }
     return { name: Data().Ships.baseModuleByType(cur.type).name, used: used, total: total, speedPct: Math.round((1 - durMult) * 100) };
   }
 
@@ -222,10 +237,17 @@
     if (cur.type === "booster")
       return (ind.boosterQueue || []).map((j, i) => ({ qk: "boosterQueue", i: i, it: j, out: boosterName(j.out) }));
     if (cur.type === "equip")
-      return (ind.equipQueue || []).map((j, i) => ({
-        qk: "equipQueue", i: i, it: j,
-        out: j.outType === "fuel" ? "燃料" : eqName(j.out),
-      }));
+      return (ind.equipQueue || []).map((j, i) => {
+        // 弹药（2026-12-06 迁入本队列）：T1 的 outType 是 "res"、T2 是 "ammoStack"，
+        // 单看 outType 分不出弹药 → 先按 recipeId 查 AMMO 表，避免显示成裸 key。
+        const am = ammoRecipe(j.recipeId);
+        return {
+          qk: "equipQueue", i: i, it: j,
+          out: (j.outType === "fuel") ? "燃料"
+            : am ? ((am.name || "弹药") + " · " + (am.tier === "T2" ? "T2" : "T1"))
+            : eqName(j.out),
+        };
+      });
     const list = [];
     (ind.manufactureQueue || []).forEach((j, i) => list.push({ qk: "manufactureQueue", i: i, it: j, out: outName(j.out) }));
     (ind.buildQueue || []).forEach((j, i) => {
@@ -262,6 +284,8 @@
       const d = Data().Ships.baseModuleByType(recipeId); return d ? d.name : recipeId;
     }
     if (cur.type === "equip") {
+      const am = ammoRecipe(recipeId);       // 2026-12-06：弹药迁入制造车间
+      if (am) return (am.name || "弹药") + " · " + (am.tier === "T2" ? "T2" : "T1") + " ×" + am.qty;
       const fr = fuelRecipe(recipeId);
       if (fr) return (fr.name || "燃料单元") + " · 燃料 +" + fr.qty;
       const pr = probeDef(recipeId);
@@ -311,6 +335,16 @@
       return (B && B.craftCost(st, recipeId)) || null;
     }
     if (cur.type === "equip") {
+      // 弹药（2026-12-06）：与 Production.enqueueAmmo 同报价链（配给剂折扣 → 蓝图 ME），
+      // 否则「最多制造 N 批」会按未折扣价算，与真实扣料不符。
+      const am = ammoRecipe(recipeId);
+      if (am) {
+        const B0 = BEngine();
+        const c0 = (B0 && B0.discountedCost) ? B0.discountedCost(st, am.in || {}, "equip") : (am.in || {});
+        const Ii = I();
+        return (Ii && Ii.applyMeReduction)
+          ? Ii.applyMeReduction(c0, Ii.meReductionForRecipe(st, "manufacture", recipeId)) : c0;
+      }
       const fr = fuelRecipe(recipeId);
       if (fr) {
         const B0 = BEngine();
@@ -407,9 +441,22 @@
       gateText = gateOk ? "" : "同类已满 " + S.MODULE_INSTANCE_CAP;
       can = gateOk && Prod().canAfford(st.res, cost);
     } else if (cur.type === "equip") {
+      const am = ammoRecipe(id);              // 2026-12-06：弹药迁入制造车间
       const fr = fuelRecipe(id);
       const pr = probeDef(id);
-      if (fr) {
+      if (am) {
+        // 与 Production.enqueueAmmo 完全同口径：等级 → 配给剂折扣 → 蓝图 ME，再判可负担
+        const gate = Prod().equipGateLevel(am.level || 1);
+        const lvOk = st.base.bodyLevel >= gate;
+        gateOk = lvOk;
+        gateText = lvOk ? "" : "需核心 Lv" + (gate + 1);
+        const B0 = BEngine();
+        const c0 = (B0 && B0.discountedCost) ? B0.discountedCost(st, am.in || {}, "equip") : (am.in || {});
+        const Ii = I();
+        const cost = (Ii && Ii.applyMeReduction)
+          ? Ii.applyMeReduction(c0, Ii.meReductionForRecipe(st, "manufacture", id)) : c0;
+        can = gateOk && Prod().canAfford(st.res, cost);
+      } else if (fr) {
         const B0 = BEngine();
         const fcost = (B0 && B0.discountedCost) ? B0.discountedCost(st, fr.in || {}, "equip") : (fr.in || {});
         // 等级门禁（1 代 fuel_t1/t2/t3 level 1/20/55 → 核心 Lv1/1/3），与 enqueueFuel 同口径。
@@ -461,6 +508,19 @@
       return (st.base.modules.owned || []).filter(function (m) { return m.type === id; }).length;
     }
     if (cur.type === "equip") {
+      // 弹药（2026-12-06）：T1 读资源计数，T2 读实例栈合计——两者是不同真值源，不能混
+      const am = ammoRecipe(id);
+      if (am) {
+        if (am.tier === "T2") {
+          const list = (st.ammo && Array.isArray(st.ammo)) ? st.ammo : [];
+          return list.reduce(function (n, s) {
+            if (!s || s.tier !== "T2") return n;
+            if (am.weapon && s.type !== am.weapon) return n;
+            return n + (Number(s.qty) || 0);
+          }, 0);
+        }
+        return (st.res && st.res[am.out]) || 0;
+      }
       if (fuelRecipe(id)) return (st.base && typeof st.base.fuel === "number") ? st.base.fuel : ((st.res && st.res.fuel) || 0);
       if (probeDef(id)) return ((st.archaeology && st.archaeology.probes && st.archaeology.probes[id]) || 0);
       return (st.equipment && st.equipment[id]) || 0;
@@ -483,8 +543,10 @@
     const badgeTxt = s.gateOk ? (s.can ? "可制造" : "缺料") : (s.gateText || "锁定");
     const owned = ownedOf(id);
     const sel = cur.recipeId === id ? " sel" : "";
-    const dis = s.can ? "" : " dis";
-    return '<button class="wb-recipe' + sel + dis + '" data-act="workbench:sel:' + id + '" data-own-id="' + id + '">'
+    // 2026-12-06：可制造卡加 can 亮态类（底色转亮青），缺料走 dis（压暗 + 去饱和）。
+    //   之前两者共用同一个暗底、只差整体透明度，深色页面上「可制造」看着跟缺料一样暗。
+    const stateCls = s.can ? " can" : (s.gateOk ? " dis" : " dis locked");
+    return '<button class="wb-recipe' + sel + stateCls + '" data-act="workbench:sel:' + id + '" data-own-id="' + id + '">'
       + '<div class="wb-ric">' + (icon || "") + CTX.esc(name) + (qty > 1 ? ' <span class="wb-qty">×' + qty + '</span>' : '') + '</div>'
       + '<span class="wb-badge ' + badgeCls + '">' + badgeTxt + '</span>'
       + '<div class="wb-r2">' + durTxt + ' · 库存 <span class="wb-own">' + CTX.fmt(owned) + '</span></div>'
@@ -504,6 +566,11 @@
       return Math.round(t * durMult) + "s / 个";
     }
     if (cur.type === "equip") {
+      const am = ammoRecipe(id);             // 2026-12-06：弹药迁入制造车间
+      if (am) {
+        const d = Math.round(am.dur * durMult * 10) / 10;
+        return (durMult < 0.995 ? am.dur + "s → " : "") + d + "s / 批";
+      }
       const fr = fuelRecipe(id);
       if (fr) {
         const d = Math.round(fr.dur * durMult * 10) / 10;
@@ -569,8 +636,14 @@
             ? (((st.archaeology || {}).artifacts || {})[k.slice(4)] || 0)
             : ((st.res && st.res[k]) || 0);
           const short = have < v;
+          // 材料名可点（2026-12-06）：跳到该素材的统一物品卡（出产位置 + 可制造用途），
+          // 解决「只知道要 46 个标准钛材，不知道怎么搞到」的断路。走 data-act 全局委托，
+          // key 自带冒号（art:xxx）→ handle 里 join 回去。
           return '<div class="wb-mat' + (short ? " short" : "") + '">'
-            + '<span class="wb-mat-name">' + '<span class="wb-ic">' + CTX.resIcon(k) + '</span>' + CTX.resName(k) + ' <b>×' + CTX.fmt(v) + '</b></span>'
+            + '<button type="button" class="wb-mat-name" data-act="workbench:mat:' + CTX.esc(k) + '"'
+            + ' title="查看「' + CTX.esc(CTX.resName(k)) + '」的出产位置与用途">'
+            + '<span class="wb-ic">' + CTX.resIcon(k) + '</span>' + CTX.resName(k)
+            + ' <b>×' + CTX.fmt(v) + '</b><span class="wb-mat-more">ⓘ</span></button>'
             + '<span class="wb-mat-have" data-sk="' + k + '" data-need="' + v + '">持 ' + CTX.fmt(have) + '</span>'
             + '</div>';
         }).join("")
@@ -1169,7 +1242,9 @@
     const ships = Object.values(Data().Ships.SHIPS).sort((a, b) => Data().Ships.shipClassOf(a.id) - Data().Ships.shipClassOf(b.id) || a.bodyLevelReq - b.bodyLevelReq);
     return ships.map(function (s) {
       const adjDur = Math.round(s.buildTime * durMult);
-      return recipeCardHTML(s.id, s.name, 1, "", adjDur + "s / 艘");
+      const IM = (Data() && Data().IconMap) ? Data().IconMap : null;
+      const cls = Data().Ships.shipClassOf ? Data().Ships.shipClassOf(s.id) : 1;
+      return recipeCardHTML(s.id, s.name, 1, iconOf(IM ? IM.forShip(s.name, cls) : null), adjDur + "s / 艘");
     }).join("");
   }
 
@@ -1213,7 +1288,9 @@
       const adjDur = Math.round(r.time * durMult * 10) / 10;
       const durTxt = (durMult < 0.995 ? r.time + "s → " : "") + adjDur + "s / 批";
       const item = (B && B.getItem(r.itemId)) || { name: r.name };
-      return recipeCardHTML(r.id, item.name, (r.output && r.output.qty) || 1, "", durTxt);
+      const IM = (Data() && Data().IconMap) ? Data().IconMap : null;
+      return recipeCardHTML(r.id, item.name, (r.output && r.output.qty) || 1,
+        iconOf(IM ? IM.lookup(item.name) : null), durTxt);
     }).join("");
   }
 
@@ -1221,9 +1298,130 @@
   // （1 代 EQUIPMENT_ENGINEERING_CATEGORIES 里 fuel / probes 就是同级分类）。
   // 改装件（rig）本作无装备数据 → 该组恒空，自动从标签条里消失。
   const EQ_SLOT_META = [{ id: "high", name: "高槽" }, { id: "mid", name: "中槽" }, { id: "low", name: "低槽" }, { id: "rig", name: "改装件" }];
+  // 可制造池 = 槽位内剔除 droppableOnly（10/10 签名装标准型只掉不造）。
+  // ★ 一级标签数字 / 二级子标签数字 / 卡片列表必须同池：旧实现标签数取 bySlot().length 未剔，
+  //   于是「高槽 52」点进去只有 49 张（高槽多算 3 / 中槽 1 / 低槽 2），数字对不上。
+  function equipCraftPool(slot) {
+    const E = EData();
+    if (!E) return [];
+    return (E.bySlot(slot) || []).filter(function (eq) { return !eq.droppableOnly; });
+  }
+  // 二级子标签（2026-12-06 实装）：槽位是一级，功能类别是二级。
+  // 1 代装备工程的一级本来就是功能分类（采矿装备 / 采气装备 / 武器系统 / 防御维修 / 考古装备…），
+  // 本作把一级改成按槽位分组后，功能这个维度就得下沉成子标签 —— 否则高槽 52 张里
+  // 武器 / 采矿 / 采气 / 考古全糊在一排，等于把 1 代的三层结构压平了。
+  // 改装件例外：1 代「改装件」二级是「按 9 个系列单选」，本作同构，走 RIG_SERIES 的
+  // stackGroup（14 系列 ≈ 70 件），标签名直接取 label，UI 不另写一份中文。
+  // 弹药 / 燃料 / 考古探针是单一品类，不出二级。
+  // 同一个 cat 键在不同槽位含义不同（mid|mining = 无人机控制单元，low|mining = 采矿提升器），
+  // 所以标签必须按槽位分开写，不能共用一张表。
+  const EQ_SUB_LABEL = {
+    high: { combat: "武器", mining: "采矿", gas: "采气", archaeology: "考古" },
+    mid:  { mining: "无人机", shield: "护盾", repair: "维修", industry: "冶炼", archaeology: "考古" },
+    low:  { mining: "采矿", gas: "采气", salvage: "打捞", repair: "维修", archaeology: "考古" },
+  };
+  const EQ_SUB_ORDER = {
+    high: ["combat", "mining", "gas", "archaeology"],
+    mid:  ["mining", "shield", "repair", "industry", "archaeology"],
+    low:  ["mining", "gas", "salvage", "repair", "archaeology"],
+  };
+  // 三级子标签（2026-12-06，用户选 A：完全复刻 1 代三层结构）。
+  // 判定口径直接照 1 代 getEquipEngSubtabId（js/data/equipment.js:774-802）：
+  //   weapons → combat.weaponType（laser / missile / cannon）
+  //   defense → combat.kind === "damageControl" 归损伤控制；combat.kind === "repair" 走 combat.target
+  //             （shield / armor / structure）；纯护盾容量件（1 代 shield_ext_small）单独归护盾
+  // 本作一级是槽位，1 代的「防御维修」被拆到 mid|shield / mid|repair / low|repair 三个二级里，
+  // 所以每个二级内只保留它自己那两个子项，不为三级去重建一个跨槽位的二级（那会跟一级槽位打架）。
+  // 只有这三处有三层：高槽武器 21（7/7/7）、中槽护盾 7、低槽维修 14。
+  // ⚠️ 键必须是「槽位|二级」复合，否则 mid|mining（无人机）与 low|mining（采矿）会串。
+  const EQ_TIER3 = {
+    "high|combat": {
+      order: ["laser", "missile", "cannon"],
+      list: [{ id: "laser", name: "激光炮" }, { id: "missile", name: "导弹发射器" }, { id: "cannon", name: "射弹炮" }],
+      of: function (eq) { return (eq.combat && eq.combat.weaponType) || "other"; },
+    },
+    "mid|shield": {
+      order: ["shield", "damageControl"],
+      list: [{ id: "shield", name: "护盾扩展" }, { id: "damageControl", name: "损伤控制" }],
+      of: function (eq) {
+        if (eq.combat && eq.combat.kind === "damageControl") return "damageControl";
+        if (eq.bonuses && typeof eq.bonuses.shieldCapacity === "number") return "shield";
+        return "other";
+      },
+    },
+    "low|repair": {
+      order: ["armor", "structure"],
+      list: [{ id: "armor", name: "装甲维修" }, { id: "structure", name: "结构修理" }],
+      of: function (eq) { return (eq.combat && eq.combat.target) || "other"; },
+    },
+  };
+  // 三级只在「已选定一个具体二级」时出现：停在「全部」上不显示第三排（避免出现无意义的空维度）
+  function equipTier3Def() {
+    if (cur.type !== "equip" || cur.tab === "dismantle") return null;
+    const cat = equipCat();
+    if (!cat || cat === "ammo" || cat === "fuel" || cat === "probe") return null;
+    const sub = equipSub();
+    if (!sub || sub === "all") return null;
+    return EQ_TIER3[cat + "|" + sub] || null;
+  }
+  function equipSub2List() {
+    const def = equipTier3Def();
+    if (!def) return [];
+    const cat = equipCat(), sub = equipSub();
+    const pool = equipCraftPool(cat).filter(function (eq) { return (eq.cat || "other") === sub; });
+    const seen = {};
+    pool.forEach(function (eq) { const k = def.of(eq); seen[k] = (seen[k] || 0) + 1; });
+    const keys = def.order.filter(function (k) { return seen[k]; })
+      .concat(Object.keys(seen).filter(function (k) { return def.order.indexOf(k) < 0; }).sort());
+    const out = keys.map(function (k) {
+      const hit = def.list.filter(function (x) { return x.id === k; })[0];
+      return { id: k, name: hit ? hit.name : k, n: seen[k] };
+    });
+    if (out.length < 2) return [];
+    return [{ id: "all", name: "全部", n: pool.length }].concat(out);
+  }
+  function equipSub2() {
+    const list = equipSub2List();
+    if (!list.length) return "";
+    return list.some(function (c) { return c.id === cur.equipSub2; }) ? cur.equipSub2 : list[0].id;
+  }
+  function equipSubList() {
+    const cat = equipCat();
+    const pool = equipCraftPool(cat);
+    if (!pool.length) return [];
+    if (cat === "rig") {
+      const RS = (EData() && EData().RIG_SERIES) || [];
+      const out = [];
+      RS.forEach(function (s) {
+        const n = pool.filter(function (eq) { return eq.stackGroup === s.stackGroup; }).length;
+        if (n) out.push({ id: s.stackGroup, name: s.label, n: n });
+      });
+      if (out.length < 2) return [];
+      return [{ id: "all", name: "全部", n: pool.length }].concat(out);
+    }
+    const order = EQ_SUB_ORDER[cat] || [];
+    const labels = EQ_SUB_LABEL[cat] || {};
+    const seen = {};
+    pool.forEach(function (eq) { const c = eq.cat || "other"; seen[c] = (seen[c] || 0) + 1; });
+    // 先走固定顺序，再把表里没列到的键（以后新增 cat）按字母序兜底追加，避免新数据静默消失
+    const keys = order.filter(function (k) { return seen[k]; })
+      .concat(Object.keys(seen).filter(function (k) { return order.indexOf(k) < 0; }).sort());
+    const out = keys.map(function (k) { return { id: k, name: labels[k] || k, n: seen[k] }; });
+    if (out.length < 2) return [];            // 只有一类就不摆一排仅含「全部」的假标签
+    return [{ id: "all", name: "全部", n: pool.length }].concat(out);
+  }
+  function equipSub() {
+    const list = equipSubList();
+    if (!list.length) return "";
+    return list.some(function (c) { return c.id === cur.equipSub; }) ? cur.equipSub : list[0].id;
+  }
   function equipCatList() {
     const E = EData();
-    const list = E ? EQ_SLOT_META.map(m => ({ id: m.id, name: m.name, n: E.bySlot(m.id).length })).filter(c => c.n > 0) : [];
+    const list = E ? EQ_SLOT_META.map(m => ({ id: m.id, name: m.name, n: equipCraftPool(m.id).length })).filter(c => c.n > 0) : [];
+    // 弹药（2026-12-06）：1 代弹药属装备工程产线（ammunition.js category:"ammunition"，
+    // 技能映 equipmentEngineering），与装备 / 燃料 / 探针同面板 → 本作制造车间，排在燃料前。
+    const AM = (Data().Recipes && Data().Recipes.AMMO) || [];
+    if (AM.length) list.push({ id: "ammo", name: "弹药", n: AM.length });
     const FR = (Data().Recipes && Data().Recipes.FUEL) || [];
     if (FR.length) list.push({ id: "fuel", name: "燃料", n: FR.length });
     list.push({ id: "probe", name: "考古探针", n: probeCraftable().length });
@@ -1236,20 +1434,52 @@
   }
   function equipCards() {
     if (cur.type === "equip" && cur.tab === "dismantle") return dismantleCards();
+    if (equipCat() === "ammo") return ammoCards();
     if (equipCat() === "fuel") return fuelCards();
     if (equipCat() === "probe") return probeCards();
     const st = state();
     const E = EData();
     if (!E) return '<div class="wb-empty">装备数据未就绪。</div>';
     const durMult = Base().queueDurationMultiplier(st, "equip");
-    // 1 代 droppableOnly（10/10 签名装标准型）只掉不造，从制造卡池剔除；
+    // 二级子标签过滤（2026-12-06）：与标签数字同池同口径，切换槽位时 handle 会把 equipSub 清空。
+    const cat = equipCat();
+    const sub = equipSub();
+    const pool = equipCraftPool(cat);
+    // 1 代 droppableOnly（10/10 签名装标准型）只掉不造，从制造卡池剔除（已由 equipCraftPool 处理）；
     // Θ 改进型带 inputEquipment，照常可造。
-    const R = E.bySlot(equipCat()).filter(function (eq) { return !eq.droppableOnly; });
-    if (!R.length) return '<div class="wb-empty">该分类暂无可制造装备。</div>';
-    return R.map(function (eq) {
+    const R = (sub && sub !== "all")
+      ? pool.filter(function (eq) { return cat === "rig" ? eq.stackGroup === sub : (eq.cat || "other") === sub; })
+      : pool;
+    // 三级子标签过滤（2026-12-06，A 方案）：只在二级已选定且该二级有三级定义时叠加
+    const sub2 = equipSub2();
+    let R2 = R;
+    if (sub2 && sub2 !== "all") {
+      const def3 = equipTier3Def();
+      if (def3) R2 = R.filter(function (eq) { return def3.of(eq) === sub2; });
+    }
+    if (!R2.length) return '<div class="wb-empty">该分类暂无可制造装备。</div>';
+    return R2.map(function (eq) {
       const tier = Math.min(5, Math.floor((eq.level - 1) / 20) + 1);
       const adjDur = Math.round(eq.time * durMult);
-      return recipeCardHTML(eq.id, eq.name + " T" + tier, 1, "", adjDur + "s / 批");
+      const IM = (Data() && Data().IconMap) ? Data().IconMap : null;
+      return recipeCardHTML(eq.id, eq.name + " T" + tier, 1, iconOf(IM ? IM.forEquipment(eq) : null), adjDur + "s / 批");
+    }).join("");
+  }
+  // 弹药卡（制造车间 · 弹药，对齐 1 代装备工程 ammunition 分类）：一次入队产出 qty 发。
+  //   T1 入 state.res 计数（资源键 ammo_laser / ammo_missile / ammo_cannon），
+  //   T2 入实例栈 state.ammo（与战斗侧 AmmoStacks 同真值源）。
+  //   库存由 ownedOf(id) 按档位分别取，与卡片右下「库存 N」一致。
+  function ammoCards() {
+    const st = state();
+    const AM = (Data().Recipes && Data().Recipes.AMMO) || [];
+    if (!AM.length) return '<div class="wb-empty">弹药配方未就绪。</div>';
+    const durMult = Base().queueDurationMultiplier(st, "equip");
+    return AM.map(function (r) {
+      const adj = Math.round(r.dur * durMult * 10) / 10;
+      const t2 = r.tier === "T2";
+      const IM = (Data() && Data().IconMap) ? Data().IconMap : null;
+      return recipeCardHTML(r.id, (r.name || "弹药") + " · " + (t2 ? "T2" : "T1"), r.qty,
+        iconOf(IM ? IM.forAmmo(r.id) : null) || (t2 ? "🔸 " : "🔫 "), adj + "s / 批");
     }).join("");
   }
   // 燃料卡（制造车间 · 燃料，对齐 1 代装备工程 fuel 分类）：一次入队产出 qty，
@@ -1261,7 +1491,10 @@
     const durMult = Base().queueDurationMultiplier(st, "equip");
     return FR.map(function (r) {
       const adj = Math.round(r.dur * durMult * 10) / 10;
-      return recipeCardHTML(r.id, r.name || "燃料单元", r.qty, "⛽ ", adj + "s / 批");
+      // 2026-12-06：燃料图在 1 代 consumables（标准/强化/超纯燃料单元），按显示名查
+      const IM = (Data() && Data().IconMap) ? Data().IconMap : null;
+      return recipeCardHTML(r.id, r.name || "燃料单元", r.qty,
+        iconOf(IM ? IM.lookup(r.name) : null) || "⛽ ", adj + "s / 批");
     }).join("");
   }
   // 探针卡：一次入队产出 craft.batch 支，卡片显示「×N 支」与考古池库存。
@@ -1272,7 +1505,9 @@
     const durMult = Base().queueDurationMultiplier(st, "equip");
     return P.map(p => {
       const adj = Math.round(p.craft.time * durMult);
-      return recipeCardHTML(p.id, p.name + " ×" + (p.craft.batch || 1) + " 支", 1, "🔬 ", adj + "s / 批");
+      const IM = (Data() && Data().IconMap) ? Data().IconMap : null;
+      return recipeCardHTML(p.id, p.name + " ×" + (p.craft.batch || 1) + " 支", 1,
+        iconOf(IM ? IM.lookup(p.name) : null) || "🔬 ", adj + "s / 批");
     }).join("");
   }
   function dismantleCards() {
@@ -1333,7 +1568,7 @@
     let tabs = "";
     if (cur.type === "manufacture") {
       tabs = '<div class="wb-tabs">'
-        + '<span class="wb-tab' + (cur.tab === "component" ? " on" : "") + '" data-act="workbench:tab:component">部件 / 弹药</span>'
+        + '<span class="wb-tab' + (cur.tab === "component" ? " on" : "") + '" data-act="workbench:tab:component">部件</span>'
         + '<span class="wb-tab' + (cur.tab === "ship" ? " on" : "") + '" data-act="workbench:tab:ship">造船</span>'
         + '<span class="wb-tab' + (cur.tab === "module" ? " on" : "") + '" data-act="workbench:tab:module">舱段</span>'
         + '<span class="wb-tab' + (cur.tab === "enhance" ? " on" : "") + '" data-act="workbench:tab:enhance">强化舰船</span>'
@@ -1354,7 +1589,7 @@
     }
     // 反应实验室：1 代式分类标签（采矿 / 考古 / 采气 / 冶炼 / 舰船工程 / 装备制造 /
     // 增幅剂制造 / 战斗武器 / 战斗维修 / 技能训练），标签上带该类配方条数。
-    let catBar = "", catName = "", catN = 0;
+    let catBar = "", subBar = "", sub2Bar = "", catName = "", catN = 0;
     const hasCats = (cur.type === "booster") || (cur.type === "equip" && cur.tab !== "dismantle");
     if (hasCats) {
       const list = cur.type === "booster" ? boosterCatList() : equipCatList();
@@ -1365,6 +1600,29 @@
         catBar = '<div class="wb-cats">' + list.map(c =>
           '<span class="wb-cat' + (c.id === selCat ? " sel" : "") + '" data-act="workbench:cat:' + c.id + '">'
           + CTX.esc(c.name) + '<small>' + c.n + '</small></span>').join("") + '</div>';
+      }
+      // 制造车间二级子标签（弹药 / 燃料 / 探针品类为空，不渲染）
+      if (cur.type === "equip") {
+        const subs = equipSubList();
+        if (subs.length) {
+          const sel = equipSub();
+          const hs = subs.find(c => c.id === sel) || {};
+          // 选了具体子类就把计数换成该类：标题「武器 · 24 件」而不是「高槽 · 52 件」
+          if (sel && sel !== "all" && hs.name) { catName = hs.name; catN = hs.n || 0; }
+          subBar = '<div class="wb-cats sub">' + subs.map(c =>
+            '<span class="wb-cat' + (c.id === sel ? " sel" : "") + '" data-act="workbench:eqsub:' + c.id + '">'
+            + CTX.esc(c.name) + '<small>' + c.n + '</small></span>').join("") + '</div>';
+          // 三级子标签（A 方案，完全复刻 1 代三层）：仅高槽武器 / 中槽护盾 / 低槽维修三处有
+          const subs3 = equipSub2List();
+          if (subs3.length) {
+            const sel3 = equipSub2();
+            const h3 = subs3.find(c => c.id === sel3) || {};
+            if (sel3 && sel3 !== "all" && h3.name) { catName = h3.name; catN = h3.n || 0; }
+            sub2Bar = '<div class="wb-cats sub2">' + subs3.map(c =>
+              '<span class="wb-cat' + (c.id === sel3 ? " sel" : "") + '" data-act="workbench:eqsub2:' + c.id + '">'
+              + CTX.esc(c.name) + '<small>' + c.n + '</small></span>').join("") + '</div>';
+          }
+        }
       }
     }
     const selName = cur.recipeId ? recipeOutName(cur.recipeId) : "未选择";
@@ -1390,6 +1648,8 @@
       ? '<div class="wb-note">装备制造（改装件）仍在舰基页下方「装备制造」块。总装槽位由部件 / 造船 / 舱段共用。</div>'
       : (cur.type === "booster")
       ? '<div class="wb-note">瓶身入库后，到舰基页下方「增强剂」面板装入 16 个全局槽位，效果整军团共享、自动续瓶。</div>'
+      : (cur.type === "equip" && equipCat() === "ammo")
+      ? '<div class="wb-note">弹药 <b>T1</b> 入仓库「弹药」计数、<b>T2</b> 入独立实例栈（战斗侧按档位分开装载）；两者共用制造车间槽位，1 代与装备 / 燃料 / 探针同属「装备工程」产能。</div>'
       : (cur.type === "equip" && equipCat() === "fuel")
       ? '<div class="wb-note">燃料是本作唯一燃料来源（跃迁 / 战斗 / 考古共用，已取消自动回复），当前 <b>' + ((st.base && typeof st.base.fuel === "number") ? Math.floor(st.base.fuel) : 0) + '</b>；成品直接入舰基燃料池，无容量上限。与装备 / 探针共用制造车间槽位（1 代同属「装备工程」）。</div>'
       : (cur.type === "equip" && equipCat() === "probe")
@@ -1414,6 +1674,8 @@
       : isDecodeTab()
       ? '<div class="wb-rig-wrap">' + chipDecodePanel() + '</div>'
       : (catBar
+      + subBar
+      + sub2Bar
       + studyHead
       + '<div class="wb-sec">' + (isStudy() ? "选择蓝图" : "选择配方")
       + (isStudy() ? '<span class="iv-catcount">共 ' + studyList().length + ' 张 · 当前 ' + studyVisible().length + ' 张</span>'
@@ -1666,7 +1928,7 @@
       //    否则 split(":")[2] 只拿到 "booster"，查表必然落空、卡片被误标成不可负担。
       const id = act.split(":").slice(2).join(":");
       if (!id) return;
-      let can;
+      let can = false;
       if (isStudy()) {
         const M = I(), bp = M && M.blueprintByKey(id);
         can = !!(bp && M.isUnlocked(st, bp) && Prod().canAfford(st.res, studyCostOf(bp)));
@@ -1683,18 +1945,33 @@
         const queued = ((st.base.industry && st.base.industry.moduleQueue) || []).reduce((n, it) => n + (it.moduleType === id ? Math.max(0, (it.repeat || 1) - (it.done || 0)) : 0), 0);
         can = !!(cost && owned + queued < S.MODULE_INSTANCE_CAP && Prod().canAfford(st.res, cost));
       } else if (cur.type === "equip") {
+        // ★ 2026-12-06：弹药也走制造车间，必须与 cardState / enqueueAmmo 同口径。
+        //   旧实现只认 probeDef / EData().byId(id)，弹药 id（mk_ammo_*）两者都取不到
+        //   → 每次结算都把可制造的弹药卡强行加回 dis（绿色徽章 + 全暗卡片的元凶）。
+        const am = ammoRecipe(id);
         const pr = probeDef(id);
-        if (pr && pr.craft) {
+        if (am) {
+          const gate = Prod().equipGateLevel(am.level || 1);
+          const lvOk = st.base.bodyLevel >= gate;
+          const B0 = BEngine();
+          const c0 = (B0 && B0.discountedCost) ? B0.discountedCost(st, am.in || {}, "equip") : (am.in || {});
+          const Ii = I();
+          const cost = (Ii && Ii.applyMeReduction)
+            ? Ii.applyMeReduction(c0, Ii.meReductionForRecipe(st, "manufacture", id)) : c0;
+          can = !!(lvOk && Prod().canAfford(st.res, cost));
+        } else if (pr && pr.craft) {
           const gate = Prod().equipGateLevel(pr.level);
           can = !!(st.base.bodyLevel >= gate && Prod().canAfford(st.res, Prod().probeCostOf(id) || {}));
         } else {
           const E = EData();
           const eq = E && E.byId ? E.byId(id) : null;
-          if (!eq) { node.classList.add("dis"); return; }
-          const gate = Prod().equipGateLevel(eq.level);
-          const lvOk = st.base.bodyLevel >= gate;
-          const bpOk = !eq.requiresBlueprint || (E.hasBlueprint && E.hasBlueprint(st, id));
-          can = !!(lvOk && bpOk && Prod().canAfford(st.res, eq.cost || {}));
+          if (!eq) can = false;
+          else {
+            const gate = Prod().equipGateLevel(eq.level);
+            const lvOk = st.base.bodyLevel >= gate;
+            const bpOk = !eq.requiresBlueprint || (E.hasBlueprint && E.hasBlueprint(st, id));
+            can = !!(lvOk && bpOk && Prod().canAfford(st.res, eq.cost || {}));
+          }
         }
       } else if (cur.type === "booster") {
         const B = BEngine();
@@ -1707,6 +1984,8 @@
         const gateOk = r && (r.bodyLevelReq == null || st.base.bodyLevel >= r.bodyLevelReq);
         can = !!(gateOk && r && Prod().canAfford(st.res, r.in));
       }
+      // 两个状态类必须一起同步：只加 dis 不加 can，会让「刚变可制造」的卡继续发暗。
+      node.classList.toggle("can", !!can);
       node.classList.toggle("dis", !can);
     });
   }
@@ -1722,7 +2001,9 @@
     else if (cur.type === "invent") r = Prod().enqueue(st, "invent", cur.recipeId, cur.count);
     else if (cur.type === "booster") r = Prod().enqueue(st, "booster", cur.recipeId, cur.count);
     else if (cur.type === "equip" && cur.tab !== "dismantle") {
-      r = fuelRecipe(cur.recipeId)
+      r = ammoRecipe(cur.recipeId)
+        ? Prod().enqueueAmmo(st, cur.recipeId, cur.count)
+        : fuelRecipe(cur.recipeId)
         ? Prod().enqueueFuel(st, cur.recipeId, cur.count)
         : (probeDef(cur.recipeId) && probeDef(cur.recipeId).craft)
           ? Prod().buildProbe(st, cur.recipeId, cur.count)
@@ -1760,6 +2041,17 @@
         light = "sel";        // 主台卡片高亮 + 提示条就地更新
         openRecipeDetail();   // 打开/刷新详情弹窗
       } else light = "sel";
+    }
+    // 材料行点击（2026-12-06）：弹该素材的统一物品卡（构造器 itemOf 唯一出口，
+    // 卡里带「出产位置 + 跳转页签」与「可制造 / 可用途」两段）。
+    // ⚠️ 资源键可能自带冒号（art:xxx）→ 必须 join 回去，与 sel 同规矩。
+    // 用 return 提前收尾：不重建面板，弹窗保持原样，物品卡在更上层（.wi-mask z=10050）。
+    else if (sub === "mat") {
+      const mk = p.slice(2).join(":");
+      if (!mk) return;
+      if (CTX.openItemDetail) CTX.openItemDetail(mk);
+      else CTX.toast("物品详情未加载");
+      return;
     }
     else if (sub === "rdprev") { rdNav(-1); return; }
     else if (sub === "rdnext") { rdNav(1); return; }
@@ -1850,8 +2142,16 @@
     else if (sub === "enhref") { cur.enhRef = p.slice(2).join(":"); render(); return; }
     // 切分类（反应实验室 / 制造车间共用）：清空已选配方，避免「加入队列」仍指向看不见的另一分类配方
     else if (sub === "cat") {
-      if (cur.type === "equip") cur.equipCat = p[2]; else cur.boosterCat = p[2];
+      if (cur.type === "equip") { cur.equipCat = p[2]; cur.equipSub = null; cur.equipSub2 = null; } else cur.boosterCat = p[2];
       cur.recipeId = null;
+    }
+    // 制造车间二级子标签（2026-12-06）：同 cat 的规矩 —— 换子类也要清空已选配方
+    else if (sub === "eqsub") {
+      if (cur.type === "equip") { cur.equipSub = p[2] || "all"; cur.equipSub2 = null; cur.recipeId = null; }
+    }
+    // 制造车间三级子标签（2026-12-06，A 方案）：同上，换层即清空已选配方
+    else if (sub === "eqsub2") {
+      if (cur.type === "equip") { cur.equipSub2 = p[2] || "all"; cur.recipeId = null; }
     }
     else if (sub === "cancel") {
       const qk = p[2], idx = parseInt(p[3], 10);
