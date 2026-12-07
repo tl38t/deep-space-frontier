@@ -4,8 +4,8 @@
 // 机制对齐 EVE-IDLE 军团招募市场（用户 2026-10-25 拍板）：
 //   · 每批 3 名候选人；
 //   · 4 小时自然刷新（免费，并清零手动刷新次数）；
-//   · 「换一批」消耗星币，每次翻倍（×1→×2→×4→×8→×16 封顶）；
-//   · 招募候选「免费」（经济平衡待标定）；
+//   · 「换一批」消耗星币 10 万起，每次翻倍（×1→×2→×4→×8→×16 封顶）；
+//   · 招募候选按技能总和分档 D/C/B/A 收 星币+LP（2026-12-07 定稿，见 RECRUIT_PRICE）；
 //   · 刷新区广告位（ad 槽）走「观看广告免费换一批」占位流程。
 // 候选 = Engine.State.makeMember 产出的完整成员对象，仅暂存于 state.recruit.candidates，
 // 招募时整体移入 state.members（零额外拷贝，字段权威）。
@@ -26,12 +26,32 @@
 })(typeof self !== "undefined" ? self : this, function () {
   "use strict";
 
-  // —— 标定常量（数值待平衡，标「待标定」）——
+  // —— 标定常量（2026-12-07 用户定稿）——
   const REFRESH_MS = 4 * 3600 * 1000;   // 候选人自然刷新周期（4 小时）
   const BATCH = 3;                        // 每批候选人数
-  const REROLL_BASE_CREDITS = 0;          // 临时：刷新消耗暂置 0（待标定后恢复 2000）
+  const REROLL_BASE_CREDITS = 100000;     // 换一批基础费 10 万星币（×2^n 封顶 ×16）
   const REROLL_MAX_MULT = 16;             // 翻倍封顶 ×16（1/2/4/8/16）
   const ROSTER_CAP = 20;                  // 名册上限（与 §13/§14 一致）
+  // 招募价：按候选技能等级总和分档 D/C/B/A（<14 / 14–17 / 18–21 / ≥22）。
+  //   星币 + LP 双币；技能总和上限 30（见 State.SKILL_LEVEL_SUM_CAP）。
+  const RECRUIT_PRICE = {
+    D: { credits: 100000, lp: 25 },
+    C: { credits: 200000, lp: 50 },
+    B: { credits: 400000, lp: 100 },
+    A: { credits: 800000, lp: 200 },
+  };
+  function gradeOf(m) {
+    const St = _State();
+    if (!St || !m || !m.skills) return "D";
+    let sum = 0;
+    for (const k of St.SKILL_KEYS) sum += St.skillLevel(m.skills[k]);
+    return sum >= 22 ? "A" : sum >= 18 ? "B" : sum >= 14 ? "C" : "D";
+  }
+  function priceOf(m) {
+    const g = gradeOf(m);
+    const p = RECRUIT_PRICE[g];
+    return { grade: g, credits: p.credits, lp: p.lp };
+  }
 
   function _Core() { return (typeof window !== "undefined" ? window.NSK.Core : null); }
   function _State() { return (typeof window !== "undefined" ? window.NSK.Engine.State : null); }
@@ -113,7 +133,7 @@
     return { ok: true, free: !!opts.free };
   }
 
-  // 招募一名候选（免费，经济平衡待标定）：写入名册、移出候选。
+  // 招募一名候选：按档位扣 星币 + LP，写入名册、移出候选。
   function recruit(state, candidateId) {
     const R = state.recruit;
     if (!R || !Array.isArray(R.candidates)) return { ok: false, reason: "no-recruit-state" };
@@ -121,11 +141,19 @@
     const idx = R.candidates.findIndex(c => c && c.id === candidateId);
     if (idx < 0) return { ok: false, reason: "candidate-not-found" };
     const m = R.candidates[idx];
+    const price = priceOf(m);
+    const haveC = (state.res && state.res.credits) || 0;
+    const haveLp = (state.res && state.res.lp) || 0;
+    if (haveC < price.credits || haveLp < price.lp) {
+      return { ok: false, reason: "insufficient", price: price, have: { credits: haveC, lp: haveLp } };
+    }
+    state.res.credits = haveC - price.credits;
+    state.res.lp = haveLp - price.lp;
     state.members.push(m);
     R.candidates.splice(idx, 1);
     state.counters = state.counters || {};
     state.counters.recruited = (state.counters.recruited || 0) + 1;
-    return { ok: true, member: m };
+    return { ok: true, member: m, price: price };
   }
 
   // 供 UI 读取的快照（不修改 state）。
@@ -144,11 +172,13 @@
       rosterFull: state.members.length >= ROSTER_CAP,
       rosterCount: state.members.length,
       rosterCap: ROSTER_CAP,
+      prices: (R.candidates || []).map(c => priceOf(c)),  // 与 candidates 同序，供 UI 显示招募价
     };
   }
 
   return {
-    REFRESH_MS, BATCH, REROLL_BASE_CREDITS, REROLL_MAX_MULT, ROSTER_CAP,
+    REFRESH_MS, BATCH, REROLL_BASE_CREDITS, REROLL_MAX_MULT, ROSTER_CAP, RECRUIT_PRICE,
     ensureRecruitState, refreshDue, reroll, recruit, rerollCost, getState, generateBatch,
+    gradeOf, priceOf,
   };
 });

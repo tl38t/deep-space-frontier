@@ -22,6 +22,13 @@
   //    却管不住 assign 直派的人（实测容量 1 能派出 6 人，6 倍收益）。
   //    现在唯一权威 = member.assignment，编制上限由 Engine.Tech.squadCapacity 提供（科技解锁）。
 
+  // 新档开局配发（用户 2026-12-07 定稿）：3 名成员 + 2 艘「启程级」。
+  //   · makeMember 默认 pendingHull=true（全员待配船，**招人也不送船**）；
+  //   · defaultState 只给前 START_HULLS 人发舰并清标记，其余保持待配船。
+  const START_MEMBERS = 3;
+  const START_HULLS = 2;
+  const START_HULL_SHIP = "rookie_corvette";   // 启程级
+
   function defaultState(now, Data) {
     const rng = (window.NSK.Core.makeRng)((Math.random() * 4294967296) >>> 0);
     const map = Data.StarMap.generateStarMap(rng);   // 固定 207 节点全量星图
@@ -34,11 +41,13 @@
       if (Slim && Slim.adoptBaseline) Slim.adoptBaseline(map);
     } catch (e) { /* 瘦身模块缺失不影响开局 */ }
 
-    // 起始 6 名成员（名册上限 20，见 §13/§14）
+    // 起始 3 名成员（用户 2026-12-07 定：开局只给 3 人；名册上限仍为 20，见 §13/§14）
+    //   · 前 3 名同时是工资系统的免费名额（Engine.Wage.FREE_SLOTS=3）⇒ 开局零工资负担；
+    //   · 全员固定「启程级」rookie_corvette（不掷 星矛 分支），舰队实体只发 2 艘，第 3 人待配船。
     const members = [];
-    const usedNames = [];  // 起始 6 人也走名册去重（同名同姓在同一个军团里太假）
-    for (let i = 0; i < 6; i++) {
-      members.push(makeMember(Data, rng, "node_0", usedNames));
+    const usedNames = [];  // 起始 3 人也走名册去重（同名同姓在同一个军团里太假）
+    for (let i = 0; i < START_MEMBERS; i++) {
+      members.push(makeMember(Data, rng, "node_0", usedNames, null, START_HULL_SHIP));
     }
 
     // 势力任务板（每势力 1 个初始任务）
@@ -160,7 +169,8 @@
       reports: [
         { ts: now, title: "序章 · 拓荒启航", lines: [
           "边疆拓荒协议已激活，唯一舰基核心「" + baseIdentity.coreId + "」上线运行。",
-          "成员名册已就绪（名册上限 20）；演训舱完成部署，可驻舱按时间训练技能。",
+          "成员名册已就绪（起始 3 人 · 名册上限 20）；演训舱完成部署，可驻舱按时间训练技能。",
+          "舰队已配属 2 艘「启程级」；第 3 名成员暂无舰船 —— 在总装船坞造出启程级后到「舰队」页交付。",
           "可派遣成员采矿 / 勘探，或在行星部署采集装置持续产出（回星系回收）；母舰精炼与总装已可运转。",
           "升级舰基核心可解锁更大电网、更多工业槽与更高级舰种。",
         ] },
@@ -171,7 +181,7 @@
       pendingEvents: [],               // 待决事件（含 options / chain）→ 玩家在「日报」页决策
       scheduledEvents: [],             // 预约事件：[{uid,eventId,memberId,dueAt}]，到点转 pendingEvents（废弃海盗补给站-2）
       debuffs: [],                     // 临时减益：[{kind,memberId,mult,until}]，惰性判活，见 settle.debuffMultOf
-      counters: { builtShips: 0, doneJobs: 0, recruited: 6, delivered: 0 },
+      counters: { builtShips: 2, doneJobs: 0, recruited: 3, delivered: 0 },
       // 蓝图所有权（1 代同义，见 data/equipment.js bpKey）："equipment:<id>" 为装备，
       // 裸 shipId 为舰船。一次性解锁，解锁后该装备可无限制造。
       ownedBlueprints: [],
@@ -192,6 +202,28 @@
     const ME = (typeof window !== "undefined" && window.NSK && window.NSK.Engine)
       ? window.NSK.Engine.ModuleEvolution : null;
     if (ME && ME.ensure) ME.ensure(st);
+
+    // 舰队实体（2026-12-07 用户定稿）：开局只发 2 艘「启程级」，前 2 名成员各领一艘，
+    //   第 3 人 pendingHull=true 待配船（Fleet.ensure 不再自动补，Dispatch 拒绝其出征）。
+    //   走 Fleet.newShip 保证与 ensure 生成的船结构逐字段一致（id/name/status/enhancementLevel）。
+    const FleetE = (typeof window !== "undefined" && window.NSK && window.NSK.Engine)
+      ? window.NSK.Engine.Fleet : null;
+    const newHull = (mid) => (FleetE && FleetE.newShip)
+      ? FleetE.newShip(st, START_HULL_SHIP, mid)
+      : {
+        id: "s_" + Date.now().toString(36) + "_" + Math.floor(Math.random() * 1e9).toString(36),
+        shipId: START_HULL_SHIP, name: "启程级", status: "idle", nodeId: st.base.nodeId,
+        memberId: mid, enhancementLevel: 0,
+      };
+    for (let i = 0; i < st.members.length; i++) {
+      const m = st.members[i];
+      if (i < START_HULLS) {
+        const ship = newHull(m.id);
+        st.ships.push(ship);
+        m.shipUid = ship.id;
+        m.pendingHull = false;   // 已领舰（makeMember 默认待配船，见其字段注释）
+      }
+    }
 
     return st;
   }
@@ -387,7 +419,9 @@
   // usedNames（可选）：名册已有名字数组，用于同团去重（makeName 会就地追加本次结果）
   // state（可选，12-06 加）：只用于把「科研 HP / 植入体三围」乘区算进初始 hp 池。
   //   开局 defaultState 阶段 state 还不存在 → 传 null（那时也没有科研/植入体，口径等价）。
-  function makeMember(Data, rng, nodeId, usedNames, state) {
+  // fixedShipId（可选，12-07 加）：强制指定舰种，跳过随机（新档统一「启程级」用）。
+  //   招募仍走随机分支（不传此参），保持既有手感。
+  function makeMember(Data, rng, nodeId, usedNames, state, fixedShipId) {
     // 先随机性别（用户 12-01 拍板）：名字池（Data.Names 的 *F）与立绘（v1/reveal=女，v2/v4=男）都据此挑选。
     const gender = rng() < 0.5 ? "female" : "male";
     const pid = Data.Names.PERSONALITIES[Math.floor(rng() * Data.Names.PERSONALITIES.length)].id;
@@ -411,7 +445,7 @@
     const goals = Npc ? Npc.rollGoals(rng) : [];
     // 初始舰船：多数启程级，约 1/3 星矛级（绑定舰船 → hp 上限来自舰船）
     // 替换 7 抽象桩为具名舰后，默认落到 rookie_corvette(启程级)/raylight(雷光级 T1 驱逐)
-    const shipId = rng() < 0.34 ? "raylight" : "rifter";
+    const shipId = fixedShipId || (rng() < 0.34 ? "raylight" : "rifter");
     // 上限含防御技能容量：招募期成员尚未落库，用临时对象喂 maxHpOf（skills 已过 clampSkills 钳制）
     const hp = Data.Ships.maxHpOf({ shipId: shipId, skills: skills }, state || null);
     const name = Data.Names.makeName(rng, {
@@ -435,12 +469,19 @@
       assignment: null,                            // {type, nodeId, startedAt} 见 dispatch
       status: "idle",                              // idle | dispatched | traveling | repairing
       shipId: shipId,                              // 绑定舰船（EVE-IDLE 解耦名）
+      // 待配船（2026-12-07 用户定稿：**招人不送船**）：生成即无舰，true 为默认。
+      //   · 新档：defaultState 给前 START_HULLS 人发船后清 false，其余保持 true；
+      //   · 招募：候选/入职一律 true —— 玩家须在总装船坞造出舰船后到「舰队」页交付；
+      //   · Fleet.ensure 尊重此标记（不自动补船），Dispatch 拒绝其出征类派遣（驻舱不受限）。
+      pendingHull: true,
+      shipUid: null,                               // 舰队实体船 id（Fleet.ensure/assign 维护）
       hp: { shield: hp.shield, armor: hp.armor, structure: hp.structure }, // 上限 = 舰船三防
       fitted: { high: [], mid: [], low: [], rig: [] }, // 舰船装配：各槽存实例 uid（eq_<N>），实例本体在 state.equipInstances
       // ⚠️ 舰船强化等级不在成员上（2026-12-02 起）：真源 = state.ships[i].enhancementLevel，
       //    成员在 Fleet.ensure 里拿到船之后才有「当前驾驶船的强化等级」。见 Data.Ships.enhLevelOf。
       destroyed: false,
-      wage: 0,                                     // 星币/周期（初值占位，平衡数值待定）
+      wage: 0,                                     // 星币/周期（占位；统一日薪见 Engine.Wage.WAGE_PER_MEMBER）
+      salaryState: "paid",                         // paid | overdue（1 代同名字段；欠薪由 Engine.Wage 全团判定）
       merit: 0,                                    // 个人功勋（晋升/薪资档，映射待定）
       milestones: [],                              // 行为里程碑（称号/勋章 id 列表，见 Engine.Npc.MILESTONES）
       repUntil: 0,

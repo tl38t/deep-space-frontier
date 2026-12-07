@@ -99,6 +99,12 @@
     if (type === "mine" || type === "explore" || type === "combat" || type === "train" || type === "transport") {
       const nodeId = opts.nodeId || state.base.nodeId;
 
+      // 待配船门禁（2026-12-07）：成员生成/招募即无舰（招人不送船），出征前必须先有实体船。
+      //   驻舱（station）不走这里，所以无船成员仍可驻舱做后勤/制造岗。
+      if (m.pendingHull) {
+        return { ok: false, err: "该成员尚未配属舰船：请先在总装船坞生产舰船，再到「舰队」页交付" };
+      }
+
       // 战斗 = 唯一有门禁的派遣类型（2026-11-01）：
       //   ① 目标必须是星图上的具名据点（node.raid），普通采矿节点不能剿匪
       //   ② 该据点参战人数不得超过编制上限（Engine.Tech.squadCapacity）

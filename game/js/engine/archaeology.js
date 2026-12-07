@@ -29,6 +29,11 @@
   const Core = (typeof window !== "undefined" ? window.NSK.Core : null);
   const Settle = (typeof window !== "undefined" ? window.NSK.Engine ? window.NSK.Engine.Settle : null : null);
   const ShipEnh = (typeof window !== "undefined" && window.NSK.Engine) ? window.NSK.Engine.ShipEnhancement : null;
+  // 欠薪掉率乘区（2026-12-07）：只作用于考古「物品掉落概率」，不扰动 rng 消耗次数。
+  function _wageDrop(state) {
+    const W = (typeof window !== "undefined" && window.NSK.Engine) ? window.NSK.Engine.Wage : null;
+    return W ? W.dropChanceMult(state) : 1;
+  }
 
   // 考古评分：等级 + 热忱加成（major +0.6 / minor +0.2 等效等级）
   // state 可选：传了就把「潜能芯片 · 考古」的全团 +5 级算进去。
@@ -248,14 +253,17 @@
   //   coin → 按 profile.commonWeights 抽 1 件普通文物
   //   merit → 该档 lp 文物 1 件
   //   cargo → 按地点 cargoWeights 抽尺寸，发 special:货柜X（走 Cargo ID_MAP → cargo_X）
-  function resolveRegularYield(state, band, focusId, loc, fit, rng) {
+  function resolveRegularYield(state, band, focusId, loc, fit, rng, dropFactor) {
     const AC = _AC();
     if (!AC) return { chosen: "", found: [] };
+    const df = (typeof dropFactor === "number") ? dropFactor : 1;
     const weights = AC.FOCUS_WEIGHTS[focusId] || AC.FOCUS_WEIGHTS.salvage;
     const roll = rng();
-    let chosen = "cargo";
-    if (roll < weights.coin) chosen = "coin";
-    else if (roll < weights.coin + weights.merit) chosen = "merit";
+    // ★ 12-07 欠薪：三选一改「有概率落空」（阈值×df 后总和<1 则掉空），rng 消耗次数不变。
+    let chosen = "";
+    if (roll < weights.coin * df) chosen = "coin";
+    else if (roll < (weights.coin + weights.merit) * df) chosen = "merit";
+    else if (roll < (weights.coin + weights.merit + (weights.cargo != null ? weights.cargo : (1 - weights.coin - weights.merit))) * df) chosen = "cargo";
     const found = [];
     const tier = AC.tierOfBand(band);
     const arts = AC.artifactsOfTier(tier);
@@ -275,7 +283,7 @@
         A.artifacts[lp.id] = (A.artifacts[lp.id] || 0) + 1;
         found.push({ kind: "artifact", id: lp.id, name: lp.name, category: "lp" });
       }
-    } else {
+    } else if (chosen === "cargo") {
       const pick = weightedPick(loc.cargoWeights, rng);
       if (pick) {
         const resId = "cargo_" + pick.size;
@@ -300,10 +308,11 @@
   //      焦点三选一/校准/稀有）逐值不变；在线逐 tick 与离线一次结算共用本周期 rng，同核。
   const ARCH_SALVAGE_CARGO_CHANCE = 0.06;   // 1 代 ARCHAEOLOGY_SALVAGE_CARGO_CHANCE
   const ARCH_SALVAGE_CARGO_CAP = 0.5;       // 1 代 min(..., 0.5)
-  function resolveSalvageCargo(state, loc, fit, rng) {
+  function resolveSalvageCargo(state, loc, fit, rng, dropFactor) {
     const eff = (fit && fit.salvageEfficiency) || 0;
     if (!(eff > 0) || !loc) return null;
-    const chance = Math.min(ARCH_SALVAGE_CARGO_CHANCE * (1 + eff), ARCH_SALVAGE_CARGO_CAP);
+    const chance = Math.min(ARCH_SALVAGE_CARGO_CHANCE * (1 + eff), ARCH_SALVAGE_CARGO_CAP)
+      * ((typeof dropFactor === "number") ? dropFactor : 1);   // ★ 12-07 欠薪：掉率概率 ×df
     if (!(rng() < chance)) return null;
     const pick = weightedPick(loc.cargoWeights, rng);
     if (!pick) return null;
@@ -314,11 +323,12 @@
 
   // 校准材料（1 代 resolveArchaeologyCalibration 同式）：
   // 概率 = tier.calibrationRate × profile.calibrationMultiplier；数量 = tier.calibrationAmount
-  function resolveCalibration(state, band, focusId, rng) {
+  function resolveCalibration(state, band, focusId, rng, dropFactor) {
     const AC = _AC();
     if (!AC) return null;
     const tier = AC.tierConfig(band);
-    const rate = Math.min(0.99, tier.calibrationRate * AC.profileOf(focusId).calibrationMultiplier);
+    const rate = Math.min(0.99, tier.calibrationRate * AC.profileOf(focusId).calibrationMultiplier)
+      * ((typeof dropFactor === "number") ? dropFactor : 1);   // ★ 12-07 欠薪：掉率概率 ×df
     if (!(rng() < rate)) return null;
     const art = AC.artifactsOfTier(tier.tier).find(a => a.category === "calibration");
     if (!art) return null;
@@ -331,7 +341,7 @@
   // 稀有发现（1 代 resolveArchaeologyRare 同式）：每次成功最多一次。
   // rate = location.rareRate × decoderMul × rareShift × labMult，封顶 0.99；
   // 本作无脑插/军团/增强剂 rareShift 字段 → 后两者取 1（decoder 走装配）。
-  function resolveRare(state, band, loc, fit, rng, tier) {
+  function resolveRare(state, band, loc, fit, rng, tier, dropFactor) {
     const AC = _AC();
     if (!AC || !loc) return null;
     const decoderMul = 1 + ((fit && fit.archaeologyDecoder) || 0);
@@ -342,7 +352,8 @@
     // 植入体独特文物掉率乘区（1 代 archaeology.js:484 `implantUnique`，账号级）
     const IMP = _Imp();
     const impUnique = (IMP && state) ? (IMP.bonuses(state).archaeology.unique || 1) : 1;
-    const rate = Math.min(0.99, loc.rareRate * decoderMul * rareShift * impUnique);
+    const rate = Math.min(0.99, loc.rareRate * decoderMul * rareShift * impUnique)
+      * ((typeof dropFactor === "number") ? dropFactor : 1);   // ★ 12-07 欠薪：掉率概率 ×df
     if (!(rng() < rate)) return null;
     const rw = loc.rareWeights || {};
     const cats = [
@@ -481,8 +492,10 @@
       // 保留本作原有的星币/图纸/功勋直发（老档经济不倒退）
       // 打捞臂不放大星币：1 代 salvageEfficiency 只作用于被动货柜掉率（systems/archaeology.js:703-714），星币无此乘区。
       drops.credits = profile.credits(band);
-      if (profile.bpChance > 0 && rng() < profile.bpChance) drops.bp += profile.bp(band);
-      if (profile.repChance > 0 && rng() < profile.repChance) drops.rep += profile.rep(band);
+      // ★ 12-07 欠薪：图纸/功勋掉落概率 ×0.5（阈值乘因子，rng 消耗次数不变）。
+      const archDrop = _wageDrop(state);
+      if (profile.bpChance > 0 && rng() < profile.bpChance * archDrop) drops.bp += profile.bp(band);
+      if (profile.repChance > 0 && rng() < profile.repChance * archDrop) drops.rep += profile.rep(band);
       lines.push(m.name + " 在「" + body.name + "」完成「" + profile.name + "」遗址解析，获得 " + drops.credits + "⛁");
       if (drops.bp) lines.push("并寻获 " + drops.bp + " 份改装图纸（📐）。");
       if (drops.rep) lines.push("因英勇探勘获 " + drops.rep + " 🎖 功勋。");
@@ -491,14 +504,14 @@
       if (AC) {
         const loc = AC.locationOfBand(band);
         const tier = AC.tierOfBand(band);
-        const reg = resolveRegularYield(state, band, focusId, loc, fit, rng);
+        const reg = resolveRegularYield(state, band, focusId, loc, fit, rng, archDrop);
         drops.artifacts = reg.found.filter(x => x.kind === "artifact");
         drops.cargo = reg.found.filter(x => x.kind === "cargo");
-        drops.calibration = resolveCalibration(state, band, focusId, rng);
-        drops.rare = resolveRare(state, band, loc, fit, rng, tier);
+        drops.calibration = resolveCalibration(state, band, focusId, rng, archDrop);
+        drops.rare = resolveRare(state, band, loc, fit, rng, tier, archDrop);
         drops.probe = charge;
         // ★ 打捞臂被动货柜：最后掷，不扰动上面任何既有序列（1 代 archaeology.js:703 同位置）。
-        const salvCargo = resolveSalvageCargo(state, loc, fit, rng);
+        const salvCargo = resolveSalvageCargo(state, loc, fit, rng, archDrop);
         if (salvCargo) drops.cargo.push(salvCargo);
 
         const artNames = drops.artifacts.map(x => x.name).join("、");

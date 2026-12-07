@@ -28,6 +28,8 @@
 
   const Core = (typeof window !== "undefined" ? window.NSK.Core : null);
   const Data = (typeof window !== "undefined" ? window.NSK.Data : null);
+  // 工资 / 欠薪（2026-12-07）：产出乘区唯一出口，避免各引擎各写一份。
+  function _Wage() { return (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Wage : null; }
 
   // 弹药写回（2026-11-28，12-06 修正口径）：res.ammo_* 是**总量权威**，实例栈只是 T2 明细。
   //   · 扣减：res 一律按 used 扣；T2 明细按 ammoTier2（**数量**，from Combat.advance.ammoTier2）
@@ -804,6 +806,14 @@
     if (dt <= 0) return { dt: 0, produced: [], events: [] };
     const produced = [];
     const events = [];
+    // ★ 工资结算（2026-12-07）：24h 周期、全团一起判定。先扣薪/定欠薪态，再算本 tick 产出乘区。
+    //   dt<=0 已提前返回 —— 工资锚点靠 now 推进，不依赖 dt，故无产物空转时也不漏结算
+    //   （下次有 dt 的 settle 会用 now 追平所有到期周期，O(周期数)）。
+    const Wg = _Wage();
+    const wageResult = Wg ? Wg.settle(state, { now: now }) : null;
+    // 欠薪惩罚：全产出 ×0.5（采矿/采气/战斗星币/考古星币图纸功勋/货柜掉落）。
+    //   物品掉率概率 ×0.5 单独在各掉率出口接（dropChanceMult），两者不重复。
+    const wageOut = Wg ? Wg.outputMult(state) : 1;
     // 精通点：本 tick 的工业批次发点（`M.award` 在下方批次结算后调用）
     // ⚠️ 2026-11-01：原本这里还算过一个 masteryYield（combat 节点 +8% 赏金/级），
     //    但从未被使用 → 已删。该节点目前**未接线**，属待决策项，不是已完成功能。
@@ -861,7 +871,7 @@
           // 2026-12-01：副本肃清 LP → 功勋（1 代 currency:lp 原样），不再折星币
           if (dr.rep) state.res.lp = (state.res.lp || 0) + dr.rep;
           writeAmmoUsage(state, dr.ammoUsed, dr.ammoTier2);
-          if (dr.drops) for (const k in dr.drops) if (dr.drops[k] > 0) state.res[k] = (state.res[k] || 0) + dr.drops[k];
+          if (dr.drops) for (const k in dr.drops) if (dr.drops[k] > 0) state.res[k] = (state.res[k] || 0) + dr.drops[k] * wageOut;
           let dsLayers = null;
           // ★ 12-06：优先用引擎的三层终值；死亡空间折叠路径可能只有标量 → 退回旧口径
           // ★ 12-06：优先逐成员口径（每艘船各自血池）；死亡空间折叠路径可能只有聚合三层 → 退回旧口径
@@ -903,9 +913,9 @@
         const legacyHp = (state.combatWaveHp && state.combatWaveHp[nid]) || 0;
         const r = Combat.advance(state, nid, dt, legacyHp, focus);
         if (state.combatWaveHp && state.combatWaveHp[nid] !== undefined) delete state.combatWaveHp[nid];
-        if (r.credits) state.res.credits += r.credits;
+        if (r.credits) state.res.credits += r.credits * wageOut;
         // 2026-12-01：据点肃清 LP → 功勋（与星币分开两本账，1 代 currency:lp）
-        if (r.rep) state.res.lp = (state.res.lp || 0) + r.rep;
+        if (r.rep) state.res.lp = (state.res.lp || 0) + r.rep * wageOut;
         // ★ 2026-12-01 击坠声望：打谁掉谁的声望、对面涨（矩阵在 Engine.Faction.KILL_MATRIX）。
         //   走 r.repPoints（Combat.advance 按 acc.kills × band 舰级分值算出，在线离线同口径）。
         const Fn0 = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Faction : null;
@@ -933,13 +943,13 @@
         // 直接累加进 state.res（tactic:t1..t5、enc_*、deep_data_* 均已在 Resources.ALL 注册，读档安全）。
         if (r.drops) {
           for (const k in r.drops) {
-            state.res[k] = (state.res[k] || 0) + r.drops[k];
+            state.res[k] = (state.res[k] || 0) + r.drops[k] * wageOut;
           }
         }
         // 潜能芯片（1 代 combat.js:1179-1187，精英 3% / 首领 20%）：Combat 已把 kills 折成期望整数，
         // 这里只入账；「自动解码协议」开启时当场解码 —— 只解新掉落，不动存量（1 代同口径）。
         if (r.chipDrop > 0) {
-          state.res.chip_unknown = (state.res.chip_unknown || 0) + r.chipDrop;
+          state.res.chip_unknown = (state.res.chip_unknown || 0) + r.chipDrop * wageOut;
           const Cc = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Chips : null;
           if (Cc && Cc.isAutoEnabled && Cc.isAutoEnabled(state)) {
             for (let ci = 0; ci < r.chipDrop; ci++) Cc.decodeOne(state);
@@ -956,16 +966,20 @@
         const salvageEff = (Salvage && Salvage.efficiencyOf) ? Salvage.efficiencyOf(state, nid) : 0;
         if (Cargo && Cargo.drawKills && r.kills) {
           // ★ 12-04 精英难度：货柜掉率同吃 drop ×1.2（第六参；1 代 cargo.js:537 同口径）
+          // ★ 12-07 欠薪：物品掉率概率 ×0.5（第六参叠乘，与产出 ×0.5 为两个独立乘区）。
+          const wageDrop = Wg ? Wg.dropChanceMult(state) : 1;
           const got = Cargo.drawKills(state, r.kills, r.faction, Math.random, salvageEff,
-            (r.difficulty && r.difficulty.drop) ? r.difficulty.drop : 1);
+            ((r.difficulty && r.difficulty.drop) ? r.difficulty.drop : 1) * wageDrop);
           cargoGot = got.total || 0;
         }
         // ★ 2026-11-27 死亡空间密钥：据点精英/BOSS 按 1 代 ticketChances 各 5% 掉落。
         //   只从普通据点击坠产出（死亡空间内部不掉落，与 1 代 combat-render.js:1316 一致）。
         if (DS && DS.dropTickets && r.kills) {
           // ★ 12-04 精英难度：通行密钥同吃 drop ×1.2（第六参）
+          // ★ 12-07 欠薪：物品掉率概率 ×0.5（第六参叠乘）。
+          const wageDropTk = Wg ? Wg.dropChanceMult(state) : 1;
           const tk = DS.dropTickets(state, r.kills, r.faction, r.band, Math.random,
-            (r.difficulty && r.difficulty.drop) ? r.difficulty.drop : 1);
+            ((r.difficulty && r.difficulty.drop) ? r.difficulty.drop : 1) * wageDropTk);
           if (tk > 0) {
             const bt = state.battles[nid] || (state.battles[nid] = { waves: 0, credits: 0, rep: 0, lastTs: 0 });
             bt.dsTickets = (bt.dsTickets || 0) + tk;
@@ -1152,7 +1166,7 @@
         //   每成员每 tick 一次、成员数十级 ⇒ O(成员²) 常数级，§14.5「与离线时长无关」不破。
         const auraB = (Data && Data.Ships && Data.Ships.starMiningAuraOf) ? Data.Ships.starMiningAuraOf(state, a.nodeId) : null;
         const auraMult = 1 + ((auraB && auraB.bonus) || 0);
-        const y = BASE_MINE * skillBonusOf(state, m, mineKey) * abv * dt * ym * effLogi * fitEff * shipEff * bSpeed * (1 + bDouble + impDouble) * impCollect * techMining * adMult * debuffMult * auraMult;
+        const y = BASE_MINE * skillBonusOf(state, m, mineKey) * abv * dt * ym * effLogi * fitEff * shipEff * bSpeed * (1 + bDouble + impDouble) * impCollect * techMining * adMult * debuffMult * auraMult * wageOut;
         state.res[ore] = (state.res[ore] || 0) + y;
         // 记下此刻每秒产量与矿种，供事件奖励「N 分钟开采量」直接兑现（O(1)，不重推 abundance）。
         if (dt > 0) { m.lastMineRate = y / dt; m.lastMineOre = ore; }
@@ -1250,9 +1264,9 @@
               const res = Arch.cycle(state, m, ebody, focus, fit);
               // 探针停摆（cycle 内二次判定，double-check）：撤销进度并退还本周期燃料
               if (res.probeBlocked) { a.exploreProgress += 1; _setFuel(state, fuelPool); break; }
-              if (res.drops.credits) state.res.credits = (state.res.credits || 0) + res.drops.credits;
-              if (res.drops.bp) state.res.bp = (state.res.bp || 0) + res.drops.bp;
-              if (res.drops.rep) state.res.lp = (state.res.lp || 0) + res.drops.rep;
+              if (res.drops.credits) state.res.credits = (state.res.credits || 0) + res.drops.credits * wageOut;
+              if (res.drops.bp) state.res.bp = (state.res.bp || 0) + res.drops.bp * wageOut;
+              if (res.drops.rep) state.res.lp = (state.res.lp || 0) + res.drops.rep * wageOut;
               if (res.success) {
                 const band = ebody.band || 1;
                 // ★ S4 dataarch 科技（1 代 archExp 组）：考古经验 ×(1+Σ archExp)

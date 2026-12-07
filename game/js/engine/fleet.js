@@ -93,6 +93,9 @@
       if (ship && ship.memberId !== m.id) ship = null;
       // 2) 退一步：有没有别的一艘船记着这个主人（防止 shipUid 丢失但船还在）
       if (!ship) ship = state.ships.find(s => s && s.memberId === m.id) || null;
+      // 2.5) 待配船（2026-12-07）：新档第 3 人开局无舰（舰队只发 2 艘启程级）。
+      //      不自动补船，也不动 shipUid —— 由玩家在总装船坞造出后到「舰队」页交付（Fleet.assign 清标记）。
+      if (!ship && m.pendingHull) { m.shipUid = null; continue; }
       // 3) 都没有 → 初始配发一艘，舰种取成员当前 m.shipId（与迁移前行为完全一致）
       if (!ship) {
         ship = newShip(state, m.shipId, m.id);
@@ -106,6 +109,7 @@
       if (m.destroyed) ship.status = "lost";
       else if (ship.status === "lost") ship.status = "idle";
       m.shipUid = ship.id;
+      m.pendingHull = false;   // 有实体船即不处于「待配船」（含老档/迁移回来的船）
       // 旧档迁移（2026-12-02，幂等）：成员级强化等级搬到其驾驶的船上，随后删除成员字段。
       // 只在成员字段存在时动作；搬过一次后字段消失，再调 ensure 不会重复累加。
       if (typeof m.enhancementLevel === "number" && m.enhancementLevel > 0
@@ -192,13 +196,14 @@
     target.memberId = m.id;
     if (prev && prev.id !== m.id) {
       // 交换：原主人接走本成员的旧船（若本成员没有旧船则对方回库存）
-      if (myShip) { myShip.memberId = prev.id; prev.shipUid = myShip.id; prev.shipId = myShip.shipId; }
-      else { prev.shipUid = null; }
+      if (myShip) { myShip.memberId = prev.id; prev.shipUid = myShip.id; prev.shipId = myShip.shipId; prev.pendingHull = false; }
+      else { prev.shipUid = null; prev.pendingHull = true; }   // 对方换不到船 → 转「待配船」，ensure 不再自动补
     } else if (myShip) {
       myShip.memberId = null;   // 旧船回库存
     }
     m.shipUid = target.id;
     m.shipId = target.shipId;
+    m.pendingHull = false;   // 交付完成：解除「待配船」标记（新档第 3 人从此可出征）
     target.nodeId = state.base ? state.base.nodeId : target.nodeId;
 
     // 2) 三防按比例迁移 + 槽位溢出回收（先迁移 hp 再回收装备，顺序无关但都要做）

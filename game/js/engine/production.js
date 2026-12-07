@@ -459,7 +459,11 @@
     // 加速 = 耗时缩短 ⇒ 放分母。now 由 settle 传入，离线取结算时刻单点（与 1 代同口径）。
     const _adBuf = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.AdBuff : null;
     const adMult = (queueType === "smelt" && _adBuf) ? _adBuf.multiplier(state, now) : 1;
-    const effDur = (it) => it.dur / (pm * boosterSpeedFor(state, queueType, it) * adMult) * mm / (1 + smeltFit) * sf * labFit(it) / ((mfgQueues[queueType] && allMfg > 0) ? allMfg : 1) * ((queueType === "manufacture" || queueType === "equip") ? techManu : 1) * ((queueType === "manufacture" && it && it.outType === "ship") ? impShipFit : 1); // 棕化(pm<1)拉长；增强剂(逐队列项乘区)缩短；精通(mm<1)缩短；精炼泵缩短；驻舱技能缩短/无人拉长；研究加速缩短；1代材料科学·生产工程(制造队列÷)；科技树·柔性产线(manufacture)缩短；植入体·舰船制造精通缩短
+    // ★ 12-07 欠薪：工业效率减半 ⇒ 单批耗时 ×2（产出/成本等比，不产生小数件）。
+    //   走耗时侧而非产出侧：原料已在入队/续批时扣除，改产出会白耗原料；耗时翻倍等价于「单位时间产出 ×0.5」。
+    const _WgProd = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Wage : null;
+    const wageTime = (_WgProd && _WgProd.teamOverdue(state)) ? (1 / _WgProd.OUTPUT_MULT_OVERDUE) : 1;
+    const effDur = (it) => (it.dur / (pm * boosterSpeedFor(state, queueType, it) * adMult) * mm / (1 + smeltFit) * sf * labFit(it) / ((mfgQueues[queueType] && allMfg > 0) ? allMfg : 1) * ((queueType === "manufacture" || queueType === "equip") ? techManu : 1) * ((queueType === "manufacture" && it && it.outType === "ship") ? impShipFit : 1)) * wageTime; // 棕化(pm<1)拉长；增强剂(逐队列项乘区)缩短；精通(mm<1)缩短；精炼泵缩短；驻舱技能缩短/无人拉长；研究加速缩短；1代材料科学·生产工程(制造队列÷)；科技树·柔性产线(manufacture)缩短；植入体·舰船制造精通缩短；欠薪(×2)拉长
     // 增强剂双倍产出（冶炼/增幅剂）：取双倍概率；逐批确定性掷骰（派生 rng，避免在线/离线分歧）。
     const eff = (Booster && Booster.getEffectState) ? Booster.getEffectState(state) : null;
     // 植入体双生（冶炼 3% / 增强剂 3% 概率产出×2）：与增强剂同池相加，再统一掷一次骰。

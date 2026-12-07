@@ -2426,12 +2426,32 @@
       + '<h2>成员档案 <span class="members-count">' + state.members.length + ' / 20 在册</span></h2>'
       + '<small>生物识别记录 · 服役状态 · 专业能力</small></div>'
       + '<button class="sm members-recruit" data-act="recruit_hub">＋ 招募成员</button></div>';
+    // 工资状态栏（2026-12-07）：日薪 10 万/人、24h 周期、前 3 名免费名额、全团一起发薪。
+    if (Engine.Wage && state.members.length) {
+      const ws = Engine.Wage.snapshot(state);
+      const nextH = Math.max(0, Math.ceil((ws.nextAt - Date.now()) / 3600000));
+      const freeLabel = '免费名额 ' + ws.freeCount + '/' + ws.freeSlots;
+      const mainText = ws.overdue
+        ? '<b>欠薪中 · 全团产出与物品掉率减半</b>'
+        : (ws.payingCount === 0
+          ? '<b>薪资正常 · 免费名额内，暂无需发薪</b>'
+          : '<b>薪资正常 · 应付薪 ' + ws.payingCount + ' 人</b>');
+      html += '<div class="wage-bar' + (ws.overdue ? ' is-overdue' : '') + '">'
+        + '<span class="wage-bar-led"></span>'
+        + '<span class="wage-bar-main">' + mainText + '</span>'
+        + '<span class="wage-bar-meta">日薪 ◆' + fmt(ws.wagePerMember) + '/人 · ' + freeLabel
+        + (ws.due > 0 ? ' · 每期 ◆' + fmt(ws.due) : '')
+        + ' · 下次结算 ' + nextH + 'h</span>'
+        + (ws.overdue && ws.due > 0 ? '<button class="sm wage-pay" data-act="wage_pay">补发工资（◆' + fmt(ws.due) + '）</button>' : '')
+        + '</div>';
+    }
     if (!state.members.length) html += '<div class="members-empty"><b>暂无在册人员</b><span>前往招募中心建立第一份人员档案</span></div>';
     html += '<div class="member-grid">';
     for (const m of state.members) {
       const pers = Data.Names.personalityById(m.personalityId);
       const ship = Data.Ships.shipById(m.shipId);
-      const shipName = ship ? ship.name : "—";
+      // 待配船（2026-12-07）：新档第 3 人无实体舰，卡上直说，不显示舰种免得误导。
+      const shipName = m.pendingHull ? "未配舰船" : (ship ? ship.name : "—");
       // 派遣落点里的天体名（小行星带/行星/残骸），让成员卡直接看出「在哪采矿」
       const ab = (function () {
         if (!m.assignment || !m.assignment.bodyId) return null;
@@ -5250,8 +5270,8 @@
     if (!m) return;
     const pers = Data.Names.personalityById(m.personalityId);
     const ship = Data.Ships.shipById(m.shipId);
-    const shipName = ship ? ship.name : "—";
-    const shipClass = ship ? Data.Ships.shipClassName(m.shipId) : "";
+    const shipName = m.pendingHull ? "未配舰船（待交付）" : (ship ? ship.name : "—");
+    const shipClass = (m.pendingHull || !ship) ? "" : Data.Ships.shipClassName(m.shipId);
     const statusLabel = m.destroyed ? "阵亡" : m.assignment ? jobName(m.assignment.type, m.assignment) : "待命";
     const statusClass = m.destroyed ? "bad" : m.assignment ? "good" : "idle";
     const hpMax = Data.Ships.maxHpOf(m, state);
@@ -5280,6 +5300,11 @@
       ? esc(affinityFaction.name) + ' · 声望 ×' + Number(affinity.repMult || 1).toFixed(2) + ' · 收入 ×' + Number(affinity.creditMult || 1).toFixed(2) + ' · 突发成功率 +' + Math.round((affinity.urgentSuccess || 0) * 100) + '%'
       : "未登记势力亲和";
     const portraitUrl = npcPortraitUrl(m);
+    // 薪资状态（2026-12-07）：前 3 名免费名额 > 欠薪 > 已付薪，三档口径只在 Engine.Wage 一处。
+    const WageE = Engine.Wage;
+    const isFreeSlot = !!(WageE && WageE.isFreeAt && WageE.isFreeAt(state.members.indexOf(m)));
+    const wageCls = isFreeSlot ? "wage-free" : (WageE && WageE.isOverdue(m) ? "wage-overdue" : "wage-paid");
+    const wageText = isFreeSlot ? "免薪 · 军团前 3 名" : (WageE && WageE.isOverdue(m) ? "欠薪 · 产出减半" : "已付薪");
     const memberCode = String(m.id || "UNREGISTERED").replace(/^m_/, "").toUpperCase();
     const el = document.createElement("div");
     el.className = "wh-detail-mask npc-detail-mask";
@@ -5307,6 +5332,7 @@
       + '<div class="npc-fact"><span>招募来源</span><b>' + esc(m.origin || "未登记") + '</b></div>'
       + '<div class="npc-fact"><span>当前任务</span><b>' + esc(assignmentLabel) + '</b></div>'
       + '<div class="npc-fact"><span>绑定舰船</span><b>' + esc(shipName) + (shipClass ? ' · ' + esc(shipClass) : '') + '</b></div>'
+      + '<div class="npc-fact"><span>薪资状态</span><b class="' + wageCls + '">' + wageText + '</b></div>'
       + '<div class="npc-fact wide"><span>势力倾向</span><b>' + affinityText + '</b></div>'
       + '</div>'
       + '<div class="npc-biography">'
@@ -5385,8 +5411,9 @@
   function recruitCardHtml(m, index) {
     const pers = Data.Names.personalityById(m.personalityId);
     const ship = Data.Ships.shipById(m.shipId);
-    const shipName = ship ? ship.name : "—";
-    const shipClass = ship ? Data.Ships.shipClassName(m.shipId) : "";
+    // 招人不送船（2026-12-07）：候选一律无舰，签约后需自行生产并到「舰队」交付。
+    const shipName = m.pendingHull ? "不含舰船" : (ship ? ship.name : "—");
+    const shipClass = (m.pendingHull || !ship) ? "" : Data.Ships.shipClassName(m.shipId);
     const bs = m.backstory || {};
     const skCells = SKILL_KEYS.map(k => {
       const lv = Engine.Settle.levelOf(m.skills[k]);
@@ -5403,6 +5430,9 @@
       : "未登记势力亲和";
     const portraitUrl = npcPortraitUrl(m);
     const full = state.members.length >= 20;
+    // 招募价（D/C/B/A 分档，2026-12-07）：星币 + LP 双币，买不起时禁用。
+    const price = Engine.Recruit.priceOf(m);
+    const affordable = (state.res.credits || 0) >= price.credits && (state.res.lp || 0) >= price.lp;
     return '<div class="recruit-card">'
       + '<div class="rc-profile">'
       + '<aside class="rc-id-column">'
@@ -5427,8 +5457,9 @@
       + '<div class="sk-grid">' + skCells + '</div>'
       + '<div class="rc-actions">' + (full
         ? '<button class="sm" disabled>名册已满（20）</button>'
-        : '<button class="sm primary" data-act="recruit_pick:' + m.id + '">签约招募 · 免费</button>')
-      + '<span><i></i> 履历核验完成</span></div>'
+        : '<button class="sm primary" data-act="recruit_pick:' + m.id + '"' + (affordable ? '' : ' disabled') + '>'
+          + '签约招募 · ' + price.grade + ' 级 ◆' + fmt(price.credits) + ' + ' + fmt(price.lp) + ' LP</button>')
+      + '<span><i></i> 不含舰船 · 入职后需自行生产并交付</span></div>'
       + '</div>';
   }
 
@@ -5440,7 +5471,7 @@
       : '<div class="recruit-empty">当前无候选 · 等待 4 小时自然刷新，或花费星币换一批。</div>';
     const remainMs = Math.max(0, rs.nextFreeAt - Date.now());
     return '<div class="recruit-topbar">'
-      + '<div class="recruit-heading"><span>CANDIDATE REVIEW / 星疆人员征募</span><b>候选档案审阅</b><small>核对履历、特质与技能，选择新成员加入军团</small></div>'
+      + '<div class="recruit-heading"><span>CANDIDATE REVIEW / 星疆人员征募</span><b>候选档案审阅</b><small>核对履历、特质与技能，选择新成员加入军团 · 招募<b>不含舰船</b>，入职后须自行生产并到「舰队」交付</small></div>'
       + '<div class="recruit-metrics">'
       + '<span><small>本轮候选</small><b>' + rs.candidates.length + ' <i>份档案</i></b></span>'
       + '<span><small>成员名册</small><b>' + rs.rosterCount + '<i> / ' + rs.rosterCap + '</i></b></span>'
@@ -6145,12 +6176,22 @@
       });
       return;
     }
+    else if (cmd === "wage_pay") {
+      if (!Engine.Wage) return;
+      const r = Engine.Wage.payNow(state, { now: Date.now() });
+      if (r.ok) { toast("已补发全团工资 ◆" + fmt(r.paid) + " · 产出恢复"); renderView(); }
+      else toast("星币不足，无法补发（需 ◆" + fmt(r.due) + "）");
+    }
     else if (cmd === "recruit_hub") { openRecruitHub(); }
     else if (cmd === "recruit_pick") {
       if (!Engine.Recruit) return;
       const r = Engine.Recruit.recruit(state, a);
-      if (r.ok) { toast("已招募 " + r.member.name); refreshRecruitHubBody(); }
+      if (r.ok) {
+        toast("已招募 " + r.member.name + " · 支付 ◆" + fmt(r.price.credits) + " + " + fmt(r.price.lp) + " LP · 未配舰船");
+        refreshRecruitHubBody();
+      }
       else if (r.reason === "roster-full") toast("名册已满（20）");
+      else if (r.reason === "insufficient") toast("星币 / LP 不足：" + r.price.grade + " 级需 ◆" + fmt(r.price.credits) + " + " + fmt(r.price.lp) + " LP");
     }
     else if (cmd === "recruit_reroll") {
       if (!Engine.Recruit) return;

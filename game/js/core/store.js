@@ -368,7 +368,11 @@
       if (!m.skills) m.skills = {};
       for (const k of SKILL_KEYS) if (typeof m.skills[k] !== "number") m.skills[k] = 0;
       if (!m.shipId) m.shipId = "rookie_corvette";
+      // 待配船标记（2026-12-07）：老档一律 false（每人都有船，Fleet.ensure 原有补船行为不变）。
+      if (m.pendingHull === undefined) m.pendingHull = false;
       if (m.wage === undefined) m.wage = 0;
+      // 欠薪状态：1 代同名字段 paid|overdue；老档缺省 paid（工资刚恢复，不追溯旧档欠薪）。
+      if (m.salaryState !== "paid" && m.salaryState !== "overdue") m.salaryState = "paid";
       if (m.merit === undefined) m.merit = 0;
       if (!m.hp) {
         // 用 maxHpOf 而非 maxHp：缺失 hp 的旧档也应按「舰船 + 防御技能容量」建池，
