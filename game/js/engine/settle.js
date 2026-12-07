@@ -86,7 +86,19 @@
   const BASE_MINE = 0.5;         // 矿石基础速率 /秒（abundance=1, lv=0）
   // ① 异地采集衰减（考古版）：远处遗址解析周期放大的下限。jobEfficiency 在远距可趋近 0，
   //   其倒数会发散，故用 max(FLOOR, je) 兜底；FLOOR=0.4 ⇒ 最远解析周期 ≤ 2.5×。
-  const ARCH_HOP_FLOOR = 0.4;
+  // ★ 2026-12-07 10:53 用户裁决：考古基础周期按 1 代 30/60/120/180/300s **减半**。
+  //   1 代 band I–V = 30/60/120/180/300s（js/data/archaeology.js:9-13 site.time）→ 15/30/60/90/150s。
+  //   残骸天体 makeDerelict 带 band 字段（starmap.js:270），结算与 UI 都从它取。
+  const ARCH_PERIOD_BY_BAND = { 1: 15, 2: 30, 3: 60, 4: 90, 5: 150 };
+  const ARCH_FUEL_MULT = 40;
+  const ARCH_HOP_FLOOR = 0.4;   // 异地物流效率下限（周期 ÷ 该值，最远解析周期 ≤ 2.5×）
+  // ★ 2026-12-07 燃油标定（用户裁决）：考古装备补 archFuelCost 后，每周期油耗 ×40
+  //   ⇒ 单位时间上考古 = 战斗的 1/2（120s 周期 ÷ 3s 齐射 = 40；同级装备油耗考古=战斗×1/2）。
+  // ★ 2026-12-07 10:53：用户裁决「回调」——撤销动态归一，恢复固定系数 ARCH_FUEL_MULT=40。
+  //   同时考古基础周期按 1 代 band 分档 30/60/120/180/300s **减半** → 15/30/60/90/150s
+  //   （ARCH_PERIOD_BY_BAND）。两级改动叠加后单位时间油耗不再是战斗 1/2，见每周期油耗表。
+  //   跃迁基础油耗 ×200（用户定）；只作用于扣费与显示，不改星图 edge.fuelCost（写进存档格式）。
+  const WARP_FUEL_MULT = 200;
   // 经验速率（每技能 /秒，MVP 周五落地提案值，待标定）。train = 演训 dispatch，增长所选技能。
   // 2026-10-30 调慢：原值约 ×10 会导致 1 分钟内冲到 Lv5、半小时破 Lv10；
   //   现约 ÷10，使「试玩周期可见成长但不瞬满」——Lv5 约需 6~9 分钟专注（含专精 passion），Lv10 约需 17~25 分钟。
@@ -112,12 +124,13 @@
   function archXpForBand(band) { return ARCH_XP_BY_BAND[band] || ARCH_XP_BY_BAND[1]; }
 
   // 遗址解析周期（秒）：结算主循环与 UI 浮层共用同一公式，禁止在 UI 复制第二份（避免数值漂移）。
-  // 乘区顺序与 1 代一致：基础 120s × 装配缩短 × 科技 ÷ 增强剂 × 异地物流衰减。
-  function archaeologyPeriod(state, m, nodeId) {
+  // 乘区顺序与 1 代一致：基础周期(按 band 15/30/60/90/150s) × 装配缩短 × 科技 ÷ 增强剂 × 异地物流衰减。
+  function archaeologyPeriod(state, m, nodeId, band) {
     const Arch = (typeof window !== "undefined" && window.NSK && window.NSK.Engine && window.NSK.Engine.Archaeology) || null;
     const cycRed = Arch ? Arch.cycleReduction(m, state) : 0;
     // 1 代原式：分析仪 0.50 + rig 无封顶，总封顶 0.95（cycleReduction 已封顶，此处不再压 0.50）
-    let period = 120 * (1 - Math.min(0.95, cycRed));
+    const base = ARCH_PERIOD_BY_BAND[band] || ARCH_PERIOD_BY_BAND[1];
+    let period = base * (1 - Math.min(0.95, cycRed));
     if (Arch && Arch.archResearchMult) period /= Arch.archResearchMult(state);
     const Booster = (typeof window !== "undefined" && window.NSK && window.NSK.Engine && window.NSK.Engine.Booster) || null;
     const bEff = (Booster && Booster.getEffectState) ? Booster.getEffectState(state) : null;
@@ -459,9 +472,14 @@
     if (!edge) return { ok: false, err: "无直达航线" };
     const node = Data.StarMap.nodeById(state.starMap, toNodeId);
     if (node && node.trialOpen === false) return { ok: false, err: "该星域试玩期未开放" };
-    const T = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Tech : null;
+    const E = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine : null;
+    const T = E ? E.Tech : null;
     const fuelMult = (T && T.fuelMult) ? T.fuelMult(state) : 1;
-    const need = edge.fuelCost * fuelMult;   // 科技树·跃迁增效：校验与扣减同一值（电容管理只减战斗燃料，不影响跃迁 warpFuel）
+    // 维修整备岗的制造等级降跃迁油耗（2026-12-07）；校验与扣减共用 need 一个值。
+    // 战斗 / 考古 / 死亡空间燃油不接这里：已归电容管理，避免双源。
+    const R = E ? E.Repair : null;
+    const save = (R && R.fuelSaveOf) ? R.fuelSaveOf(state) : 0;
+    const need = edge.fuelCost * WARP_FUEL_MULT * fuelMult * (1 - save);
     if (state.base.fuel < need) return { ok: false, err: "燃料不足" };
     _setFuel(state, state.base.fuel - need);
     state.base.nodeId = toNodeId;
@@ -761,15 +779,23 @@
     return Math.max(0, shipMult - saving);
   }
 
-  // 考古每周期燃料（对回 1 代 getArchaeologyFuelCostState：baseFuel = Σ上场装备 combat.fuelCost，
-  //   × 船体燃料效率 × 考古燃料效率改装件 × 电容折扣）。后两项效率暂无字段 → 1.0 占位，留接口。
+  // 考古每周期燃料（对回 1 代 getArchaeologyFuelCostState：baseFuel = Σ上场装备油耗，
+  //   × 船体燃料效率 × 考古燃料效率改装件 × 电容折扣）。
+  //   ★ 2026-12-07：1 代考古装备只有 bonuses 无 fuelCost ⇒ 考古免费；用户裁决「按同级战斗装备标定油耗」，
+  //     故 47 件考古装备补独立字段 archFuelCost（见 equipment.js ARCH_FUEL_BY_SLOT）。混装战斗装备按 combat.fuelCost 计入。
+  //   ★ 固定系数 ARCH_FUEL_MULT=40（用户 10:53「回调」撤销动态归一后恢复）：同级考古套油耗 = 同级战斗套的 1/2，
+  //     ×40 ÷ 原 120s 周期 = 战斗每秒的 1/2。现周期按 band 减半为 15~150s，单位时间比值随之变化。
+  //   ★ 维修整备岗制造折减接考古（用户定「四类全接」），与电容叠乘。
   function archaeologyFuelCost(state, m) {
-    const Combat = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Combat : null;
-    const baseFuel = Combat && Combat.fittedFuelCost ? Combat.fittedFuelCost(m, state) : 0;
+    const Eng = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine : null;
+    const Combat = Eng && Eng.Combat;
+    const baseFuel = Combat && Combat.fittedArchFuelCost ? Combat.fittedArchFuelCost(m, state) : 0;
     const eff = fuelEfficiencyMult(state, m);
     const capLv = skillLvOf(state, m, "capacitor");   // xp=0 → Lv1（Lv1 电容即有 2% 折扣，对回 1 代）
     const capMult = 1 / (1 + capLv * 0.02);   // 1 代 selectors.js:2671：电容管理降燃料消耗 2%/级，战斗+考古通用
-    return baseFuel * eff * capMult;
+    const R = Eng && Eng.Repair;
+    const save = (R && R.fuelSaveOf) ? R.fuelSaveOf(state) : 0;
+    return baseFuel * ARCH_FUEL_MULT * eff * capMult * (1 - save);
   }
 
   function settle(state, now) {
@@ -1187,9 +1213,9 @@
       } else if (a.type === "explore" && node) {
         // 残骸场考古周期：统一走 archaeologyPeriod()（浮层预览同一公式，避免两处漂移）。
         const Arch = (window.NSK && window.NSK.Engine && window.NSK.Engine.Archaeology) || null;
-        const period = archaeologyPeriod(state, m, a.nodeId);
-        a.exploreProgress += dt / period;
         const ebody = Dispatch.bodyById ? Dispatch.bodyById(state.starMap, a.nodeId, a.bodyId) : null;
+        const period = archaeologyPeriod(state, m, a.nodeId, ebody && ebody.band);
+        a.exploreProgress += dt / period;
         if (ebody && ebody.kind === "derelict") {
           // —— 残骸场考古（焦点自选）：每个遗址周期按焦点算成功率/掉落/反噬（含船体损伤）——
           // 1 代 fidelity：经验按「每次成功解析周期」发固定 xp（ARCH_XP_BY_BAND[band]，1 代 site.xp 真值），
@@ -1291,9 +1317,16 @@
       } else if (a.type === "station") {
         // 驻舱（2026-11-01，用户定「驻舱不涨技能」）：**只有演训舱按时间涨经验** ——
         // 全游戏唯一「不产出也涨」的通道，玩家付的是一个人力。
-        // 其余舱段（精炼环/总装船坞/科研舱/指挥塔/泊位/仓储/能源）驻着**不涨**：
+        // 其余舱段（精炼环/总装船坞/科研舱/指挥塔/仓储/能源）驻着**不涨**：
         // 工业经验只在「真的产出一批」时结算（见 production.js → Settle.grantBatchXp）。
-        if (a.slotType === "habitat" && a.trainSkill && a.trainSkill !== "train" && m.skills && m.skills[a.trainSkill] !== undefined) {
+        // ★ 2026-12-07 破例：舰队泊位两个岗位按各自技能涨经验 —— 物流补偿额度由驾驶决定、
+        //   燃料折减由制造决定；若驻泊位不长技能，新人会永远停在 L1，机制死锁。
+        if (a.slotType === "dock") {
+          const sk = (a.duty === "logistics") ? "piloting" : "manufacture";
+          if (m.skills && m.skills[sk] !== undefined) {
+            m.skills[sk] = (m.skills[sk] || 0) + XP_RATE[sk] * dt * passionMult(m, sk) * xpMultOf(state, m, sk);
+          }
+        } else if (a.slotType === "habitat" && a.trainSkill && a.trainSkill !== "train" && m.skills && m.skills[a.trainSkill] !== undefined) {
           const sk = a.trainSkill;
           // 开罗化成套「指挥演训所」：演训经验 ×组合乘区（运行时生效，不烘进队列）。
           const BX = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Base : (typeof Base !== "undefined" ? Base : null);
@@ -1479,6 +1512,6 @@
     MINING_XP_RATE, GAS_XP_RATE, miningXpRate,
     ARCH_XP_BY_BAND, archXpForBand,
     COMBAT_VOLLEY_XP, COMBAT_DEF_XP, COMBAT_INTENSITY_BY_BAND, combatIntensity, grantCombatSkillXp,
-    fuelEfficiencyMult, archaeologyFuelCost, archaeologyPeriod,
+    fuelEfficiencyMult, archaeologyFuelCost, archaeologyPeriod, ARCH_PERIOD_BY_BAND, ARCH_FUEL_MULT, WARP_FUEL_MULT,
   };
 });

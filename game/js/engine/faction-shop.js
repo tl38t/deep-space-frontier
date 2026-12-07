@@ -78,7 +78,8 @@
     return String(value);
   }
 
-  // 装备加成 → 一行中文（|v|<1 视为比例，其余视为绝对值；hitBonus 10 这类不能乘 100）
+  // 装备加成 → 一行中文。2026-12-07：改用 Data.Equipment 的共用口径，
+  // 不再自己猜「|v|<1 才算百分比」（1.2 其实是 +120%，旧写法会显示成 +1.2）。
   function eqDesc(eq) {
     const Eq = EqData();
     const labels = (Eq && Eq.BONUS_LABELS) || {};
@@ -86,9 +87,9 @@
     const out = [];
     for (const k in b) {
       const v = b[k];
-      let txt;
-      if (typeof v === "number") txt = (Math.abs(v) < 1 ? (v > 0 ? "+" : "") + (v * 100).toFixed(0) + "%" : (v > 0 ? "+" : "") + v);
-      else txt = String(v);
+      const txt = (typeof v !== "number") ? String(v)
+        : ((Eq && Eq.bonusTextOf) ? Eq.bonusTextOf(k, v)
+          : ((Math.abs(v) < 1 ? (v > 0 ? "+" : "") + (v * 100).toFixed(0) + "%" : (v > 0 ? "+" : "") + v)));
       out.push((labels[k] || k) + " " + txt);
     }
     return out.join(" · ") || (EQ_CAT_NAME[eq && eq.cat] || "装备");

@@ -50,8 +50,8 @@
     archaeology: "🏺", mining: "⛏", gas: "💨", combat: "⚔",
     repair: "🔧", salvage: "🪝", shield: "🛡", industry: "⚙",
   };
-  // 绝对值型加成（其余 bonuses 一律按比例 ×100 显示成百分比）
-  const ABS_BONUS_KEYS = { archaeologyScan: 1 };
+  // 绝对值型加成的判断表已收编到 Data.Equipment.ABS_BONUS_KEYS（2026-12-07），
+  // 装配页不再自带一份，避免新增键时与配方弹窗/物品卡显示分裂。
 
   let deps = null;          // { getState, toast, onChanged }
   let openMemberId = null;
@@ -80,14 +80,16 @@
       return "恢复" + tgt + " " + (Number(eq.combat.amount) || 0);
     }
     if (eq.bonuses) {
-      const labels = (D().Equipment && D().Equipment.BONUS_LABELS) || {};
+      const EqD = D().Equipment || {};
+      const labels = EqD.BONUS_LABELS || {};
+      const fmt = EqD.bonusTextOf || function (k, v) { return "+" + Math.round((Number(v) || 0) * 100) + "%"; };
       for (const k in eq.bonuses) {
         const v = Number(eq.bonuses[k]) || 0;
         if (!v) continue;
         const label = labels[k] || k;
-        // 扫描强度是绝对值（+5 / +8），其余是比例（0.05 → +5%）。
+        // 绝对值/百分比口径现在只由 Data.Equipment.bonusTextOf 决定（见文件头）。
         // ⚠️ 1 代这里一律 ×100，绝对值型键会显示成 +500%，移植时已修正。
-        return ABS_BONUS_KEYS[k] ? label + " +" + v : label + " +" + Math.round(v * 100) + "%";
+        return label + " " + fmt(k, v);
       }
     }
     return "";

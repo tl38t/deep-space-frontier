@@ -124,6 +124,8 @@
       slotId: slotId, type: instType,
       // 科研舱双子页签：效率研究（默认）/ 图纸合成。总装船坞沿用 component/ship。
       tab: instType === "manufacture" ? "component" : instType === "invent" ? "study" : null,
+      shipLine: null,         // 造船子页签当前「线」（null = 默认护盾激光系；照 1 代 SHIP_ASSEMBLY_LINES）
+      compClass: null,        // 部件子页签当前舰级（null = 默认护卫部件；照 1 代 SHIP_COMPONENT_CLASSES）
       boosterCat: null,       // 反应实验室当前分类（null = 取第一个有配方的分类）
       equipCat: null,         // 制造车间当前分类（高槽/中槽/低槽/改装件）
       equipSub: null,         // 制造车间二级子标签（功能类别 / 改装件系列；null = 「全部」）
@@ -648,6 +650,34 @@
             + '</div>';
         }).join("")
       : '<div class="wb-detail-empty">该配方无需材料</div>';
+    // ★ 舰船预览（2026-12-07）：属性面板照 1 代 renderShipAttributes 的口径（ship-attr-display），
+    //   加成文案走 Data.Ships.shipBonusLinesOf（1 代 manufacturing-render.js:214-225 逐值移植）。
+    //   3D 区暂留占位：1 代真 3D 依赖 ES module + importmap + three.js，实测 file:// 无
+    //   --allow-file-access-from-files 时会被 CORS 拦掉，与本作「双击 index.html 可玩」冲突，
+    //   待 1 代 3D 更新定稿后再接（路线已定：真 3D）。
+    let shipPreviewHtml = "";
+    if (isShipTab() && cur.recipeId) {
+      const Sd = Data().Ships;
+      const sd = Sd.shipById(cur.recipeId);
+      if (sd) {
+        const hp = sd.hp || {};
+        const rows = [
+          ["舰级", Sd.shipClassName(sd.id)], ["定位", Sd.shipRoleOf(sd.id)],
+          ["护盾", hp.shield || 0], ["装甲", hp.armor || 0],
+          ["结构", hp.structure || 0], ["总血量", (hp.shield || 0) + (hp.armor || 0) + (hp.structure || 0)],
+          ["闪避", sd.dodge || 0], ["槽位", sd.slots || 0],
+          ["燃料效率", Math.round((sd.fuelEfficiency || 1) * 100) + "%"]
+        ];
+        const bonus = Sd.shipBonusLinesOf ? Sd.shipBonusLinesOf(sd.id) : [];
+        shipPreviewHtml = '<div class="wb-sec">舰船属性</div>'
+          + '<div class="wb-ship-attrs">' + rows.map(function (r) {
+              return '<div class="wb-ship-attr"><span>' + CTX.esc(r[0]) + '</span><b>' + CTX.esc(r[1]) + '</b></div>';
+            }).join("") + '</div>'
+          + '<div class="wb-ship-bonus">加成：' + CTX.esc(bonus.join(" · ") || "—") + '</div>'
+          + '<div class="wb-sec">3D 预览</div>'
+          + '<div class="wb-3d-ph">3D 预览 · 待接入</div>';
+      }
+    }
     // ★ 舰体固有特性（2026-11-30）：造船页签选中船时显示。
     //   1 代 ui/manufacturing-render.js:226 同位置同文案；不做这块，属性面板就等于在撒谎
     //   （战斗里真吃偏导护盾/应激装甲/结构过载，界面上却一个字不提）。
@@ -661,8 +691,26 @@
           + '<span>' + CTX.esc(tr.description || '') + '</span></div>';
       }
     }
+    // ★ 装备属性（2026-12-07）：制造装备页选中成品时显示「造出来的是什么」。
+    //   与仓库物品卡共用 Data.Equipment.statLinesOf，口径只有数据层一份。
+    //   弹药/燃料/探针走独立配方表，recipeId 不是装备 id，必须排除。
+    let attrHtml = "";
+    if (cur.type === "equip" && cur.tab !== "dismantle" && cur.recipeId
+        && !ammoRecipe(cur.recipeId) && !fuelRecipe(cur.recipeId) && !probeDef(cur.recipeId)) {
+      const EqD = Data().Equipment;
+      const eq = EqD && EqD.byId ? EqD.byId(cur.recipeId) : null;
+      const lines = eq && EqD.statLinesOf ? EqD.statLinesOf(eq) : [];
+      if (lines.length) {
+        attrHtml = '<div class="wb-sec">装备属性</div><div class="wb-attrs">'
+          + lines.map(function (l) {
+              return '<div class="wb-attr-row"><span>' + CTX.esc(l.label) + '</span><b>' + CTX.esc(l.value) + '</b></div>';
+            }).join("") + '</div>';
+      }
+    }
     return '<div class="wb-detail-title">' + CTX.esc(outName) + '</div>'
+      + shipPreviewHtml
       + traitHtml
+      + attrHtml
       + '<div class="wb-sec">制造材料</div>'
       + '<div class="wb-mats">' + mats + '</div>'
       + '<div class="wb-detail-foot">' + dur + ' · 最多制造 <b>' + mx + '</b> 批</div>'
@@ -680,7 +728,7 @@
   // 与各分类/页签筛选口径天然一致，无需另算一份。
   function rdRecipeIds() {
     if (!cur || !cur.overlay) return [];
-    return [].map.call(cur.overlay.querySelectorAll(".wb-recipe[data-act^='workbench:sel:']"), function (n) {
+    return [].map.call(cur.overlay.querySelectorAll(".wb-recipe[data-act^='workbench:sel:'], .wsc-card[data-act^='workbench:sel:']"), function (n) {
       return (n.getAttribute("data-act") || "").slice("workbench:sel:".length);
     });
   }
@@ -745,7 +793,7 @@
     const panel = cur.overlay && cur.overlay.querySelector(".wb-panel");
     if (panel) {
       const prefix = "workbench:sel:";
-      panel.querySelectorAll(".wb-recipe[data-act^='workbench:sel:']").forEach(function (node) {
+      panel.querySelectorAll(".wb-recipe[data-act^='workbench:sel:'], .wsc-card[data-act^='workbench:sel:']").forEach(function (node) {
         node.classList.toggle("sel", (node.getAttribute("data-act") || "").slice(prefix.length) === cur.recipeId);
       });
     }
@@ -1092,8 +1140,12 @@
     if (isModule()) return moduleCards();
     const st = state();
     const durMult = Base().queueDurationMultiplier(st, cur.type);
-    const R = recipeTable();
-    if (!R.length) return '<div class="wb-empty">该舱段暂无可生产配方。</div>';
+    const all = recipeTable();
+    if (!all.length) return '<div class="wb-empty">该舱段暂无可生产配方。</div>';
+    // 部件页按舰级筛选（1 代 componentClassTabs）；其余页签保持全量。
+    const cls = isComponentTab() ? compClassId() : "all";
+    const R = cls === "all" ? all : all.filter(function (r) { return Data().Recipes.componentClassOf(r) === cls; });
+    if (!R.length) return '<div class="wsc-empty">该舰级暂无部件配方。</div>';
     return R.map(function (r) {
       const adjDur = Math.round(r.dur * durMult * 10) / 10;
       const durTxt = (durMult < 0.995 ? r.dur + "s → " : "") + adjDur + "s / 批";
@@ -1236,16 +1288,86 @@
     return h;
   }
 
+  function isShipTab() { return !!cur && cur.type === "manufacture" && cur.tab === "ship"; }
+  // 当前线：null = 1 代默认护盾激光系（selectors.js:1486 shipAsmLine 默认 shield_laser）。
+  function shipLineId() {
+    const S = Data().Ships;
+    return (cur && cur.shipLine) || (S && S.SHIP_LINES && S.SHIP_LINES[0].id) || "all";
+  }
+  // 六线标签条（照 1 代 shipeng-asm-line-tabs）：计数与归线全走 Data.Ships，UI 不另写舰名表。
+  function shipLineBar() {
+    const S = Data().Ships;
+    if (!isShipTab() || !S.SHIP_LINES) return "";
+    const ships = Object.values(S.SHIPS);
+    const sel = shipLineId();
+    let h = '<div class="wsc-tabs"><span class="wsc-tab' + (sel === "all" ? " on" : "")
+      + '" data-act="workbench:shipline:all">全部<small>' + ships.length + '</small></span>';
+    S.SHIP_LINES.forEach(function (l) {
+      const n = ships.filter(function (s) { return S.shipLineOf(s.id) === l.id; }).length;
+      if (!n) return;
+      h += '<span class="wsc-tab' + (sel === l.id ? " on" : "") + '" data-act="workbench:shipline:' + l.id + '">'
+        + CTX.esc(l.name) + '<small>' + n + '</small></span>';
+    });
+    return h + '</div>';
+  }
+  // 造船卡：照 1 代 renderShipAsmGrid 的三层结构（role → 舰名 → 等级/耗时 + 状态）+ 锁定角标 + 选中高亮。
+  // 状态四档照 1 代：可建造 / 材料不足 / 需蓝图 / 核心 Lv 未达；门禁判定复用 cardState() 唯一出口。
   function shipCards() {
     const st = state();
+    const S = Data().Ships;
     const durMult = Base().queueDurationMultiplier(st, "manufacture");
-    const ships = Object.values(Data().Ships.SHIPS).sort((a, b) => Data().Ships.shipClassOf(a.id) - Data().Ships.shipClassOf(b.id) || a.bodyLevelReq - b.bodyLevelReq);
+    const line = shipLineId();
+    const ships = Object.values(S.SHIPS).filter(function (s) {
+      return line === "all" || S.shipLineOf(s.id) === line;
+    }).sort(function (a, b) { return S.shipClassOf(a.id) - S.shipClassOf(b.id) || a.bodyLevelReq - b.bodyLevelReq; });
+    if (!ships.length) return '<div class="wsc-empty">该系列暂无舰船</div>';
     return ships.map(function (s) {
-      const adjDur = Math.round(s.buildTime * durMult);
+      const c = cardState(s.id);
+      let status, statusCls, locked;
+      if (!c.gateOk) {
+        locked = true;
+        const isBp = /蓝图/.test(c.gateText || "");
+        status = c.gateText || "锁定";
+        statusCls = isBp ? "lock" : "lvl";
+      } else if (!c.can) { status = "材料不足"; statusCls = "short"; locked = false; }
+      else { status = "可建造"; statusCls = "can"; locked = false; }
+      const roleCls = line === "archaeology" ? "arch" : line === "industrial" ? "ind" : line === "special" ? "sp" : "";
       const IM = (Data() && Data().IconMap) ? Data().IconMap : null;
-      const cls = Data().Ships.shipClassOf ? Data().Ships.shipClassOf(s.id) : 1;
-      return recipeCardHTML(s.id, s.name, 1, iconOf(IM ? IM.forShip(s.name, cls) : null), adjDur + "s / 艘");
+      const ico = iconOf(IM ? IM.forShip(s.name, S.shipClassOf(s.id)) : null);
+      const adjDur = Math.round(s.buildTime * durMult);
+      return '<button class="wsc-card' + (cur.recipeId === s.id ? " on" : "") + (locked ? " locked" : "") + '"'
+        + ' data-act="workbench:sel:' + s.id + '" data-own-id="' + s.id + '" data-status="' + statusCls + '" data-locked="' + (locked ? 1 : 0) + '">'
+        + (locked ? '<span class="wsc-icon-lock">🔒</span>' : "")
+        + '<div class="wsc-top"><span>' + CTX.esc(S.shipClassName(s.id)) + '</span>'
+        + '<span class="wsc-role ' + roleCls + '">' + CTX.esc(S.shipRoleOf(s.id)) + '</span></div>'
+        + '<div class="wsc-name">' + ico + '<strong>' + CTX.esc(s.name) + '</strong></div>'
+        + '<div class="wsc-bottom"><span>' + adjDur + 's / 艘</span>'
+        + '<span class="wsc-status ' + statusCls + '">' + CTX.esc(status) + '</span></div>'
+        + '</button>';
     }).join("");
+  }
+
+  // 部件子页签（2026-12-07）：照 1 代 SHIP_COMPONENT_CLASSES 按舰级分组。
+  // 归线唯一出口 = Data.Recipes.componentClassOf，UI 不写配方 id 前缀清单。
+  function isComponentTab() { return !!cur && cur.type === "manufacture" && cur.tab === "component"; }
+  function compClassId() {
+    const R = Data().Recipes;
+    return (cur && cur.compClass) || (R && R.SHIP_COMPONENT_CLASSES && R.SHIP_COMPONENT_CLASSES[0].id) || "all";
+  }
+  function compClassBar() {
+    const R = Data().Recipes;
+    if (!isComponentTab() || !R || !R.SHIP_COMPONENT_CLASSES) return "";
+    const list = R.COMPONENT || [];
+    const sel = compClassId();
+    let h = '<div class="wsc-tabs"><span class="wsc-tab' + (sel === "all" ? " on" : "")
+      + '" data-act="workbench:compclass:all">全部<small>' + list.length + '</small></span>';
+    R.SHIP_COMPONENT_CLASSES.forEach(function (c) {
+      const n = list.filter(function (r) { return R.componentClassOf(r) === c.id; }).length;
+      if (!n) return;
+      h += '<span class="wsc-tab' + (sel === c.id ? " on" : "") + '" data-act="workbench:compclass:' + c.id + '">'
+        + CTX.esc(c.name) + '<small>' + n + '</small></span>';
+    });
+    return h + '</div>';
   }
 
   // 舱段子页签（2026-11-25：建造从右栏挪入总装船坞，走 buildQueue 同款队列）：
@@ -1681,9 +1803,11 @@
       + (isStudy() ? '<span class="iv-catcount">共 ' + studyList().length + ' 张 · 当前 ' + studyVisible().length + ' 张</span>'
           : (hasCats && catName ? '<span class="wb-catcount">' + CTX.esc(catName) + ' · ' + catN + (cur.type === "equip" ? ' 件' : ' 个配方') + '</span>' : ''))
       + '</div>'
+      + (isShipTab() ? shipLineBar() + '<div style="height:10px"></div>' : "")
+      + (isComponentTab() ? compClassBar() + '<div style="height:10px"></div>' : "")
       + (isEnhance
         ? '<div class="wb-enh-wrap">' + enhanceCards() + '</div>'
-        : '<div class="wb-recipes' + (isStudy() ? " iv-list" : "") + '">' + recipeCards() + '</div>')
+        : '<div class="' + (isShipTab() ? "wsc-grid" : "wb-recipes" + (isStudy() ? " iv-list" : "")) + '">' + recipeCards() + '</div>')
       + (isRecipeDetailType()
         ? '<div class="wb-rd-hint">' + (cur.recipeId
             ? '已选「' + CTX.esc(selName) + '」· 材料与批量见详情弹窗，可继续调数量或加入队列'
@@ -1716,7 +1840,7 @@
 
   // 滚动位置的「快照 / 还原」：窄屏只有 .wb-panel 滚；PC 宽屏 panel 定高不滚，
   // 改由左栏、右侧配方区、研究详情三个容器各自滚。按选择器统一收一份，布局切换无需分支判断。
-  const SCROLL_SLOTS = [null, ".wb-col-left", ".wb-col-right > .wb-recipes", ".wb-study-detail"];
+  const SCROLL_SLOTS = [null, ".wb-col-left", ".wb-col-right > .wb-recipes, .wb-col-right > .wsc-grid", ".wb-study-detail"];
   function captureScroll(panel) {
     return SCROLL_SLOTS.map(function (sel) {
       const el = sel ? panel.querySelector(sel) : panel;
@@ -1823,7 +1947,7 @@
     try {
       if (kind === "sel") {
         const prefix = "workbench:sel:";
-        panel.querySelectorAll(".wb-recipe[data-act^='workbench:sel:']").forEach(function (node) {
+        panel.querySelectorAll(".wb-recipe[data-act^='workbench:sel:'], .wsc-card[data-act^='workbench:sel:']").forEach(function (node) {
           const id = (node.getAttribute("data-act") || "").slice(prefix.length);
           node.classList.toggle("sel", !!cur.recipeId && id === cur.recipeId);
         });
@@ -1922,7 +2046,7 @@
     // 强化子页签用自定义成员卡片（enhsel），不走配方可负担逻辑，跳过避免误标 dis
     if (cur.type === "manufacture" && cur.tab === "enhance") return;
     const st = state();
-    panel.querySelectorAll(".wb-recipe").forEach(function (node) {
+    panel.querySelectorAll(".wb-recipe, .wsc-card").forEach(function (node) {
       const act = node.getAttribute("data-act") || "";
       // ⚠️ 蓝图 key 自带冒号（"booster:xxx" / "ammo:xxx"），必须 join 回去，
       //    否则 split(":")[2] 只拿到 "booster"，查表必然落空、卡片被误标成不可负担。
@@ -1987,6 +2111,24 @@
       // 两个状态类必须一起同步：只加 dis 不加 can，会让「刚变可制造」的卡继续发暗。
       node.classList.toggle("can", !!can);
       node.classList.toggle("dis", !can);
+      // 造船卡四档状态徽章随库存/门禁实时刷新，口径复用 cardState()（与首屏渲染同一出口）。
+      if (node.classList.contains("wsc-card")) {
+        const c = cardState(id);
+        let txt, cls, lk;
+        if (!c.gateOk) { lk = true; txt = c.gateText || "锁定"; cls = /蓝图/.test(txt) ? "lock" : "lvl"; }
+        else if (!c.can) { lk = false; txt = "材料不足"; cls = "short"; }
+        else { lk = false; txt = "可建造"; cls = "can"; }
+        node.classList.toggle("locked", !!lk);
+        node.setAttribute("data-status", cls);
+        node.setAttribute("data-locked", lk ? "1" : "0");
+        const badge = node.querySelector(".wsc-status");
+        if (badge && (badge.className !== "wsc-status " + cls || badge.textContent !== txt)) {
+          badge.className = "wsc-status " + cls; badge.textContent = txt;
+        }
+        const corner = node.querySelector(".wsc-icon-lock");
+        if (lk && !corner) node.insertAdjacentHTML("afterbegin", '<span class="wsc-icon-lock">🔒</span>');
+        if (!lk && corner) corner.remove();
+      }
     });
   }
 
@@ -2059,6 +2201,18 @@
     else if (sub === "stier") {
       cur.studyTier = Math.max(0, Math.min(5, parseInt(p[2], 10) || 0));
       cur.recipeId = null;
+    }
+    else if (sub === "shipline") {
+      // 造船六线切换：结构性变化（换标签要重画网格），同时清空已选配方，避免「加入队列」指向看不见的船。
+      cur.shipLine = p[2] || "all";
+      cur.recipeId = null;
+      closeRecipeDetail();
+    }
+    else if (sub === "compclass") {
+      // 部件舰级切换：同造船线，换标签即清已选配方，避免详情/队列指向被筛掉的部件。
+      cur.compClass = p[2] || "all";
+      cur.recipeId = null;
+      closeRecipeDetail();
     }
     else if (sub === "sdir") { cur.studyDir = p[2] === "te" ? "te" : "me"; light = "sdir"; }
     else if (sub === "count") { cur.count = clampN(cur.count + (parseInt(p[2], 10) || 0)); light = "count"; }

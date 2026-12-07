@@ -574,7 +574,81 @@
     return out;
   }
 
+  // ===== 造船配方「六线」分组（2026-12-07，照 1 代 SHIP_ASSEMBLY_LINES：core/selectors.js:92-99）=====
+  // 本作 SHIPS 没有 line 字段，从现有 bonuses / archaeologyScanStrength / type 派生，
+  // 不在 UI 层手写舰名清单（新增船只要能自动归线）。
+  // 顺序敏感：考古优先于工业；泰坦先于三武器线，避免泰坦（三种伤害加成齐备）被归进激光系。
+  const SHIP_LINES = [
+    { id:"shield_laser", name:"护盾激光系" },
+    { id:"armor_missile", name:"装甲导弹系" },
+    { id:"structure_cannon", name:"结构火炮系" },
+    { id:"industrial", name:"工业系" },
+    { id:"archaeology", name:"考古系" },
+    { id:"special", name:"特殊" }
+  ];
+  function shipLineOf(shipId) {
+    const s = (typeof shipId === "string") ? SHIPS[shipId] : shipId;
+    if (!s) return "special";
+    const b = s.bonuses || {};
+    if ((s.archaeologyScanStrength || 0) > 0) return "archaeology";
+    if ((b.miningLaserEfficiency || 0) > 0 || (b.gasLaserEfficiency || 0) > 0 || (b.fleetMiningSpeed || 0) > 0) return "industrial";
+    if (s.type === "titan") return "special";
+    if ((b.laserDamage || 0) > 0) return "shield_laser";
+    if ((b.missileDamage || 0) > 0) return "armor_missile";
+    if ((b.cannonDamage || 0) > 0) return "structure_cannon";
+    return "special";
+  }
+  function shipLineName(lineId) { const l = SHIP_LINES.find(x => x.id === lineId); return l ? l.name : "特殊"; }
+  // 战术定位：照 1 代 getShipRoleName 的 sec-top role 语义，与舰级是不同维度，二者不能重复显示。
+  function shipRoleOf(shipId) {
+    const s = (typeof shipId === "string") ? SHIPS[shipId] : shipId;
+    if (!s) return "舰船";
+    const line = shipLineOf(s), b = s.bonuses || {};
+    if (line === "archaeology") return "考古";
+    if (line === "industrial") {
+      if ((b.gasLaserEfficiency || 0) > 0 && !(b.miningLaserEfficiency > 0)) return "采气";
+      return "采矿";
+    }
+    if (line === "special") return s.type === "titan" ? "泰坦" : "特殊";
+    if (line === "shield_laser") return "激光";
+    if (line === "armor_missile") return "导弹";
+    return "火炮";
+  }
+
+  // 舰船加成中文口径（照 1 代 manufacturing-render.js:214-225 逐值移植）：
+  //   扫描强度 = 绝对值；失败反噬减免 = 固定百分比；hitBonus = 绝对值；其余 ×100。
+  //   structureEmergencyRepair 不单列，并入 structureRepair 的「结构<70%」说明。
+  const SHIP_BONUS_LABELS = {
+    shieldCapacity:"护盾容量", laserDamage:"激光伤害", armorCapacity:"装甲容量", missileDamage:"导弹伤害",
+    targetingSpeed:"锁定速度", structureCapacity:"结构容量", cannonDamage:"炮台伤害", speed:"速度",
+    armorRepair:"装甲维修", structureRepair:"结构维修", hitBonus:"命中",
+    miningLaserEfficiency:"采矿器效能", gasLaserEfficiency:"采气器效能", fleetMiningSpeed:"舰队采矿速度"
+  };
+  function shipBonusLinesOf(shipId) {
+    const s = (typeof shipId === "string") ? SHIPS[shipId] : shipId;
+    if (!s) return [];
+    const out = [];
+    if ((s.archaeologyScanStrength || 0) > 0) out.push("扫描强度 " + s.archaeologyScanStrength);
+    if ((s.archaeologyFailureDamageReduction || 0) > 0) {
+      out.push("失败反噬减免 " + Math.round(s.archaeologyFailureDamageReduction * 100) + "%（固定）");
+    }
+    const b = s.bonuses || {};
+    for (const k in b) {
+      const v = b[k];
+      if (!v || k === "structureEmergencyRepair") continue;
+      if (k === "structureRepair") {
+        const extra = b.structureEmergencyRepair || 0;
+        let line = "结构维修 +" + Math.round(v * 100) + "%";
+        if (extra > 0) line += "（结构<70%时 +" + Math.round((v + extra) * 100) + "%）";
+        out.push(line);
+      } else if (k === "hitBonus") out.push("命中 +" + v);
+      else out.push((SHIP_BONUS_LABELS[k] || k) + " +" + Math.round(v * 100) + "%");
+    }
+    return out;
+  }
+
   return { SHIPS, SHIP_CLASS_CN, shipClassOf, shipClassName, BODY_LEVELS, bodyLevelPlan, canBuildAt, shipsAtLevel, shipById, maxHp, maxHpOf,
+    SHIP_LINES, shipLineOf, shipLineName, shipRoleOf, SHIP_BONUS_LABELS, shipBonusLinesOf,
     shipInstanceOf, enhLevelOf, starMiningAuraOf, upgradeCost, ENERGY_OUTPUT,
     SHIP_MATERIAL_COST, shipMaterialCost, shipBuildCost,
     SHIP_BLUEPRINT_DEFS, shipBlueprintDef, shipNeedsBlueprint,

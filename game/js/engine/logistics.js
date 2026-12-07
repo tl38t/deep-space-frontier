@@ -1,11 +1,12 @@
 // ================================================================
-// 深空星疆 —— Engine.Logistics：物流效率系统（§1.2，MVP 周三落地）
-// 公式：最终效率 = clamp(100% − 20%×跳数 + 物流补偿, 0%, 100%)；补偿软顶 70pp。
-// 物流补偿由「物流岗」成员在母舰持续累积（每名 /秒 产生补偿，软顶 70pp）。
-// 远程派遣（采矿 mine / 行星开发 develop）的产出 × 物流效率（独立乘区）。
+// 深空星疆 —— Engine.Logistics：物流效率系统（§1.2）
+// 公式：最终效率 = clamp(100% − 20%×跳数 + 物流补偿, 0%, 100%)；补偿软顶 40pp。
+// ★ 2026-12-07 用户定案：物流岗改为驻「舰队泊位 · 星际物流」岗位，补偿改**瞬时模型**：
+//   补偿 = min(40pp, 1pp × 驻员驾驶等级)，人在就有、撤员即失效，不累积、不存盘。
+//   旧「派到星系 + 每秒累积 + 自动抽缓冲」整套退役（累积 3 分钟就永久满额，会让距离惩罚形同虚设）。
+// 远程提取（Sites.remoteCollect）与远程采矿的产出 × 物流效率（独立乘区）。
 //
-// ⚠️ 标定待定（D 决策）：HOP_PENALTY / COMP_CAP / COMP_RATE 为提议值，
-//    用户最终标定后改这里即可，不动公式结构（与 settle.js 其他乘区一致）。
+// ⚠️ 标定待定：HOP_PENALTY / COMP_CAP / COMP_PER_LEVEL 为提议值，改这里即可。
 // ================================================================
 (function (root, factory) {
   const mod = factory();
@@ -24,10 +25,10 @@
 
   const Data = (typeof window !== "undefined" ? window.NSK.Data : null);
 
-  // —— 标定常量（§1.2，D 决策：物流补偿量 待用户最终标定）——
+  // —— 标定常量（2026-12-07 定案，数值为提议值）——
   const HOP_PENALTY = 0.20;   // 每跳距离惩罚 -20%
-  const COMP_CAP = 70;        // 物流补偿软顶 70pp（= +70% 效率上限）
-  const COMP_RATE = 0.4;      // 每名物流岗成员 /秒 累积的补偿 pp（待定）
+  const COMP_CAP = 40;        // 物流补偿软顶 40pp（L40 驾驶封顶）
+  const COMP_PER_LEVEL = 1;   // 每级驾驶给 1pp 补偿：L10 抵消 1 跳、L20 抵消 2 跳、L40 封顶
 
   function ensure(state) { if (!state.logistics) state.logistics = { compensation: 0 }; }
 
@@ -46,24 +47,22 @@
     return Data.StarMap.shortestHops(state.starMap, state.base.nodeId, nodeId);
   }
 
-  // 物流补偿累积：统计 logistics 岗成员，线性累积并软顶至 COMP_CAP。
-  // 补偿速率由「驾驶」(piloting) 等级驱动（对回 1 代：驾驶统管物流）。
-  // 与燃料/产出同 dt，置于 settle 主循环前，保证当次结算即用最新补偿。
-  function accumulate(state, dt) {
+  // 物流补偿（瞬时）：只认「舰队泊位 · 星际物流」驻员，按驾驶等级即时给出，不累积、不存盘。
+  // 旧存档残留的 logistics.compensation 在这里清掉，避免 UI 读过期值。
+  function compensationOf(state) {
     ensure(state);
-    let rate = 0;
-    for (const m of state.members) {
-      if (m.destroyed || !m.assignment || m.assignment.type !== "logistics") continue;
-      rate += COMP_RATE * (1 + skillLvOf(m, "piloting") * 0.02);
-    }
-    if (rate > 0) {
-      // 开罗化成套「后勤中枢」：补偿速率 ×组合乘区（运行时生效）。
-      const E = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine : null;
-      const B = E && E.Base;
-      const comboLog = (B && B.comboLogisticsMult) ? B.comboLogisticsMult(state) : 1;
-      state.logistics.compensation = Math.min(COMP_CAP, (state.logistics.compensation || 0) + rate * dt * comboLog);
-    }
+    if (state.logistics.compensation) state.logistics.compensation = 0;
+    const E = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine : null;
+    const B = E && E.Base;
+    const w = (B && B.dockDutyOf) ? B.dockDutyOf(state, "logistics") : null;
+    if (!w) return 0;
+    const S = E && E.Settle;
+    const lv = (S && S.skillLvOf) ? S.skillLvOf(state, w, "piloting") : skillLvOf(w, "piloting");
+    return Math.min(COMP_CAP, COMP_PER_LEVEL * lv);
   }
+
+  // 兼容旧调用点：补偿已不需要按 dt 累积，这里只清残留值。
+  function accumulate(state, dt) { compensationOf(state); }
 
   // 距离惩罚：基础 HOP_PENALTY，受精通点「航线优化」按级下调（惰性取用 Mastery，最低 5pp），
   //   再被科技树·航线优化减项进一步下压（两条独立减项，非重复逻辑）。
@@ -84,7 +83,7 @@
   function jobEfficiency(state, nodeId) {
     ensure(state);
     const pen = hopPenaltyOf(state);
-    return Math.max(0, Math.min(1, 1 - pen * hopsTo(state, nodeId) + (state.logistics.compensation || 0) / 100));
+    return Math.max(0, Math.min(1, 1 - pen * hopsTo(state, nodeId) + compensationOf(state) / 100));
   }
 
   // 行星开发产出资源：由 planetType 映射 PLANET 资源 id（planet_lava…）
@@ -104,5 +103,5 @@
     return 0.8 + r * 0.6;
   }
 
-  return { ensure, accumulate, efficiency, hopsTo, jobEfficiency, hopPenaltyOf, resourceForPlanetType, planetRichness, HOP_PENALTY, COMP_CAP, COMP_RATE };
+  return { ensure, accumulate, efficiency, hopsTo, jobEfficiency, hopPenaltyOf, compensationOf, resourceForPlanetType, planetRichness, HOP_PENALTY, COMP_CAP, COMP_PER_LEVEL };
 });

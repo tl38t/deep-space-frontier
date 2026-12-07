@@ -627,7 +627,11 @@
       const fuelPerVolley = P.fuelPerVolley || 0;
       if (fuelPerVolley > 0) {
         const capLv = Combat.maxCapacitorLevel ? Combat.maxCapacitorLevel(state) : 1;
-        const perSec = fuelPerVolley / (1 + capLv * 0.02) / Combat.ROUND_SEC;
+        // ★ 2026-12-07：死亡空间=战斗（用户定），与 combat.js 两处同口径接制造折减。
+        const E = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine : null;
+        const R = E && E.Repair;
+        const save = (R && R.fuelSaveOf) ? R.fuelSaveOf(state) : 0;
+        const perSec = fuelPerVolley / (1 + capLv * 0.02) * (1 - save) / Combat.ROUND_SEC;
         if (perSec > 0) bookFuel += perSec * book.sec;
       }
       bookFuel += Math.max(0, book.repFuel || 0);

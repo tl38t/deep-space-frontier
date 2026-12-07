@@ -2,15 +2,16 @@
 // 深空星疆 —— Engine.Sites：行星采集设施（EVE 式「收菜」，2026-10-27 方案 B）
 // 行星不再是成员派遣岗：军团在行星部署「采集装置」（设施），装置按时间戳
 // 持续产出该行星的专属产物，累积到**行星本地缓冲**（有上限，溢出浪费 =
-// 收菜节奏来源）。玩家回到该星系手动回收（全额），或派驻「物流岗」成员
-// 自动回收（受物流效率乘区，给物流岗一个真实职责）。
+// 收菜节奏来源）。玩家回到该星系手动回收（全额）；不在该星系时，可由
+// 舰队泊位「星际物流」驻员远程提取（按物流效率折算，见 remoteCollect）。
+// ★ 2026-12-07：删除旧的「物流岗按 0.5/s 自动抽缓冲」——自动全收会让远程提取失去意义。
 // 装置槽位数随舰基等级（bodyLevel）开放；装置等级提升产率。
 // ★ 2026-11-27 S5：补 1 代「每 24h 维护费 → 到期停产 → 付费续期」链路
 //   （1 代 data/planets.js:3「到期后停产，需手动支付 maintenanceCostISK 续期」）。
 //   维护费按**行星类型**固定（1 代无等级系统，用户拍板 P0-A：不随等级缩放），
 //   金额表见 Data.Planets；减免走科技 planCost（1 代 planfin，每级 −1.8%）。
 //   到期只停产、**不清 buffer**（对应 1 代「storage 保留」），物流岗仍可把已有 buffer 收走。
-// ⚠️ 标定待定（B2 提议值）：DEPLOY_COST / UP_COSTS / SITE_RATE / BUFFER_HOURS / HAUL_RATE。
+// ⚠️ 标定待定（B2 提议值）：DEPLOY_COST / UP_COSTS / SITE_RATE / BUFFER_HOURS。
 // ================================================================
 (function (root, factory) {
   const mod = factory();
@@ -34,7 +35,7 @@
   const LEVEL_MULT = 0.5;        // 每级 +50% 产率
   const MAX_LEVEL = 3;
   const BUFFER_HOURS = 6;        // 缓冲上限 = 当前产率 × 6h
-  const HAUL_RATE = 0.5;         // 每名物流岗 /秒 自动回收量（再 × 物流效率）
+  // HAUL_RATE 已退役（2026-12-07）：旧「按秒自动抽缓冲」整套删除，远程提取改为玩家手动触发。
   const DEPLOY_COST = { credits: 3000, fe_alloy: 20 };
   const UP_COSTS = { 2: { credits: 6000, ni_alloy: 10 }, 3: { credits: 12000, bo_alloy: 10 } };
 
@@ -247,24 +248,15 @@
     return { ok: true };
   }
 
-  // —— 结算：判到期/自动续费 → 产缓冲（封顶溢出浪费）→ 物流岗自动回收 ——
+  // —— 结算：判到期/自动续费 → 产缓冲（封顶溢出浪费）——
+  // 缓冲只会留在行星本地，直到玩家亲自回收或远程提取（2026-12-07 起不再自动抽走）。
   // O(设施数)，与成员产出同一 dt（时间戳驱动，离线同核）。
   // ★ S5：dt 可能很大（离线 24h 一次 tick），所以到期判定必须按**墙钟**算窗口内有效秒数，
   //   不能只判「现在到期了没」——否则离线跨过到期点会多产一整个窗口。
   function tick(state, dt) {
     ensure(state);
-    const L = _Logi();
-    if (!L) return;
     const now = Date.now();
     const dtMs = Math.max(0, (Number(dt) || 0) * 1000);
-    // 预聚合每个节点的物流岗人数（O(成员数) 单次扫描）
-    const logiByNode = {};
-    for (const m of state.members) {
-      if (!m.destroyed && m.assignment && m.assignment.type === "logistics") {
-        const nid = m.assignment.nodeId;
-        logiByNode[nid] = (logiByNode[nid] || 0) + 1;
-      }
-    }
     for (const k in state.sites) {
       const site = state.sites[k];
       const resKey = resKeyOf(state, k);
@@ -294,17 +286,6 @@
         site.buffer = Math.min(capOf(rate), (site.buffer || 0) + rate * effSec);
       }
 
-      // 3) 物流岗自动回收：该星系每名物流岗按 HAUL_RATE×物流效率 抽取缓冲直入仓库
-      //    ⚠️ 停产也照收 —— 1 代「保留 storage」，已有缓冲不该被维护费罚没。
-      const n = logiByNode[site.nodeId] || 0;
-      if (n > 0 && site.buffer > 0 && L.jobEfficiency) {
-        const eff = L.jobEfficiency(state, site.nodeId);
-        const haul = Math.min(site.buffer, HAUL_RATE * n * (Number(dt) || 0) * eff);
-        if (haul > 0) {
-          state.res[resKey] = (state.res[resKey] || 0) + haul;
-          site.buffer -= haul;
-        }
-      }
     }
   }
 
@@ -322,14 +303,49 @@
     return { ok: true, amount: amount, resKey: resKey };
   }
 
+  // —— 远程提取（2026-12-07 用户定案）——
+  // 舰基不在该星系时，凭舰队泊位「星际物流」驻员把缓冲折算运回。
+  //   实收 = 缓冲 × clamp(100% − 20%×跳数 + 补偿, 0%, 100%)
+  // 门禁唯一出口：Base.dockDutyOf(state, "logistics")，没有值班就不给提。
+  // ⚠️ 一次性全取并清缓冲；不消耗燃料、不占货舱；停产装置仍可提（1 代 storage 保留口径）。
+  function remoteCollect(state, bodyId) {
+    const site = byBody(state, bodyId);
+    if (!site) return { ok: false, reason: "无采集装置" };
+    const resKey = resKeyOf(state, bodyId);
+    if (!resKey) return { ok: false, reason: "产物映射缺失" };
+    const amount = site.buffer || 0;
+    if (amount <= 0) return { ok: false, reason: "缓冲为空" };
+
+    const E = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine : null;
+    const B = E && E.Base;
+    const worker = (B && B.dockDutyOf) ? B.dockDutyOf(state, "logistics") : null;
+    if (!worker) return { ok: false, reason: "舰队泊位需派驻「星际物流」岗" };
+
+    const L = _Logi();
+    if (!L) return { ok: false, reason: "物流模块未就绪" };
+    const hops = L.hopsTo(state, site.nodeId);
+    const comp = L.compensationOf(state);
+    const eff = L.jobEfficiency(state, site.nodeId);
+    if (!(eff > 0)) return { ok: false, reason: "超出物流航程（效率 0%），请先跃迁或提升驾驶等级" };
+
+    const gained = amount * eff;
+    const lost = amount - gained;
+    state.res[resKey] = (state.res[resKey] || 0) + gained;
+    site.buffer = 0;
+    return {
+      ok: true, resKey: resKey, amount: amount, gained: gained, lost: lost,
+      eff: eff, hops: hops, comp: comp, workerId: worker.id, workerName: worker.name,
+    };
+  }
+
   return {
     ensure, slots, byBody, findBody, resKeyOf,
     levelMult, rateOf, capOf, capOfSite,
     canDeploy, deploy, upCost, upgrade,
-    tick, collect,
+    tick, collect, remoteCollect,
     // ★ S5 维护费 / 到期 / 续费
     planetTypeOf, baseMaintOf, renewCostOf, durationOf, expiresAtOf, remainingSecOf, isActive,
     renew, tryAutoRenew, setAutoRenew, autoRenewUnlocked,
-    SITE_RATE, LEVEL_MULT, MAX_LEVEL, BUFFER_HOURS, HAUL_RATE, DEPLOY_COST, UP_COSTS,
+    SITE_RATE, LEVEL_MULT, MAX_LEVEL, BUFFER_HOURS, DEPLOY_COST, UP_COSTS,
   };
 });

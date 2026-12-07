@@ -54,9 +54,21 @@
       const slot = Base.slotById(state, slotId);
       const installed = Base.moduleAt(state, slotId);
       if (!slot || !installed) return { ok: false, err: "该舱段没有安装模块" };
-      // 一舱一人（用户 2026-11-01 15:08 定）：别人已在这 → 直接拒，不静默覆盖
-      const occupant = Base.stationedAt(state, slotId);
-      if (occupant && occupant.id !== m.id) return { ok: false, err: "该舱段已有人（" + occupant.name + "）" };
+      // 舰队泊位 = 双岗位（用户 2026-12-07 定）：星际物流 / 维修整备各一人，互不占位。
+      // 其余舱段仍是一舱一人；判重按「岗位」而非「舱段」，避免撤回整备工时把物流岗一起顶掉。
+      const isDock = installed.type === "dock";
+      let duty = null;
+      if (isDock) {
+        if (opts.duty !== undefined && opts.duty !== "logistics" && opts.duty !== "maintain")
+          return { ok: false, err: "未知泊位岗位" };
+        duty = opts.duty || "maintain";   // 老档/旧调用缺省 = 维修整备
+        const occupant = Base.stationedAt(state, slotId, duty);
+        if (occupant && occupant.id !== m.id)
+          return { ok: false, err: "该岗位已有人（" + occupant.name + "）" };
+      } else {
+        const occupant = Base.stationedAt(state, slotId);
+        if (occupant && occupant.id !== m.id) return { ok: false, err: "该舱段已有人（" + occupant.name + "）" };
+      }
 
       // 演训舱必须指定训练技能，且必须在 SKILL_KEYS 白名单内（防旧存档传已删除的键）
       let trainSkill = null;
@@ -71,6 +83,7 @@
         type: "station",
         slotId: slotId,
         slotType: installed.type,
+        duty: duty,
         trainSkill: trainSkill,
         nodeId: state.base.nodeId,
         startedAt: Date.now(),
@@ -80,8 +93,10 @@
       m.status = "stationed";
       return { ok: true, member: m };
     }
+    // 旧「物流派遣到星系」已退役（2026-12-07 改为舰队泊位岗位），堵住旧入口，避免绕过门禁。
+    if (type === "logistics") return { ok: false, err: "物流已改为舰队泊位岗位，请在舰基派驻「星际物流」" };
     // develop 已退役（2026-10-27 设施化）：行星产出走 Engine.Sites 采集装置，成员不再驻留行星
-    if (type === "mine" || type === "explore" || type === "combat" || type === "train" || type === "transport" || type === "logistics") {
+    if (type === "mine" || type === "explore" || type === "combat" || type === "train" || type === "transport") {
       const nodeId = opts.nodeId || state.base.nodeId;
 
       // 战斗 = 唯一有门禁的派遣类型（2026-11-01）：

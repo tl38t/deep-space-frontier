@@ -41,10 +41,25 @@
     const base = REPAIR_TIME_BASE * m;
     const E = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine : null;
     const B = E ? E.Base : null;
-    const w = (state && B && B.stationedOfType) ? B.stationedOfType(state, "dock") : null;
+    // ★ 2026-12-07：泊位改为双岗位，修船加速只认「维修整备」岗（而不是泊位上随便哪个人）。
+    const w = (state && B && B.dockDutyOf) ? B.dockDutyOf(state, "maintain") : null;
     if (!w) return base;
     const lv = B.memberSkillLv ? B.memberSkillLv(w, "manufacture", state) : 1;
     return base / (1 + lv * 0.02);
+  }
+
+  // 维修整备岗的燃料折减（2026-12-07 用户定案）：制造每级 −0.3%，L100 封顶 −30%。
+  // ⚠️ 只接跃迁 warpFuel —— 战斗 / 考古 / 死亡空间的燃油已由「电容管理」降耗，
+  //    再乘这里就是双源。数值是提议值，改下面两个常量即可标定。
+  const FUEL_SAVE_PER_LEVEL = 0.003;
+  const FUEL_SAVE_CAP = 0.30;
+  function fuelSaveOf(state) {
+    const E = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine : null;
+    const B = E && E.Base;
+    const w = (state && B && B.dockDutyOf) ? B.dockDutyOf(state, "maintain") : null;
+    if (!w) return 0;
+    const lv = B.memberSkillLv ? B.memberSkillLv(w, "manufacture", state) : 1;
+    return Math.min(FUEL_SAVE_CAP, FUEL_SAVE_PER_LEVEL * lv);
   }
 
   // 舰基船坞并发维修格数（随本体等级提升；Lv1→2 格，每级 +1）
@@ -141,5 +156,6 @@
 
   return {
     REPAIR_TIME_BASE, repairDuration, repairBays, needsRepair, damageRatio, repairETA, tick, repairInfo,
+    fuelSaveOf, FUEL_SAVE_PER_LEVEL, FUEL_SAVE_CAP,
   };
 });

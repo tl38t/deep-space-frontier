@@ -336,7 +336,32 @@
   // 这里补唯一出口：kind=isk → credits（÷46）、kind=lp → credits（1:1）。
   //   ⚠️ 2026-12-01：宇宙声望已删除，lp 不再进 rep 池，统一折星币。
   // ================================================================
-  function lootCount(state) { return Array.isArray(state && state.cargoLoot) ? state.cargoLoot.length : 0; }
+  // 只数可兑换件（isk/lp 且 value>0），与 sellLoot/lootQuote 口径一致——
+  // 其他 kind 留在背包但不占「战利品」标签的件数，也不显示成「回收 0」的死卡。
+  function lootCount(state) {
+    const arr = Array.isArray(state && state.cargoLoot) ? state.cargoLoot : [];
+    let n = 0;
+    for (const it of arr) {
+      if (!it || !(Number(it.value) > 0)) continue;
+      if (it.kind === "isk" || it.kind === "lp") n++;
+    }
+    return n;
+  }
+
+  // 纯读报价：UI「预计回收」与 sellLoot 实际入账必须同一口径，不许两边各写一遍。
+  // 1 代 getRecycleQuote 的写法；本作无回收凭证加成，故不加 ×1.10。
+  function lootQuote(state) {
+    const arr = Array.isArray(state && state.cargoLoot) ? state.cargoLoot : [];
+    let count = 0, credits = 0, lp = 0;
+    for (const it of arr) {
+      const v = Math.max(0, Number(it && it.value) || 0);
+      if (!it || !(v > 0)) continue;
+      // 与 sellLoot 逐值一致：isk ÷46 折星币；lp 1:1 进功勋。
+      if (it.kind === "isk") { credits += Math.round(v / ISK_TO_CREDITS); count++; }
+      else if (it.kind === "lp") { lp += Math.round(v); count++; }
+    }
+    return { count: count, credits: credits, lp: lp };
+  }
 
   function sellLoot(state) {
     const arr = Array.isArray(state && state.cargoLoot) ? state.cargoLoot : [];
@@ -370,7 +395,7 @@
     installResourceBridge, installHostStubs,
     containerCount, rollDrop, open, openMany, infoOf,
     drawKills, drawCount, KIND_CLASS,
-    lootCount, sellLoot, ISK_TO_CREDITS,
+    lootCount, lootQuote, sellLoot, ISK_TO_CREDITS,
     unmappedIds: function () { return Object.keys(unmapped); },
     __unmapped: unmapped,
   };

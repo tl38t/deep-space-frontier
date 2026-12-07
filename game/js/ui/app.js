@@ -194,7 +194,7 @@
         return d ? d.name : "舰基舱段";
       })(), cls: "good" },
     };
-    return map[a.type] || { label: jobName(a.type), detail: loc, cls: "good" };
+    return map[a.type] || { label: jobName(a.type, a), detail: loc, cls: "good" };
   }
 
   // 成员动态抽屉：右上角按钮点开后从右侧滑入，列出每个人在干什么
@@ -280,14 +280,26 @@
     const workSig = state.members.filter(m => !m.destroyed && m.assignment && m.assignment.type !== "station")
       .map(m => m.id + "@" + m.assignment.type + "@" + (m.assignment.nodeId || "")).sort().join("|");
     const siteSig = (state.sites ? Object.keys(state.sites).sort().join(",") : "");
-    const sig = state.base.nodeId + "#" + map.discovered.length + "#" + workSig + "#" + siteSig;
+    // 泊位驻员/等级会改变跃迁油耗折减，必须进指纹（workSig 排除 station，否则显示会陈旧）。
+    const dockSig = ["logistics", "maintain"].map(function (d) {
+      const w = (Engine.Base && Engine.Base.dockDutyOf) ? Engine.Base.dockDutyOf(state, d) : null;
+      if (!w) return "-";
+      const sk = (d === "logistics") ? "piloting" : "manufacture";
+      return w.id + ":" + Engine.Settle.levelOf((w.skills || {})[sk] || 0);
+    }).join("|");
+    const sig = state.base.nodeId + "#" + map.discovered.length + "#" + workSig + "#" + siteSig + "#" + dockSig;
     if (sig === _starSig) return _starCache;
     _starSig = sig;
     _nodeTips = {};   // 悬停内容与 SVG 同批重建，派遣/部署后立即生效
     const cur = state.base.nodeId;
     const curNode = Data.StarMap.nodeById(map, cur);
     const adj = Data.StarMap.adjacency(map);
-    const neighbours = (adj[cur] || []).map(e => ({ node: Data.StarMap.nodeById(map, e.to), fuelCost: e.fuelCost }));
+    const fuelSave = (Engine.Repair && Engine.Repair.fuelSaveOf) ? Engine.Repair.fuelSaveOf(state) : 0;
+    // ★ 2026-12-07：跃迁基础油耗 ×200（Settle.WARP_FUEL_MULT，唯一出口），与 moveBase 扣费同一口径。
+    //   ⚠️ 科技 fuelEff 乘区必须一并接上（moveBase 里 fuelMult 已生效）：原 UI 漏接，×200 会把误差放大 200 倍。
+    const warpMult = (Engine.Settle && Engine.Settle.WARP_FUEL_MULT) ? Engine.Settle.WARP_FUEL_MULT : 200;
+    const warpTech = (Engine.Tech && Engine.Tech.fuelMult) ? Engine.Tech.fuelMult(state) : 1;
+    const neighbours = (adj[cur] || []).map(e => ({ node: Data.StarMap.nodeById(map, e.to), fuelCost: e.fuelCost * warpMult * warpTech * (1 - fuelSave), rawFuel: e.fuelCost * warpMult }));
     const reachIds = new Set(neighbours.filter(nb => nb.node && state.base.fuel >= nb.fuelCost).map(nb => nb.node.id));
     // 星图展示坐标：**直接用数据层坐标**。
     // 2026-11-28 布局改版：星图改「径向分层 + 先驱遗迹居中」，旧的 4×3 等距锚点重映射已删除
@@ -412,11 +424,11 @@
       const n = nb.node; if (!n) continue;
       const locked = n.trialOpen === false;  // 试玩锁定区域不可跃迁抵达
       const can = !locked && state.base.fuel >= nb.fuelCost;
-      const choke = nb.fuelCost >= 8 ? ' <span class="tag warn">咽喉</span>' : "";
+      const choke = nb.rawFuel / warpMult >= 8 ? ' <span class="tag warn">咽喉</span>' : "";
       const lockTag = locked ? ' <span class="tag bad">🔒 锁定</span>' : "";
       html += '<div class="row"><span>' + esc(n.name) +
         (n.discovered ? "" : '<span class="tag warn">未探明</span>') + choke + lockTag + "</span>" +
-        '<button class="sm" data-act="move:' + n.id + '"' + (can ? "" : " disabled") + ">跃迁 ⛽" + nb.fuelCost + "</button></div>";
+        '<button class="sm" data-act="move:' + n.id + '"' + (can ? "" : " disabled") + ">跃迁 ⛽" + nb.fuelCost.toFixed(1) + "</button></div>";
     }
     html += "</div>";
 
@@ -533,7 +545,7 @@
       if (!workers || !workers.length) return "";
       const txt = "⛏" + workers.length;
       const w = 26, h = 13;
-      const tip = workers.map(m => m.name + "（" + jobName(m.assignment.type) + "）").join("、");
+      const tip = workers.map(m => m.name + "（" + jobName(m.assignment.type, m.assignment) + "）").join("、");
       return '<g class="sys-worker"><title>' + esc(tip) + "</title>"
         + '<rect x="' + (cx - w / 2) + '" y="' + (y - h) + '" width="' + w + '" height="' + h + '" rx="6.5" fill="rgba(90,209,160,.20)" stroke="rgba(90,209,160,.7)" stroke-width="1"/>'
         + '<text class="sys-worker-t" x="' + cx + '" y="' + (y - 3.5) + '" text-anchor="middle">' + txt + "</text></g>";
@@ -700,7 +712,7 @@
     if (sysWorkers.length) {
       html += '<div class="panel sys-workers"><div class="row"><b>本星系在岗 ' + sysWorkers.length + ' 人</b>'
         + '<span class="tag good">⛏ 地图上的徽章 = 该天体在岗人数</span></div>'
-        + '<div class="dim">' + sysWorkers.map(m => esc(m.name) + "（" + jobName(m.assignment.type)
+        + '<div class="dim">' + sysWorkers.map(m => esc(m.name) + "（" + jobName(m.assignment.type, m.assignment)
           + (m.assignment.bodyId ? "" : " · 未指定天体") + "）").join("、") + "</div></div>";
     }
     // ★ 2026-12-04 星系采矿光环（与 settle 同源，只读不另算）：按当前星系显示，取最高一艘。
@@ -740,7 +752,7 @@
           const S = Engine.Sites;
           const site = (S && b.kind === "planet") ? S.byBody(state, b.id) : null;
           if (!site) return wk.length
-            ? '<div class="dim wk-line">⛏ 在岗：' + wk.map(m => esc(m.name) + "（" + jobName(m.assignment.type) + "）").join("、") + "</div>"
+            ? '<div class="dim wk-line">⛏ 在岗：' + wk.map(m => esc(m.name) + "（" + jobName(m.assignment.type, m.assignment) + "）").join("、") + "</div>"
             : '<div class="dim">无人驻守</div>';
           // ★ 2026-11-27 S6：装置卡补维护费状态（1 代到期停产、手动续期）
           const act = S.isActive ? S.isActive(state, b.id) : true;
@@ -761,7 +773,7 @@
             line += '<div class="dim">自动续费 已开 · 储备 ' + fmt(site.autoRenew.minIskReserve || 0) + "⛁</div>";
           }
           return line + (wk.length
-            ? '<div class="dim wk-line">⛏ 在岗：' + wk.map(m => esc(m.name) + "（" + jobName(m.assignment.type) + "）").join("、") + "</div>"
+            ? '<div class="dim wk-line">⛏ 在岗：' + wk.map(m => esc(m.name) + "（" + jobName(m.assignment.type, m.assignment) + "）").join("、") + "</div>"
             : "");
         })() +
         "<div class='row'>" + actHtml + "</div></div>";
@@ -1271,7 +1283,7 @@
         const usedSlots = Object.keys(state.sites || {}).length;
         const totalSlots = S.slots(state);
         const slotsLeft = totalSlots - usedSlots;
-        html += '<div class="dim">部署「采集装置」后持续产出 ' + (prod || "产物") + '，累积到行星缓冲（上限 = 产率 × ' + S.BUFFER_HOURS + "h，溢出浪费）；回本星系回收，或派物流岗自动回收。</div>";
+        html += '<div class="dim">部署「采集装置」后持续产出 ' + (prod || "产物") + '，累积到行星缓冲（上限 = 产率 × ' + S.BUFFER_HOURS + "h，溢出浪费）；舰基在本星系可全额回收，不在则由舰队泊位「星际物流」岗远程提取（按物流效率折算）。</div>";
         html += '<div class="dim">装置槽 <b>已用 ' + usedSlots + " / " + totalSlots + '</b>（剩余 ' + slotsLeft + '，随舰基核心等级扩展）</div>';
         html += '<div class="row"><button class="sm" data-act="site_deploy:' + nodeId + ":" + bodyId + '"' + (chk.ok ? "" : " disabled") + ">部署采集装置 · " + S.DEPLOY_COST.credits + "⛁ +" + S.DEPLOY_COST.fe_alloy + " " + resName("fe_alloy") + "</button>" +
           (chk.ok ? "" : '<span class="dim">' + esc(chk.reason) + "</span>") + "</div>";
@@ -1282,13 +1294,20 @@
         const buf = site.buffer || 0;
         const atNode = state.base.nodeId === site.nodeId;
         const up = S.upCost(site.level);
-        const haul = state.members.filter(m => !m.destroyed && m.assignment && m.assignment.type === "logistics" && m.assignment.nodeId === site.nodeId).length;
+        const logiWorker = (Engine.Base && Engine.Base.dockDutyOf) ? Engine.Base.dockDutyOf(state, "logistics") : null;
+        const Lg = Engine.Logistics;
+        const compNow = Lg ? Lg.compensationOf(state) : 0;
+        const effNow = Lg ? Lg.jobEfficiency(state, site.nodeId) : 1;
         html += '<div>采集装置 <b>Lv' + site.level + "</b>" + (site.level >= S.MAX_LEVEL ? "（满级）" : "") + "　产率 <b>" + rate.toFixed(2) + "</b>/s　产物：" + (resKey ? resIcon(resKey) + resName(resKey) : "—") + "</div>";
         html += '<div class="dim">行星缓冲 <b>' + fmt(Math.floor(buf)) + " / " + fmt(Math.round(cap)) + "</b>（" + Math.round(buf / Math.max(1, cap) * 100) + '%，满则溢出浪费）</div>';
-        html += '<div class="dim">物流岗自动回收：' + (haul ? "有 " + haul + " 名驻本星系，回收中 ×" + S.HAUL_RATE : "无——派物流岗到本星系可自动回收") + "</div>";
+        html += '<div class="dim">远程提取：' + (logiWorker ? "已在舰队泊位派驻「星际物流」· " + esc(logiWorker.name) + " · 瞬时补偿 +" + compNow + "pp" : "需先在舰队泊位派驻「星际物流」岗") + "</div>";
         html += '<div class="row"><button class="sm primary" data-act="site_collect:' + nodeId + ":" + bodyId + '"' + (atNode && buf > 0 ? "" : " disabled") + ">回收 " + resIconTxt(resKey) + fmt(Math.floor(buf)) + "</button>" +
           (up ? '<button class="sm" data-act="site_upgrade:' + nodeId + ":" + bodyId + '"' + ((state.res.credits || 0) >= up.credits ? "" : " disabled") + ">升级 Lv" + (site.level + 1) + " · " + up.credits + "⛁</button>" : "") + "</div>";
-        if (!atNode) html += '<div class="dim">回收需舰基跃迁到本星系（亲自收菜）。</div>';
+        if (!atNode) {
+          html += '<div class="row"><button class="sm" data-act="site_remote:' + nodeId + ":" + bodyId + '"'
+            + (buf > 0 && logiWorker ? "" : " disabled") + ">远程提取 " + resIconTxt(resKey) + fmt(Math.floor(buf * effNow)) + "</button></div>";
+          html += '<div class="dim">舰基不在此星系：亲自回收需跃迁（100% 全额）；远程提取按物流效率折算，点按钮会先显示算式。</div>';
+        }
         // ★ 2026-11-27 S6 维护费：1 代每 24h 付费，到期停产（storage 保留），手动或自动续期
         const sAct = S.isActive(state, bodyId);
         const sCost = S.renewCostOf(state, bodyId);
@@ -1386,7 +1405,7 @@
     // 在岗成员（采矿/开发/勘探都算）——直接可召回
     const wk = bodyWorkers(nodeId, bodyId);
     if (wk.length) {
-      html += '<div class="dim wk-line">⛏ 在岗 ' + wk.length + " 人：" + wk.map(m => esc(m.name) + "（" + jobName(m.assignment.type) + "）").join("、") + "</div>";
+      html += '<div class="dim wk-line">⛏ 在岗 ' + wk.length + " 人：" + wk.map(m => esc(m.name) + "（" + jobName(m.assignment.type, m.assignment) + "）").join("、") + "</div>";
       html += '<div class="row" style="flex-wrap:wrap;gap:4px">' + wk.map(m =>
         '<button class="sm ghost" data-act="recall:' + m.id + '">召回 ' + esc(m.name) + "</button>").join("") + "</div>";
       const archWk = wk.find(m => m.assignment && m.assignment.type === "explore"
@@ -1446,7 +1465,7 @@
     const info = $pop.querySelector("#body-arch-info");
     if (info) {
       const S = Engine.Settle;
-      const period = (S && S.archaeologyPeriod) ? S.archaeologyPeriod(state, m, nodeId) : 120;
+      const period = (S && S.archaeologyPeriod) ? S.archaeologyPeriod(state, m, nodeId, body.band) : 120;
       const fuel = (S && S.archaeologyFuelCost) ? S.archaeologyFuelCost(state, m) : 0;
       const pc = Arch.probeCostState(state);
       const probe = Arch.selectedProbeOf(state);
@@ -1798,9 +1817,51 @@
     return h + '</div>';
   }
 
+  // 舰队泊位双岗位面板（2026-12-07 用户定案）：星际物流 / 维修整备各一人，互不占位。
+  // 两个岗位按各自技能涨经验（补偿与燃料折减都靠等级），其余舱段仍走 stationPanel 的一人一岗。
+  function dockStationPanel(st, slot) {
+    const B = Engine.Base, S = Engine.Settle;
+    const L = Engine.Logistics, R = Engine.Repair;
+    const lvOf = (mm, key) => S.levelOf(((mm && mm.skills) || {})[key] || 0);
+    let h = '<div class="base-station dock-duty-panel">';
+    h += '<div class="base-station-head"><b>舰队泊位 · 双岗位</b><span class="dim">两岗可同时驻人</span></div>';
+    ["logistics", "maintain"].forEach(function (dutyId) {
+      const def = B.DOCK_DUTIES[dutyId];
+      const sk = def.skill;
+      const skName = SKILL_CN[sk] || sk;
+      const w = B.stationedAt(st, slot.id, dutyId);
+      h += '<div class="dock-duty-row"><div class="base-station-head"><b>' + esc(def.name) + '</b>'
+        + '<span class="dim">' + esc(skName) + '</span></div>';
+      if (w) {
+        h += '<div class="base-station-who">' + esc(w.name) + ' · ' + esc(skName) + ' Lv.' + lvOf(w, sk) + passionStar(w, sk) + '</div>';
+        h += '<button class="sm ghost" data-act="station:clear:' + slot.id + ':' + dutyId + '">撤下</button>';
+      } else {
+        h += '<div class="base-station-none">空缺</div>';
+        const cands = (st.members || [])
+          .filter(mm => !mm.destroyed && !mm.assignment && mm.status !== "repairing")
+          .map(mm => ({ mm: mm, lv: lvOf(mm, sk) }))
+          .sort((x, y) => y.lv - x.lv);
+        h += cands.length
+          ? '<div class="base-station-pick">' + cands.map(c =>
+              '<button class="base-station-mem" data-act="station:put:' + slot.id + ':' + c.mm.id + ':' + dutyId + '">'
+              + esc(c.mm.name) + '<small>' + esc(skName) + ' Lv.' + c.lv + passionStar(c.mm, sk) + '</small></button>').join('') + '</div>'
+          : '<div class="dim base-station-tip">没有待命成员（都在外面干活）。</div>';
+      }
+      h += '</div>';
+    });
+    const comp = L ? L.compensationOf(st) : 0;
+    const save = R ? R.fuelSaveOf(st) : 0;
+    h += '<div class="dim base-station-tip">星际物流：解锁远程提取 · 瞬时补偿 +' + comp + 'pp（每级驾驶 +'
+      + (L ? L.COMP_PER_LEVEL : 1) + 'pp，软顶 ' + (L ? L.COMP_CAP : 40) + 'pp），撤员即失效。'
+      + '<br>维修整备：修船时长 ÷(1+制造Lv×0.02) · 四类油耗（战斗/死亡空间/考古/跃迁）均 −' + (save * 100).toFixed(1)
+      + '%（制造 L100 封顶 −30%）。</div>';
+    return h + '</div>';
+  }
+
   // 驻舱面板：一人一岗。驻舱只提供技能倍率，**不产经验**（经验只在批次真产出时结算）。
   function stationPanel(st, slot) {
     const B = Engine.Base, S = Engine.Settle;
+    if (B.moduleAt(st, slot.id) && B.moduleAt(st, slot.id).type === "dock") return dockStationPanel(st, slot);
     const st0 = B.moduleAt(st, slot.id);   // 折中：驻舱技能跟随已装舱段类型
     const t = st0 ? st0.type : null;
     const isTrain = t === "habitat";
@@ -1919,14 +1980,15 @@
       '<div class="energy-bar"><div class="energy-fill ' + (pw.ok ? "ok" : "over") + '" style="width:' + Math.min(100, pwPct) + '%"></div></div>' +
       '<div class="dim">总供能 = 本体外壳电网 ' + Data.Ships.bodyLevelPlan(state.base.bodyLevel).energy + ' + ' + esc(pwMods.energy.name) + ' ×' + Data.Ships.ENERGY_OUTPUT + '。' +
       '各舱段占用：' + pwList + '（' + esc(pwMods.energy.name) + '自身 ' + pwMods.energy.energy + '）。超载时工业队列按比例降速，安装舱段受电网预算门禁。</div></div>';
-    // 物流调度（§1.2）：物流补偿 + 在勤物流岗 + 公式说明
-    const logiOnDuty = state.members.filter(m => !m.destroyed && m.assignment && m.assignment.type === "logistics").length;
-    const logiComp = (state.logistics && state.logistics.compensation) || 0;
+    // 物流调度（2026-12-07 改）：补偿改为「舰队泊位·星际物流」驻员的瞬时值，不再按秒累积。
+    const logiWorker = (Engine.Base && Engine.Base.dockDutyOf) ? Engine.Base.dockDutyOf(state, "logistics") : null;
+    const logiComp = Engine.Logistics ? Engine.Logistics.compensationOf(state) : 0;
     html += '<div class="panel"><div class="row"><b>物流调度</b>' +
-      '<span class="tag">补偿 ' + logiComp.toFixed(0) + 'pp / 软顶 ' + Engine.Logistics.COMP_CAP + '</span>' +
-      '<span class="tag ' + (logiOnDuty ? "good" : "warn") + '">在勤 ' + logiOnDuty + ' 人</span></div>' +
-      '<div class="dim">物流岗成员持续累积补偿；远程采矿产出 × 物流效率 ' +
-      '= clamp(100% − 20%×跳数 + 补偿, 0%, 100%)。派驻到有采集装置的星系时，装置缓冲由物流岗自动回收（受物流效率）。成员页可派遣「物流」。</div></div>';
+      '<span class="tag">瞬时补偿 +' + logiComp.toFixed(0) + 'pp / 软顶 ' + Engine.Logistics.COMP_CAP + '</span>' +
+      '<span class="tag ' + (logiWorker ? "good" : "warn") + '">' + (logiWorker ? "值班 " + esc(logiWorker.name) : "泊位空缺") + '</span></div>' +
+      '<div class="dim">在舰队泊位派驻「星际物流」岗后即时获得补偿 = ' + Engine.Logistics.COMP_PER_LEVEL + 'pp × 驾驶等级（软顶 ' + Engine.Logistics.COMP_CAP + 'pp），撤员即失效。' +
+      '远程提取 / 远程采矿效率 = clamp(100% − 20%×跳数 + 补偿, 0%, 100%)。' +
+      '行星缓冲不再自动入仓：需舰基在该星系全额回收，或由值班物流岗远程提取（按效率折算）。</div></div>';
     // 增强剂（整舱生效）
     html += boosterPanel();
     // 精通 · 军团全局强化
@@ -2173,7 +2235,7 @@
     if (m.status === "repairing") return "维修中";
     if (m.assignment) {
       const nd = Data.StarMap.nodeById(state.starMap, m.assignment.nodeId);
-      return jobName(m.assignment.type) + (nd ? " · " + nd.name : "");
+      return jobName(m.assignment.type, m.assignment) + (nd ? " · " + nd.name : "");
     }
     return "舰基待命";
   }
@@ -2260,6 +2322,7 @@
 
       // 底部只放操作。状态已在上面「状态」列说过一次，别重复占地方。
       html += '<div class="fc-foot">';
+      if (r.tier === 1) html += '<button class="sm ghost fc-preview-btn" data-act="fleetPreview" aria-label="预览护卫舰 3D 模型">3D 预览</button>';
       if (lost) html += '<span class="fc-note">残骸已登记，不可再配属</span>';
       else if (r.owner) {
         html += '<button class="sm ghost" data-act="fleetPick:' + r.id + '">更换驾驶者</button>';
@@ -2377,7 +2440,7 @@
       })();
       const memberCode = String(m.id || "UNREGISTERED").replace(/^m_/, "").toUpperCase();
       const statusTxt = m.destroyed ? '<span class="mc-status bad"><i></i> 阵亡</span>'
-        : m.assignment ? '<span class="mc-status good"><i></i> ' + esc(jobName(m.assignment.type) + (ab ? " · " + ab.name : "")) + "</span>"
+        : m.assignment ? '<span class="mc-status good"><i></i> ' + esc(jobName(m.assignment.type, m.assignment) + (ab ? " · " + ab.name : "")) + "</span>"
         : '<span class="mc-status idle"><i></i> 待命</span>';
       const skCells = SKILL_KEYS.map(k => {
         const lv = Engine.Settle.levelOf(m.skills[k]);
@@ -2424,7 +2487,7 @@
             + '<button class="sm" data-act="dispatch:' + m.id + ':mine">采矿</button>'
             + '<button class="sm" data-act="dispatch:' + m.id + ':combat">战斗</button>'
             + '<button class="sm" data-act="station:train:' + m.id + '">演训</button>'
-            + '<button class="sm" data-act="dispatch:' + m.id + ':logistics">物流</button></div>';
+            + '<button class="sm" data-act="dockput:' + m.id + ':logistics">驻物流岗</button></div>';
       }
       html += "</div>";
     }
@@ -2625,7 +2688,7 @@
       // 当前状态标签：本据点 / 别处任务 / 待命
       let stTag = "";
       if (here.indexOf(m.id) >= 0) stTag = '<span class="tag good">本据点</span>';
-      else if (m.assignment) stTag = '<span class="tag warn">' + jobName(m.assignment.type) + "·" +
+      else if (m.assignment) stTag = '<span class="tag warn">' + jobName(m.assignment.type, m.assignment) + "·" +
         esc((Data.StarMap.nodeById(state.starMap, m.assignment.nodeId) || {}).name || "") + "</span>";
       const noWeapon = ws ? "" : ' <span class="tag bad">无武器</span>';
       html += '<div class="row raid-pick' + (picked ? " on" : "") + '" data-act="raidPick:' + m.id + '">' +
@@ -2780,7 +2843,12 @@
       + '<span class="hp-num">' + Math.round(cur) + '</span></div>';
   }
 
-  function jobName(t) { return { mine: "采矿中", explore: "探索中", combat: "作战中", train: "演训中", logistics: "物流调度" }[t] || t; }
+  function jobName(t, a) {
+    // 舰队泊位双岗位要在成员状态里区分（2026-12-07）：否则两个人都显示「驻舱中」。
+    if (t === "station" && a && a.slotType === "dock")
+      return (a.duty === "logistics") ? "星际物流" : "维修整备";
+    return { mine: "采矿中", explore: "探索中", combat: "作战中", train: "演训中", logistics: "物流调度", station: "驻舱中" }[t] || t;
+  }
 
   // ---------- 科技树（引擎 Engine.Tech，数据 Data.Tech）----------
   // 布局 / 连线 / 状态判定整套照搬 1 代研究树（EVE-IDLE js/ui/shell-render.js:3324 RT_LAYOUT、
@@ -4198,6 +4266,7 @@
     { id: "consumable", name: "消耗品" },
     { id: "blueprint", name: "图纸" },
     { id: "cargo", name: "货柜" },
+    { id: "loot", name: "战利品" },   // 货柜开出的具名战利品（state.cargoLoot），独立标签 + 一键回收
     { id: "trade", name: "交易品" },
     { id: "other", name: "其他" },
     { id: "equip", name: "装备" },
@@ -4302,8 +4371,11 @@
     html += "</div>";
 
     // 分段标签（带各类条目数）；tactic/booster/other 无存量时不占位，避免一排 0
-    const catCount = (id) => id === "all" ? totalKinds + eqInv.length : (id === "equip" ? eqInv.length : (groups[id] || []).length);
-    const WH_COND = { tactic: 1, booster: 1, special: 1, cosmic: 1, consumable: 1, trade: 1, other: 1 };
+    // 战利品数量走 Cargo 真值（state.cargoLoot），不进 groups —— groups 只装 res/arch 资源
+    const lootCount = (Engine.Cargo && Engine.Cargo.lootCount) ? Engine.Cargo.lootCount(state) : 0;
+    const catCount = (id) => id === "all" ? totalKinds + eqInv.length + lootCount
+      : (id === "equip" ? eqInv.length : (id === "loot" ? lootCount : (groups[id] || []).length));
+    const WH_COND = { tactic: 1, booster: 1, special: 1, cosmic: 1, consumable: 1, trade: 1, other: 1, loot: 1 };
     html += '<div class="seg-tabs">';
     for (const c of WH_CATS) {
       const n = catCount(c.id);
@@ -4340,26 +4412,8 @@
           + '<div class="wh-q">' + fmt(val) + "</div></div>";
       }
       html += "</div>";
-      // ★ 2026-11-27 S3：货柜分段尾部给开箱入口（1 代有独立 cargo UI，本作没搬，故内嵌）
-      if (cat === "cargo") {
-        const btn = [];
-        for (const sz of ["S", "M", "L", "XL"]) {
-          const n = Math.floor(res["cargo_" + sz] || 0);
-          if (n <= 0) continue;
-          btn.push('<button class="sm" data-act="cargoOpen:' + sz + ':1">开 1 个</button>');
-          if (n > 1) btn.push('<button class="sm ghost" data-act="cargoOpen:' + sz + ':' + Math.min(n, 20) + '">连开 ' + Math.min(n, 20) + '</button>');
-        }
-        if (btn.length) {
-          const lootN = (Engine.Cargo && Engine.Cargo.lootCount) ? Engine.Cargo.lootCount(state) : 0;
-          if (lootN > 0) btn.push('<button class="sm primary" data-act="cargoSell">兑换战利品 ' + lootN + " 件</button>");
-          html += '<div class="row" style="margin:-2px 0 10px;flex-wrap:wrap;gap:6px">'
-            + '<span class="dim" style="font-size:11px">开箱即揭晓内容；具名战利品进背包，材料直接入仓。</span></div>'
-            + '<div class="row" style="margin:-4px 0 10px;flex-wrap:wrap;gap:6px">' + btn.join("") + "</div>";
-        } else {
-          const lootN = (Engine.Cargo && Engine.Cargo.lootCount) ? Engine.Cargo.lootCount(state) : 0;
-          if (lootN > 0) html += '<div class="row"><button class="sm primary" data-act="cargoSell">兑换战利品 ' + lootN + " 件</button></div>";
-        }
-      }
+      // ★ 2026-12-07：开箱入口照 1 代收回详情卡，列表页不再平铺「开 1 个 / 连开 N」。
+      //   点货柜卡片进详情卡开箱；具名战利品进「战利品」标签一键回收。
     }
     // 装备库存（state.equipment）：独立分类，不与资源同网格；仅在筛选「全部」或「装备」时显示
     if (warehouseFilter === "all" || warehouseFilter === "equip") {
@@ -4379,6 +4433,33 @@
           + '<div class="wh-q">×' + v + ' <small>' + slotCN + (bonuses ? " · " + bonuses : "") + '</small></div></div>';
       }
       html += '</div>';
+    }
+    // 战利品独立分段（照 1 代「交易品」子标签）：具名战利品来自货柜，顶部报价 + 一键回收。
+    // 只在「全部」或本标签显示；groups 不含战利品（真值在 state.cargoLoot）。
+    if (lootCount && (warehouseFilter === "all" || warehouseFilter === "loot")) {
+      shown++;
+      const Cg = Engine.Cargo;
+      const q = Cg.lootQuote ? Cg.lootQuote(state) : { count: lootCount, credits: 0, lp: 0 };
+      html += '<div class="wh-sec" data-cat="trade"><span class="nm">战利品</span>'
+        + '<span class="cnt">' + lootCount + ' 件在库</span><span class="ln"></span></div>';
+      html += '<div class="trade-toolbar">'
+        + '<button class="sm primary" data-act="cargoSell">♻ 一键回收全部（' + lootCount + ' 件）</button>'
+        + '<div class="trade-quote">预计回收：💰 ' + fmt(q.credits) + ' 星币 · 🎖 ' + fmt(q.lp) + ' 功勋</div>'
+        + "</div>";
+      html += '<div class="wh-grid">';
+      for (const it of (state.cargoLoot || [])) {
+        if (!it || !(Number(it.value) > 0)) continue;
+        if (it.kind !== "isk" && it.kind !== "lp") continue;   // 与 lootCount/lootQuote 口径一致
+        const isLp = it.kind === "lp";
+        const val = Math.max(0, Number(it.value) || 0);
+        const rate = isLp ? ("折算 " + fmt(val) + " 🎖/件")
+          : ("回收 " + fmt(Math.round(val / (Cg.ISK_TO_CREDITS || 46))) + " ⛁/件");
+        html += '<div class="wh-item" data-cat="trade">'
+          + '<div class="wh-top"><span class="wh-ic">' + (isLp ? "🎖" : "💰") + "</span>"
+          + '<span class="wh-nm">' + esc(it.name || (isLp ? "功勋战利品" : "星币战利品")) + "</span></div>"
+          + '<div class="wh-q">×1 <small>' + rate + "</small></div></div>";
+      }
+      html += "</div>";
     }
     if (!shown) html += '<div class="wh-note">该分类下暂无物资。</div>';
     html += '<div class="wh-note">装备与脑插将在制造 / 事件系统接入后显示于本页。</div>';
@@ -4717,6 +4798,9 @@
   let itemCardEl = null;
   function closeItemCard() { if (itemCardEl) { itemCardEl.remove(); itemCardEl = null; } }
 
+  // 开箱结果分类小标签：照 1 代 shell-render.js:2298 CARGO_TIER_LABELS 原值
+  const CARGO_TIER_LABELS = { T1: "T1 保底", T2: "T2 矿物", T3: "T3 战利品", T4: "T4 植入体", BP: "蓝图" };
+
   // 开箱统一入口：仓库页按钮 / 卡内开箱都走这里（聚合日志 + 结果卡复用 wi-card）
   function doCargoOpen(size, count) {
     const Cg = Engine.Cargo;
@@ -4724,19 +4808,35 @@
     const cnt = Math.max(1, Math.floor(Number(count) || 1));
     const rr = Cg.openMany(state, size, cnt, Math.random);
     if (!rr || !rr.opened) { toast("没有可开的 " + size + " 货柜"); return; }
-    // 按「资源名」聚合，避免同一批开出 5 条同名行
+    // 照 1 代 aggregateRewardRolls：按 canonical ref 聚合、数量降序。
+    // tier → 分类小标签（1 代 CARGO_TIER_LABELS），图标走本作 itemOf 的仓库口径。
     const agg = {}; const order = []; let bpCount = 0;
     for (const g of (rr.rolls || [])) {
       if (!g) continue;
       if (g.blueprint) bpCount++;
-      const key = (g.resKey || g.id || "?") + "|" + (g.name || "");
-      if (!(key in agg)) { agg[key] = { name: g.name || g.id || "?", qty: 0, note: g.note || "", bp: !!g.blueprint }; order.push(key); }
+      const info = itemOf(g.id ? g : (g.resKey || ""));
+      // 照 1 代 normalizeRewardItem：自带 name 优先，再走 ID_MAP → meta 显示名；
+      // 旧写法直接取 g.id，会把 1 代命名空间 id（planetary:重金属）漏到结果卡上。
+      const label = (typeof g.name === "string" && g.name) ? g.name : (info.name || g.id || "未知");
+      const key = (g.resKey || g.id || "?") + "|" + label;
+      if (!(key in agg)) {
+        agg[key] = {
+          name: label, qty: 0, note: g.note || "", bp: !!g.blueprint,
+          icon: info.icon || "📦",
+          cat: CARGO_TIER_LABELS[g.tier] || (g.loot ? "战利品" : g.implant ? "脑插"
+            : g.blueprint ? "蓝图" : (g.ammo || g.weaponType) ? "弹药" : "物资"),
+        };
+        order.push(key);
+      }
       agg[key].qty += (Number(g.qty) || 1);
     }
-    const lines = [];
+    // 1 代排序：数量降序，同数按 ref 的 zh-CN 序
+    order.sort(function (a, b) { return (agg[b].qty - agg[a].qty) || a.localeCompare(b, "zh-CN"); });
+    const lines = []; const cards = [];
     for (const key of order) {
       const it = agg[key];
       lines.push((it.bp ? "📘 " : "") + it.name + " ×" + fmt(it.qty) + (it.note ? "（" + it.note + "）" : ""));
+      cards.push({ name: it.name, qty: it.qty, icon: it.icon, cat: it.cat, note: it.note, bp: it.bp });
     }
     if (!lines.length) lines.push("箱内只有残渣，没有可入库的东西。");
     pushReport("货柜 · 开启 " + rr.opened + " 个 " + size + " 型", lines);
@@ -4749,7 +4849,7 @@
       d.usage = null;
       d.cargoSize = null;   // 结果卡不再嵌出率面板，避免递归点开
       d.qty = "开 " + rr.opened + " 个";
-      d.result = lines;
+      d.result = cards;   // 卡片结构（含 tier 小标签 / 图标 / 数量），lines 只进日报
       openCargoItemCard(d);
     }
     renderView();
@@ -4807,8 +4907,17 @@
       "</div></div>";
     let resultHtml = "";
     if (d.result && d.result.length) {
-      resultHtml = '<div class="wi-sec"><div class="wi-sec-t">开启结果</div><div class="wi-result">'
-        + d.result.map(function (l) { return '<div class="wi-result-row">' + esc(l) + "</div>"; }).join("")
+      // 照 1 代 openRewardResultModal：📥 获得（N）+ 奖励卡片网格，卡片左上角挂 tier 小标签。
+      // 图标是 itemOf 产出的 emoji / <img> 片段，不 esc；名字与标签必须 esc。
+      resultHtml = '<div class="wi-sec rr-gained">'
+        + '<div class="rr-section-title">📥 获得（' + d.result.length + '）</div>'
+        + '<div class="wi-result-grid">'
+        + d.result.map(function (it) {
+            return '<div class="wi-result-card"><span class="wrc-cat">' + esc(it.cat) + '</span>'
+              + '<div class="wrc-top"><span class="wrc-icon">' + it.icon + '</span>'
+              + '<span class="wrc-name">' + esc(it.name) + '</span></div>'
+              + '<div class="wrc-qty">×' + fmt(it.qty) + '</div></div>';
+          }).join("")
         + "</div></div>";
     }
     // 组件拆解：引擎接口齐全（recoverRate / dismantlePreview / dismantleEquipment），只缺 UI
@@ -4831,9 +4940,24 @@
         + '<button class="wi-qbtn" data-wiqty="1" type="button" aria-label="增加">＋</button>'
         + '<span class="wi-have">/ 持有 ' + fmt(d.quantity) + " 个</span></div>"
         + '<div class="wi-open-acts"><button class="wi-act primary" data-wiopen="' + esc(d.cargoSize) + '">📦 开箱揭晓内容</button>'
-        + '<button class="wi-act" data-wiopenall="' + esc(d.cargoSize) + '">全部打开（' + fmt(d.quantity) + '）</button></div></div>';
+        // 照 1 代 shell-render.js:2173：数量单列 data-open-count，别拿 data-wiopenall（那是货柜档位）当数量
+        + '<button class="wi-act" data-wiopenall="' + esc(d.cargoSize) + '" data-open-count="' + d.quantity + '">全部打开（' + fmt(d.quantity) + '）</button></div></div>';
     }
     const rateHtml = d.cargoSize ? cargoRateHtml("cargo_" + d.cargoSize) : "";
+    // 装备属性（2026-12-07）：介绍之后展示「这件装备具体强在哪」。
+    // 与配方明细共用 Data.Equipment.statLinesOf（含 archFuelCost），不另写一份字段清单。
+    let attrHtml = "";
+    if (d.equipId) {
+      const EqD = Data.Equipment;
+      const eq = EqD && EqD.byId ? EqD.byId(d.equipId) : null;
+      const lines = eq && EqD.statLinesOf ? EqD.statLinesOf(eq) : [];
+      if (lines.length) {
+        attrHtml = '<div class="wi-sec"><div class="wi-sec-t">装备属性</div><div class="wi-prod">'
+          + lines.map(function (l) {
+              return '<div class="wi-prod-row"><span>' + esc(l.label) + '</span><b>' + esc(l.value) + '</b></div>';
+            }).join("") + '</div></div>';
+      }
+    }
     // 贸易品单件回收：复用 archSell 的 Engine.Archaeology.recycleArtifact，校准基体不回收
     let recycleHtml = "";
     if (d.artId) {
@@ -4853,7 +4977,8 @@
           '<div class="wi-tt"><div class="wi-nm">' + esc(d.name) + "</div>" +
             '<div class="wi-cat">' + esc(d.catName) + (d.qty ? " · " + esc(d.qty) : "") + "</div></div></div>" +
         '<div class="wi-sec"><div class="wi-sec-t">物品介绍</div><div class="wi-desc">' + esc(d.desc || "货柜开启可能获得的物品。") + "</div></div>" +
-        // 顺序：介绍 → 出产位置 → 用途（主体，银河奶牛式，配方再多也不用先拉过来源区）
+        attrHtml +
+        // 顺序：介绍 → 装备属性 → 出产位置 → 用途（主体，银河奶牛式，配方再多也不用先拉过来源区）
         srcHtml + usageHtml + resultHtml + productHtml +
         dismantleHtml + openHtml + rateHtml + recycleHtml +
       "</div>";
@@ -4897,7 +5022,7 @@
         const input = el.querySelector("[data-wiinput]");
         const tgt = op || opall;
         const n = opall
-          ? Math.max(1, Number(opall.getAttribute("data-wiopenall")) || 1)
+          ? Math.max(1, Number(opall.getAttribute("data-open-count")) || 1)
           : Math.max(1, Number(input && input.value) || 1);
         doCargoOpen(tgt.getAttribute(op ? "data-wiopen" : "data-wiopenall"), n);
         return;
@@ -5127,7 +5252,7 @@
     const ship = Data.Ships.shipById(m.shipId);
     const shipName = ship ? ship.name : "—";
     const shipClass = ship ? Data.Ships.shipClassName(m.shipId) : "";
-    const statusLabel = m.destroyed ? "阵亡" : m.assignment ? jobName(m.assignment.type) : "待命";
+    const statusLabel = m.destroyed ? "阵亡" : m.assignment ? jobName(m.assignment.type, m.assignment) : "待命";
     const statusClass = m.destroyed ? "bad" : m.assignment ? "good" : "idle";
     const hpMax = Data.Ships.maxHpOf(m, state);
     const bs = m.backstory || {};
@@ -5147,7 +5272,7 @@
     const assignmentBody = (m.assignment && m.assignment.bodyId && assignmentNode && assignmentNode.bodies)
       ? (assignmentNode.bodies.find(b => b.id === m.assignment.bodyId) || null) : null;
     const assignmentLabel = m.destroyed ? "生命信号中断" : m.assignment
-      ? jobName(m.assignment.type) + (assignmentNode ? " · " + assignmentNode.name : "") + (assignmentBody ? " · " + assignmentBody.name : "")
+      ? jobName(m.assignment.type, m.assignment) + (assignmentNode ? " · " + assignmentNode.name : "") + (assignmentBody ? " · " + assignmentBody.name : "")
       : "舰基待命 · 可接受派遣";
     const affinityFaction = m.factionAffinity && Data.Factions.factionById(m.factionAffinity);
     const affinity = m.affinity || {};
@@ -5213,7 +5338,7 @@
             + '</div>'
           : (m.destroyed ? '' :
               m.assignment ? '<button class="sm ghost" data-act="recall:' + m.id + '">召回</button>'
-              : '<button class="sm" data-act="dispatch:' + m.id + ':mine">采矿</button><button class="sm" data-act="dispatch:' + m.id + ':combat">战斗</button><button class="sm" data-act="station:train:' + m.id + '">演训</button><button class="sm" data-act="dispatch:' + m.id + ':logistics">物流</button><button class="sm" data-act="enhance_open:' + m.id + '">强化舰船</button>')
+              : '<button class="sm" data-act="dispatch:' + m.id + ':mine">采矿</button><button class="sm" data-act="dispatch:' + m.id + ':combat">战斗</button><button class="sm" data-act="station:train:' + m.id + '">演训</button><button class="sm" data-act="dockput:' + m.id + ':logistics">驻物流岗</button><button class="sm" data-act="enhance_open:' + m.id + '">强化舰船</button>')
             + '<button class="sm danger" data-act="fire:' + m.id + '">解雇</button>')
       + '<span class="npc-footer-note">深空星疆 · 人员档案系统</span></div>'
       + '</div>';
@@ -5497,6 +5622,11 @@
     }
     // ---- 舰队页（船只是独立资产，见 engine/fleet.js）----
     if (cmd === "fleetTab") { fleetFilter = a || "all"; renderView(); return; }
+    if (cmd === "fleetPreview") {
+      const preview = window.NSK && window.NSK.UI && window.NSK.UI.ShipPreview;
+      if (preview) preview.open(); else toast("3D 模型预览模块未加载");
+      return;
+    }
     if (cmd === "fleetPick") { openFleetPicker(a); return; }
     if (cmd === "fleetAssign") {
       const r = Engine.Fleet.assign(state, a, b);
@@ -5608,22 +5738,25 @@
       else if (Bi) Bi.open(a, moduleDetailHtml);
       return;
     }
-    // 驻舱（2026-11-01 技能体系）：派/撤/换演训技能。一舱一人由 Dispatch.assign 兜底校验。
+    // 驻舱（2026-11-01 技能体系）：派/撤/换演训技能。一舱一人由 Dispatch.assign 兜底校验；
+    // 舰队泊位例外：按 duty 双岗位判重（2026-12-07）。
     if (cmd === "station") {
       const B = Engine.Base, D = Engine.Dispatch;
       if (a === "skill") { habitatSkill = b; renderView(); refreshOpenModuleModal(); return; }
       if (a === "clear") {
-        const w = B.stationedAt(state, b);
+        const duty = act.split(":")[3];
+        const w = duty ? B.stationedAt(state, b, duty) : B.stationedAt(state, b);
         if (w) { D.recall(state, w.id); toast("已撤下 " + w.name); }
         renderView(); refreshOpenModuleModal(); return;
       }
       if (a === "put") {
-        const slotId = b, mid = act.split(":")[3];
+        const slotId = b, mid = act.split(":")[3], duty = act.split(":")[4];
         const slot = B.slotById(state, slotId);
         const opts = { slotId: slotId };
+        if (duty) opts.duty = duty;
         if (slot && (Engine.Base.moduleAt(state, slot.id) || {}).type === "habitat") opts.trainSkill = habitatSkill;
         const r = D.assign(state, mid, "station", opts);
-        toast(r.ok ? "已驻舱" : r.err);
+        toast(r.ok ? ("已驻舱" + (duty ? " · " + ((B.DOCK_DUTIES[duty] || {}).name || duty) : "")) : r.err);
         renderView(); refreshOpenModuleModal(); return;
       }
       if (a === "train") {
@@ -5638,6 +5771,17 @@
         toast(r.ok ? ("已派往演训舱 · " + SKILL_CN[best]) : r.err);
         renderView(); return;
       }
+      return;
+    }
+    // 成员页「驻物流岗」快捷入口 → 自动找舰队泊位并派到「星际物流」岗位。
+    if (cmd === "dockput") {
+      const B = Engine.Base, D = Engine.Dispatch;
+      const duty = b || "logistics";
+      const slotId = B.dockSlotIdOf ? B.dockSlotIdOf(state) : null;
+      if (!slotId) { toast("未安装舰队泊位，无法派驻物流岗"); return; }
+      const r = D.assign(state, a, "station", { slotId: slotId, duty: duty });
+      toast(r.ok ? ("已派驻 · " + ((B.DOCK_DUTIES[duty] || {}).name || duty)) : r.err);
+      renderView();
       return;
     }
     if (cmd === "closePop") { hidePop(); return; }
@@ -5902,7 +6046,7 @@
       const r = S ? S.deploy(state, a, b) : { ok: false, reason: "模块未加载" };
       if (r.ok) {
         const nd = Data.StarMap.nodeById(state.starMap, a);
-        pushReport("行星设施 · 部署采集装置", ["已在「" + (nd ? nd.name : a) + "」行星部署采集装置 Lv1。", "装置持续把产物累积到行星缓冲；回本星系回收，或派物流岗自动回收。"]);
+        pushReport("行星设施 · 部署采集装置", ["已在「" + (nd ? nd.name : a) + "」行星部署采集装置 Lv1。", "装置持续把产物累积到行星缓冲；舰基在本星系可全额回收，不在则由舰队泊位「星际物流」岗远程提取。"]);
         toast("采集装置已部署");
       } else toast(r.reason || "部署失败");
       if ($pop.classList.contains("show") && $pop.dataset.nodeId) showBody($pop.dataset.nodeId, $pop.dataset.bodyId);
@@ -5962,6 +6106,44 @@
       if (r.ok) toast("回收 " + (resName(r.resKey) || "产物") + " ×" + fmt(Math.floor(r.amount)));
       else toast(r.reason || "回收失败");
       if ($pop.classList.contains("show") && $pop.dataset.nodeId) showBody($pop.dataset.nodeId, $pop.dataset.bodyId);
+    }
+    // 远程提取：先把算式摊开给玩家看，确认后才真的运（2026-12-07 用户定案）。
+    else if (cmd === "site_remote") {
+      const S = Engine.Sites, L = Engine.Logistics;
+      const site = S ? S.byBody(state, b) : null;
+      if (!site) { toast("无采集装置"); return; }
+      const amount = site.buffer || 0;
+      const hops = L ? L.hopsTo(state, site.nodeId) : 0;
+      const pen = L ? L.hopPenaltyOf(state) : 0.2;
+      const comp = L ? L.compensationOf(state) : 0;
+      const eff = L ? L.jobEfficiency(state, site.nodeId) : 1;
+      const gained = amount * eff;
+      const body = Engine.Sites.findBody ? Engine.Sites.findBody(state, site.nodeId, b) : null;
+      const nd = Data.StarMap.nodeById(state.starMap, site.nodeId);
+      confirmBox({
+        kicker: "REMOTE HAUL / 远程提取",
+        title: "远程提取 · " + (body ? body.name : b),
+        lines: [
+          "行星缓冲 " + fmt(Math.floor(amount)) + " · 产物 " + (resName(S.resKeyOf(state, b)) || "—"),
+          "距离 " + hops + " 跳（从 " + (nd ? nd.name : state.base.nodeId) + "）· 每跳 −" + Math.round(pen * 100) + "%",
+          "物流补偿 +" + comp + "pp（舰队泊位值班驾驶等级，瞬时生效）",
+          { html: "实际到达 <b>" + fmt(Math.floor(gained)) + "</b> · 途中损耗 " + fmt(Math.floor(amount - gained)) },
+          "远程提取按物流效率折算；舰基在该星系时手动回收为 100% 全额。",
+        ],
+        okText: "提取 " + fmt(Math.floor(gained)),
+        onOk: function () {
+          const r = S.remoteCollect(state, b);
+          if (r.ok) {
+            pushReport("远程提取 · " + ((body && body.name) || b), [
+              "缓冲 " + fmt(Math.floor(r.amount)) + " × 效率 " + Math.round(r.eff * 100) + "%（" + r.hops + " 跳 / 补偿 +" + r.comp + "pp）",
+              "入库 " + (resName(r.resKey) || r.resKey) + " ×" + fmt(Math.floor(r.gained)) + "，途中损耗 " + fmt(Math.floor(r.lost)),
+            ]);
+            toast("远程提取 " + (resName(r.resKey) || "产物") + " ×" + fmt(Math.floor(r.gained)));
+          } else toast(r.reason || "远程提取失败");
+          if ($pop.classList.contains("show") && $pop.dataset.nodeId) showBody($pop.dataset.nodeId, $pop.dataset.bodyId);
+        },
+      });
+      return;
     }
     else if (cmd === "recruit_hub") { openRecruitHub(); }
     else if (cmd === "recruit_pick") {
@@ -6462,7 +6644,10 @@
     const isCur = nodeId === cur;
     const adj = Data.StarMap.adjacency(map);
     const edge = (adj[cur] || []).find(x => x.to === nodeId);
-    const fuelCost = edge ? edge.fuelCost : null;
+    const warpSave = (Engine.Repair && Engine.Repair.fuelSaveOf) ? Engine.Repair.fuelSaveOf(state) : 0;
+    const warpMult2 = (Engine.Settle && Engine.Settle.WARP_FUEL_MULT) ? Engine.Settle.WARP_FUEL_MULT : 200;
+    const warpTech2 = (Engine.Tech && Engine.Tech.fuelMult) ? Engine.Tech.fuelMult(state) : 1;
+    const fuelCost = edge ? edge.fuelCost * warpMult2 * warpTech2 * (1 - warpSave) : null;
     const canWarp = !!edge && state.base.fuel >= fuelCost;
     const region = (map.regions || []).find(r => r.id === node.region) || null;
     const slName = region && region.secLevel ? (Data.StarMap.SECLEVEL_TABLE[region.secLevel] || {}).name : "";
@@ -6527,10 +6712,13 @@
     } else if (!edge) {
       html += '<button class="sm" disabled>非直达 · 不可跃迁</button>';
     } else if (!canWarp) {
-      html += '<button class="sm" disabled>跃迁 ⛽' + fuelCost + '（燃料不足）</button>';
+      html += '<button class="sm" disabled>跃迁 ⛽' + fuelCost.toFixed(1) + '（燃料不足）</button>';
     } else {
-      html += '<button class="sm primary" data-act="move:' + nodeId + '">跃迁 ⛽' + fuelCost + "</button>";
+      html += '<button class="sm primary" data-act="move:' + nodeId + '">跃迁 ⛽' + fuelCost.toFixed(1) + "</button>";
     }
+    if (edge) html += '<div class="dim">基础航程油耗 ⛽' + (edge.fuelCost * warpMult2).toFixed(0)
+      + '（星图距离 ' + edge.fuelCost + ' × ' + warpMult2 + (warpTech2 !== 1 ? ' × 科技' + warpTech2.toFixed(2) : '') + '）'
+      + (warpSave > 0 ? ' · 维修整备减免 −' + (warpSave * 100).toFixed(1) + '%' : '') + '</div>';
     html += "</div>";
     $nodePop.innerHTML = html;
     $nodePop.classList.add("show");

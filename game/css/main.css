@@ -417,6 +417,7 @@ button:disabled { transform: none; }
   .wh-item.empty:hover { opacity: .75; }
 }
 .wh-item:active { transform: scale(.985); }
+
 /* 仓库卡片点击详情弹层（对齐 EVE-IDLE cargo 卡点开） */
 .wh-item.click, .wh-stat.click { cursor: pointer; }
 .wh-detail-mask { position: fixed; inset: 0; z-index: 9999; display: flex; align-items: center; justify-content: center;
@@ -512,6 +513,25 @@ button:disabled { transform: none; }
 .wi-open-acts { display: flex; gap: 8px; }
 .wi-open-acts .wi-act { flex: 1 1 0; }
 .wi-result-row { padding: 5px 0; border-bottom: 1px dashed rgba(120,150,170,.14); color: #dbe9ee; font-size: 12px; }
+/* 开箱结果卡片（2026-12-07）：照 1 代 components.css:308-328 / 864-883 的卡片网格与 tier 小标签。
+   本作物品卡只有 460px 宽，网格收成 2 列；1 代弹窗 560px 是 3 列。 */
+.rr-section-title { font-size: 12px; font-weight: 700; letter-spacing: .3px; margin: 2px 2px 8px;
+  display: flex; align-items: center; gap: 6px; color: #6fb86f; }
+.wi-result-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; align-content: start; }
+.wi-result-card { position: relative; background: #0f141e; border: 1px solid #1a2535; border-radius: 6px;
+  padding: 14px 10px 10px; display: flex; flex-direction: column; gap: 8px; min-height: 76px; }
+.wi-result-card .wrc-cat { position: absolute; top: 0; left: 0; font-size: 10px; color: #7f93a8;
+  border: 1px solid #1a2535; border-top: none; border-left: none; border-bottom-right-radius: 5px;
+  padding: 1px 7px; background: #131a26; }
+.wi-result-card .wrc-top { display: flex; align-items: center; gap: 7px; }
+.wi-result-card .wrc-icon { width: 28px; height: 28px; flex-shrink: 0; border-radius: 6px;
+  display: flex; align-items: center; justify-content: center; font-size: 16px;
+  background: #0a0e14; border: 1px solid #1a2535; }
+.wi-result-card .wrc-name { flex: 1; min-width: 0; font-size: 12px; font-weight: 600; color: #dde4ea;
+  line-height: 1.25; word-break: break-word; }
+.wi-result-card .wrc-qty { margin-top: auto; text-align: right; font-size: 13px; font-weight: 700;
+  color: #e8d8a0; font-variant-numeric: tabular-nums; }
+@media (max-width: 420px) { .wi-result-grid { grid-template-columns: 1fr; } }
 /* ===== 通用二次确认弹窗（2026-12-03）：复用 .wh-detail-mask / .wh-detail 皮 ===== */
 .cfm-box { width: min(400px, 92vw); }
 .cfm-head { margin: 0 26px 12px 0; }
@@ -539,6 +559,12 @@ button:disabled { transform: none; }
 
 .wh-note { margin-top: 16px; padding: 10px 12px; border: 1px dashed var(--line); border-radius: 9px;
   font-size: 12px; color: var(--dim); background: rgba(255,255,255,.015); }
+
+/* 战利品「交易品」段：照 1 代 renderTradeTab 的一键回收工具栏 + 报价行 */
+.trade-toolbar { display: flex; flex-direction: column; gap: 8px; margin: 2px 0 12px; padding: 11px 13px;
+  border: 1px solid rgba(70,190,140,.3); border-radius: 9px; background: rgba(20,70,60,.16); }
+.trade-quote { font-size: 12px; color: #bfe8d6; }
+.trade-quote b { color: #ffd88a; font-weight: 700; }
 
 /* 窄屏：分段标签换行成两排（6 个标签在 390px 单排必截断） */
 @media (max-width: 560px) {
@@ -1476,6 +1502,33 @@ img.res-img { width: 1.15em; height: 1.15em; object-fit: contain; vertical-align
 .fc-foot .sm.fit { border-color: rgba(88,190,206,.5); color: #bfeaf2; }
 .fc-foot .sm.fit.warn { border-color: rgba(201,161,74,.6); color: #e6cf9a; }
 
+/* 护卫舰 GLB 按需预览：全游戏共用单一 WebGL 上下文，关闭时立即释放。 */
+.fc-foot .fc-preview-btn { border-color: rgba(82,197,211,.42); color: #a8e1e8; }
+.fc-foot .fc-preview-btn:hover { border-color: rgba(82,218,230,.78); background: rgba(21,73,84,.62); }
+.ship3d-mask { position: fixed; inset: 0; z-index: 10100; display: flex; align-items: center; justify-content: center; padding: clamp(10px,2.4vw,28px); background: rgba(2,7,12,.82); backdrop-filter: blur(8px); }
+.ship3d-dialog { display: flex; flex-direction: column; width: min(1160px,96vw); height: min(800px,94vh); min-height: 420px; overflow: hidden; border: 1px solid rgba(91,174,193,.44); background: linear-gradient(160deg,#101e2a,#08121b 72%); box-shadow: 0 28px 100px rgba(0,0,0,.65),inset 0 0 0 1px rgba(125,207,220,.04); }
+.ship3d-head { display: flex; flex: 0 0 auto; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 15px 18px 12px; border-bottom: 1px solid rgba(85,149,168,.22); }
+.ship3d-titleblock { min-width: 0; }
+.ship3d-kicker { color: #70a7b6; font: 600 9px/1.2 var(--font-tech); letter-spacing: .14em; }
+.ship3d-head h2 { margin: 5px 0 2px; color: #e1f0f3; font-size: clamp(16px,2vw,21px); letter-spacing: .04em; }
+.ship3d-head p { margin: 0; color: #7e9aa5; font-size: 11px; }
+.ship3d-close { flex: 0 0 auto; width: 34px; height: 34px; border: 1px solid rgba(96,156,173,.3); background: rgba(9,23,33,.9); color: #a8c3cb; font-size: 17px; cursor: pointer; }
+.ship3d-close:hover { border-color: #63c6d3; color: #e2fbff; }
+.ship3d-stage { position: relative; flex: 1 1 auto; min-height: 0; overflow: hidden; background: radial-gradient(ellipse at 50% 46%,rgba(27,55,73,.42),rgba(5,11,17,.96) 72%); }
+.ship3d-stage canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+.ship3d-status { position: absolute; left: 14px; bottom: 12px; z-index: 1; max-width: calc(100% - 28px); padding: 7px 10px; border: 1px solid rgba(78,139,158,.3); background: rgba(5,15,23,.84); color: #8ca8b3; font: 11px/1.45 var(--font-tech); }
+.ship3d-status.error { color: #ffaaa5; border-color: rgba(220,104,97,.48); }
+.ship3d-toolbar { display: flex; flex: 0 0 auto; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px; padding: 9px 12px; border-top: 1px solid rgba(85,149,168,.2); }
+.ship3d-toolbar button { min-height: 32px; padding: 5px 10px; border: 1px solid rgba(86,154,174,.3); background: rgba(11,29,40,.86); color: #a8cbd3; font-size: 11px; cursor: pointer; }
+.ship3d-toolbar button:hover, .ship3d-toolbar button[aria-pressed="true"] { border-color: rgba(89,204,217,.7); background: rgba(18,62,73,.76); color: #e3fbff; }
+@media (max-width:600px) {
+  .ship3d-mask { padding: 7px; }
+  .ship3d-dialog { width: 100%; height: min(90vh,760px); min-height: 360px; }
+  .ship3d-head { padding: 11px 12px 9px; }
+  .ship3d-toolbar { gap: 5px; padding: 7px 6px; }
+  .ship3d-toolbar button { flex: 1 1 auto; padding-inline: 7px; }
+}
+
 /* 配属选择器（复用 wh-detail 外壳） */
 .fleet-pick { display: flex; flex-direction: column; width: min(460px,94vw); max-height: min(80vh,640px); }
 .fp-head { margin-bottom: 10px; padding-right: 34px; }
@@ -1554,7 +1607,62 @@ img.res-img { width: 1.15em; height: 1.15em; object-fit: contain; vertical-align
 .wb-tab.on { border-color: var(--cyan); color: #eaf6fa; background: rgba(79,196,211,.15); }
 .wb-sec { font-size: 12px; color: #7f8ca3; margin: 14px 0 6px; }
 .wb-sec .wb-full { color: #f09595; font-size: 11px; }
+/* 配方明细的装备属性逐行（2026-12-07）：与物品卡 .wi-prod-row 同一套左右对齐口径 */
+.wb-attrs { display: flex; flex-direction: column; gap: 1px; padding: 7px 10px;
+  border: 1px solid rgba(40,70,85,.7); border-radius: 8px; background: rgba(9,20,28,.55); }
+.wb-attr-row { display: flex; justify-content: space-between; gap: 12px; font-size: 12px; line-height: 1.55; }
+.wb-attr-row span { flex: 0 0 auto; color: #8aa4b0; }
+.wb-attr-row b { color: #e8f4f8; font-weight: 500; text-align: right; }
 .wb-recipes { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+/* ===== 造船配方卡（2026-12-07）：照 1 代 shipeng-asm-card 三层结构 ===== */
+.wsc-tabs { display: flex; flex-wrap: wrap; gap: 6px; padding: 7px 8px; border: 1px solid rgba(40,70,85,.75);
+  border-radius: 9px; background: rgba(9,20,28,.75); }
+.wsc-tab { padding: 5px 10px; border-radius: 7px; border: 1px solid rgba(60,110,130,.55);
+  background: rgba(16,32,44,.7); color: #a9cdd6; font-size: 12px; line-height: 1.2; cursor: pointer;
+  transition: background .14s, border-color .14s, color .14s; }
+.wsc-tab:hover { border-color: #58bed0; color: #eaf6fa; }
+.wsc-tab.on { border-color: #38bdf8; color: #eaf6fa; background: rgba(29,78,120,.6); box-shadow: inset 0 -2px #38bdf8; }
+.wsc-tab small { font-size: 10px; opacity: .62; margin-left: 3px; font-variant-numeric: tabular-nums; }
+.wsc-grid { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 8px; }
+.wsc-card { position: relative; display: flex; flex-direction: column; gap: 6px; padding: 10px;
+  border: 1px solid #1f2e3d; border-radius: 9px; background: #0c151f; text-align: left;
+  cursor: pointer; color: #cdd9e5; transition: border-color .14s, background .14s, box-shadow .14s; }
+.wsc-card:hover { border-color: #38bdf8; }
+.wsc-card.on { border-color: #38bdf8; background: rgba(56,189,248,.12); box-shadow: 0 0 0 1px #38bdf8; }
+.wsc-card.locked { opacity: .62; }
+.wsc-card.locked:hover { opacity: .85; }
+.wsc-card.locked.on { opacity: 1; border-color: #e0913a; background: rgba(224,145,58,.12); box-shadow: 0 0 0 1px #e0913a; }
+.wsc-icon-lock { position: absolute; top: 7px; right: 7px; width: 19px; height: 19px; border-radius: 50%;
+  background: rgba(217,106,106,.92); color: #fff; display: grid; place-items: center; font-size: 11px; z-index: 2; }
+.wsc-top { display: flex; justify-content: space-between; align-items: center; gap: 4px;
+  font-size: 11px; color: #7d8da0; padding-right: 16px; }
+.wsc-role { padding: 1px 6px; border-radius: 4px; font-size: 10px; font-weight: 600; white-space: nowrap;
+  background: rgba(56,189,248,.14); color: #7dd3fc; border: 1px solid rgba(56,189,248,.35); }
+.wsc-role.arch { background: rgba(167,139,250,.14); color: #c4b5fd; border-color: rgba(167,139,250,.38); }
+.wsc-role.ind { background: rgba(110,199,143,.14); color: #94e0b0; border-color: rgba(110,199,143,.38); }
+.wsc-role.sp { background: rgba(202,161,74,.14); color: #e7c878; border-color: rgba(202,161,74,.4); }
+.wsc-name { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.wsc-name .wb-ic { font-size: 19px; color: #60c7ef; flex: 0 0 auto; }
+.wsc-name .wb-ic img { width: 1.5em; height: 1.5em; object-fit: contain; vertical-align: middle; }
+.wsc-name strong { font-size: 14px; color: #e6eef6; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wsc-bottom { display: flex; justify-content: space-between; align-items: center; gap: 6px;
+  border-top: 1px solid #1a2836; padding-top: 6px; font-size: 11px; color: #8a9aae; font-variant-numeric: tabular-nums; }
+.wsc-status { font-size: 10px; font-weight: 600; border-radius: 4px; padding: 2px 7px; white-space: nowrap; }
+.wsc-status.can { color: #5fd39a; background: rgba(95,211,154,.10); border: 1px solid rgba(95,211,154,.35); }
+.wsc-status.short { color: #e5705a; background: rgba(229,112,90,.10); border: 1px solid rgba(229,112,90,.35); }
+.wsc-status.lock { color: #e0913a; background: rgba(224,145,58,.14); border: 1px solid rgba(224,145,58,.45); }
+.wsc-status.lvl { color: #e07a7a; background: rgba(217,106,106,.14); border: 1px solid rgba(217,106,106,.45); }
+.wsc-empty { grid-column: 1/-1; padding: 28px; text-align: center; color: #5a6a7a; font-size: 12px; }
+/* 造船预览：属性面板 + 3D 占位（真 3D 待接入） */
+.wb-ship-attrs { display: grid; grid-template-columns: 1fr 1fr; gap: 1px; padding: 6px;
+  border: 1px solid rgba(40,70,85,.75); border-radius: 8px; background: #0a121d; }
+.wb-ship-attr { display: flex; justify-content: space-between; gap: 6px; padding: 5px 7px;
+  background: rgba(12,21,31,.9); font-size: 11px; color: #7d8da0; }
+.wb-ship-attr b { color: #dceaf0; font-variant-numeric: tabular-nums; font-weight: 600; }
+.wb-ship-bonus { margin-top: 6px; font-size: 11px; line-height: 1.6; color: #8a9aae; }
+.wb-3d-ph { height: 140px; display: grid; place-items: center; border: 1px dashed rgba(79,196,211,.35);
+  border-radius: 8px; background: radial-gradient(ellipse at 50% 45%, rgba(18,40,58,.85) 0%, rgba(7,14,22,.9) 72%);
+  color: #5f7086; font-size: 11px; letter-spacing: .5px; }
 /* 反应实验室分类标签条（照 1 代 equipeng-category-tabs：本案面板窄，用换行药丸而非 6 列 grid） */
 .wb-cats { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 2px;
   padding: 7px 8px; border: 1px solid rgba(40,70,85,.75); border-radius: 9px; background: rgba(9,20,28,.75); }
@@ -1797,14 +1905,14 @@ img.res-img { width: 1.15em; height: 1.15em; object-fit: contain; vertical-align
     border-bottom: 1px solid rgba(60,110,130,.35); border-radius: 0;
     background: transparent; }
   /* 配方区独占右栏剩余高度；grid-auto-rows:max-content 防止长配方卡被压扁叠字 */
-  .wb-overlay .wb-col-right > .wb-recipes { flex: 1 1 auto; min-height: 90px; overflow-y: auto; align-content: start;
+  .wb-overlay .wb-col-right > .wb-recipes, .wb-overlay .wb-col-right > .wsc-grid { flex: 1 1 auto; min-height: 90px; overflow-y: auto; align-content: start;
     grid-template-columns: repeat(3, minmax(0, 1fr)); grid-auto-rows: max-content;
     max-height: none; padding: 10px;
     border: 1px solid rgba(60,110,130,.35); border-radius: 10px; background: rgba(9,20,28,.45); }
   .wb-overlay .wb-col-right > .wb-recipes.iv-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .wb-overlay .wb-col-right > .wb-study-detail { max-height: 190px; overflow-y: auto; }
   .wb-overlay .wb-col-right > .wb-recipe-detail { flex: 0 1 auto; min-height: 0; max-height: 46%; margin-top: 10px; }
-  .wb-overlay .wb-col-left, .wb-overlay .wb-col-right > .wb-recipes {
+  .wb-overlay .wb-col-left, .wb-overlay .wb-col-right > .wb-recipes, .wb-overlay .wb-col-right > .wsc-grid {
     scrollbar-width: thin; scrollbar-color: #2c5663 transparent; }
 }
 
@@ -1813,6 +1921,7 @@ img.res-img { width: 1.15em; height: 1.15em; object-fit: contain; vertical-align
   .wb-overlay { padding: 10px; align-items: flex-end; }
   .wb-panel { max-width: 100%; border-radius: 12px 12px 0 0; }
   .wb-recipes { grid-template-columns: 1fr; }
+  .wsc-grid, .wb-overlay .wb-col-right > .wsc-grid { grid-template-columns: repeat(2, minmax(0,1fr)); }
   .wb-cats { gap: 5px; padding: 6px; }
   .wb-cat { padding: 4px 7px; font-size: 11px; }
 }
@@ -2482,6 +2591,9 @@ img.res-img { width: 1.15em; height: 1.15em; object-fit: contain; vertical-align
   background: rgba(9,22,31,.45); border: 1px solid rgba(93,145,161,.3); color: #b7cbd0; cursor: pointer; }
 .base-station-mem:hover { background: linear-gradient(180deg,var(--btn-hover-top),var(--btn-hover-bottom)); border-color: var(--btn-hover-border); color: #fff; }
 .base-station-mem small { color: #7f8b9e; font-size: 10px; }
+/* 舰队泊位双岗位（2026-12-07）：两岗各占一行，互不遮挡 */
+.dock-duty-row { margin-top: 8px; padding: 8px 10px; border: 1px solid rgba(120,180,255,.12); border-radius: 8px; background: rgba(0,0,0,.14); }
+.dock-duty-row > .base-station-head { margin-bottom: 4px; }
 
 /* ===== 增强剂面板（并入「舰基」页 · Task #52）===== */
 .booster-sec { margin-top: 4px; }

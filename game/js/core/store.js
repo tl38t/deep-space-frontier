@@ -358,6 +358,12 @@
       // 旧键迁移必须先于下面的「补默认」：否则 scanning/command/invent 会被当成缺失字段补成 0，
       // 旧玩家的技能进度就白丢了。
       migrateSkillKeys(m);
+      // 2026-12-07：旧「物流派遣到星系」退役，改为舰队泊位「星际物流」岗。
+      // 老档里这类成员一律转待命（不丢人、不自动顶掉泊位现有驻员），由玩家重新派驻。
+      if (m.assignment && m.assignment.type === "logistics") {
+        m.assignment = null;
+        if (m.status !== "stationed") m.status = "idle";
+      }
       for (const k of SKILL_KEYS) if (m.passion[k] === undefined) m.passion[k] = "none";
       if (!m.skills) m.skills = {};
       for (const k of SKILL_KEYS) if (typeof m.skills[k] !== "number") m.skills[k] = 0;

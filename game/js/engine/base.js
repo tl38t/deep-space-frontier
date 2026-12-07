@@ -596,10 +596,53 @@
   const QUEUE_SKILL = { smelt: "refine", manufacture: "manufacture", invent: "research", build: "manufacture", booster: "research", equip: "manufacture" };
   const UNMANNED_PENALTY = 1.4;   // 舱段无人：该队列耗时 ×1.4（约 71% 速度）
 
-  function stationedAt(state, slotId) {
+  // ===== 舰队泊位双岗位（2026-12-07 用户定案）=====
+  // 泊位不再「一舱一人」：同一格可驻两人，各占一个岗位。其余舱段维持一舱一人。
+  // duty 缺省 = maintain（老档兼容：旧泊位驻员原本就是修船加速 = 维修整备）。
+  const DOCK_DUTIES = {
+    logistics: { id: "logistics", name: "星际物流", skill: "piloting" },
+    maintain:  { id: "maintain",  name: "维修整备", skill: "manufacture" },
+  };
+  function isDockAssignment(state, a) {
+    if (!a || a.type !== "station") return false;
+    if (a.slotType === "dock") return true;
+    const mod = (a.slotId && moduleAt) ? moduleAt(state, a.slotId) : null;
+    return !!(mod && mod.type === "dock");
+  }
+  function dutyOf(a) { return (a && a.duty) ? a.duty : "maintain"; }
+
+  // duty 传了就按岗位精确找；不传保持旧的「该舱段第一个人」语义（兼容其余舱段与旧调用）。
+  function stationedAt(state, slotId, duty) {
     if (!state || !Array.isArray(state.members)) return null;
     for (const m of state.members) {
-      if (!m.destroyed && m.assignment && m.assignment.type === "station" && m.assignment.slotId === slotId) return m;
+      if (m.destroyed || !m.assignment || m.assignment.type !== "station") continue;
+      if (m.assignment.slotId !== slotId) continue;
+      if (duty && dutyOf(m.assignment) !== duty) continue;
+      return m;
+    }
+    return null;
+  }
+
+  // 泊位当前驻员（按岗位）。返回值是所有需要「值班效果」的模块（Logistics / Repair / UI）的唯一入口。
+  function dockDutyOf(state, duty) {
+    if (!state || !Array.isArray(state.members) || !DOCK_DUTIES[duty]) return null;
+    for (const m of state.members) {
+      if (m.destroyed || !isDockAssignment(state, m.assignment)) continue;
+      if (dutyOf(m.assignment) !== duty) continue;
+      return m;
+    }
+    return null;
+  }
+
+  // 泊位所在格（按已装模块实例反查，不依赖固定坐标）。
+  function dockSlotIdOf(state) {
+    const inst = (state && state.base && state.base.modules && Array.isArray(state.base.modules.installed))
+      ? state.base.modules.installed : null;
+    if (!inst) return null;
+    const owned = (state.base.modules.owned || []);
+    for (const x of inst) {
+      const mod = owned.find(m => m.id === x.moduleId);
+      if (mod && mod.type === "dock") return x.slotId;
     }
     return null;
   }
@@ -649,6 +692,7 @@
     energyBudget, energyUsed, powerReport, powerMult, setFuel, grantFuel, upgradeCore,
     installedTypeCount, queueCap,
     stationedAt, stationedOfType, stationWorker, stationSpeedMult, memberSkillLv,
+    DOCK_DUTIES, dockDutyOf, dockSlotIdOf,
     QUEUE_MODULE, QUEUE_SKILL, UNMANNED_PENALTY,
   };
 });

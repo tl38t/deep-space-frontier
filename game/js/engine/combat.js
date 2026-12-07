@@ -497,6 +497,28 @@
     return sum;
   }
 
+  // ★ 2026-12-07：考古舰油耗求和。与 fittedFuelCost 的区别——
+  //   考古装备的油耗写在独立字段 archFuelCost（不进 combat.fuelCost，避免污染战斗）；
+  //   混装的战斗装备仍按 combat.fuelCost 计入（1 代口径：按装载装备付费）。
+  function fittedArchFuelCost(m, s) {
+    const Eq = _Eq();
+    let sum = 0;
+    if (!m || !m.fitted || !Eq) return sum;
+    const EI = (typeof window !== "undefined" && window.NSK && window.NSK.Core)
+      ? window.NSK.Core.EquipInstances : null;
+    for (const slot of ["high", "mid", "low", "rig"]) {
+      for (const ref of (m.fitted[slot] || [])) {
+        const itemId = EI ? EI.itemIdOf(s, ref) : ref;
+        const eq = itemId ? Eq.byId(itemId) : null;
+        if (!eq) continue;
+        sum += (eq.archFuelCost || 0);
+        const c = eq.combat;
+        if (c) sum += (c.fuelCost || 0);
+      }
+    }
+    return sum;
+  }
+
   // 舰队最高电容管理等级（1 代 squad 取最优电容管理成员统筹能效）。
   function maxCapacitorLevel(state) {
     const S = _Settle();
@@ -2402,7 +2424,11 @@
     if (fuelPerVolley > 0 && fuelPool > 0) {
       const capLv = maxCapacitorLevel(state);   // 舰队最高电容等级统筹能效（1 代 squad 取最优）
       const capMult = 1 / (1 + capLv * 0.02);
-      const perSec = fuelPerVolley * capMult / ROUND_SEC;
+      // ★ 2026-12-07：维修整备岗制造等级降战斗油耗（用户定「战斗加上」，与电容叠乘）。
+      const E = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine : null;
+      const R = E && E.Repair;
+      const save = (R && R.fuelSaveOf) ? R.fuelSaveOf(state) : 0;
+      const perSec = fuelPerVolley * capMult * (1 - save) / ROUND_SEC;
       const fuelMaxSec = fuelPool / perSec;
       if (fuelMaxSec < fireSec - 1e-9) {
         const rr = drainEnemies(P, enemies, Math.max(0, fuelMaxSec), resView, null, tMode, ledOpts);
@@ -3340,7 +3366,11 @@
       const fuelPerVolley = P0.fuelPerVolley || 0;
       // ★ 12-06：武器燃料「每秒」提成块内变量 —— 折叠段也要按它扣燃料（见下方 fold 分支）。
       const capLv0 = maxCapacitorLevel(state);
-      const perSecFuel = fuelPerVolley * (1 / (1 + capLv0 * 0.02)) / ROUND_SEC;
+      // ★ 2026-12-07：折叠段同接制造折减（与逐段路径同一口径，避免双路径分叉）。
+      const E0 = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine : null;
+      const R0 = E0 && E0.Repair;
+      const save0 = (R0 && R0.fuelSaveOf) ? R0.fuelSaveOf(state) : 0;
+      const perSecFuel = fuelPerVolley * (1 / (1 + capLv0 * 0.02)) * (1 - save0) / ROUND_SEC;
       if (perSecFuel > 0) {
         const maxByFuel = fuelPool / perSecFuel;
         if (maxByFuel < remaining) { remaining = Math.max(0, maxByFuel); fuelStarvedAhead = true; }
@@ -3765,7 +3795,7 @@
     deflectionFactor, reactiveArmorRepairRate, structureOverdriveMult, playerStructureRatio,
     // ★ 12-06 逐单位承伤账本（1 代编队口径）—— 探针直接对账用
     evolveLayers, squadLedgerNew, squadTick, squadCap, squadPost, squadDropUnit, squadRefresh, squadStructureRatio,
-    prepareNode, advance, advanceCore, fleetSnapshot, fireSegments, simulateVolley, drainHp, fittedFuelCost, scanFit,
+    prepareNode, advance, advanceCore, fleetSnapshot, fireSegments, simulateVolley, drainHp, fittedFuelCost, fittedArchFuelCost, scanFit,
     encryptedDataDropOf,
     sanshaBlueprintDrops,   // ★ 12-04 导出以便探针逐通道验证精英掉率倍率
     combatDropPreview,   // ★ 2026-12-04 掉落预览（只读纯函数，照 1 代 getCombatDropPreview）

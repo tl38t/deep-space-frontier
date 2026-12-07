@@ -139,6 +139,28 @@
     { id: "mk_ammo_cannon_t2",  name: "高级炮台弹药",   in: { fe_alloy: 8,  pt_moon: 2 }, out: "ammo_cannon",  qty: 30, dur: 25, xp: 20, cat: "ammo", tier: "T2", weapon: "cannon" },
   ];
 
+  // 部件分类（2026-12-07）：照 1 代 SHIP_COMPONENT_CLASSES 按舰级分组。
+  // ⚠️ 唯一出口在 Data 层，UI 禁再写配方 id 前缀清单；新增部件只要 id 带 mk_<舰级>_ 或 titan 标志即自动归线。
+  // 无前缀的 3 件基础件（mk_integrated_hull / mk_power_core / mk_functional_system）= 护卫级。
+  const SHIP_COMPONENT_CLASSES = [
+    { id: "frigate",      name: "护卫部件" },
+    { id: "destroyer",    name: "驱逐部件" },
+    { id: "cruiser",      name: "巡洋部件" },
+    { id: "battleship",   name: "战列部件" },
+    { id: "capital",      name: "旗舰部件" },
+    { id: "supercapital", name: "超级旗舰部件" },
+    { id: "titan",        name: "泰坦部件" },
+  ];
+  function componentClassOf(r) {
+    if (!r) return "frigate";
+    if (r.titan) return "titan";
+    const id = r.id || "";
+    for (const c of SHIP_COMPONENT_CLASSES) {
+      if (c.id !== "titan" && c.id !== "frigate" && id.indexOf("mk_" + c.id + "_") === 0) return c.id;
+    }
+    return "frigate";
+  }
+
   // 按 id 查
   function find(type, id) {
     const tbl = type === "smelt" ? SMELT : type === "component" ? COMPONENT
@@ -147,5 +169,5 @@
     return tbl ? tbl.find(r => r.id === id) || null : null;
   }
 
-  return { SMELT, COMPONENT, AMMO, INVENT, FUEL, find };
+  return { SMELT, COMPONENT, AMMO, INVENT, FUEL, find, SHIP_COMPONENT_CLASSES, componentClassOf };
 });

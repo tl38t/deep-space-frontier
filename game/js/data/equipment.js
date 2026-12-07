@@ -394,6 +394,26 @@
     }
   })();
 
+  // ★ 2026-12-07：考古装备油耗标定（用户定「按同级战斗装备标定」）。
+  //   1 代考古装备只有 bonuses、无 combat.fuelCost ⇒ 考古免费；本作按用户裁决补独立字段
+  //   archFuelCost（**不写进 combat**，否则 combat.js:311 会把它算进战斗每齐射油耗，双源污染）。
+  //   「同级」= 同 level 对应战斗装备档：1/15→Lv1 档，35→Lv35，55→Lv55，80→Lv80。
+  //   高槽对标激光炮（战斗同槽油耗最高：3/6/12/15）；中低/rig 对标护盾/维修/节流（1/2/4/5）。
+  //   唯一标定处：改这里即可，不逐件改 47 条定义（含 buildRigDefinitions 动态生成的 20 件）。
+  const ARCH_FUEL_BY_SLOT = {
+    high: { 1: 3, 15: 3, 35: 6, 55: 12, 80: 15 },
+    mid:  { 1: 1, 15: 1, 35: 2, 55: 4, 80: 5 },
+    low:  { 1: 1, 15: 1, 35: 2, 55: 4, 80: 5 },
+    rig:  { 1: 1, 15: 1, 35: 2, 55: 4, 80: 5 },
+  };
+  (function tagArchFuel() {
+    for (const e of Object.values(EQUIPMENT)) {
+      if (e.cat !== "archaeology" || e.archFuelCost !== undefined) continue;
+      const tbl = ARCH_FUEL_BY_SLOT[e.slot];
+      e.archFuelCost = (tbl && tbl[e.level]) || 0;
+    }
+  })();
+
   function byId(id) { return EQUIPMENT[id] || null; }
   function all() { return Object.values(EQUIPMENT); }
   function bySlot(slot) { return Object.values(EQUIPMENT).filter(e => e.slot === slot); }
@@ -505,9 +525,58 @@
     skillXpBonus: "神经训练",
   };
 
+  // ---- 装备属性展示口径（2026-12-07）----
+  // 唯一真值：加成「绝对值 / 百分比」判断表 + 逐行属性生成，四处共读
+  // （装配页 fit-orbit.js、势力商店 faction-shop.js、配方明细 workbench.js、物品卡 app.js）。
+  // 来源：ABS_BONUS_KEYS 从 fit-orbit.js:54 收编；原注释「只列加成名不列数值」的铁律
+  // 因无共用口径而立，现口径统一到此处，故四处均可显示数值。新增加成键只改 ABS_BONUS_KEYS。
+  const ABS_BONUS_KEYS = { archaeologyScan: 1 };
+  const SLOT_CN = { high: "高槽", mid: "中槽", low: "低槽", rig: "改装件" };
+  const CAT_CN = {
+    combat: "战斗", repair: "维修", shield: "防护", archaeology: "考古",
+    mining: "采矿", gas: "采气", salvage: "打捞", industry: "工业", capacitor: "电容",
+  };
+  const WEAPON_CN = { laser: "激光", missile: "导弹", cannon: "射弹" };
+  const TARGET_CN = { shield: "护盾", armor: "装甲", structure: "结构" };
+
+  // 加成数值格式化：绝对值键直接 +N，其余 ×100 写 +N%
+  function bonusTextOf(k, v) {
+    return ABS_BONUS_KEYS[k] ? ("+" + v) : ("+" + Math.round((Number(v) || 0) * 100) + "%");
+  }
+  function bonusLineOf(k, v) { return { label: BONUS_LABELS[k] || k, value: bonusTextOf(k, v) }; }
+
+  // 装备属性逐行数据：返回 [{label, value}]，不含 HTML，各页面套自己的行样式。
+  // 考古件单列 archFuelCost（独立于 combat.fuelCost，不污染战斗扣费）。
+  function statLinesOf(eq) {
+    if (!eq) return [];
+    const out = [];
+    out.push({ label: "槽位", value: SLOT_CN[eq.slot] || eq.slot || "—" });
+    if (eq.level) out.push({ label: "制造门禁", value: "Lv" + eq.level });
+    if (eq.cat) out.push({ label: "类别", value: CAT_CN[eq.cat] || eq.cat });
+    const c = eq.combat;
+    if (c && c.kind === "weapon") {
+      out.push({ label: "武器类型", value: WEAPON_CN[c.weaponType] || c.weaponType || "—" });
+      out.push({ label: "基础伤害", value: String(c.baseDamage || 0) });
+      out.push({ label: "基础命中", value: String(c.baseHit || 0) });
+      if (c.fuelCost) out.push({ label: "燃料消耗", value: c.fuelCost + " / 齐射" });
+      if (c.ammoCost) out.push({ label: "弹药消耗", value: c.ammoCost + " 发 / 齐射" });
+      if (c.aoe && c.aoe.description) out.push({ label: "溅射", value: c.aoe.description });
+    } else if (c && c.kind === "repair") {
+      out.push({ label: "恢复目标", value: TARGET_CN[c.target] || c.target || "—" });
+      out.push({ label: "恢复量", value: (c.amount || 0) + " / 轮" });
+      if (c.fuelCost) out.push({ label: "燃料消耗", value: c.fuelCost + " / 齐射" });
+    } else if (c && c.kind === "damageControl") {
+      if (c.fuelCost) out.push({ label: "燃料消耗", value: c.fuelCost + " / 齐射" });
+    }
+    if (eq.bonuses) for (const k in eq.bonuses) out.push(bonusLineOf(k, eq.bonuses[k]));
+    if (eq.archFuelCost) out.push({ label: "考古燃料", value: eq.archFuelCost + " / 装备基数" });
+    return out;
+  }
+
   // RIG_SERIES 一并导出（2026-12-06）：制造车间「改装件」二级子标签要按系列分组，
   // 标签名只能取这里的 label（1 代 RIG_ENGINEERING_SERIES 同源），UI 禁再写一遍中文。
-  return { EQUIPMENT, byId, all, bySlot, byCategory, BONUS_LABELS, RIG_SERIES,
+  return { EQUIPMENT, byId, all, bySlot, byCategory, BONUS_LABELS, RIG_SERIES, ARCH_FUEL_BY_SLOT,
+           ABS_BONUS_KEYS, bonusTextOf, bonusLineOf, statLinesOf,
            SIGNATURE_DROP_IDS, getDeathspaceXWeaponEffect,
            bpKey, hasBlueprint, BP_GRANT_ALL, grantAllBlueprints,
            FREE_BLUEPRINT_KEYS, BLUEPRINT_PRICE_BY_BAND, blueprintBandOfLevel, shopPrice };
