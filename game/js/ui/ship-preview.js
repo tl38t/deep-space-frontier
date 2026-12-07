@@ -4,7 +4,7 @@
   const root = window.NSK = window.NSK || {};
   root.UI = root.UI || {};
 
-  const MODEL_URL = "assets/ships/frigate-v31.glb";
+  const MODEL_URL = "assets/ships/frigate-v31.glb?v=3";
   let active = null;
   let libraryPromise = null;
 
@@ -18,11 +18,13 @@
         import("three/addons/postprocessing/RenderPass.js"),
         import("three/addons/postprocessing/UnrealBloomPass.js"),
         import("three/addons/postprocessing/OutputPass.js"),
+        import("three/addons/libs/meshopt_decoder.module.js"),
       ]).then(function (m) {
         return {
           THREE: m[0], GLTFLoader: m[1].GLTFLoader, OrbitControls: m[2].OrbitControls,
           EffectComposer: m[3].EffectComposer, RenderPass: m[4].RenderPass,
           UnrealBloomPass: m[5].UnrealBloomPass, OutputPass: m[6].OutputPass,
+          MeshoptDecoder: m[7].MeshoptDecoder,
         };
       });
     }
@@ -195,7 +197,9 @@
       animate();
 
       session.status.textContent = "正在读取护卫舰模型…";
-      new L.GLTFLoader().load(MODEL_URL, function (gltf) {
+      const loader = new L.GLTFLoader();
+      loader.setMeshoptDecoder(L.MeshoptDecoder);
+      loader.load(MODEL_URL, function (gltf) {
         if (active !== session) { disposeTree(gltf.scene); return; }
         const model = gltf.scene;
         session.model = model;
