@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>深空星疆 · 商业与战争</title>
-<link rel="stylesheet" href="css/main.css?v=178">
+<link rel="stylesheet" href="css/main.css?v=180">
 <script type="importmap">{"imports":{"three":"js/vendor/three/three.module.js","three/addons/":"js/vendor/three/addons/"}}</script>
 </head>
 <body>
@@ -115,7 +115,7 @@
 <script src="js/core/equip-instances.js?v=3"></script>
 <!-- 弹药实例栈（2026-11-28）：须先于 store.js 加载，normalize 迁移旧 res 三计数时使用 -->
 <script src="js/core/ammo-stacks.js?v=2"></script>
-<script src="js/core/store.js?v=66"></script>
+<script src="js/core/store.js?v=67"></script>
 <!-- 星图瘦身（2026-12-04）：store.js 的编码/解码在运行时懒取本模块，故紧邻其后加载 -->
 <script src="js/core/starmap-slim.js?v=1"></script>
 <script src="js/core/save-envelope.js?v=1"></script>
@@ -164,11 +164,11 @@
 <!-- Engine 层（无 DOM 依赖） -->
 <script src="js/engine/state.js?v=33"></script>
 <script src="js/engine/wage.js?v=2"></script>
-<script src="js/engine/recruit.js?v=5"></script>
+<script src="js/engine/recruit.js?v=8"></script>
 <script src="js/engine/base.js?v=21"></script>
 <!-- 舱段势力进化引擎：惰性取 Base / Settle，放这里保证读档清洗时已就绪 -->
 <script src="js/engine/module-evolution.js?v=1"></script>
-<script src="js/engine/dispatch.js?v=24"></script>
+<script src="js/engine/dispatch.js?v=25"></script>
 <script src="js/engine/npc.js?v=4"></script>
 <script src="js/engine/booster.js?v=7"></script>
 <script src="js/engine/invention.js?v=6"></script>
@@ -190,7 +190,7 @@
 <!-- 剧情：数据（story.js 由 story-editor.html 生成）+ 运行时（播放状态机/头像解析/分支） -->
 <script src="js/narrative/story.js?v=3"></script>
 <script src="js/narrative/story-runtime.js?v=2"></script>
-<script src="js/engine/settle.js?v=120"></script>
+<script src="js/engine/settle.js?v=121"></script>
 <script src="js/engine/ship-enhancement.js?v=5"></script>
 <script src="js/engine/enhancement-chance.js?v=1"></script>
 <!-- 装备等级强化：实例级 level + 成本/成功率/预览（1 代生效版口径） -->
@@ -213,6 +213,6 @@
 <script src="js/ui/workbench.js?v=51"></script>
 <script src="js/ui/ad-buff-widget.js?v=2"></script>
 <script src="js/ui/ship-preview.js?v=3"></script>
-<script src="js/ui/app.js?v=253"></script>
+<script src="js/ui/app.js?v=258"></script>
 </body>
 </html>

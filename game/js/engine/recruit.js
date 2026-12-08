@@ -3,9 +3,12 @@
 // ----------------------------------------------------------------
 // 机制对齐 EVE-IDLE 军团招募市场（用户 2026-10-25 拍板）：
 //   · 每批 3 名候选人；
-//   · 4 小时自然刷新（免费，并清零手动刷新次数）；
-//   · 「换一批」消耗星币 10 万起，每次翻倍（×1→×2→×4→×8→×16 封顶）；
-//   · 招募候选按技能总和分档 D/C/B/A 收 星币+LP（2026-12-07 定稿，见 RECRUIT_PRICE）；
+//   · 4 小时自然刷新（免费，并清零两条换批轨道的次数）；
+//   · 「换一批」双轨计价、各自独立计数、×2 无上限（2026-12-08 定稿）：
+//     星币轨 5,000×2^n / 功勋轨 100×2^n，两条轨道互不影响，按玩家选择扣其一；
+//   · 招募候选按「名册序号」收一次性签约费（2026-12-08 定稿，见 RECRUIT_BASE_CREDITS）：
+//     星币前 3 位免费、第 4 位 5,000 起每多一位 ×1.5（第 20 位 3,284,204）；
+//     功勋第 6 位起 500 起每多一位 ×1.3（第 20 位 19,687）；不看技能。
 //   · 刷新区广告位（ad 槽）走「观看广告免费换一批」占位流程。
 // 候选 = Engine.State.makeMember 产出的完整成员对象，仅暂存于 state.recruit.candidates，
 // 招募时整体移入 state.members（零额外拷贝，字段权威）。
@@ -29,28 +32,46 @@
   // —— 标定常量（2026-12-07 用户定稿）——
   const REFRESH_MS = 4 * 3600 * 1000;   // 候选人自然刷新周期（4 小时）
   const BATCH = 3;                        // 每批候选人数
-  const REROLL_BASE_CREDITS = 100000;     // 换一批基础费 10 万星币（×2^n 封顶 ×16）
-  const REROLL_MAX_MULT = 16;             // 翻倍封顶 ×16（1/2/4/8/16）
+  // 换一批（手动刷新）费用：用户 2026-12-08 定稿 —— 双轨、各自独立计数、×2 无上限。
+  //   · 星币轨：5,000 × 2^c1，c1 = 本周期内「用星币换批」的次数；
+  //   · 功勋轨：100   × 2^c2，c2 = 本周期内「用功勋换批」的次数；
+  //   · 两条轨道互不影响：用星币换不涨价功勋轨，反之亦然；两轨都只被 4h 自然刷新清零。
+  //   · 无封顶（旧 ×16 封顶已废）—— 换批是「主动买信息」，越换越贵直至玩家自行停手。
+  //   ⚠️ 旧档只有单个 rerollCount，迁移时并入星币轨、功勋轨归零（次轮自然刷新后一致）。
+  const REROLL_BASE_CREDITS = 5000;       // 星币轨基础费（1 代换批基础 = 1 个招募档）
+  const REROLL_BASE_LP = 100;             // 功勋轨基础费
+  const REROLL_GROWTH = 2;                // 两轨共用倍率，无上限
+  const REROLL_MAX_MULT = Infinity;       // 兼容旧引用：无封顶（保留导出名，值改 Infinity）
   const ROSTER_CAP = 20;                  // 名册上限（与 §13/§14 一致）
-  // 招募价：按候选技能等级总和分档 D/C/B/A（<14 / 14–17 / 18–21 / ≥22）。
-  //   星币 + LP 双币；技能总和上限 30（见 State.SKILL_LEVEL_SUM_CAP）。
-  const RECRUIT_PRICE = {
-    D: { credits: 100000, lp: 25 },
-    C: { credits: 200000, lp: 50 },
-    B: { credits: 400000, lp: 100 },
-    A: { credits: 800000, lp: 200 },
-  };
-  function gradeOf(m) {
-    const St = _State();
-    if (!St || !m || !m.skills) return "D";
-    let sum = 0;
-    for (const k of St.SKILL_KEYS) sum += St.skillLevel(m.skills[k]);
-    return sum >= 22 ? "A" : sum >= 18 ? "B" : sum >= 14 ? "C" : "D";
+  // 招募签约费（用户 2026-12-08 定稿）：按「招募后在名册的序号」递增，与技能无关，双轨计价。
+  //   · 星币：序号 ≤ 3 免费（与工资 FREE_SLOTS 同口径，开局 3 人零成本）；
+  //           第 4 位起 5,000，每多 1 位 ×1.5；
+  //           第 20 位（名册上限）= 5000 × 1.5^16 = 3,284,204；4→20 位累计 9,842,614。
+  //   · 功勋：序号 ≤ 5 不收；第 6 位起 500 LP，每多 1 位 ×1.3；
+  //           第 20 位 = 500 × 1.3^14 = 19,687；6→20 位累计 83,643。
+  //   ⚠️ 一次性闭式取整（round(base × growth^(n-offset))），禁逐级取整后连乘 —— 会漂移。
+  //   ⚠️ 锚点是「当前名册人数」：解雇后人数下降价格会回落，但已付的签约费是沉没成本，
+  //      解雇再招必然亏，不构成刷价漏洞（用户 2026-12-07 选定此口径）。
+  const RECRUIT_BASE_CREDITS = 5000;      // 第 4 位的星币签约费
+  const RECRUIT_GROWTH = 1.5;             // 星币每多 1 位翻 1.5 倍
+  const RECRUIT_FREE_SLOTS = 3;           // 前 3 位星币免费（与 Wage.FREE_SLOTS 同口径）
+  const RECRUIT_LP_BASE = 500;            // 第 6 位的功勋签约费
+  const RECRUIT_LP_GROWTH = 1.3;          // 功勋每多 1 位翻 1.3 倍
+  const RECRUIT_LP_START_SEQ = 6;         // 功勋从第 6 位开始收
+  // 招募后名册序号（1-based）= 现有在册人数 + 1。
+  function recruitSeqOf(state) {
+    return ((state && state.members ? state.members.length : 0) + 1);
   }
-  function priceOf(m) {
-    const g = gradeOf(m);
-    const p = RECRUIT_PRICE[g];
-    return { grade: g, credits: p.credits, lp: p.lp };
+  function priceOf(state, m) {
+    const seq = recruitSeqOf(state);
+    const free = seq <= RECRUIT_FREE_SLOTS;
+    const credits = free
+      ? 0
+      : Math.round(RECRUIT_BASE_CREDITS * Math.pow(RECRUIT_GROWTH, seq - RECRUIT_FREE_SLOTS - 1));
+    const lp = seq < RECRUIT_LP_START_SEQ
+      ? 0
+      : Math.round(RECRUIT_LP_BASE * Math.pow(RECRUIT_LP_GROWTH, seq - RECRUIT_LP_START_SEQ));
+    return { credits: credits, lp: lp, seq: seq, free: free };
   }
 
   function _Core() { return (typeof window !== "undefined" ? window.NSK.Core : null); }
@@ -82,11 +103,16 @@
   function ensureRecruitState(state, Data, now) {
     if (!state) return null;
     if (!state.recruit || typeof state.recruit !== "object") {
-      state.recruit = { candidates: [], rerollCount: 0, nextFreeAt: now + REFRESH_MS, genCounter: 0, lastRefreshAt: now };
+      state.recruit = { candidates: [], rerollCreditsCount: 0, rerollLpCount: 0, nextFreeAt: now + REFRESH_MS, genCounter: 0, lastRefreshAt: now };
     }
     const R = state.recruit;
     if (!Array.isArray(R.candidates)) R.candidates = [];
-    if (typeof R.rerollCount !== "number") R.rerollCount = 0;
+    // 双轨计数迁移（2026-12-08）：老档只有 rerollCount → 并入星币轨，功勋轨从 0 起。
+    if (typeof R.rerollCreditsCount !== "number") {
+      R.rerollCreditsCount = Math.max(0, Math.floor(R.rerollCount || 0));
+    }
+    if (typeof R.rerollLpCount !== "number") R.rerollLpCount = 0;
+    R.rerollCount = R.rerollCreditsCount;   // 旧字段镜像（保留兼容读法）
     if (typeof R.nextFreeAt !== "number") R.nextFreeAt = now + REFRESH_MS;
     if (typeof R.genCounter !== "number") R.genCounter = 0;
     if (typeof R.lastRefreshAt !== "number") R.lastRefreshAt = now;
@@ -97,18 +123,24 @@
     return R;
   }
 
-  // 手动换批费用：基础费 × 2^rerollCount，封顶 16×。
-  function rerollCost(rerollCount) {
-    const c = Math.max(0, Math.floor(rerollCount || 0));
-    const mult = Math.min(Math.pow(2, c), REROLL_MAX_MULT);
-    return Math.round(REROLL_BASE_CREDITS * mult);
+  // 换批费用（双轨、各自独立计数、×2 无上限）。
+  //   n = 该轨道本周期内已换批次数；base × 2^n，不封顶。
+  function rerollCostOf(base, n) {
+    const c = Math.max(0, Math.floor(n || 0));
+    return Math.round(base * Math.pow(REROLL_GROWTH, c));
   }
+  function rerollCostCredits(n) { return rerollCostOf(REROLL_BASE_CREDITS, n); }
+  function rerollCostLp(n) { return rerollCostOf(REROLL_BASE_LP, n); }
+  // 兼容旧调用点：单值签名默认走星币轨。
+  function rerollCost(rerollCount) { return rerollCostCredits(rerollCount); }
 
-  // 4 小时自然刷新：到期则重摇一批 + 清零手动次数 + 重排计时器。
+  // 4 小时自然刷新：到期则重摇一批 + 清零两条轨道的次数 + 重排计时器。
   function refreshDue(state, Data, now) {
     const R = ensureRecruitState(state, Data, now);
     if (now >= R.nextFreeAt) {
       R.candidates = generateBatch(state, Data, BATCH);
+      R.rerollCreditsCount = 0;
+      R.rerollLpCount = 0;
       R.rerollCount = 0;
       R.nextFreeAt = now + REFRESH_MS;
       R.lastRefreshAt = now;
@@ -117,23 +149,36 @@
     return false;
   }
 
-  // 手动换一批：扣星币 → 重摇 → rerollCount++；opts.free（广告位）则免扣费但仍重摇。
+  // 手动换一批：按 opts.pay（"credits" 缺省 / "lp"）扣对应资源 → 重摇 → 该轨计数 +1。
+  //   opts.free（广告位）免扣费、两轨计数都不加（免费途径不该涨价）。
   function reroll(state, Data, now, opts) {
     opts = opts || {};
     const R = ensureRecruitState(state, Data, now);
+    const pay = opts.pay === "lp" ? "lp" : "credits";
     if (!opts.free) {
-      const cost = rerollCost(R.rerollCount);
-      const have = (state.res && state.res.credits) || 0;
-      if (have < cost) return { ok: false, reason: "insufficient", cost: cost };
-      state.res.credits = have - cost;
+      if (pay === "lp") {
+        const cost = rerollCostLp(R.rerollLpCount);
+        const have = (state.res && state.res.lp) || 0;
+        if (have < cost) return { ok: false, reason: "insufficient", pay: pay, cost: cost, have: have };
+        state.res.lp = have - cost;
+      } else {
+        const cost = rerollCostCredits(R.rerollCreditsCount);
+        const have = (state.res && state.res.credits) || 0;
+        if (have < cost) return { ok: false, reason: "insufficient", pay: pay, cost: cost, have: have };
+        state.res.credits = have - cost;
+      }
     }
     R.candidates = generateBatch(state, Data, BATCH);
-    if (!opts.free) R.rerollCount += 1;
+    if (!opts.free) {
+      if (pay === "lp") R.rerollLpCount += 1;
+      else R.rerollCreditsCount += 1;
+      R.rerollCount = R.rerollCreditsCount;   // 旧字段镜像
+    }
     R.lastRefreshAt = now;
-    return { ok: true, free: !!opts.free };
+    return { ok: true, free: !!opts.free, pay: pay };
   }
 
-  // 招募一名候选：按档位扣 星币 + LP，写入名册、移出候选。
+  // 招募一名候选：按名册序号扣 星币 + 功勋，写入名册、移出候选。
   function recruit(state, candidateId) {
     const R = state.recruit;
     if (!R || !Array.isArray(R.candidates)) return { ok: false, reason: "no-recruit-state" };
@@ -141,14 +186,18 @@
     const idx = R.candidates.findIndex(c => c && c.id === candidateId);
     if (idx < 0) return { ok: false, reason: "candidate-not-found" };
     const m = R.candidates[idx];
-    const price = priceOf(m);
+    const price = priceOf(state, m);
     const haveC = (state.res && state.res.credits) || 0;
     const haveLp = (state.res && state.res.lp) || 0;
     if (haveC < price.credits || haveLp < price.lp) {
-      return { ok: false, reason: "insufficient", price: price, have: { credits: haveC, lp: haveLp } };
+      return {
+        ok: false, reason: "insufficient", price: price,
+        lack: { credits: haveC < price.credits, lp: haveLp < price.lp },
+        have: { credits: haveC, lp: haveLp },
+      };
     }
     state.res.credits = haveC - price.credits;
-    state.res.lp = haveLp - price.lp;
+    if (price.lp > 0) state.res.lp = haveLp - price.lp;
     state.members.push(m);
     R.candidates.splice(idx, 1);
     state.counters = state.counters || {};
@@ -159,26 +208,42 @@
   // 供 UI 读取的快照（不修改 state）。
   function getState(state) {
     const R = state.recruit || {};
-    const rerollCount = R.rerollCount || 0;
-    const cost = rerollCost(rerollCount);
-    const have = (state.res && state.res.credits) || 0;
+    const c1 = Math.max(0, Math.floor(R.rerollCreditsCount || 0));
+    const c2 = Math.max(0, Math.floor(R.rerollLpCount || 0));
+    const costCredits = rerollCostCredits(c1);
+    const costLp = rerollCostLp(c2);
+    const haveC = (state.res && state.res.credits) || 0;
+    const haveLp = (state.res && state.res.lp) || 0;
     return {
       candidates: R.candidates || [],
-      rerollCount: rerollCount,
+      rerollCreditsCount: c1,
+      rerollLpCount: c2,
       nextFreeAt: R.nextFreeAt || 0,
-      cost: cost,
-      mult: Math.min(Math.pow(2, rerollCount), REROLL_MAX_MULT),
-      canAfford: have >= cost,
+      // 双轨换批（2026-12-08）：两条曲线各自独立、各自可能付不起。
+      costCredits: costCredits,
+      costLp: costLp,
+      multCredits: Math.pow(REROLL_GROWTH, c1),
+      multLp: Math.pow(REROLL_GROWTH, c2),
+      canAffordCredits: haveC >= costCredits,
+      canAffordLp: haveLp >= costLp,
+      // 兼容旧读法
+      cost: costCredits,
+      mult: Math.pow(REROLL_GROWTH, c1),
+      canAfford: haveC >= costCredits,
       rosterFull: state.members.length >= ROSTER_CAP,
       rosterCount: state.members.length,
       rosterCap: ROSTER_CAP,
-      prices: (R.candidates || []).map(c => priceOf(c)),  // 与 candidates 同序，供 UI 显示招募价
+      prices: (R.candidates || []).map(c => priceOf(state, c)),  // 与 candidates 同序，供 UI 显示招募价
     };
   }
 
   return {
-    REFRESH_MS, BATCH, REROLL_BASE_CREDITS, REROLL_MAX_MULT, ROSTER_CAP, RECRUIT_PRICE,
-    ensureRecruitState, refreshDue, reroll, recruit, rerollCost, getState, generateBatch,
-    gradeOf, priceOf,
+    REFRESH_MS, BATCH, ROSTER_CAP,
+    REROLL_BASE_CREDITS, REROLL_BASE_LP, REROLL_GROWTH, REROLL_MAX_MULT,
+    RECRUIT_BASE_CREDITS, RECRUIT_GROWTH, RECRUIT_FREE_SLOTS,
+    RECRUIT_LP_BASE, RECRUIT_LP_GROWTH, RECRUIT_LP_START_SEQ,
+    ensureRecruitState, refreshDue, reroll, recruit, getState, generateBatch,
+    rerollCost, rerollCostCredits, rerollCostLp,
+    recruitSeqOf, priceOf,
   };
 });

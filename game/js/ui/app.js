@@ -181,12 +181,15 @@
   function memberActivity(m) {
     if (m.destroyed) return { label: "阵亡", detail: "", cls: "bad" };
     const a = m.assignment;
-    if (!a) return { label: "待命", detail: "舰基待命", cls: "" };
+    if (!a) return { label: "空闲", detail: "舰基待命 · 无作业", cls: "" };
     const node = a.nodeId ? Data.StarMap.nodeById(state.starMap, a.nodeId) : null;
     const loc = node ? "于 " + node.name : "";
+    // 采矿派遣按目标矿种自动分流矿/气（与 settle 同一判据 Resources.GAS），抽屉标签照实区分。
+    const mineOre = (a.type === "mine") ? (a.oreId || m.lastMineOre) : null;
+    const mineGas = !!(mineOre && Data.Resources.GAS && Data.Resources.GAS[mineOre]);
     const map = {
-      mine:    { label: "采矿中", detail: loc, cls: "good" },
-      explore: { label: "探索中", detail: loc, cls: "good" },
+      mine:    { label: mineGas ? "采气中" : "采矿中", detail: loc, cls: "good" },
+      explore: { label: "考古中", detail: loc, cls: "good" },
       combat:  { label: "作战中", detail: loc, cls: "warn" },
       train:   { label: "演训中", detail: "舰基演训", cls: "good" },
       station: { label: "驻舱中", detail: (function () {
@@ -197,6 +200,72 @@
     return map[a.type] || { label: jobName(a.type, a), detail: loc, cls: "good" };
   }
 
+  // 成员动态抽屉的作业条（2026-12-08）：制造 / 采矿 / 采气 / 考古都显示，战斗不显示。
+  //   · 制造：队列不按成员分配，按 slotType 精确映射到对应队列，复用舰基卡同一出口
+  //     baseQueueState() 的 label / progress / detail，避免两处算法漂移。
+  //   · 采矿 / 采气：本作连续产出，进度取 a.mineCycleProgress（settle 维护的 15s / 22.5s 名义节拍；
+  //     纯展示，不参与产出与 RNG）；矿种与每秒产量来自 m.lastMineOre / m.lastMineRate（结算现成值）。
+  //   · 考古：进度取 a.exploreProgress（残骸场解析周期，天体浮层同一口径）；
+  //     周期秒数直接调 Settle.archaeologyPeriod()，不在 UI 复制第二份公式。
+  //   · 空闲：生产舱队列空 / 驻舱无排产 / 泊位值班，都明确标出来，不再留一片空白。
+  const ACT_PRODUCTION_SLOTS = {
+    smelt:       () => ["smelt", Data.Recipes.SMELT],
+    manufacture: () => ["manufacture", Data.Recipes.COMPONENT],
+    invent:      () => ["invent", Data.Recipes.INVENT],
+    equip:       () => ["equip", null],
+  };
+  const ACT_IDLE_SLOT_NAME = { smelt: "精炼舱", manufacture: "总装舱", invent: "研发舱", equip: "制造车间" };
+  function memberActivityProgress(m) {
+    if (!m || m.destroyed) return null;
+    const a = m.assignment;
+    if (!a) return null;                                   // 空闲成员：标签已写「空闲」，不再挂空条
+    if (a.type === "combat" || a.type === "train" || a.type === "logistics") return null;
+
+    const clamp01 = v => Core.clamp(Number(v) || 0, 0, 1);
+    if (a.type === "mine") {
+      const ore = a.oreId || m.lastMineOre || null;
+      const meta = ore ? Data.Resources.meta(ore) : null;
+      const isGas = !!(ore && Data.Resources.GAS && Data.Resources.GAS[ore]);
+      const rate = Math.max(0, Number(m.lastMineRate) || 0);
+      const rateTxt = rate >= 1 ? Math.round(rate).toLocaleString("zh-CN") : rate.toFixed(2);
+      return {
+        label: (isGas ? "采气 · " : "采矿 · ") + (meta ? meta.name : "—"),
+        progress: clamp01(a.mineCycleProgress),
+        detail: (rate > 0 ? "产出 " + rateTxt + "/秒 · " : "") + "作业节拍 " + (isGas ? "22.5" : "15") + "s",
+        cls: isGas ? "gas" : "mine",
+      };
+    }
+    if (a.type === "explore") {
+      const body = Engine.Dispatch.bodyById ? Engine.Dispatch.bodyById(state.starMap, a.nodeId, a.bodyId) : null;
+      const S = Engine.Settle;
+      const period = S && S.archaeologyPeriod ? S.archaeologyPeriod(state, m, a.nodeId, body && body.band) : 0;
+      const pf = a.focus && Data.Archaeology ? Data.Archaeology.profileById(a.focus) : null;
+      return {
+        label: "解析 · " + ((body && body.name) || "遗址"),
+        progress: clamp01(a.exploreProgress),
+        detail: (period > 0 ? "周期 " + period.toFixed(1) + "s · " : "") + (pf ? pf.name : "解析中"),
+        cls: "arch",
+      };
+    }
+    if (a.type === "station") {
+      const pick = ACT_PRODUCTION_SLOTS[a.slotType];
+      if (pick) {
+        const args = pick();
+        const q = baseQueueState(args[0], args[1]);
+        if (q.count > 0) return q;
+        const nm = ACT_IDLE_SLOT_NAME[a.slotType] || "舱段";
+        return { label: nm + "空闲", progress: 0, detail: "队列已空 · 可去基地排产", idle: true };
+      }
+      if (a.slotType === "dock") {
+        const duty = (a.duty === "logistics") ? "星际物流" : "维修整备";
+        return { label: duty + "值班中", progress: 0, detail: "泊位在岗 · 常驻生效", idle: true };
+      }
+      const dm = Data.Ships.baseModuleByType(a.slotType);
+      return { label: (dm ? dm.name : "舱段") + "值守中", progress: 0, detail: "常驻效果生效 · 无排产", idle: true };
+    }
+    return null;
+  }
+
   // 成员动态抽屉：右上角按钮点开后从右侧滑入，列出每个人在干什么
   function renderActivityDrawer() {
     if (!$actDrawer) return;
@@ -204,7 +273,7 @@
     const busy = ms.filter(m => !m.destroyed && m.assignment).length;
     const idle = ms.filter(m => !m.destroyed && !m.assignment).length;
     let html = '<div class="act-head"><b>成员动态</b>'
-      + '<span class="act-sum dim">在勤 ' + busy + " · 待命 " + idle + "</span>"
+      + '<span class="act-sum dim">在勤 ' + busy + " · 空闲 " + idle + "</span>"
       + '<button class="act-close" data-act="toggleActivity" aria-label="关闭">✕</button></div>';
     html += '<div class="act-list">';
     if (!ms.length) html += '<div class="dim act-empty">尚无成员。去「成员」页招募。</div>';
@@ -212,11 +281,17 @@
       const pers = Data.Names.personalityById(m.personalityId);
       const ship = Data.Ships.shipById(m.shipId);
       const act = memberActivity(m);
+      const ap = memberActivityProgress(m);
       html += '<div class="act-row click" data-act="npc:' + m.id + '" title="查看 ' + esc(m.name) + ' 详情">'
         + '<div class="act-row-top"><span class="act-name">' + esc(m.name) + '</span>'
         + '<span class="tag ' + act.cls + '">' + act.label + "</span></div>"
         + '<div class="act-row-sub dim">' + (pers ? esc(pers.name) : "") + " · " + (ship ? esc(ship.name) : "—")
-        + (act.detail ? " · " + esc(act.detail) : "") + "</div></div>";
+        + (act.detail ? " · " + esc(act.detail) : "") + "</div>"
+        + (ap ? '<div class="act-prog' + (ap.idle ? " idle" : "") + (ap.cls ? " " + ap.cls : "") + '">'
+          + '<div class="act-prog-top"><span>' + esc(ap.label) + '</span><b>' + (ap.idle ? "空闲" : Math.round(ap.progress * 100) + "%") + '</b></div>'
+          + (ap.idle ? "" : '<div class="act-prog-track"><i style="width:' + (ap.progress * 100).toFixed(1) + '%"></i></div>')
+          + '<div class="act-prog-sub">' + esc(ap.detail) + '</div></div>' : '')
+        + "</div>";
     }
     html += "</div>";
     const prev = $actDrawer.scrollTop;
@@ -5430,8 +5505,8 @@
       : "未登记势力亲和";
     const portraitUrl = npcPortraitUrl(m);
     const full = state.members.length >= 20;
-    // 招募价（D/C/B/A 分档，2026-12-07）：星币 + LP 双币，买不起时禁用。
-    const price = Engine.Recruit.priceOf(m);
+    // 招募费（2026-12-08 定稿）：按名册序号双轨递增 —— 星币第 4 位起 ×1.5、功勋第 6 位起 ×1.3。
+    const price = Engine.Recruit.priceOf(state, m);
     const affordable = (state.res.credits || 0) >= price.credits && (state.res.lp || 0) >= price.lp;
     return '<div class="recruit-card">'
       + '<div class="rc-profile">'
@@ -5458,8 +5533,10 @@
       + '<div class="rc-actions">' + (full
         ? '<button class="sm" disabled>名册已满（20）</button>'
         : '<button class="sm primary" data-act="recruit_pick:' + m.id + '"' + (affordable ? '' : ' disabled') + '>'
-          + '签约招募 · ' + price.grade + ' 级 ◆' + fmt(price.credits) + ' + ' + fmt(price.lp) + ' LP</button>')
-      + '<span><i></i> 不含舰船 · 入职后需自行生产并交付</span></div>'
+          + '签约招募 · ' + (price.free
+            ? '免费'
+            : '◆' + fmt(price.credits) + (price.lp > 0 ? ' + ' + fmt(price.lp) + ' 功勋' : '')) + '</button>')
+      + '<span><i></i> 第 ' + price.seq + ' 位 · 不含舰船，入职后需自行生产并交付</span></div>'
       + '</div>';
   }
 
@@ -5468,20 +5545,26 @@
     const rs = Engine.Recruit.getState(state);
     const cards = rs.candidates.length
       ? rs.candidates.map((m, i) => recruitCardHtml(m, i)).join("")
-      : '<div class="recruit-empty">当前无候选 · 等待 4 小时自然刷新，或花费星币换一批。</div>';
+      : '<div class="recruit-empty">当前无候选 · 等待 4 小时自然刷新，或花费星币 / 功勋换一批。</div>';
     const remainMs = Math.max(0, rs.nextFreeAt - Date.now());
+    // 下一位签约费：价格只跟名册人数走，与本批候选是谁无关（2026-12-07 定稿）。
+    const nextPrice = Engine.Recruit.priceOf(state, null);
     return '<div class="recruit-topbar">'
-      + '<div class="recruit-heading"><span>CANDIDATE REVIEW / 星疆人员征募</span><b>候选档案审阅</b><small>核对履历、特质与技能，选择新成员加入军团 · 招募<b>不含舰船</b>，入职后须自行生产并到「舰队」交付</small></div>'
+      + '<div class="recruit-heading"><span>CANDIDATE REVIEW / 星疆人员征募</span><b>候选档案审阅</b><small>核对履历、特质与技能，选择新成员加入军团 · 招募<b>不含舰船</b>，入职后须自行生产并到「舰队」交付 · 前 3 位免费，第 4 位起星币递增、第 6 位起另需功勋 · 换一批可用星币或功勋，两轨各自翻倍不封顶</small></div>'
       + '<div class="recruit-metrics">'
       + '<span><small>本轮候选</small><b>' + rs.candidates.length + ' <i>份档案</i></b></span>'
       + '<span><small>成员名册</small><b>' + rs.rosterCount + '<i> / ' + rs.rosterCap + '</i></b></span>'
+      + '<span><small>下一位签约费</small><b>' + (nextPrice.free
+        ? '免费'
+        : '◆ ' + fmt(nextPrice.credits) + (nextPrice.lp > 0 ? ' + ' + fmt(nextPrice.lp) + ' 功勋' : '')) + '</b></span>'
       + '<span><small>可用星币</small><b>◆ ' + fmt(state.res.credits) + '</b></span>'
       + '</div></div>'
       + '<div class="recruit-grid">' + cards + '</div>'
       + '<div class="recruit-foot">'
-      + '<button class="sm" data-act="recruit_reroll" ' + (rs.canAfford ? '' : 'disabled') + '>'
-      + (rs.cost > 0 ? '换一批（消耗 ' + fmt(rs.cost) + ' 星币）' : '换一批（免费）')
-      + ' <span class="recruit-mult">×' + rs.mult + '</span></button>'
+      + '<button class="sm" data-act="recruit_reroll" ' + (rs.canAffordCredits ? '' : 'disabled') + '>'
+      + '换一批 · ◆' + fmt(rs.costCredits) + ' <span class="recruit-mult">×' + rs.multCredits + '</span></button>'
+      + '<button class="sm" data-act="recruit_reroll_lp" ' + (rs.canAffordLp ? '' : 'disabled') + '>'
+      + '换一批 · ' + fmt(rs.costLp) + ' 功勋 <span class="recruit-mult">×' + rs.multLp + '</span></button>'
       + '<div class="recruit-ad" data-act="recruit_ad" title="广告位 · 观看广告免费换一批（演示占位）">'
       + '<div class="ad-tag">广告位 · AD</div><div class="ad-body">▶ 观看广告 · 免费换一批</div></div>'
       + '<div class="recruit-countdown">免费刷新倒计时 <span id="recruit_cd">' + fmtCountdown(remainMs) + '</span></div>'
@@ -6187,17 +6270,30 @@
       if (!Engine.Recruit) return;
       const r = Engine.Recruit.recruit(state, a);
       if (r.ok) {
-        toast("已招募 " + r.member.name + " · 支付 ◆" + fmt(r.price.credits) + " + " + fmt(r.price.lp) + " LP · 未配舰船");
+        toast("已招募 " + r.member.name + " · " + (r.price.free
+          ? "免费签约"
+          : "支付 ◆" + fmt(r.price.credits) + (r.price.lp > 0 ? " + " + fmt(r.price.lp) + " 功勋" : "")) + " · 未配舰船");
         refreshRecruitHubBody();
       }
       else if (r.reason === "roster-full") toast("名册已满（20）");
-      else if (r.reason === "insufficient") toast("星币 / LP 不足：" + r.price.grade + " 级需 ◆" + fmt(r.price.credits) + " + " + fmt(r.price.lp) + " LP");
+      else if (r.reason === "insufficient") {
+        const lack = (r.lack && r.lack.lp) ? "功勋" : "星币";
+        toast(lack + "不足：第 " + r.price.seq + " 位签约需 " + (r.price.lp > 0
+          ? "◆" + fmt(r.price.credits) + " + " + fmt(r.price.lp) + " 功勋"
+          : "◆" + fmt(r.price.credits)) + "，现有 ◆" + fmt((r.have && r.have.credits) || 0) + " / " + fmt((r.have && r.have.lp) || 0) + " 功勋");
+      }
     }
     else if (cmd === "recruit_reroll") {
       if (!Engine.Recruit) return;
-      const r = Engine.Recruit.reroll(state, Data, Date.now());
+      const r = Engine.Recruit.reroll(state, Data, Date.now(), { pay: "credits" });
       if (r.ok) refreshRecruitHubBody();
-      else toast("星币不足，无法换批");
+      else if (r.reason === "insufficient") toast("星币不足：本次换批需 ◆" + fmt(r.cost) + "，现有 ◆" + fmt(r.have));
+    }
+    else if (cmd === "recruit_reroll_lp") {
+      if (!Engine.Recruit) return;
+      const r = Engine.Recruit.reroll(state, Data, Date.now(), { pay: "lp" });
+      if (r.ok) refreshRecruitHubBody();
+      else if (r.reason === "insufficient") toast("功勋不足：本次换批需 " + fmt(r.cost) + " 功勋，现有 " + fmt(r.have));
     }
     else if (cmd === "recruit_ad") {
       if (!Engine.Recruit) return;

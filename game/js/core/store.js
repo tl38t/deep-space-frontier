@@ -344,6 +344,9 @@
       // 伴生矿/气累加器（richProgress ∈ [0,1)）：旧档/中途派遣幂等补 0，防 NaN
       if (m.assignment && (typeof m.assignment.richProgress !== "number" || !isFinite(m.assignment.richProgress) || m.assignment.richProgress < 0 || m.assignment.richProgress >= 1))
         m.assignment.richProgress = 0;
+      // 采集节拍（mineCycleProgress ∈ [0,1)）：纯 UI 进度条数据，旧档幂等补 0，不升版本。
+      if (m.assignment && (typeof m.assignment.mineCycleProgress !== "number" || !isFinite(m.assignment.mineCycleProgress) || m.assignment.mineCycleProgress < 0 || m.assignment.mineCycleProgress >= 1))
+        m.assignment.mineCycleProgress = 0;
       if (m.origin === undefined) m.origin = "人才市场";
       // 性别（2026-12-01）：事件文案 [他/她] 用。旧档按与 makeMember 相同的名字哈希兜底，纯 additive 不升版本。
       if (m.gender !== "male" && m.gender !== "female") {

@@ -1170,6 +1170,15 @@
         state.res[ore] = (state.res[ore] || 0) + y;
         // 记下此刻每秒产量与矿种，供事件奖励「N 分钟开采量」直接兑现（O(1)，不重推 abundance）。
         if (dt > 0) { m.lastMineRate = y / dt; m.lastMineOre = ore; }
+        // 采集节拍（2026-12-08）：本作矿/气是连续产出，没有 1 代那种离散激光周期。
+        // 这里维护一个 0→1 名义周期累加器，只给「成员动态」抽屉的进度条一个真实随作业推进的读数，
+        // 不参与产出 / RNG / 经验任何计算（与 richProgress / impProgress 的掷骰累加器彻底分离）。
+        // 时长取矿 15s / 气 22.5s，与上方伴生矿名义周期同尺度；跨 tick / 离线都靠余数续攒。
+        {
+          const MINE_T = isGas ? 22.5 : 15;
+          const accC = (a.mineCycleProgress || 0) + dt / MINE_T;
+          a.mineCycleProgress = accC - Math.floor(accC);
+        }
         m.skills[mineKey] = (m.skills[mineKey] || 0) + miningXpRate(node, isGas) * dt * passionMult(m, mineKey) * xpMultOf(state, m, mineKey);
 
         // ★ 伴生矿/气 rig（1 代 miningRichChance/gasRichChance，2026-11-28 移植）
