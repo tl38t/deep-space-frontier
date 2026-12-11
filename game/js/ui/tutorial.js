@@ -1,0 +1,271 @@
+// ================================================================
+// 深空星疆 —— UI.Tutorial：微信式新手任务会话 + 任务追踪
+// ----------------------------------------------------------------
+// 挂载点：index.html 的「任务」页签（与剧情回放共用该页签，二级切换）。
+// 渲染纯函数 html(state) -> HTML；状态全部在 Engine.Tutorial / state.tutorial，
+// 本模块只保留一个 UI 临时变量 selected（当前查看哪个会话），不进存档。
+// 悬浮追踪条 #nsk-quest-float 由 renderFloat(state) 每帧刷新，任何页签都常驻。
+// ================================================================
+(function (root, factory) {
+  const mod = factory();
+  if (typeof window !== "undefined") {
+    window.NSK = window.NSK || {};
+    window.NSK.UI = window.NSK.UI || {};
+    window.NSK.UI.Tutorial = mod;   // 命名子键，禁 flat assign
+  }
+  if (typeof module !== "undefined" && module.exports) module.exports = mod;
+})(typeof self !== "undefined" ? self : this, function () {
+  "use strict";
+
+  let selected = null;
+  let lastCount = {};
+  let lastChatId = null;
+  let chatScroll = { valid: false, top: 0, pinned: true };
+  let scrollIntent = null;
+  let scrollRaf = 0;
+  let ctx = { toast: function () {}, goto: function () {}, refresh: function () {} };
+
+  function setCtx(next) { ctx = Object.assign({}, ctx, next || {}); }
+  function T() {
+    const w = (typeof window !== "undefined") ? window : null;
+    return (w && w.NSK && w.NSK.Engine && w.NSK.Engine.Tutorial) || null;
+  }
+  function esc(s) {
+    return String(s == null ? "" : s).replace(/[&<>"']/g, ch => ({
+      "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+    }[ch]));
+  }
+  // 台词显示名解析：资源名走 Data.Resources.meta，星系名走当前母舰所在节点。
+  // 不写回 state.tutorial.chat，因此玩家跃迁后会话里的星系名跟随当前母舰；
+  // 老存档中已固化的旧字面（原矿名/旧合金名/[星域名]）也在此统一兜底。
+  function display(state, text) {
+    let s = String(text == null ? "" : text);
+    const w = (typeof window !== "undefined") ? window : null;
+    const D = (w && w.NSK && w.NSK.Data) || null;
+    const R = D && D.Resources;
+    const meta = (R && typeof R.meta === "function") ? R.meta : null;
+    const ore = (meta && meta("fe_ore") && meta("fe_ore").name) || "铁硅原矿";
+    const alloy = (meta && meta("fe_alloy") && meta("fe_alloy").name) || "标准钛材";
+    let system = "";
+    if (D && D.StarMap && typeof D.StarMap.nodeById === "function" && state && state.starMap) {
+      const node = D.StarMap.nodeById(state.starMap, state.base && state.base.nodeId);
+      if (node && node.name) system = node.name;
+    }
+    if (!system) system = "当前星系";
+    return s.split("{ore}").join(ore)
+      .split("铁硅原矿").join(ore)
+      .split("{alloy}").join(alloy)
+      .split("基本铁材").join(alloy)
+      .split("{system}").join(system)
+      .split("[星域名]").join(system);
+  }
+
+  const AV = '<img src="assets/portraits/guides/nsk_guide_flora_bust.webp" alt="F.I.O.N.A"'
+    + ' onerror="this.style.display=\'none\';this.parentNode.textContent=\'F\'">';
+
+  function unlockedCount(state) {
+    const t = T();
+    return t ? t.ensure(state).done.length : 0;
+  }
+  function activeId(state) {
+    const t = T();
+    if (!t) return null;
+    const cur = t.current(state);
+    return cur ? cur.id : null;
+  }
+  function pick(state) {
+    const t = T();
+    if (!t) return null;
+    const all = t.chapters();
+    const cur = t.current(state);
+    const want = selected || (cur && cur.id) || (all[0] && all[0].id);
+    let ch = null;
+    for (let i = 0; i < all.length; i++) if (all[i].id === want) ch = all[i];
+    if (!ch || !t.chapterDone(state, ch) && !isUnlocked(state, all.indexOf(ch))) {
+      ch = cur || all[all.length - 1] || null;
+    }
+    selected = ch ? ch.id : null;
+    return ch;
+  }
+  function isUnlocked(state, index) { return index <= unlockedCount(state); }
+
+  function fmtStep(st, state) {
+    const t = T();
+    const v = t ? t.valueOf(state, st.key) : 0;
+    const max = Number(st.max || 1);
+    return max > 1 ? (Math.floor(v) + " / " + max) : (v >= max ? "完成" : "待办");
+  }
+  function barPct(got, max) { return max > 0 ? Math.round(Math.min(1, got / max) * 100) : 0; }
+
+  // 会话滚动位置（2026-12-11）：主视图 1Hz 重建会把 #qx-msgs 连同 scrollTop 一起清掉。
+  // 采矿产量的 event 回执只改最后一句文案、不增行数；若不恢复，玩家读历史时被每秒拽回顶部。
+  function captureChatScroll() {
+    const el = (typeof document !== "undefined") ? document.getElementById("qx-msgs") : null;
+    chatScroll.valid = !!el;
+    if (!el) return;
+    chatScroll.pinned = el.scrollHeight - el.scrollTop - el.clientHeight <= 24;
+    chatScroll.top = el.scrollTop;
+  }
+  function restoreChatScroll(toBottom) {
+    if (typeof requestAnimationFrame !== "function") return;
+    const wantBottom = !!toBottom || chatScroll.pinned;
+    if (!scrollIntent) scrollIntent = { bottom: false, top: chatScroll.top, valid: chatScroll.valid };
+    scrollIntent.bottom = scrollIntent.bottom || wantBottom;
+    if (!scrollIntent.valid && chatScroll.valid) {
+      scrollIntent.valid = true;
+      scrollIntent.top = chatScroll.top;
+    }
+    if (scrollRaf) return;
+    scrollRaf = requestAnimationFrame(function () {
+      scrollRaf = 0;
+      const intent = scrollIntent;
+      scrollIntent = null;
+      const el = (typeof document !== "undefined") ? document.getElementById("qx-msgs") : null;
+      if (!el || !intent) return;
+      if (intent.bottom) el.scrollTop = el.scrollHeight;
+      else if (intent.valid) el.scrollTop = intent.top;
+    });
+  }
+
+  function renderSessions(state) {
+    const t = T();
+    if (!t) return "";
+    const all = t.chapters();
+    const done = unlockedCount(state);
+    const cur = activeId(state);
+    let h = '<div class="qx-s-head">培训会话 <small>' + done + " / " + all.length + "</small></div><div class=\"qx-s-list\">";
+    for (let i = 0; i < all.length; i++) {
+      const ch = all[i], ok = isUnlocked(state, i), fin = t.chapterDone(state, ch);
+      const lines = ok ? t.chatOf(state, ch.id) : [];
+      const last = lines.length ? lines[lines.length - 1].text : "";
+      h += '<div class="qx-s-item' + (selected === ch.id ? " on" : "") + (ok ? "" : " lock") + '" data-act="quest:sel:' + esc(ch.id) + '">'
+        + (ok ? '<div class="qx-av">' + AV + "</div>" : '<div class="qx-av">🔒</div>')
+        + '<div class="qx-s-txt"><b>' + esc(ch.title) + "</b><span>" + esc(display(state, last)) + "</span></div>"
+        + '<div class="qx-s-meta">'
+        + (fin ? '<span class="qx-badge done">已完成</span>'
+          : !ok ? '<span class="qx-badge">未解锁</span>'
+            : '<span class="qx-badge on">' + (cur === ch.id ? "进行中" : "可查看") + "</span>")
+        + "</div></div>";
+    }
+    return h + "</div>";
+  }
+
+  function renderMessages(state, ch) {
+    const t = T();
+    if (!t || !ch) return '<div class="qx-act" style="margin-top:70px">完成上一章培训后解锁</div>';
+    const msgs = t.chatOf(state, ch.id);
+    let h = "";
+    for (let i = 0; i < msgs.length; i++) {
+      const m = msgs[i] || {};
+      if (m.type === "act") h += '<div class="qx-act">' + esc(display(state, m.text)) + "</div>";
+      else if (m.type === "sys") h += '<div class="qx-sys">' + esc(display(state, m.text)) + "</div>";
+      else if (m.type === "event") h += '<div class="qx-msg right"><div class="qx-bubble ev">' + esc(display(state, m.text)) + "</div></div>";
+      else if (m.type === "task") h += '<div class="qx-msg right"><div class="qx-bubble task">' + esc(display(state, m.text)) + "</div></div>";
+      else h += '<div class="qx-msg"><div class="qx-av">' + AV + '</div><div class="qx-bubble">'
+        + '<div class="qx-who">F.I.O.N.A</div>' + esc(display(state, m.text)) + "</div></div>";
+    }
+    const id = ch.id;
+    const prevCount = lastCount[id];
+    const grew = prevCount === undefined || msgs.length > prevCount;
+    const reentered = lastChatId !== id;
+    lastChatId = id;
+    lastCount[id] = msgs.length;
+    // 切会话 / 新台词跟到底；同会话仅回执文案变化则原样保留玩家看到的行。
+    if (reentered) restoreChatScroll(true);
+    else if (grew) restoreChatScroll(chatScroll.pinned);
+    else if (chatScroll.valid) restoreChatScroll(false);
+    return h;
+  }
+
+  function renderTrackerPanel(state, ch) {
+    const t = T();
+    if (!t) return "";
+    const tr = t.track(state);
+    const fin = ch && t.chapterDone(state, ch);
+    const steps = ch ? (ch.steps || []) : [];
+    const got = steps.reduce((a, s) => a + Math.min(Number(s.max || 1), t.valueOf(state, s.key)), 0);
+    const max = steps.reduce((a, s) => a + Number(s.max || 1), 0);
+    const cur = ch ? t.stepOf(ch, state) : null;
+    let h = '<div class="qx-t-head"><span class="qx-led' + (tr.track ? "" : " off") + '"></span>任务追踪'
+      + '<span class="qx-t-state">' + (tr.track ? "已开启" : "已关闭") + "</span></div>"
+      + '<div class="qx-t-body"><div class="qx-t-chap">' + esc(display(state, ch ? ch.title : "全部完成")) + "</div>"
+      + '<div class="qx-t-goal">' + (fin ? "本章已完成" : cur ? esc(display(state, cur.label)) : "—") + "</div>"
+      + '<div class="qx-bar"><i style="width:' + barPct(got, max) + '%"></i></div>';
+    for (let i = 0; i < steps.length; i++) {
+      const s = steps[i], v = t.valueOf(state, s.key), d = v >= Number(s.max || 1);
+      h += '<div class="qx-step' + (d ? " done" : s === cur ? " cur" : "") + '">'
+        + '<span class="qx-ck">' + (d ? "✓" : s === cur ? "•" : "") + "</span><span>" + esc(display(state, s.label)) + "</span>"
+        + '<span class="qx-pv">' + fmtStep(s, state) + "</span></div>";
+    }
+    h += '<div class="qx-t-nav"><div class="qx-lb">目标位置</div><div class="qx-path">'
+      + esc(ch ? (ch.path || "") : "初级拓殖培训已结业") + "</div>"
+      + '<button class="sm" data-act="quest:goto:' + esc(ch ? ch.id : "") + '">前往目标 ›</button></div></div>'
+      + '<div class="qx-t-foot">' + (tr.track ? '<span class="on">◉ 追踪中</span> · 目标进度实时更新' : "○ 追踪已关闭 · 点聊天右上角重新开启") + "</div>";
+    return h;
+  }
+
+  function html(state) {
+    const t = T();
+    if (!t) return '<div class="panel"><div class="dim">任务引擎未加载（js/engine/tutorial.js）。</div></div>';
+    const ch = pick(state);
+    const tr = t.track(state);
+    captureChatScroll();
+    let h = '<div class="qx-wrap">';
+    h += '<aside class="qx-col qx-sessions">' + renderSessions(state) + "</aside>";
+    h += '<section class="qx-col qx-chat"><div class="qx-head">'
+      + '<b>' + esc(display(state, ch ? ch.title : "培训会话")) + "</b>"
+      + '<span class="qx-sub">' + (ch && t.chapterDone(state, ch) ? "已完成" : "F.I.O.N.A · 在线") + "</span>"
+      + '<span class="qx-sp"></span>'
+      + '<button class="sm ghost" data-act="quest:toggle">' + (tr.track ? "◉ 追踪中" : "○ 未追踪") + "</button></div>"
+      + '<div class="qx-msgs" id="qx-msgs">' + renderMessages(state, ch) + "</div>"
+      + '<div class="qx-goal"><span class="qx-lb">当前目标</span><b>'
+      + esc(display(state, tr.allDone ? "全部初级培训已完成" : (t.stepOf(ch, state) || {}).label || "已完成")) + "</b>"
+      + '<span class="qx-sp"></span><div class="qx-mini"><i style="width:' + barPct(tr.got || 0, tr.total || 1) + '%"></i></div>'
+      + '<button class="sm" data-act="quest:goto:' + esc(ch ? ch.id : "") + '">前往目标 ›</button></div></section>';
+    h += '<aside class="qx-col qx-tracker">' + renderTrackerPanel(state, ch) + "</aside>";
+    return h + "</div>";
+  }
+
+  // 悬浮条：任何页签常驻；完成全部或关闭追踪时隐藏
+  function renderFloat(state) {
+    const el = (typeof document !== "undefined") ? document.getElementById("nsk-quest-float") : null;
+    if (!el) return;
+    const t = T();
+    if (!t) { el.style.display = "none"; return; }
+    const tr = t.track(state);
+    if (!tr.track || tr.allDone) { el.style.display = "none"; el.innerHTML = ""; return; }
+    el.style.display = "flex";
+    el.innerHTML = '<span class="qx-dot"></span><b>' + esc(display(state, tr.title || "").replace("新手任务：", ""))
+      + " · " + esc(display(state, tr.goal)) + '</b><button class="sm" data-act="quest:goto:' + esc(tr.id || "") + '">前往</button>'
+      + '<button class="qx-x" data-act="quest:toggle" aria-label="关闭追踪">✕</button>';
+  }
+
+  function handle(state, cmd, arg) {
+    const t = T();
+    if (!t) return false;
+    if (cmd === "sel") {
+      const all = t.chapters();
+      for (let i = 0; i < all.length; i++) {
+        if (all[i].id !== arg) continue;
+        if (!isUnlocked(state, i)) { ctx.toast("完成上一章培训后解锁"); return true; }
+        selected = arg;
+        t.markBadgeRead(state);
+        ctx.refresh();
+        return true;
+      }
+      return true;
+    }
+    if (cmd === "toggle") { t.toggleTrack(state); ctx.refresh(); return true; }
+    if (cmd === "goto") {
+      const ch = t.byId(arg) || t.current(state);
+      if (!ch) { ctx.toast("初级拓殖培训已结业"); return true; }
+      const target = String(ch.path || "").indexOf("舰基") >= 0 ? "base" : "system";
+      ctx.goto(target);
+      ctx.toast("已定位到「" + ch.path + "」");
+      return true;
+    }
+    return false;
+  }
+
+  return { html, renderFloat, handle, setCtx };
+});

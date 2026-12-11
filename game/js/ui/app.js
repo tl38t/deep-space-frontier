@@ -20,7 +20,7 @@
     { id: "members", name: "成员" },
     { id: "factions", name: "势力" },
     { id: "tech", name: "科技" },
-    { id: "story", name: "剧情" },
+    { id: "quest", name: "任务" },
     { id: "report", name: "日报" },
     { id: "settings", name: "设置" },
   ];
@@ -28,7 +28,7 @@
     { name: "航行", tabs: ["starmap", "system"] },
     { name: "运营", tabs: ["base", "fleet", "warehouse", "archaeology"] },
     { name: "组织", tabs: ["members", "factions", "tech"] },
-    { name: "档案", tabs: ["story", "report", "settings"] },
+    { name: "档案", tabs: ["quest", "report", "settings"] },
   ];
 
   // 12 项（2026-11-01 定案）。无人机暂缓，不进表；顺序即名册里的显示顺序。
@@ -38,6 +38,8 @@
   // （增强剂旧「逐舱段激活」经济参数已废弃；新系统见 engine/booster.js，瓶身由反应实验室制造。）
 
   let state = null;
+  let questSub = "guide";        // 任务页二级切换：guide=新手引导 / story=剧情回放
+  let lastTutorialDone = 0;      // 新手任务完成数（只在「刚完成」时播报一次）
 
   // ── 存档体检（2026-12-04 技术债 #59）─────────────────────────────
   //   以前存档写失败是全静默的：Store.save 返回 false、Persistence.save 还返回 true，
@@ -828,7 +830,7 @@
           const site = (S && b.kind === "planet") ? S.byBody(state, b.id) : null;
           if (!site) return wk.length
             ? '<div class="dim wk-line">⛏ 在岗：' + wk.map(m => esc(m.name) + "（" + jobName(m.assignment.type, m.assignment) + "）").join("、") + "</div>"
-            : '<div class="dim">无人驻守</div>';
+            : "";
           // ★ 2026-11-27 S6：装置卡补维护费状态（1 代到期停产、手动续期）
           const act = S.isActive ? S.isActive(state, b.id) : true;
           const cost = S.renewCostOf ? S.renewCostOf(state, b.id) : 0;
@@ -839,10 +841,16 @@
             + (act ? " · ⏳ 剩余 " + fmtLong(rem) : ' · <b class="bad">⚠ 已停产</b>')
             + "</div>";
           if (!act) {
+            const arUnlocked = !(Engine.Tech && Engine.Tech.autoRenewUnlocked) || Engine.Tech.autoRenewUnlocked(state);
             line += '<div class="row"><button class="sm" data-act="site_renew:' + b.id + '">续费 · '
               + fmt(cost) + "⛁</button>"
-              + '<button class="sm ghost" data-act="site_auto:' + b.id + '" title="到期时自动扣费续期">'
+              + '<button class="sm ghost" data-act="site_auto:' + b.id + '"'
+              + (arUnlocked ? ' title="到期时自动扣费续期"' : (arOn ? ' title="已开启但未解锁科技，点击关闭"' : ' disabled title="需先研究科技「行星维护自动化」"'))
+              + '>'
               + (arOn ? "自动续费 ✓" : "自动续费 ✕") + "</button></div>";
+            if (!arUnlocked) line += arOn
+              ? '<div class="dim bad">⚠ 未研究「行星维护自动化」，自动续费不会生效</div>'
+              : '<div class="dim">研究科技「行星维护自动化」后可开启自动续费</div>';
             if (site.lastRenewFail) line += '<div class="dim bad">上次自动续费失败：' + esc(site.lastRenewFail) + "</div>";
           } else if (arOn) {
             line += '<div class="dim">自动续费 已开 · 储备 ' + fmt(site.autoRenew.minIskReserve || 0) + "⛁</div>";
@@ -1376,8 +1384,11 @@
         html += '<div>采集装置 <b>Lv' + site.level + "</b>" + (site.level >= S.MAX_LEVEL ? "（满级）" : "") + "　产率 <b>" + rate.toFixed(2) + "</b>/s　产物：" + (resKey ? resIcon(resKey) + resName(resKey) : "—") + "</div>";
         html += '<div class="dim">行星缓冲 <b>' + fmt(Math.floor(buf)) + " / " + fmt(Math.round(cap)) + "</b>（" + Math.round(buf / Math.max(1, cap) * 100) + '%，满则溢出浪费）</div>';
         html += '<div class="dim">远程提取：' + (logiWorker ? "已在舰队泊位派驻「星际物流」· " + esc(logiWorker.name) + " · 瞬时补偿 +" + compNow + "pp" : "需先在舰队泊位派驻「星际物流」岗") + "</div>";
+        const upParts = up ? Object.keys(up).map(k => up[k] + (k === "credits" ? "⛁" : " " + resName(k))) : [];
+        const upAfford = up ? Object.keys(up).every(k => (state.res[k] || 0) >= up[k]) : false;
         html += '<div class="row"><button class="sm primary" data-act="site_collect:' + nodeId + ":" + bodyId + '"' + (atNode && buf > 0 ? "" : " disabled") + ">回收 " + resIconTxt(resKey) + fmt(Math.floor(buf)) + "</button>" +
-          (up ? '<button class="sm" data-act="site_upgrade:' + nodeId + ":" + bodyId + '"' + ((state.res.credits || 0) >= up.credits ? "" : " disabled") + ">升级 Lv" + (site.level + 1) + " · " + up.credits + "⛁</button>" : "") + "</div>";
+          (up ? '<button class="sm" data-act="site_upgrade:' + nodeId + ":" + bodyId + '"' + (upAfford ? "" : " disabled") + ">升级 Lv" + (site.level + 1) + " · " + upParts.join(" +") + "</button>" : "")
+          + '<button class="sm danger" data-act="site_demolish:' + nodeId + ":" + bodyId + '" title="拆除装置、释放槽位；不返还任何投入，未收缓冲一并销毁">✕ 拆除</button>' + "</div>";
         if (!atNode) {
           html += '<div class="row"><button class="sm" data-act="site_remote:' + nodeId + ":" + bodyId + '"'
             + (buf > 0 && logiWorker ? "" : " disabled") + ">远程提取 " + resIconTxt(resKey) + fmt(Math.floor(buf * effNow)) + "</button></div>";
@@ -1396,11 +1407,13 @@
             + (site.lastRenewFail ? '<span class="dim bad">上次自动续费失败：' + esc(site.lastRenewFail) + "</span>" : "")
             + "</div>";
         }
+        const arUnlocked = !(Engine.Tech && Engine.Tech.autoRenewUnlocked) || Engine.Tech.autoRenewUnlocked(state);
         html += '<div class="row"><label class="dim"><input type="checkbox" class="site-auto" data-body="' + bodyId + '"'
-          + (sAr.enabled ? " checked" : "") + "> 到期自动续费</label>"
+          + (sAr.enabled ? " checked" : "") + (arUnlocked || sAr.enabled ? "" : " disabled") + "> 到期自动续费</label>"
           + '<input class="site-reserve" data-body="' + bodyId + '" type="number" min="0" step="100" value="' + (sAr.minIskReserve || 0) + '"'
           + ' title="最低储备金：自动扣费后余额不得低于此值" style="width:96px">'
           + '<span class="dim">最低储备 ⛁</span></div>';
+        if (!arUnlocked) html += '<div class="dim">自动续费需先研究科技「行星维护自动化」（planauto）；已开启的可在此关闭。</div>';
       }
     }
     // ★ 2026-12-04 星系采矿光环提示（仅采矿类天体）：派遣前先让玩家看到本星系有没有光环，
@@ -2542,8 +2555,10 @@
         const pf = m.passion && m.passion[k];
         const pfMark = pf === "major" ? '<span class="pf major" title="专精（经验×1.5）">★★</span>'
           : pf === "minor" ? '<span class="pf minor" title="擅长（经验×1.0）">★</span>' : '';
-        return '<div class="sk-cell"><span class="sk-n">' + (SKILL_CN[k] || k) + '</span>'
-          + '<span class="sk-l">L' + lv + '</span>' + pfMark + '</div>';
+        // 1 代等级三档配色（selectors.js:306 / base.css:308-310）：Lv1~19 灰、20~59 蓝、≥60 金。
+        const lvCls = lv >= 60 ? "lv-high" : lv >= 20 ? "lv-mid" : "lv-low";
+        return '<div class="sk-cell"><span class="sk-name-col"><span class="sk-n">' + (SKILL_CN[k] || k) + '</span>'
+          + pfMark + '</span><span class="sk-r"><span class="sk-l ' + lvCls + '">L' + lv + '</span></span></div>';
       }).join("");
       const hpMax = Data.Ships.maxHpOf(m, state);
       const hpRow = hpBar("shield", m.hp.shield, hpMax.shield, "护盾")
@@ -4224,8 +4239,32 @@
     return html;
   }
 
+  // 任务页签（2026-12-08）：二级切换「新手引导 / 剧情回放」。
+  // 新手引导 = 四章微信式会话 + 任务追踪（UI.Tutorial / Engine.Tutorial）；
+  // 剧情回放 = 原独立「剧情」页签（Narrative.Story 播放器 + 章节清单）。
   // ============================================================
-  // 剧情页签（Narrative.Story）：对话播放器 + 章节列表
+  function viewQuest() {
+    const Tu = (window.NSK && window.NSK.UI && window.NSK.UI.Tutorial) || null;
+    const S = storyRuntime();
+    const storyActive = !!(S && S.hasActive(state));
+    const Tm = Engine.Tutorial;
+    const guideDot = (Tm && Tm.hasBadge(state)) ? '<i class="tab-dot"></i>' : "";
+    let h = '<div class="row" style="align-items:center;gap:10px;margin-bottom:8px"><h2 style="margin:0">任务</h2>'
+      + '<span class="dim">四章拓殖培训 · 完成条件随真实游戏事件自动推进；下方「剧情回放」保留原有对话播放器。</span></div>';
+    h += '<div class="seg-tabs" role="tablist" aria-label="任务页二级切换">'
+      + '<button class="sm' + (questSub === "guide" ? "" : " ghost") + '" data-act="questSub:guide">新手引导' + guideDot + '</button>'
+      + '<button class="sm' + (questSub === "story" ? "" : " ghost") + '" data-act="questSub:story">剧情回放' + (storyActive ? '<i class="tab-dot"></i>' : "") + '</button>'
+      + "</div>";
+    if (questSub === "story") h += storyHtml();
+    else if (Tu) {
+      h += Tu.html(state);
+      requestAnimationFrame(() => Tu.renderFloat(state));
+    } else h += '<div class="panel"><div class="dim">任务 UI 未加载（js/ui/tutorial.js）。</div></div>';
+    return h;
+  }
+
+  // ============================================================
+  // 剧情回放（原独立页签）：对话播放器 + 章节列表
   // 数据来自 js/narrative/story.js（由 story-editor.html 生成），
   // 状态存 state.story = { seen[], cur{sceneId,i}|null, flags{} }，随存档走。
   // 有正在播放的剧情时：头像 + 名字 + 正文 +（选项 或 下一句/结束）。
@@ -4250,9 +4289,10 @@
     return parts.join(" · ");
   }
 
-  function viewStory() {
+  // 剧情回放内容（原独立「剧情」页签，2026-12-08 并入「任务」页签）
+  function storyHtml() {
     const S = storyRuntime();
-    let html = "<h2>剧情</h2>";
+    let html = "";
     if (!S) {
       return html + '<div class="panel"><div class="dim">剧情运行时未加载（js/narrative/story-runtime.js）。</div></div>';
     }
@@ -5648,7 +5688,7 @@
     // 焦点战场：只有正看着星系页、且该星系里有我们在打的仗，才走逐轮真仿真；
     // 其余一律闭式（成本与离线时长无关）。切页签时引擎会自动退回闭式，进度不丢。
     state.combatFocus = (tab === "system" && curSystem) ? curSystem : null;
-    const fn = { starmap: viewStarMap, system: viewSystem, base: viewBase, fleet: viewFleet, warehouse: viewWarehouse, archaeology: viewArchaeology, members: viewMembers, factions: viewFactions, tech: viewTech, story: viewStory, report: viewReport, settings: viewSettings }[tab];
+    const fn = { starmap: viewStarMap, system: viewSystem, base: viewBase, fleet: viewFleet, warehouse: viewWarehouse, archaeology: viewArchaeology, members: viewMembers, factions: viewFactions, tech: viewTech, quest: viewQuest, report: viewReport, settings: viewSettings }[tab];
     const html = fn ? fn() : "";
     // 内容无变化（如星图缓存命中、仅燃料数值变化）则不重设 innerHTML，
     // 避免 207 节点 SVG 每秒销毁重建导致的整图刷新 / 脉冲重播 / 视角闪烁。
@@ -5660,15 +5700,17 @@
   }
 
   function renderTabs() {
-    // 剧情有未播完的一屏 → 「剧情」标签挂红点，提示玩家回去继续
+    // 「任务」标签红点：新手引导有解锁提醒，或剧情有未播完的一屏
     const S = storyRuntime();
     const storyActive = !!(S && S.hasActive(state));
+    const Tm = Engine.Tutorial;
+    const questActive = !!(Tm && Tm.hasBadge(state));
     $tabs.innerHTML = TAB_GROUPS.map(group => {
       const groupTabs = TABS.filter(t => group.tabs.includes(t.id));
       const groupActive = groupTabs.some(t => t.id === tab);
       const items = groupTabs.map(t => {
         const pendingDot = (t.id === "report" && (state.pendingEvents || []).length) ? '<i class="tab-dot"></i>' : "";
-        const dot = ((t.id === "story" && storyActive) || pendingDot) ? '<i class="tab-dot"></i>' : "";
+        const dot = ((t.id === "quest" && (storyActive || questActive)) || pendingDot) ? '<i class="tab-dot"></i>' : "";
         return '<div class="tab' + (t.id === tab ? " on" : "") + '" data-act="tab:' + t.id + '">' + t.name + dot + "</div>";
       }).join("");
       return '<div class="tab-group' + (groupActive ? " has-active" : "") + '"><div class="tab-group-label">' + group.name + '</div><div class="tab-group-items">' + items + "</div></div>";
@@ -5699,6 +5741,13 @@
       techLineKey = "logistics";
       techDetailId = (a === "questslot_2") ? "questslot_2" : "questslot_1";
       renderTabs(); renderView(); return;
+    }
+    // ---- 任务页（2026-12-08）：二级切换 + 会话选择 / 追踪开关 / 前往目标 ----
+    if (cmd === "questSub") { questSub = (a === "story" ? "story" : "guide"); renderTabs(); renderView(); return; }
+    if (cmd === "quest") {
+      const Tu = window.NSK && NSK.UI && NSK.UI.Tutorial;
+      if (Tu && Tu.handle(state, a, b)) { renderTabs(); renderView(); }
+      return;
     }
     // ---- 势力商店（2026-11-28）：切换势力页 / 购买蓝图 ----
     if (cmd === "shopFaction") { shopFaction = a || "federation"; renderView(); return; }
@@ -6184,6 +6233,9 @@
       if (!site) toast("无装置");
       else {
         const on = !(site.autoRenew && site.autoRenew.enabled);
+        if (on && Engine.Tech && Engine.Tech.autoRenewUnlocked && !Engine.Tech.autoRenewUnlocked(state)) {
+          toast("需先研究科技「行星维护自动化」才能开启自动续费"); return;
+        }
         S.setAutoRenew(state, a, on);
         toast(on
           ? "自动续费已开启：到期自动扣 " + fmt(S.renewCostOf(state, a)) + "⛁"
@@ -6254,6 +6306,41 @@
             ]);
             toast("远程提取 " + (resName(r.resKey) || "产物") + " ×" + fmt(Math.floor(r.gained)));
           } else toast(r.reason || "远程提取失败");
+          if ($pop.classList.contains("show") && $pop.dataset.nodeId) showBody($pop.dataset.nodeId, $pop.dataset.bodyId);
+        },
+      });
+      return;
+    }
+    else if (cmd === "site_demolish") {
+      const S = Engine.Sites;
+      const site = S ? S.byBody(state, b) : null;
+      if (!site) { toast("无采集装置"); return; }
+      const level = site.level || 1;
+      const amount = Math.max(0, Math.floor(site.buffer || 0));
+      const resKey = S.resKeyOf(state, b);
+      const body = S.findBody ? S.findBody(state, site.nodeId, b) : null;
+      confirmBox({
+        danger: true,
+        kicker: "DEMOLISH / 拆除采集装置",
+        title: "永久拆除 Lv" + level + " 采集装置？",
+        lines: [
+          (body ? body.name : b) + " · 产物 " + (resName(resKey) || "—"),
+          "建设与升级投入（星币、合金）不会返还。",
+          amount > 0
+            ? "⚠ 尚未回收的 " + fmt(amount) + " " + (resName(resKey) || "产物") + "将一并销毁，不予返还。"
+            : "当前缓冲为空，无产物损失。",
+          "拆除后释放该行星槽位；日后重建需再次支付全额部署费用。",
+        ],
+        okText: "确认拆除",
+        onOk: function () {
+          const r = S.demolish(state, b);
+          if (!r.ok) { toast(r.reason || "拆除失败"); return; }
+          pushReport("行星采集装置 · 拆除", [
+            "已拆除 " + ((body && body.name) || b) + " 的 Lv" + r.level + " 采集装置，槽位已释放。",
+            "所有投入不返还；未回收缓冲 " + fmt(Math.floor(r.lost)) + " 已销毁。",
+          ]);
+          toast("采集装置已拆除 · 槽位已释放");
+          renderView();
           if ($pop.classList.contains("show") && $pop.dataset.nodeId) showBody($pop.dataset.nodeId, $pop.dataset.bodyId);
         },
       });
@@ -6634,6 +6721,10 @@
       // ★ S6 装置自动续费：勾选只改开关，数字框只改储备金（两者互不覆盖）
       const sa = e.target.closest(".site-auto");
       if (sa) {
+        if (sa.checked && Engine.Tech && Engine.Tech.autoRenewUnlocked && !Engine.Tech.autoRenewUnlocked(state)) {
+          toast("需先研究科技「行星维护自动化」才能开启自动续费");
+          renderView(); return;
+        }
         const rr = Engine.Sites.setAutoRenew(state, sa.getAttribute("data-body"), sa.checked);
         if (!rr.ok) toast(rr.reason || "设置失败");
         else toast(sa.checked ? "到期自动续费已开启" : "到期自动续费已关闭");
@@ -7066,10 +7157,20 @@
     const StoryMod = storyRuntime();
     let storyAuto = null;
     if (StoryMod) { StoryMod.ensure(state); storyAuto = StoryMod.autoStart(state); }
+    // 新手任务：幂等补档（不升 STATE_VERSION），注入 UI 回调；完成播报从当前进度起算，不补播老档
+    const Tm = Engine.Tutorial;
+    if (Tm) Tm.ensure(state);
+    lastTutorialDone = (state.tutorial && Array.isArray(state.tutorial.done)) ? state.tutorial.done.length : 0;
+    const Tu = window.NSK && NSK.UI && NSK.UI.Tutorial;
+    if (Tu && Tu.setCtx) Tu.setCtx({
+      toast: toast,
+      goto: (target) => { tab = target; renderTabs(); renderView(); },
+      refresh: () => { renderTabs(); renderView(); },
+    });
     curSystem = state.base.nodeId;
     const h = (location.hash || "").replace("#", "");
     if (TABS.some(t => t.id === h)) tab = h;   // 支持 #base / #members 等直达（调试/分享）
-    else if (storyAuto && storyAuto.started) tab = "story";   // 开局无指定页时直接推到序章
+    else if (storyAuto && storyAuto.started) { tab = "quest"; questSub = "story"; }   // 开局无指定页时推到「任务 · 剧情回放」
     renderTabs(); renderHUD(); renderView();
     bind();
     bindSettings();
@@ -7099,8 +7200,24 @@
         }
       }
       renderHUD();
+      // 新手任务：悬浮追踪条任何页签都常驻；章节刚完成时播报一次（不补播老档）
+      if (Tm) {
+        if (Tu && Tu.renderFloat) Tu.renderFloat(state);
+        const dn = (state.tutorial && Array.isArray(state.tutorial.done)) ? state.tutorial.done.length : 0;
+        if (dn > lastTutorialDone) {
+          lastTutorialDone = dn;
+          const doneCh = Tm.chapters()[dn - 1];
+          toast("新手任务完成：" + (doneCh ? doneCh.title : ""));
+        }
+      }
     }, 250);
-    setInterval(() => { renderView(); }, 1000);
+    // 成员动态抽屉打开时随视图一起刷新（2026-12-10）：
+    // 作业进度条取 a.mineCycleProgress / a.exploreProgress，产出率取 m.lastMineRate，
+    // 都由 4Hz 结算写入；此前抽屉只在打开与点操作时重绘，打开后进度条会一直定格。
+    setInterval(() => {
+      renderView();
+      if ($actDrawer && $actDrawer.classList.contains("show")) renderActivityDrawer();
+    }, 1000);
     setInterval(() => {
       if (Persistence) Persistence.save(state); else Core.save(state);
       saveHealthCheck();

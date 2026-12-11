@@ -439,8 +439,9 @@
       const cost = S.moduleBuildCost(id);
       const owned = (st.base.modules.owned || []).filter(m => m.type === id).length;
       const queued = ((st.base.industry && st.base.industry.moduleQueue) || []).reduce((n, it) => n + (it.moduleType === id ? Math.max(0, (it.repeat || 1) - (it.done || 0)) : 0), 0);
-      gateOk = !!(def && cost && owned + queued < S.MODULE_INSTANCE_CAP);
-      gateText = gateOk ? "" : "同类已满 " + S.MODULE_INSTANCE_CAP;
+      const modCap = S.moduleInstanceCapOf ? S.moduleInstanceCapOf(id) : S.MODULE_INSTANCE_CAP;
+      gateOk = !!(def && cost && owned + queued < modCap);
+      gateText = gateOk ? "" : (modCap <= 1 ? "不可再制造" : "同类已满 " + modCap);
       can = gateOk && Prod().canAfford(st.res, cost);
     } else if (cur.type === "equip") {
       const am = ammoRecipe(id);              // 2026-12-06：弹药迁入制造车间
@@ -1382,14 +1383,15 @@
       const cost = S.moduleBuildCost(type) || {};
       const have = (st.base.modules.owned || []).filter(m => m.type === type).length;
       const queued = ((st.base.industry && st.base.industry.moduleQueue) || []).reduce((n, it) => n + (it.moduleType === type ? Math.max(0, (it.repeat || 1) - (it.done || 0)) : 0), 0);
-      const full = have + queued >= S.MODULE_INSTANCE_CAP;
+      const modCap = S.moduleInstanceCapOf ? S.moduleInstanceCapOf(type) : S.MODULE_INSTANCE_CAP;
+      const full = have + queued >= modCap;
       const dur = Math.round(S.moduleBuildTime(type) * durMult);
-      const badge = full ? '同类已满 ' + S.MODULE_INSTANCE_CAP : '可制造';
+      const badge = full ? (modCap <= 1 ? '不可再制造' : '同类已满 ' + modCap) : '可制造';
       const badgeCls = full ? 'lock' : 'can';
       const costTxt = Object.keys(cost).map(k => CTX.resName(k) + ' ' + cost[k]).join(' · ');
       return '<button class="wb-recipe' + (cur.recipeId === type ? ' sel' : '') + (full ? ' dis' : '') + '" data-act="workbench:sel:' + type + '">'
         + '<div class="wb-ric"><span class="wb-ic" style="color:' + CTX.esc(def.color || '') + '">' + CTX.esc(def.icon || '▣') + '</span> '
-        + CTX.esc(def.name) + ' <span class="wb-qty">已有 ' + have + '/' + S.MODULE_INSTANCE_CAP + (queued ? ' · 排队 ' + queued : '') + '</span></div>'
+        + CTX.esc(def.name) + ' <span class="wb-qty">已有 ' + have + '/' + modCap + (queued ? ' · 排队 ' + queued : '') + '</span></div>'
         + '<span class="wb-badge ' + badgeCls + '">' + badge + '</span>'
         + '<div class="wb-r2">' + dur + 's / 个 · ' + CTX.esc(costTxt) + '</div>'
         + '</button>';
@@ -1664,19 +1666,25 @@
     if (!list.length) return '<div class="wb-empty">队列为空。选择配方后点「加入队列」。</div>';
     return list.map(job => {
       const it = job.it;
+      // ★ 顺序队列（2026-12-11）：只有队首在跑，队首之后都是排队位。
+      //   job.i 是该队列内的下标（manufacture 页把多条队列合并展示，各队列下标各自从 0 起）。
+      //   排队项此刻还没起表（startedAt 仍是旧值），绝不能拿它算进度，否则会显示假进度/假剩余。
+      const queued = job.i > 0;
       // 精炼停摆期间进度与剩余时间自动冻结：停摆秒数已剪进 it.startedAt（Production.applyStallOf）
-      const p = Math.max(0, Math.min(1, (now - it.startedAt) / 1000 / it.dur));
-      const remain = Math.max(0, (it.repeat - it.done - p) * it.dur);
-      const remainTxt = remain > 60 ? Math.floor(remain / 60) + 'm ' + Math.round(remain % 60) + 's' : Math.round(remain) + 's';
+      const p = queued ? 0 : Math.max(0, Math.min(1, (now - it.startedAt) / 1000 / it.dur));
+      const remain = queued ? 0 : Math.max(0, (it.repeat - it.done - p) * it.dur);
+      const remainTxt = queued ? '等待前 ' + job.i + ' 项完成'
+        : (remain > 60 ? Math.floor(remain / 60) + 'm ' + Math.round(remain % 60) + 's' : Math.round(remain) + 's');
       // 进度中的状态词按队列区分，避免增强剂显示成「冶炼中」
       const QK_LABEL = { buildQueue: '建造中', moduleQueue: '建造中', boosterQueue: '合成中', inventQueue: '研发中', manufactureQueue: '制造中', equipQueue: '制造中', smeltQueue: '冶炼中', enhanceQueue: '强化中', equipEnhanceQueue: '装备强化中' };
       const status = it.done >= it.repeat ? '完成'
+        : queued ? '排队中'
         : it.outType === "study" ? '研究中' : (QK_LABEL[job.qk] || '生产中');
-      return '<div class="wb-job">'
+      return '<div class="wb-job' + (queued ? ' queued' : '') + '">'
         + '<div class="wb-job-top"><span>' + CTX.esc(job.out) + ' · 批 ' + it.done + '/' + it.repeat + '</span>'
         + '<span class="wb-x" data-act="workbench:cancel:' + job.qk + ':' + job.i + '">×</span></div>'
         + '<div class="wb-bar"><i style="width:' + Math.round(p * 100) + '%"></i></div>'
-        + '<div class="wb-job-sub">' + status + ' · 剩余 ≈ ' + remainTxt + '</div>'
+        + '<div class="wb-job-sub">' + status + (queued ? ' · ' + remainTxt : ' · 剩余 ≈ ' + remainTxt) + '</div>'
         + '</div>';
     }).join("");
   }
@@ -1765,7 +1773,7 @@
         + 'TE 缩短该配方制造耗时；研究本身不产资源、不吃 TE。T4 / T5 保留 1 代门槛科研 Lv60 / Lv80，定位长线。</div>'
       : (cur.type === "manufacture" && cur.tab === "module")
       ? '<div class="wb-note">舱段与造船共用总装船坞槽位，按队列耗时制造；完成后入「舱段库」，拖到甲板空位即可装配。同类最多 '
-        + Data().Ships.MODULE_INSTANCE_CAP + ' 个（含排队）。</div>'
+        + Data().Ships.MODULE_INSTANCE_CAP + ' 个（含排队）；指挥塔、科研舱开局已有，不可再制造。</div>'
       : (cur.type === "manufacture" && cur.tab === "component")
       ? '<div class="wb-note">装备制造（改装件）仍在舰基页下方「装备制造」块。总装槽位由部件 / 造船 / 舱段共用。</div>'
       : (cur.type === "booster")
@@ -2067,7 +2075,8 @@
         const cost = S.moduleBuildCost(id);
         const owned = (st.base.modules.owned || []).filter(m => m.type === id).length;
         const queued = ((st.base.industry && st.base.industry.moduleQueue) || []).reduce((n, it) => n + (it.moduleType === id ? Math.max(0, (it.repeat || 1) - (it.done || 0)) : 0), 0);
-        can = !!(cost && owned + queued < S.MODULE_INSTANCE_CAP && Prod().canAfford(st.res, cost));
+        const modCap = S.moduleInstanceCapOf ? S.moduleInstanceCapOf(id) : S.MODULE_INSTANCE_CAP;
+        can = !!(cost && owned + queued < modCap && Prod().canAfford(st.res, cost));
       } else if (cur.type === "equip") {
         // ★ 2026-12-06：弹药也走制造车间，必须与 cardState / enqueueAmmo 同口径。
         //   旧实现只认 probeDef / EData().byId(id)，弹药 id（mk_ammo_*）两者都取不到
@@ -2310,7 +2319,13 @@
     else if (sub === "cancel") {
       const qk = p[2], idx = parseInt(p[3], 10);
       const q = state().base.industry[qk];
-      if (q && q[idx]) { q.splice(idx, 1); CTX.renderView(); return; }
+      if (q && q[idx]) {
+        q.splice(idx, 1);
+        // ★ 顺序队列（2026-12-11）：取消的是队首时，新队首此前一直没起表（startedAt 还是旧值），
+        //   必须重置为当前时刻，否则下一帧会用「现在 − 旧入队时刻」一次性补算整段排队时间。
+        if (idx === 0 && q.length && q[0]) q[0].startedAt = Date.now();
+        CTX.renderView(); return;
+      }
     }
     else if (sub === "add") { doAdd(); return; }
     else if (sub === "dcount") {

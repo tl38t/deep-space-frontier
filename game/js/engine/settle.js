@@ -1168,6 +1168,16 @@
         const auraMult = 1 + ((auraB && auraB.bonus) || 0);
         const y = BASE_MINE * skillBonusOf(state, m, mineKey) * abv * dt * ym * effLogi * fitEff * shipEff * bSpeed * (1 + bDouble + impDouble) * impCollect * techMining * adMult * debuffMult * auraMult * wageOut;
         state.res[ore] = (state.res[ore] || 0) + y;
+        // 新手任务·采矿（2026-12-08）：真实采矿产出直接记进度，离线大 dt 也只调用一次 O(1)。
+        // 只认基准矿 fe_ore；伴生矿奖励不算「采集 10 个铁硅原矿」的任务量。
+        if (ore === "fe_ore" && y > 0) {
+          const Tm = (window.NSK && window.NSK.Engine) ? window.NSK.Engine.Tutorial : null;
+          if (Tm) {
+            const got = Math.min(10, Tm.valueOf(state, "ore") + y);
+            Tm.note(state, "ore", "已采集 " + Math.floor(got) + " / 10 个铁硅原矿");
+            Tm.record(state, "ore", y);
+          }
+        }
         // 记下此刻每秒产量与矿种，供事件奖励「N 分钟开采量」直接兑现（O(1)，不重推 abundance）。
         if (dt > 0) { m.lastMineRate = y / dt; m.lastMineOre = ore; }
         // 采集节拍（2026-12-08）：本作矿/气是连续产出，没有 1 代那种离散激光周期。

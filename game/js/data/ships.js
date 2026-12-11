@@ -255,18 +255,37 @@
 
   // 同类模块实例上限（避免无限堆叠破坏布局平衡），提议值待标定。
   const MODULE_INSTANCE_CAP = 3;
+  // 2026-12-08：基础舱段材料照搬 1 代空间站建筑 Lv1 共享成本表
+  //   （station.js:427-438 「三钛250 / 类银94 / 镓125 / 稳定富勒烯150 / 同位素38」）。
+  //   · 镓 125 → 40（本次标定：高安原 125 需挂 3–4h，40 约 1.1h）。
+  //   · 1 代中文键 → 本作键按 cargo-bridge.js ID_MAP 唯一出口：
+  //     三钛合金→fe_alloy、类银超金属→ni_alloy、镓→ga_moon、
+  //     稳定富勒烯→stable_fullerene、同位素→planet_ice。
+  //   ⚠️ 只换材料；星币仍走本作自建四档（resources.js:37-38 自建价不走 ISK÷46），
+  //      建造时间仍走下方 45/60/75/90s，均保持不变。
+  const STATION_LV1_MODULE_MATERIALS = Object.freeze({
+    fe_alloy: 250, ni_alloy: 94, ga_moon: 40, stable_fullerene: 150, planet_ice: 38,
+  });
   // 资源建造造价（按模块耗电分档），锚定本体升级曲线，一个舱段显著便宜于升一次本体。
+  // 2026-12-08：energy 标定为 300 标准钛材 + 300 稀有气体 + 2000 燃料（星币档位不动）；
+  // command / invent 禁增造（上限锁 1，造价保留原样仅作存档兼容）。
   const MODULE_BUILD_COST = {
-    energy:      { credits: 4000,  fe_alloy: 20 },
-    dock:        { credits: 4000,  fe_alloy: 20 },
+    energy:      { credits: 4000,  fe_alloy: 300, planet_gas: 300, fuel: 2000 },
+    dock:        Object.assign({ credits: 4000 }, STATION_LV1_MODULE_MATERIALS),
     command:     { credits: 4000,  fe_alloy: 20 },
-    habitat:     { credits: 4000,  fe_alloy: 20 },
-    equip:       { credits: 8000,  ni_alloy: 40, struct: 5 },
-    smelt:       { credits: 8000,  ni_alloy: 40, struct: 5 },
-    booster:     { credits: 12000, ni_alloy: 60, struct: 10 },
-    manufacture: { credits: 12000, ni_alloy: 60, struct: 10 },
+    habitat:     Object.assign({ credits: 4000 }, STATION_LV1_MODULE_MATERIALS),
+    equip:       Object.assign({ credits: 8000 }, STATION_LV1_MODULE_MATERIALS),
+    smelt:       Object.assign({ credits: 8000 }, STATION_LV1_MODULE_MATERIALS),
+    booster:     Object.assign({ credits: 12000 }, STATION_LV1_MODULE_MATERIALS),
+    manufacture: Object.assign({ credits: 12000 }, STATION_LV1_MODULE_MATERIALS),
     invent:      { credits: 16000, ni_alloy: 90, struct: 20 },
   };
+  // 2026-12-08：按舱段类型的实例上限。指挥塔 / 科研舱开局各送 1 座且不允许再多制造 → 锁 1。
+  // 唯一出口；引擎（base.buildModule / production.enqueueModule）与 UI 门禁必须统一走这里。
+  const MODULE_CAP_OVERRIDE = Object.freeze({ command: 1, invent: 1 });
+  function moduleInstanceCapOf(type) {
+    return MODULE_CAP_OVERRIDE[type] || MODULE_INSTANCE_CAP;
+  }
   const BUILD_TIER_LABEL = { 4000: "轻型", 8000: "中型", 12000: "重型", 16000: "特种" };
   // 舱段建造耗时（2026-11-25：从即时建造改为走总装船坞队列，与造船同管线）。
   // 按造价四档锚定：45 / 60 / 75 / 90 秒，落在造船 30~120 秒区间内，
@@ -655,6 +674,6 @@
     SLOT_LAYOUT, slotLayout, totalSlots,
     BASE_MODULES, BASE_HULLS, baseHullById, baseModuleByType, baseHullSlots, createInitialBase,
     EXTRA_CELLS, SPECIAL_CELL, hullCells, hullCellAt, hullSpecialCell,
-    MODULE_INSTANCE_CAP, MODULE_BUILD_COST, moduleBuildCost, buildCostLabel, moduleBuildTime,
+    MODULE_INSTANCE_CAP, moduleInstanceCapOf, MODULE_BUILD_COST, moduleBuildCost, buildCostLabel, moduleBuildTime,
   };
 });

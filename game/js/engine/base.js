@@ -345,7 +345,8 @@
     const cost = Ships.moduleBuildCost(type);
     if (!cost) return { ok: false, err: "该舱段不可建造" };
     const owned = state.base.modules.owned.filter(m => m.type === type);
-    if (owned.length >= Ships.MODULE_INSTANCE_CAP) return { ok: false, err: "已达同类上限 " + Ships.MODULE_INSTANCE_CAP };
+    const cap = Ships.moduleInstanceCapOf ? Ships.moduleInstanceCapOf(type) : Ships.MODULE_INSTANCE_CAP;
+    if (owned.length >= cap) return { ok: false, err: "已达同类上限 " + cap };
     for (const k in cost) if ((state.res[k] || 0) < cost[k]) return { ok: false, err: "资源不足" };
     for (const k in cost) state.res[k] = Math.max(0, (state.res[k] || 0) - cost[k]);
     const n = owned.length + 1;

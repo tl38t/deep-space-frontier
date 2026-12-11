@@ -474,14 +474,20 @@
     const q = state.base.industry[queueType + "Queue"] || (state.base.industry[queueType + "Queue"] = []);
     const log = [];
     let guard = 0;
-    // ⚠️ **并行槽位**（2026-11-03 修）：队列长度上限 === 槽位上限（enqueue 就是把槽位当占位用），
-    // 所以队列里每一项都占一条独立产线，各自按自己的 startedAt 推进。
-    // 旧实现只推 q[0]（队首），第 2 项起要等前一项整条跑完才开始 —— 玩家反馈「只有第一个队列能跑」、
-    // 界面上第 2/3 条永远 0% 就是这个原因，多槽位形同虚设。
+    // ★ 顺序队列（2026-12-11，回到 1 代 activeIndex 单活动项模型）：队列长度上限 = 排队位数量，
+    // 一次只推队首；队首整条跑完（跑满 或 续不上料）后，下一项才从「前项最后一批完成的虚拟时刻」
+    // 起表（cursor），而不是各自的入队时刻。这样离线一次性结算也能按队列顺序依次推进，
+    // 且与 1 代 queue.items + activeIndex 同口径。多槽升级的意义从「并行产能」变为「排队深度」。
     const alive = [];
+    let cursor = 0;   // 上一项完工的虚拟时刻（ms），作为下一项的起表时刻
     for (let qi = 0; qi < q.length; qi++) {
       const it = q[qi];
+      if (qi > 0) {
+        it.startedAt = cursor;              // 排队项排在队首后面，此刻才真正起表
+        if (it.boostMarkAt) delete it.boostMarkAt;   // 超频游标跟着新起点重置（相对 startedAt）
+      }
       let keep = true;   // false = 该项本帧结束（跑满 或 续不上料）
+      let finishedAt = it.startedAt;  // 最后一批的完成时刻（ms），接力给下一项
       // 停摆结算：先把「本项作业区间内被停摆覆盖的时间」剪进 startedAt（幂等，剪完再判进度）。
       applyStallOf(state, queueType, it, now);
       while (guard < MAX_BATCHES) {
@@ -537,8 +543,20 @@
         } else {
           gain(state.res, it.out, outQty);
           log.push({ out: it.out, qty: outQty });
+          // 新手任务（2026-12-08）：冶炼出仓 / 组件出仓都接真实队列完成点。
+          const Tm = (window.NSK && window.NSK.Engine) ? window.NSK.Engine.Tutorial : null;
+          if (Tm) {
+            if (queueType === "smelt" && it.out === "fe_alloy") {
+              const got = Math.min(10, Tm.valueOf(state, "smelt") + outQty);
+              Tm.note(state, "smelt", "已冶炼 " + Math.floor(got) + " / 10 个铁硅原矿");
+              Tm.record(state, "smelt", outQty);
+            } else if (queueType === "manufacture" && Tm.isComponentId(it.out)) {
+              Tm.record(state, "component", 1);
+            }
+          }
         }
         it.done += 1;
+        finishedAt = it.startedAt + d * 1000;   // 本批完成的虚拟时刻（接力给下一项起表）
         // 驻舱工头经验（2026-11-01）：**真产出一批才涨**，与 1 代「真正使用才涨」同口径。
         // 无人驻舱 = 没人涨（这是驻舱的第二个动机，第一个是耗时倍率）。
         // 用 it.dur 而非 effDur 发经验：effDur 含技能因子，会造成「技能越高练得越慢」。
@@ -567,7 +585,15 @@
         it.in = nextIn;   // 快照跟着走：取消/展示读到的都是真实扣过的那一份
         guard += 1;
       }
-      if (keep) alive.push(it);
+      if (keep) {
+        // 队首本帧没跑完 → 后续项都还排队，保持原样（不结算、不改 startedAt）。
+        alive.push(it);
+      } else {
+        // 队首跑完 → 用最后一批完成时刻作为下一项的起表点，保证离线依次推进、不丢时间。
+        cursor = Math.max(finishedAt, it.startedAt);
+        alive.push(it);
+      }
+      if (keep) break;   // 顺序队列：队首未完成，本帧不推进后面的排队项
     }
     // 原地重写队列（保持 state.base.industry 上那个数组引用不变，外部捕获的引用不失效）
     if (alive.length !== q.length) { q.length = 0; for (let k = 0; k < alive.length; k++) q.push(alive[k]); }
@@ -622,7 +648,7 @@
     const owned = (state.base.modules.owned || []).filter(m => m.type === type).length;
     const ind = state.base.industry;
     const queued = (ind.moduleQueue || []).reduce((n, it) => n + (it.moduleType === type ? Math.max(0, (it.repeat || 1) - (it.done || 0)) : 0), 0);
-    const cap = Ship.MODULE_INSTANCE_CAP;
+    const cap = Ship.moduleInstanceCapOf ? Ship.moduleInstanceCapOf(type) : Ship.MODULE_INSTANCE_CAP;
     if (owned + queued >= cap) return { ok: false, err: "同类舱段已达上限 " + cap + "（含队列中）" };
     if (manufactureUsed(state) >= _queueCap(state, "manufacture", Ship.bodyLevelPlan(state.base.bodyLevel)))
       return { ok: false, err: "总装船坞槽位已满（需加装总装船坞舱段）" };
@@ -651,10 +677,15 @@
     const log = [];
     let guard = 0;
     const alive = [];
-    for (const it of q) {
+    // ★ 顺序队列（2026-12-11）：一次只施工队首，后续排队；用 cursor 接力起表。
+    let cursor = q.length ? Number(q[0].startedAt) || now : now;
+    for (let qi = 0; qi < q.length; qi++) {
+      const it = q[qi];
+      if (qi > 0) it.startedAt = cursor;   // 排队项此刻才起表
       // 1 代主树补完·工程统筹：build 科研乘子缩短舰基模块建设耗时。
     const buildFm = (Tech && Tech.buildSpeedFactor) ? Tech.buildSpeedFactor(state) : 1;
     const effDur = it.dur / pm * mm * buildFm * techManu;
+      let finishedAt = it.startedAt;
       while (guard < MAX_BATCHES) {
         if ((now - it.startedAt) / 1000 < effDur) break;
         // 2026-12-05：同一条施工队列兼容「造舱段」与「舱段势力进化改造」
@@ -668,6 +699,7 @@
         const def = Data.Ships.baseModuleByType(it.moduleType);
         log.push({ moduleType: it.moduleType, name: isEvo ? (r.branch ? r.branch.name + " Lv." + r.level : "进化改造") : (def ? def.name : it.moduleType) });
         it.done += 1;
+        finishedAt = it.startedAt + Math.round(effDur * 1000);
         it.startedAt += Math.round(effDur * 1000);
         // 驻舱工头制造经验：与造船同口径，真产出才涨。
         const Sx = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Settle : null;
@@ -683,7 +715,12 @@
         if (it.done >= (it.repeat || 1)) break;
         guard += 1;
       }
-      if (it.done < (it.repeat || 1)) alive.push(it);
+      if (it.done < (it.repeat || 1)) {
+        alive.push(it);
+        break;   // 顺序队列：队首未完工，后面排队项本帧不推进
+      }
+      cursor = Math.max(finishedAt, it.startedAt);
+      alive.push(it);
     }
     if (alive.length !== q.length) { q.length = 0; for (const it of alive) q.push(it); }
     return log;
@@ -880,8 +917,12 @@
     const q = state.base.industry.buildQueue || (state.base.industry.buildQueue = []);
     const log = [];
     let guard = 0;
+    // ★ 顺序队列（2026-12-11）：build 本就只推 q[0]，但下一艘此前沿用入队旧时刻起表 →
+    // 离线一次性结算时会「瞬间完工」。改为按上一艘完工的虚拟时刻接力（与通用队列同口径）。
+    let cursor = q.length ? Number(q[0].startedAt) || now : now;
     while (q.length && guard < MAX_BATCHES) {
       const it = q[0];
+      it.startedAt = cursor;   // 队首起表 = 上一艘完工时刻（首艘保持其原 startedAt）
       const elapsed = (now - it.startedAt) / 1000;
       if (elapsed < effDur(it)) break;
       const ship = Data.Ships.shipById(it.shipId);
@@ -892,6 +933,11 @@
         log.push({ shipId: ship.id, name: ship.name });
         state.counters = state.counters || {};
         state.counters.builtShips = (state.counters.builtShips || 0) + 1;
+        // 新手任务·总装（2026-12-08）：真正入库一艘启程级船才算完成，入队不算。
+        if (it.shipId === "rookie_corvette") {
+          const Tm = (window.NSK && window.NSK.Engine) ? window.NSK.Engine.Tutorial : null;
+          if (Tm) Tm.record(state, "ship", 1);
+        }
         // 精通点：完成一艘总装 +3（离散发点，非 tick）
         const M = _Mastery();
         if (M && M.award) M.award(state, 3, "ship");
@@ -908,6 +954,7 @@
           }
         }
       }
+      cursor = it.startedAt + effDur(it) * 1000;   // 完工时刻接力给下一艘
       q.shift();
       guard += 1;
     }
@@ -965,8 +1012,13 @@
     const log = [];
     let guard = 0;
     const alive = [];
-    for (const it of q) {
+    // ★ 顺序队列（2026-12-11）：一次只强化队首，后续排队；用 cursor 接力起表。
+    let cursor = q.length ? Number(q[0].startedAt) || now : now;
+    for (let qi = 0; qi < q.length; qi++) {
+      const it = q[qi];
+      if (qi > 0) it.startedAt = cursor;   // 排队项此刻才起表
       let keep = true;
+      let finishedAt = it.startedAt;
       while (guard < MAX_BATCHES) {
         const elapsed = (now - it.startedAt) / 1000;
         if (elapsed < effDur(it)) break;
@@ -1018,6 +1070,7 @@
           log.push({ memberId: m.id, shipUid: shipInst.id, shipId: shipId, level: curL, ok: false }); // 失败：等级不变、料已扣
         }
         it.done += 1;
+        finishedAt = it.startedAt + effDur(it) * 1000;
         if (it.done >= it.repeat) { keep = false; break; }
         it.startedAt += effDur(it) * 1000;
         // 续批扣下一级成本（失败照扣：同级也扣；成功则扣已晋级后的下一级）
@@ -1025,7 +1078,12 @@
         if (!canAfford(state.res, nextCost)) { keep = false; break; }
         spend(state.res, nextCost);
       }
-      if (keep) alive.push(it);
+      if (keep) {
+        alive.push(it);
+        break;   // 顺序队列：队首未完工，后面排队项本帧不推进
+      }
+      cursor = Math.max(finishedAt, it.startedAt);
+      alive.push(it);
     }
     // 原地重写队列（保持数组引用不变，外部捕获的引用不失效）
     if (alive.length !== q.length) { q.length = 0; for (let k = 0; k < alive.length; k++) q.push(alive[k]); }
@@ -1098,8 +1156,13 @@
     const log = [];
     let guard = 0;
     const alive = [];
-    for (const it of q) {
+    // ★ 顺序队列（2026-12-11）：一次只强化队首，后续排队；用 cursor 接力起表。
+    let cursor = q.length ? Number(q[0].startedAt) || now : now;
+    for (let qi = 0; qi < q.length; qi++) {
+      const it = q[qi];
+      if (qi > 0) it.startedAt = cursor;   // 排队项此刻才起表
       let keep = true;
+      let finishedAt = it.startedAt;
       while (guard < MAX_BATCHES) {
         guard++;
         const elapsed = (now - it.startedAt) / 1000;
@@ -1126,13 +1189,19 @@
           log.push({ memberId: m && m.id, uid: it.uid, itemId: it.itemId, level: curL, ok: false });
         }
         it.done += 1;
+        finishedAt = it.startedAt + effDur(it) * 1000;
         if (it.done >= it.repeat) { keep = false; break; }
         it.startedAt += effDur(it) * 1000;
         const nextCost = EE.costOf(it.itemId, EI.levelOf(state, it.uid) + 1);
         if (!nextCost || !canAfford(state.res, nextCost.res) || !equipDonorOk(state, nextCost)) { keep = false; break; }
         spendEquipCost(state, nextCost);
       }
-      if (keep) alive.push(it);
+      if (keep) {
+        alive.push(it);
+        break;   // 顺序队列：队首未完工，后面排队项本帧不推进
+      }
+      cursor = Math.max(finishedAt, it.startedAt);
+      alive.push(it);
     }
     if (alive.length !== q.length) { q.length = 0; for (let k = 0; k < alive.length; k++) q.push(alive[k]); }
     return log;
@@ -1235,8 +1304,9 @@
 
   function buildStatus(state, now) {
     const q = state.base.industry.buildQueue || [];
-    return q.map(it => {
-      const p = Core.clamp((now - it.startedAt) / 1000 / it.dur, 0, 1);
+    return q.map((it, idx) => {
+      // 顺序队列（2026-12-11）：非队首还没起表，进度恒 0，不读 startedAt。
+      const p = idx > 0 ? 0 : Core.clamp((now - it.startedAt) / 1000 / it.dur, 0, 1);
       const ship = Data.Ships.shipById(it.shipId);
       return { shipId: it.shipId, name: ship ? ship.name : it.shipId, progress: p, done: it.done, repeat: it.repeat };
     });
@@ -1259,8 +1329,9 @@
 
   function queueStatus(state, queueType, now) {
     const q = state.base.industry[queueType + "Queue"] || [];
-    return q.map(it => {
-      const p = Core.clamp((now - it.startedAt) / 1000 / it.dur, 0, 1);
+    return q.map((it, idx) => {
+      // 顺序队列（2026-12-11）：非队首还没起表，进度恒 0，不读 startedAt。
+      const p = idx > 0 ? 0 : Core.clamp((now - it.startedAt) / 1000 / it.dur, 0, 1);
       return { recipeId: it.recipeId, progress: p, repeat: it.repeat, done: it.done };
     });
   }

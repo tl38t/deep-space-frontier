@@ -167,8 +167,8 @@
   }
 
   // 自动续费（用户拍板 P0-B「做」）：只在到期那一刻尝试一次，走**同一个** renew()。
-  // 未接科技门槛（本作无 planauto 节点），预留 Tech.autoRenewUnlocked 钩子：
-  //   科技树落地后把下面这行改成 `if (T && T.autoRenewUnlocked && !T.autoRenewUnlocked(state)) return ...`。
+  // 科技门槛已接：Tech.autoRenewUnlocked() = planauto Lv≥1（data/tech.js:820）；
+  // UI 未解锁时禁用开关，引擎侧到期再复核一次；老档已开启的仍可关闭。
   function autoRenewUnlocked(state) {
     const T = _Tech();
     if (T && typeof T.autoRenewUnlocked === "function") return !!T.autoRenewUnlocked(state);
@@ -230,6 +230,9 @@
       active: true,
       autoRenew: { enabled: false, minIskReserve: 0 },
     };
+    // 新手任务·行星开发（2026-12-08）：部署成功才记一步，门禁失败不计。
+    const Tm = (window.NSK && window.NSK.Engine) ? window.NSK.Engine.Tutorial : null;
+    if (Tm) Tm.record(state, "base", 1);
     return { ok: true, expiresAt: expiresAtOf(state, bodyId) };
   }
 
@@ -300,7 +303,24 @@
     if (amount <= 0) return { ok: false, reason: "缓冲为空" };
     state.res[resKey] = (state.res[resKey] || 0) + amount;
     site.buffer = 0;
+    // 新手任务·行星开发：手动收取成功（缓冲非空）记一步。
+    const Tm = (window.NSK && window.NSK.Engine) ? window.NSK.Engine.Tutorial : null;
+    if (Tm) Tm.record(state, "collect", 1);
     return { ok: true, amount: amount, resKey: resKey };
+  }
+
+  // —— 拆除（2026-12-11 用户拍板补，口径照 1 代 actions.js:1240-1252）——
+  // 删设施即释放槽位；建设/升级投入不返还，未收缓冲随之销毁，已入仓资源不动。
+  // 1 代 2026-09-26 起拆除恒可点（不再要求先清空库存），风险改由 UI 确认弹窗明示。
+  function demolish(state, bodyId) {
+    ensure(state);
+    const site = byBody(state, bodyId);
+    if (!site) return { ok: false, reason: "无采集装置" };
+    const resKey = resKeyOf(state, bodyId); // 必须在删 site 前取：resKeyOf 依赖 byBody
+    const lost = Math.max(0, Number(site.buffer) || 0);
+    const level = site.level || 1;
+    delete state.sites[bodyId];
+    return { ok: true, resKey: resKey, lost: lost, level: level, nodeId: site.nodeId };
   }
 
   // —— 远程提取（2026-12-07 用户定案）——
@@ -332,6 +352,9 @@
     const lost = amount - gained;
     state.res[resKey] = (state.res[resKey] || 0) + gained;
     site.buffer = 0;
+    // 远程提取同属「手动收取」：有星际物流值班才有这条路径，成功即记一步。
+    const Tm = (window.NSK && window.NSK.Engine) ? window.NSK.Engine.Tutorial : null;
+    if (Tm) Tm.record(state, "collect", 1);
     return {
       ok: true, resKey: resKey, amount: amount, gained: gained, lost: lost,
       eff: eff, hops: hops, comp: comp, workerId: worker.id, workerName: worker.name,
@@ -341,7 +364,7 @@
   return {
     ensure, slots, byBody, findBody, resKeyOf,
     levelMult, rateOf, capOf, capOfSite,
-    canDeploy, deploy, upCost, upgrade,
+    canDeploy, deploy, upCost, upgrade, demolish,
     tick, collect, remoteCollect,
     // ★ S5 维护费 / 到期 / 续费
     planetTypeOf, baseMaintOf, renewCostOf, durationOf, expiresAtOf, remainingSecOf, isActive,

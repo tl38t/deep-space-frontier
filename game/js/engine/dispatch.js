@@ -91,6 +91,11 @@
       };
       // status 用 "stationed" 而不是 "dispatched"：人在舰基里，应照常参与 autorepair。
       m.status = "stationed";
+      // 新手任务·冶炼（2026-12-08）：给精炼环派驻操作人即记一步；只认已装模块 type=smelt。
+      if (installed.type === "smelt") {
+        const Tm = (window.NSK && window.NSK.Engine) ? window.NSK.Engine.Tutorial : null;
+        if (Tm) Tm.record(state, "operator", 1);
+      }
       return { ok: true, member: m };
     }
     // 旧「物流派遣到星系」已退役（2026-12-07 改为舰队泊位岗位），堵住旧入口，避免绕过门禁。

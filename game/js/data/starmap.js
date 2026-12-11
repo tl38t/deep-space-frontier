@@ -145,12 +145,12 @@
   const CONST_NAMES = ["北辰","落霞","寒霜","幽蓝","赤焰","银辉","玄墨","青冥","暮光","星澜","沉沙","破晓","孤星","霜河","远岚","流光","寂夜","苍梧","丹曦","残月","长庚","太微","天枢","瑶光","玄戈","招摇","织火","陨星","蜃楼","瀚海","墟烟","晗光","望舒","烛龙","溟海","玦影","穹苍","离朱","幽都","丹宸","白藏","玄英","青阳","广漠","封狼","天驷","天苑","天街","天津","天渊","天潢","天关","天钺","天棓","天枪","天厨","天船","天毕","天节","天相","天柱","天泉","天沚","北落","参宿"];
 
   // 矿种分带（解耦内部键）：仅作「矿种→tier」映射；节点 abundance 含【全部】矿种，
-  // 由 oreAbundance(矿种tier, 节点tier) 给出丰寡倍率（同级丰富 / 低级中等 / 越级稀缺可采）。
+  // 由 oreAbundance(...) × BAND_YIELD[节点band] 给出丰度（2026-12-11 方案 A，见函数定义处）。
   const ORE_BY_TIER = { 1: ["fe_ore", "ni_ore"], 2: ["bo_ore", "mx_ore"], 3: ["no_ore", "zr_ore"], 4: ["px_ore"] };
   // 气体分带（复用 EVE-IDLE 7 气解锁序）：低阶节点富产低阶气，高阶节点解锁高阶气（越级稀缺可采）
   const GAS_BY_TIER = { 1: ["crude_fullerene"], 2: ["he_gas", "stable_fullerene"], 3: ["hy_gas", "high_purity_fullerene"], 4: ["poly_gas", "ultra_pure_poly_gas"] };
-  const ALL_ORES = [], ORE_TIER = {};
-  for (const t in ORE_BY_TIER) for (const o of ORE_BY_TIER[t]) { ALL_ORES.push(o); ORE_TIER[o] = +t; }
+  const ALL_ORES = [], ORE_TIER = {}, ORE_SUB = {};
+  for (const t in ORE_BY_TIER) ORE_BY_TIER[t].forEach((o, i) => { ALL_ORES.push(o); ORE_TIER[o] = +t; ORE_SUB[o] = i; });
   const ALL_GASES = [], GAS_TIER = {};
   for (const t in GAS_BY_TIER) for (const g of GAS_BY_TIER[t]) { ALL_GASES.push(g); GAS_TIER[g] = +t; }
 
@@ -164,8 +164,24 @@
   //   · 矿种丰寡沿用 1 代的稀有度直觉（镓/铂常见、铷最稀有）。数字可直接标定，不动机制。
   // ============================================================
   const MOON_ORES = ["ga_moon", "pt_moon", "hf_moon", "os_moon", "pm_moon", "rb_moon"];
-  // band → 富集度基数（abundance=1 时 = 0.5 个/秒）。高安 0.02 ≈ 36/小时，0.0 是 25 倍。
-  const MOON_SEC_ABUND = { 1: 0.02, 2: 0.06, 3: 0.15, 4: 0.30, 5: 0.50 };
+  // ─────────────────────────────────────────────────────────────────────────
+  // 2026-12-11 方案 A：矿 / 气 / 月矿三条链统一绑【节点 band 1~5】，一张系数表唯一出口。
+  // 梯度 1.00/1.25/1.55/1.90/2.30（顶底 2.30 倍），调梯度只改这一行。
+  // 顶底 2.30 贴合 EVE「00 采矿收益约高安 3~4 倍」的下沿，不再用月矿旧 25 倍绝对值表。
+  // 节点 band = 区域 baseBand + (域内序号 %4===3 ? 1 : 0)，与 raids.js:79 同规则；
+  // baseBand 来自 SECLEVEL_TABLE，12 星域只有 1~4，band5 是深空域每 4 节点的高档节点（共 12 个）。
+  // ─────────────────────────────────────────────────────────────────────────
+  const BAND_YIELD = { 1: 1.00, 2: 1.25, 3: 1.55, 4: 1.90, 5: 2.30 };
+  // 矿/气 band1 基准区间（2026-12-11 波动 ×2 定稿）：矿 sub0 0.8~1.4 / sub1 1.2~1.8；气体 1.6~3.4。
+  // 丰度 = 基准区间中值附近的一次 rand 抽样 × BAND_YIELD[节点band]。
+  // span 是乘数、不消耗额外 rand()——放大离散度不会让固定星图重排。
+  // 代价：sub0 上限 1.4 > sub1 下限 1.2，两档重叠（原 0.8~1.1 / 1.2~1.5 不重叠），换取同 band 星系差异 ×1.35→×1.70。
+  const ORE_BASE_BY_SUB = [0.8, 1.2], ORE_BASE_SPAN = 0.6;
+  const GAS_BASE = 1.6, GAS_BASE_SPAN = 1.8;
+  // 月矿基数取 band1 锚点 0.02（镓/铂 ≈ 36/h），高档靠 BAND_YIELD 爬升，不再用旧绝对值表。
+  const MOON_BASE = 0.02;
+  // 兼容导出：保留 MOON_SEC_ABUND 名字，值改为 BAND_YIELD 派生（外部若有引用不会拿到旧 25 倍表）
+  const MOON_SEC_ABUND = Object.fromEntries([1, 2, 3, 4, 5].map(b => [b, +(MOON_BASE * BAND_YIELD[b]).toFixed(4)]));
   // 矿种稀有度（1 代：镓/铂 Lv20 常见 → 钷 Lv55 / 铷 Lv70 稀有）
   const MOON_ORE_MULT = { ga_moon: 1.0, pt_moon: 1.0, hf_moon: 0.6, os_moon: 0.5, pm_moon: 0.35, rb_moon: 0.25 };
   // 月岩区轨道：贴宿主行星外侧 9px（行星间距 ≥40，不会与下一颗行星撞）
@@ -174,20 +190,20 @@
   const MOON_ORBIT_FALLBACK = 88;
 
   function moonAbundance(band, prng) {
-    const base = MOON_SEC_ABUND[band] || MOON_SEC_ABUND[1];
+    const base = MOON_BASE * (BAND_YIELD[band] || BAND_YIELD[1]);
     const out = {};
-    for (const o of MOON_ORES) out[o] = +(base * MOON_ORE_MULT[o] * (0.85 + prng() * 0.3)).toFixed(4);  // ±15% 个体抖动
+    for (const o of MOON_ORES) out[o] = +(base * MOON_ORE_MULT[o] * (0.7 + prng() * 0.6)).toFixed(4);  // ±30% 个体抖动（2026-12-11 波动 ×2）
     return out;
   }
   // 幂等纯函数：同一 node.id + band 永远得到同一块月岩区（不依赖调用顺序）。
   // ⚠️ 内部只用 hashPrng，**绝不消耗 makeBodies 的主 PRNG** —— 那里少/多一次 rand()
   //    会让其后的行星与空间站整体错位、整张固定星图重排（同 makeDerelict 的 void rand() 注释）。
-  function makeMoonBody(node, band) {
+  function makeMoonBody(node, band, nodeBand) {
     const pr = hashPrng(node.id + "_moon");
     return {
       id: node.id + "_moon", kind: "moon", name: node.name + " 月岩区",
       orbit: MOON_ORBIT_FALLBACK, ang: Math.floor(pr() * 360), size: 6,
-      tier: nodeRich(node), band: band, abundance: moonAbundance(band, pr),
+      tier: nodeRich(node), band: band, abundance: moonAbundance(nodeBand || band, pr),
     };
   }
   // 定位：贴到第一颗行星外侧；无行星则用兜底轨道。
@@ -222,11 +238,20 @@
     return bodies;
   }
 
-  // 丰寡倍率：矿种 tier 相对节点 tier。同级=丰富(1.6~2.5)，低级=中等(0.5~1.0)，越级=稀缺可采(0.12~0.45)
-  function oreAbundance(oreTier, nodeTier, rand) {
-    if (oreTier === nodeTier) return 1.6 + rand() * 0.9;
-    if (oreTier < nodeTier) return 0.5 + rand() * 0.5;
-    return 0.12 + rand() * 0.3;
+  // ─────────────────────────────────────────────────────────────────────────
+  // 2026-12-11 方案 A：删掉旧「tier 对 richness 三档判定」（主场/低级/越级）。
+  // 新口径：丰度 = band1 基准抽样 × BAND_YIELD[节点band]，单矿种跨 band 倍率 = 纯系数。
+  //   · 矿：同 tier 位次分两档——sub0 0.8~1.1 / sub1 1.2~1.5（延续 12-11 主场矿分档）
+  //   · 气：未传 oreSub，走 1.6~2.5（延续「不动气基准」的决定）
+  // ⚠️ 无论哪条路径都恰好消耗 1 次 rand()——保持次数不变，固定星图逐位不重排。
+  //    参数 oreTier/nodeTier 保留仅为签名兼容，不再参与判定。
+  // ─────────────────────────────────────────────────────────────────────────
+  function oreAbundance(oreTier, nodeTier, rand, oreSub, nodeBand) {
+    let base;
+    if (oreSub === 0) base = ORE_BASE_BY_SUB[0] + rand() * ORE_BASE_SPAN;
+    else if (oreSub === 1) base = ORE_BASE_BY_SUB[1] + rand() * ORE_BASE_SPAN;
+    else base = GAS_BASE + rand() * GAS_BASE_SPAN;
+    return base * (BAND_YIELD[nodeBand] || BAND_YIELD[1]);
   }
 
   // 坐标空间不再有固定 W/H：径向布局的 extent 完全由 layBandR 决定，生成后回填 width/height。
@@ -300,9 +325,12 @@
     dr.ang = bestAng;
     return bodies;
   }
-  function makeBodies(node, rand, regionStage, band) {
+  function makeBodies(node, rand, regionStage, band, nodeBand) {
     const bodies = [];
     const rt = nodeRich(node);
+    // 节点 band（1~5）决定矿/气/月矿丰度；区域 band（1~4）仍只用于遗址难度与旧档兜底。
+    // 新档必传 nodeBand；旧调用（ensureBodies 补天体等）缺省时回退区域 band，不崩。
+    const yldBand = nodeBand || band;
     bodies.push({ id: node.id + "_star", kind: "star", name: node.name + " 主星", orbit: 0, ang: 0, size: 26, tier: rt });
     // 必带小行星带（采矿点）：继承节点矿种 abundance
     const beltOres = {};
@@ -317,12 +345,12 @@
     //    用 node.id+"_gas" 作种子还带来一个好处：ensureBodies 给旧档补的气云与本函数算出的完全同参数。
     if (rand() < 0.4) {
       const gasOres = {};
-      for (const g of ALL_GASES) gasOres[g] = +oreAbundance(GAS_TIER[g], rt, rand).toFixed(3);
+      for (const g of ALL_GASES) gasOres[g] = +oreAbundance(GAS_TIER[g], rt, rand, undefined, yldBand).toFixed(3);
       bodies.push({ id: node.id + "_gas", kind: "gas", name: node.name + " 气云", orbit: 50, ang: Math.floor(rand() * 360), size: 22, tier: rt, abundance: gasOres });
     } else {
       const gr = hashPrng(node.id + "_gas");
       const gasOres = {};
-      for (const g of ALL_GASES) gasOres[g] = +oreAbundance(GAS_TIER[g], rt, gr).toFixed(3);
+      for (const g of ALL_GASES) gasOres[g] = +oreAbundance(GAS_TIER[g], rt, gr, undefined, yldBand).toFixed(3);
       bodies.push({ id: node.id + "_gas", kind: "gas", name: node.name + " 气云", orbit: 50, ang: Math.floor(gr() * 360), size: 22, tier: rt, abundance: gasOres });
     }
     // —— 每个节点恰好 1 个残骸场（玩家自选考古焦点）——
@@ -346,19 +374,30 @@
     // 残骸场先定角度（此时月岩区还没入列表 → 候选角与改前逐位一致）。
     placeDerelict(node, bodies);
     // 月岩区（1 个/星系，2026-11-06）：行星就位后再挂，由 placeMoon 自己避让残骸场。
-    bodies.push(makeMoonBody(node, band));
+    bodies.push(makeMoonBody(node, band, yldBand));
     placeMoon(node, bodies);
     return bodies;
   }
   // 旧档/外部构造补天体（幂等）：缺 bodies 才生成；已存在则补全全矿种/全气体（O(1) 不破坏新档确定性）
   function ensureBodies(map) {
     if (!map || !map.nodes) return map;
+    // 老档补全节点 band：按 map.nodes 顺序分域计数（与 raids.js:79 同规则），band5 高档节点同样生效。
+    const nbByNode = {};
+    const regionSeen = {};
     for (const n of map.nodes) {
+      const reg = (map.regions || []).find(r => r.id === n.region);
+      const bb = (reg && SECLEVEL_TABLE[reg.secLevel]) ? SECLEVEL_TABLE[reg.secLevel].band : 1;
+      const i = regionSeen[n.region] || 0;
+      regionSeen[n.region] = i + 1;
+      nbByNode[n.id] = Math.min(5, bb + (i % 4 === 3 ? 1 : 0));
+    }
+    for (const n of map.nodes) {
+      const nodeBand2 = nbByNode[n.id] || 1;
       if (!n.bodies || !n.bodies.length) {
         const reg2 = (map.regions || []).find(r => r.id === n.region) || {};
         const stage2 = reg2.stage || 1;
         const band2 = SECLEVEL_TABLE[reg2.secLevel] ? SECLEVEL_TABLE[reg2.secLevel].band : 1;
-        n.bodies = makeBodies(n, hashPrng(n.id), stage2, band2); continue;
+        n.bodies = makeBodies(n, hashPrng(n.id), stage2, band2, nodeBand2); continue;
       }
       // 节点 abundance 补全（缺某矿种则按 tier 补丰寡倍率）
       if (!n.abundance) n.abundance = {};
@@ -366,7 +405,7 @@
       for (const o of ALL_ORES) if (!(o in n.abundance)) needFill = true;
       if (needFill) {
         const ar = hashPrng(n.id + "_ab");
-        for (const o of ALL_ORES) if (!(o in n.abundance)) n.abundance[o] = +oreAbundance(ORE_TIER[o], nodeRich(n), ar).toFixed(3);
+        for (const o of ALL_ORES) if (!(o in n.abundance)) n.abundance[o] = +oreAbundance(ORE_TIER[o], nodeRich(n), ar, ORE_SUB[o], nodeBand2).toFixed(3);
       }
       // 小行星带同步节点全矿种
       const belt = n.bodies.find(b => b.kind === "belt");
@@ -377,12 +416,12 @@
       const gr = hashPrng(n.id + "_gas");
       if (!gas) {
         const gasOres = {};
-        for (const g of ALL_GASES) gasOres[g] = +oreAbundance(GAS_TIER[g], nodeRich(n), gr).toFixed(3);
+        for (const g of ALL_GASES) gasOres[g] = +oreAbundance(GAS_TIER[g], nodeRich(n), gr, undefined, nodeBand2).toFixed(3);
         const gasBody = { id: n.id + "_gas", kind: "gas", name: n.name + " 气云", orbit: 50, ang: Math.floor(gr() * 360), size: 22, tier: nodeRich(n), abundance: gasOres };
         const bi = n.bodies.findIndex(b => b.kind === "belt");
         if (bi >= 0) n.bodies.splice(bi + 1, 0, gasBody); else n.bodies.push(gasBody);
       } else {
-        for (const g of ALL_GASES) if (!(g in gas.abundance)) gas.abundance[g] = +oreAbundance(GAS_TIER[g], nodeRich(n), gr).toFixed(3);
+        for (const g of ALL_GASES) if (!(g in gas.abundance)) gas.abundance[g] = +oreAbundance(GAS_TIER[g], nodeRich(n), gr, undefined, nodeBand2).toFixed(3);
       }
       // 迁移：保证每个节点恰好 1 个残骸场（旧档可能缺失或多余，缺则补，多则保留首条不删）
       if (!n.bodies.some(b => b.kind === "derelict")) {
@@ -608,10 +647,14 @@
       }
       // 富裕度完全由安等决定（EVE 式：高安贫、0.0 富），不再有独立 T 评级
       const richness = richnessOf(reg.secLevel);
-      for (const p of picked) {
-        // 全矿种 abundance：每个矿种都可出现，倍率由「矿种 tier vs 节点富裕度」决定丰寡
+      const baseBand = SECLEVEL_TABLE[reg.secLevel].band;
+      for (let pi = 0; pi < picked.length; pi++) {
+        const p = picked[pi];
+        // 节点 band：域内序号每 4 个取 1 个高档（pi%4===3），与 raids.js:79 同规则 → band5 在这 12 个节点生效。
+        const nodeBand = Math.min(5, baseBand + (pi % 4 === 3 ? 1 : 0));
+        // 全矿种 abundance：band1 基准抽样 × BAND_YIELD[nodeBand]（方案 A，不再按 tier 三档判定）
         const abundance = {};
-        for (const ore of ALL_ORES) abundance[ore] = +oreAbundance(ORE_TIER[ore], richness, rand).toFixed(3);
+        for (const ore of ALL_ORES) abundance[ore] = +oreAbundance(ORE_TIER[ore], richness, rand, ORE_SUB[ore], nodeBand).toFixed(3);
         const nd = {
           id: "node_" + sysIdx,
           name: names[sysIdx],
@@ -625,7 +668,7 @@
           faction: null,
           trialOpen: reg.stage <= TRIAL_STAGE_MAX,  // MVP 试玩门禁：仅 stage1 开放
         };
-        nd.bodies = makeBodies(nd, rand, reg.stage, SECLEVEL_TABLE[reg.secLevel].band);   // 星系内部天体（确定性；band=安等分档→遗址 I–V）
+        nd.bodies = makeBodies(nd, rand, reg.stage, baseBand, nodeBand);   // 星系内部天体（确定性；band=安等分档→遗址 I–V，nodeBand→丰度）
         nodes.push(nd);
         sysIdx++;
       }
@@ -892,5 +935,6 @@
   }
 
   return { generateStarMap, adjacency, nodeById, shortestHops, ensureBodies, makeBodies, makeDerelict, placeDerelict, DR_ORBIT, pirateRaid, ORE_BY_TIER, REGION_DEFS, SECLEVEL_TABLE,
-    makeMoonBody, placeMoon, MOON_ORES, MOON_SEC_ABUND, MOON_ORE_MULT, moonAbundance };
+    makeMoonBody, placeMoon, MOON_ORES, MOON_SEC_ABUND, MOON_ORE_MULT, moonAbundance,
+    BAND_YIELD, MOON_BASE };
 });

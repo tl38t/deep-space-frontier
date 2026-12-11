@@ -109,8 +109,9 @@
   // 月矿（卫星开采专属稀有金属）
   // ⚠️ 2026-11-06 并入 ALL：此前只注册显示名、不进 ALL，后果是 store.js 读档清洗按
   // 「不在 R.ALL 的键」处理 → 把 state.res 里的月矿键**直接 delete**，即使发到手也会被清空。
-  // 月矿系统（卫星钻机）落地前置：必须先让它成为正式资源键。
-  // 现仍未接入任何产出链路 → 初始 0，且不进 HUD 常驻（HUD_ORDER 里给位置保证仓库排序稳定）。
+  // 2026-12-11 校正：月矿早已接入产出 —— 每星系 1 块月岩区（starmap.js makeMoonBody），
+  // 派采矿成员即走既有连续采矿结算（settle.js 采矿分支，丰度取 body.abundance），
+  // 无钻机、无独立机制。仅不进 HUD 常驻（HUD_ORDER 只保证仓库排序稳定）。
   const MOON_ORE = {
     ga_moon: { id: "ga_moon", name: "镓", icon: "⚪", img: "assets/icons/moon-ores/gallium.webp", cat: "moon_ore", tier: 4, desc: "月矿稀有金属，卫星开采产出。" },
     pt_moon: { id: "pt_moon", name: "铂", icon: "⚪", img: "assets/icons/moon-ores/platinum.webp", cat: "moon_ore", tier: 4, desc: "月矿稀有金属，卫星开采产出。" },
