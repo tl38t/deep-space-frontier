@@ -23,7 +23,7 @@
   let chatScroll = { valid: false, top: 0, pinned: true };
   let scrollIntent = null;
   let scrollRaf = 0;
-  let ctx = { toast: function () {}, goto: function () {}, refresh: function () {} };
+  let ctx = { toast: function () {}, goto: function () {}, refresh: function () {}, openSystem: function () {} };
 
   function setCtx(next) { ctx = Object.assign({}, ctx, next || {}); }
   function T() {
@@ -38,8 +38,7 @@
   // 台词显示名解析：资源名走 Data.Resources.meta，星系名走当前母舰所在节点。
   // 不写回 state.tutorial.chat，因此玩家跃迁后会话里的星系名跟随当前母舰；
   // 老存档中已固化的旧字面（原矿名/旧合金名/[星域名]）也在此统一兜底。
-  function display(state, text) {
-    let s = String(text == null ? "" : text);
+  function names(state) {
     const w = (typeof window !== "undefined") ? window : null;
     const D = (w && w.NSK && w.NSK.Data) || null;
     const R = D && D.Resources;
@@ -52,12 +51,53 @@
       if (node && node.name) system = node.name;
     }
     if (!system) system = "当前星系";
-    return s.split("{ore}").join(ore)
-      .split("铁硅原矿").join(ore)
-      .split("{alloy}").join(alloy)
-      .split("基本铁材").join(alloy)
-      .split("{system}").join(system)
-      .split("[星域名]").join(system);
+    return { ore: ore, alloy: alloy, system: system };
+  }
+  // 组件清单（真源）：章节声明 buildShip 时，从船只蓝图 cost 逐条展开「要做哪些组件 × 需要几个」。
+  // 组件显示名走 Data.Resources.meta（禁手写文案），已有量实时读 state.res，因此改蓝图/改库存即自动跟随。
+  function partsOf(state, ch) {
+    if (!ch || !ch.buildShip) return [];
+    const w = (typeof window !== "undefined") ? window : null;
+    const D = (w && w.NSK && w.NSK.Data) || null;
+    const sp = D && D.Ships && D.Ships.SHIPS && D.Ships.SHIPS[ch.buildShip];
+    if (!sp || !sp.cost) return [];
+    const R = D && D.Resources;
+    const meta = (R && typeof R.meta === "function") ? R.meta : null;
+    const res = (state && state.res) || {};
+    const out = [];
+    const keys = Object.keys(sp.cost);
+    for (let i = 0; i < keys.length; i++) {
+      const k = keys[i], need = Number(sp.cost[k]) || 0;
+      if (!(need > 0)) continue;
+      const m = meta ? meta(k) : null;
+      const have = Number(res[k]) || 0;
+      out.push({ key: k, name: (m && m.name) || k, icon: (m && m.icon) || "", need: need, have: have, met: have >= need });
+    }
+    return out;
+  }
+  function display(state, text) {
+    const n = names(state);
+    return String(text == null ? "" : text)
+      .split("{ore}").join(n.ore)
+      .split("铁硅原矿").join(n.ore)
+      .split("{alloy}").join(n.alloy)
+      .split("基本铁材").join(n.alloy)
+      .split("{system}").join(n.system)
+      .split("[星域名]").join(n.system);
+  }
+  // 会话正文专用：把 {system}/[星域名] 渲染成可点击星系名，点它跳到星系视图并
+  // 显示母舰当前所在星系（quest:sys）。先用令牌占位避开转义，再把令牌换成按钮；
+  // 其余文本走与 display 同样的替换后再 esc，保证老存档字面兜底且不引 HTML。
+  function displayRich(state, text) {
+    const n = names(state);
+    const TOK = "\u0001NSKSYS\u0001";
+    let s = String(text == null ? "" : text)
+      .split("{system}").join(TOK).split("[星域名]").join(TOK)
+      .split("{ore}").join(n.ore).split("铁硅原矿").join(n.ore)
+      .split("{alloy}").join(n.alloy).split("基本铁材").join(n.alloy);
+    s = esc(s);
+    const link = '<button type="button" class="qx-syslink" data-act="quest:sys" title="查看母舰所在星系">' + esc(n.system) + '</button>';
+    return s.split(TOK).join(link);
   }
 
   const AV = '<img src="assets/portraits/guides/nsk_guide_flora_bust.webp" alt="F.I.O.N.A"'
@@ -93,7 +133,8 @@
     const t = T();
     const v = t ? t.valueOf(state, st.key) : 0;
     const max = Number(st.max || 1);
-    return max > 1 ? (Math.floor(v) + " / " + max) : (v >= max ? "完成" : "待办");
+    if (v >= max) return "已完成";               // 满了就显示已完成，不再往上加数字
+    return max > 1 ? (Math.floor(v) + " / " + max) : "待办";
   }
   function barPct(got, max) { return max > 0 ? Math.round(Math.min(1, got / max) * 100) : 0; }
 
@@ -157,12 +198,12 @@
     let h = "";
     for (let i = 0; i < msgs.length; i++) {
       const m = msgs[i] || {};
-      if (m.type === "act") h += '<div class="qx-act">' + esc(display(state, m.text)) + "</div>";
-      else if (m.type === "sys") h += '<div class="qx-sys">' + esc(display(state, m.text)) + "</div>";
-      else if (m.type === "event") h += '<div class="qx-msg right"><div class="qx-bubble ev">' + esc(display(state, m.text)) + "</div></div>";
-      else if (m.type === "task") h += '<div class="qx-msg right"><div class="qx-bubble task">' + esc(display(state, m.text)) + "</div></div>";
+      if (m.type === "act") h += '<div class="qx-act">' + displayRich(state, m.text) + "</div>";
+      else if (m.type === "sys") h += '<div class="qx-sys">' + displayRich(state, m.text) + "</div>";
+      else if (m.type === "event") h += '<div class="qx-msg right"><div class="qx-bubble ev">' + displayRich(state, m.text) + "</div></div>";
+      else if (m.type === "task") h += '<div class="qx-msg right"><div class="qx-bubble task">' + displayRich(state, m.text) + "</div></div>";
       else h += '<div class="qx-msg"><div class="qx-av">' + AV + '</div><div class="qx-bubble">'
-        + '<div class="qx-who">F.I.O.N.A</div>' + esc(display(state, m.text)) + "</div></div>";
+        + '<div class="qx-who">F.I.O.N.A</div>' + displayRich(state, m.text) + "</div></div>";
     }
     const id = ch.id;
     const prevCount = lastCount[id];
@@ -198,8 +239,21 @@
         + '<span class="qx-pv">' + fmtStep(s, state) + "</span></div>";
     }
     h += '<div class="qx-t-nav"><div class="qx-lb">目标位置</div><div class="qx-path">'
-      + esc(ch ? (ch.path || "") : "初级拓殖培训已结业") + "</div>"
-      + '<button class="sm" data-act="quest:goto:' + esc(ch ? ch.id : "") + '">前往目标 ›</button></div></div>'
+      + esc(ch ? (ch.path || "") : "初级拓殖培训已结业") + "</div>";
+    // 目标位置下逐条列明要做哪些组件（仅声明了 buildShip 的章节有），已有/需要实时读仓库。
+    const parts = partsOf(state, ch);
+    if (parts.length) {
+      h += '<div class="qx-parts"><div class="qx-lb">需要组件 · ' + parts.length + " 种</div>";
+      for (let i = 0; i < parts.length; i++) {
+        const p = parts[i];
+        h += '<div class="qx-part' + (p.met ? " met" : "") + '">'
+          + '<span class="qx-pic">' + esc(p.icon || "▫") + "</span>"
+          + '<span class="qx-pname">' + esc(p.name) + "</span>"
+          + '<span class="qx-pv">' + (p.met ? "✓ " : "") + p.have + " / " + p.need + "</span></div>";
+      }
+      h += "</div>";
+    }
+    h += '<button class="sm" data-act="quest:goto:' + esc(ch ? ch.id : "") + '">前往目标 ›</button></div></div>'
       + '<div class="qx-t-foot">' + (tr.track ? '<span class="on">◉ 追踪中</span> · 目标进度实时更新' : "○ 追踪已关闭 · 点聊天右上角重新开启") + "</div>";
     return h;
   }
@@ -256,11 +310,22 @@
       return true;
     }
     if (cmd === "toggle") { t.toggleTrack(state); ctx.refresh(); return true; }
+    // 会话正文里的星系名：点它直接切到星系视图并显示母舰当前所在星系。
+    // 走 app.js 注入的 openSystem 回调（curSystem 是 app 模块私有变量）。
+    if (cmd === "sys") {
+      const n = names(state);
+      if (ctx.openSystem) ctx.openSystem(state.base && state.base.nodeId);
+      else ctx.goto("system");
+      ctx.toast("已显示母舰所在星系 · " + n.system);
+      return true;
+    }
     if (cmd === "goto") {
       const ch = t.byId(arg) || t.current(state);
       if (!ch) { ctx.toast("初级拓殖培训已结业"); return true; }
       const target = String(ch.path || "").indexOf("舰基") >= 0 ? "base" : "system";
-      ctx.goto(target);
+      // 前往星系类目标时，同样定位到母舰所在星系（否则停在上次查看的星系）。
+      if (target === "system" && ctx.openSystem) ctx.openSystem(state.base && state.base.nodeId);
+      else ctx.goto(target);
       ctx.toast("已定位到「" + ch.path + "」");
       return true;
     }

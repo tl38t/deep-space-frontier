@@ -66,10 +66,23 @@
     return t;
   }
 
+  // 步骤上限唯一出口：按 key 找到它所属 step 的 max（一个 key 只属一个 step）。
+  // 用于把进度读值/写入钳在 max 内——满 10/10 后不再往上加；老存档里已存超的值读出即钳住。
+  function capOf(key) {
+    const list = chapters();
+    for (let i = 0; i < list.length; i++) {
+      const steps = list[i].steps || [];
+      for (let j = 0; j < steps.length; j++) {
+        if (steps[j] && steps[j].key === key) return Number(steps[j].max || 1);
+      }
+    }
+    return Infinity;  // 无 step 定义的 key 不钳
+  }
   function valueOf(state, key) {
     const t = ensure(state);
     if (!t) return 0;
-    return BOOL_KEYS[key] ? (t.progress[key] ? 1 : 0) : (Number(t.progress[key]) || 0);
+    if (BOOL_KEYS[key]) return t.progress[key] ? 1 : 0;
+    return Math.min(capOf(key), Number(t.progress[key]) || 0);
   }
   // 组件 id 唯一真源 = Data.Recipes.COMPONENT[].out，不另抄一份键表
   function isComponentId(id) {
@@ -155,7 +168,8 @@
     else {
       const n = Math.max(0, Number(amount) || 0);
       if (n <= 0) return { changed: false, completed: [] };
-      t.progress[key] = (Number(t.progress[key]) || 0) + n;
+      // 封顶到该 step 的 max：满了就停在 10/10，不再往上加（否则 UI 会显示 12/10）。
+      t.progress[key] = Math.min(capOf(key), (Number(t.progress[key]) || 0) + n);
     }
     return sync(state);
   }

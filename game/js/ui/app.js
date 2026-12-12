@@ -82,6 +82,10 @@
   // 舱段库触屏通道（2026-11-03）：先点库卡片选中，再点/拖到舱位放下。
   // 存的是 moduleId；null = 未选。渲染在 viewBase，点击在 baseinfo 分发前拦截。
   let baseStockPick = null;
+  // 折叠面板（电网 / 精通）开合状态（2026-12-12）：<details> 的 open 只活在 DOM 里，
+  // 1Hz 重绘重设 innerHTML 会把玩家刚展开的面板关回去（与星图 scrollLeft 同一类坑）。
+  // 用 data-fold 作键：重绘前 captureFolds() 抄状态，重绘后 restoreFolds() 复原。
+  const foldOpen = Object.create(null);
   let warehouseFilter = "all"; // 仓库页类别筛选（all/ore/gas/mineral/component/blueprint）
   let whShowEmpty = false;     // 仓库页是否显示空仓条目（默认只看有货的）
   // 星图平移/缩放状态（跨 1Hz 重渲染保持，避免每次重建丢视角）
@@ -95,6 +99,9 @@
   // 以缩放分层显示标签：概览只突出当前/可达节点，放大后再显示全部已探明节点与星座。
   const NODE_LABEL_SHOW_SCALE = 2.7;
   const CONST_SHOW_SCALE = 3.0;
+  // 2026-12-12：手机端默认 2.3× 仍看不清；上限 3.2→6，滚轮/双指共用同一常量。
+  const MAP_SCALE_MIN = 0.5;
+  const MAP_SCALE_MAX = 6;
   let mapDrag = null;
   let suppressClickUntil = 0;
   let _starSig = "";        // 星图视图指纹（避免 207 节点每 1Hz 全量重建 SVG）
@@ -109,6 +116,9 @@
   const $nodePop = document.getElementById("nsk-nodepop");   // 星图节点操作浮层（查看 / 跃迁）
   const $nodeTip = document.getElementById("nsk-nodetip");   // 星图节点悬停信息（独立浮层，不进 SVG）
   const $actDrawer = document.getElementById("nsk-activity"); // 右上角「成员动态」侧边抽屉
+
+  let $hudParts = null;     // HUD 骨架引用（2026-12-12：按钮只建一次，避免 4Hz 重建吞点击）
+  let $actSig = "";         // 成员动态抽屉结构指纹（2026-12-12：结构不变只更新进度，避免 1Hz 重建吞召回点击）
 
   // ---------- 工具 ----------
   function fmt(n) { return Core.fmtNum(Math.floor(n * 100) / 100); }
@@ -149,16 +159,11 @@
   //   功勋（lp）2026-12-01 恢复为独立货币（买蓝图用），与「势力声望」不是一回事，必须常驻可见。
   function renderHUD() {
     const order = ["credits", "fuel", "lp"];
-    let inner = '<span class="brand">🌌 深空星疆</span>';
-    for (const k of order) {
-      const meta = Data.Resources.meta(k);
-      inner += '<span class="res" title="' + esc(meta.name) + '">' + meta.icon + " <b>" + fmt(k === "fuel" ? fuelOf(state) : (state.res[k] || 0)) + "</b></span>";
-    }
     // 在勤成员数（有派遣任务）= 实时红点提示，点开抽屉看每个人在干什么
     const busy = state.members.filter(m => !m.destroyed && m.assignment).length;
     // 脑突触加速（2026-11-30 广告系统）：顶栏常驻状态条（照 1 代 ad-buff-widget 入口）。
     // 只在「生效中 / 已暂停 / 有提取剂库存」时出现，避免开局挂一个无意义按钮。
-    let adChip = "";
+    let adTxt = null, adOn = false;
     const AdB = (window.NSK && window.NSK.Engine && window.NSK.Engine.AdBuff) ? window.NSK.Engine.AdBuff : null;
     if (AdB) {
       const s = AdB.status(state);
@@ -166,17 +171,39 @@
       if (s.active || s.paused || hasEx) {
         const sec = Math.floor(s.remainingMs / 1000);
         const mm = Math.floor(sec / 60), ss = sec % 60;
-        const txt = s.active
+        adTxt = s.active
           ? (mm >= 60 ? (Math.floor(mm / 60) + "h" + (mm % 60) + "m") : (mm + ":" + (ss < 10 ? "0" : "") + ss))
           : (s.paused ? "已暂停" : "待注入");
-        adChip = '<button class="ad-chip' + (s.active ? " on" : "") + '" data-act="adbuff" title="脑突触加速：点击注入 / 获取">🧠 ' + txt + "</button>";
+        adOn = !!s.active;
       }
     }
-    $hud.innerHTML =
-      '<div class="hud-scroll">' + inner + "</div>" + adChip +
-      '<button class="hud-act-btn" data-act="openSettings" title="设置 · 存档" aria-label="设置">⚙</button>' +
-      '<button class="hud-act-btn" data-act="toggleActivity" title="成员动态 · 他们在干什么" aria-label="成员动态">👥' +
-      (busy ? '<span class="hud-badge">' + busy + "</span>" : "") + "</button>";
+    if (!$hudParts) {
+      // ★ 2026-12-12：骨架只建一次。此前每 250ms 整块 innerHTML 重写，
+      //   按钮节点在 mousedown→mouseup 之间被换掉时 click 落到祖先，动作被吞（要点好几次）。
+      let hudHtml = '<div class="hud-scroll"><span class="brand">🌌 深空星疆</span>';
+      for (const k of order) {
+        const meta = Data.Resources.meta(k);
+        hudHtml += '<span class="res" title="' + esc(meta.name) + '" data-res="' + k + '">' + meta.icon + " <b></b></span>";
+      }
+      hudHtml += '</div>'
+        + '<button class="ad-chip" data-act="adbuff" title="脑突触加速：点击注入 / 获取" style="display:none">🧠 <span></span></button>'
+        + '<button class="hud-act-btn" data-act="openSettings" title="设置 · 存档" aria-label="设置">⚙</button>'
+        + '<button class="hud-act-btn" data-act="toggleActivity" title="成员动态 · 他们在干什么" aria-label="成员动态">👥'
+        + '<span class="hud-badge" style="display:none"></span></button>';
+      $hud.innerHTML = hudHtml;
+      $hudParts = { res: {}, ad: $hud.querySelector(".ad-chip"), adTxt: $hud.querySelector(".ad-chip span"),
+        badge: $hud.querySelector('[data-act="toggleActivity"] .hud-badge') };
+      $hud.querySelectorAll(".hud-scroll .res").forEach(el => { $hudParts.res[el.getAttribute("data-res")] = el.querySelector("b"); });
+    }
+    // 只更新会变的数字 / 显隐，按钮节点保持不变
+    for (const k of order) {
+      $hudParts.res[k].textContent = fmt(k === "fuel" ? fuelOf(state) : (state.res[k] || 0));
+    }
+    $hudParts.ad.style.display = adTxt === null ? "none" : "";
+    $hudParts.ad.classList.toggle("on", adOn);
+    if (adTxt !== null) $hudParts.adTxt.textContent = adTxt;
+    $hudParts.badge.style.display = busy ? "" : "none";
+    if (busy) $hudParts.badge.textContent = busy;
   }
 
   // 成员当前活动（用于「成员动态」抽屉与 HUD 红点）
@@ -268,12 +295,43 @@
     return null;
   }
 
+  function actProgressHtml(ap) {
+    if (!ap) return "";
+    return '<div class="act-prog' + (ap.idle ? " idle" : "") + (ap.cls ? " " + ap.cls : "") + '">'
+      + '<div class="act-prog-top"><span>' + esc(ap.label) + '</span><b>' + (ap.idle ? "空闲" : Math.round(ap.progress * 100) + "%") + '</b></div>'
+      + (ap.idle ? "" : '<div class="act-prog-track"><i style="width:' + (ap.progress * 100).toFixed(1) + '%"></i></div>')
+      + '<div class="act-prog-sub">' + esc(ap.detail) + '</div></div>';
+  }
+
   // 成员动态抽屉：右上角按钮点开后从右侧滑入，列出每个人在干什么
   function renderActivityDrawer() {
     if (!$actDrawer) return;
     const ms = state.members;
     const busy = ms.filter(m => !m.destroyed && m.assignment).length;
     const idle = ms.filter(m => !m.destroyed && !m.assignment).length;
+    // ★ 2026-12-12：只有「成员/岗位结构」变化才重建 DOM；否则就地更新进度，
+    //   避免 1Hz 整块重写把召回按钮在 mousedown→mouseup 之间换掉（同 HUD 那个坑）。
+    const sig = ms.map(m => [m.id, m.name, m.destroyed ? "x" : "", m.personalityId || "", m.shipId || "",
+      m.assignment ? [m.assignment.type, m.assignment.nodeId || "", m.assignment.bodyId || "",
+        m.assignment.slotType || "", m.assignment.duty || ""].join(":") : ""].join("|")).join("~");
+    if (sig === $actSig && $actDrawer.querySelector(".act-list")) {
+      const sum = $actDrawer.querySelector(".act-sum");
+      if (sum) sum.textContent = "在勤 " + busy + " · 空闲 " + idle;
+      const rows = $actDrawer.querySelectorAll(".act-row");
+      for (let i = 0; i < ms.length; i++) {
+        const row = rows[i]; if (!row) break;
+        const m = ms[i], act = memberActivity(m), ap = memberActivityProgress(m);
+        const pers = Data.Names.personalityById(m.personalityId);
+        const ship = Data.Ships.shipById(m.shipId);
+        const tag = row.querySelector(".tag");
+        if (tag) { tag.className = "tag" + (act.cls ? " " + act.cls : ""); tag.textContent = act.label; }
+        const sub = row.querySelector(".act-row-sub");
+        if (sub) sub.textContent = (pers ? pers.name : "") + " · " + (ship ? ship.name : "—") + (act.detail ? " · " + act.detail : "");
+        const slot = row.querySelector(".act-prog-slot");
+        if (slot) slot.innerHTML = actProgressHtml(ap);
+      }
+      return;
+    }
     let html = '<div class="act-head"><b>成员动态</b>'
       + '<span class="act-sum dim">在勤 ' + busy + " · 空闲 " + idle + "</span>"
       + '<button class="act-close" data-act="toggleActivity" aria-label="关闭">✕</button></div>';
@@ -284,21 +342,23 @@
       const ship = Data.Ships.shipById(m.shipId);
       const act = memberActivity(m);
       const ap = memberActivityProgress(m);
+      // 2026-12-12：抽屉里就地召回，不必再跳成员页/天体面板
+      const recallBtn = (!m.destroyed && m.assignment)
+        ? '<button class="act-recall" data-act="recall:' + m.id + '" title="召回 ' + esc(m.name) + '">召回</button>' : "";
       html += '<div class="act-row click" data-act="npc:' + m.id + '" title="查看 ' + esc(m.name) + ' 详情">'
         + '<div class="act-row-top"><span class="act-name">' + esc(m.name) + '</span>'
-        + '<span class="tag ' + act.cls + '">' + act.label + "</span></div>"
+        + '<span class="act-row-actions">' + recallBtn
+        + '<span class="tag ' + act.cls + '">' + act.label + "</span></span></div>"
         + '<div class="act-row-sub dim">' + (pers ? esc(pers.name) : "") + " · " + (ship ? esc(ship.name) : "—")
         + (act.detail ? " · " + esc(act.detail) : "") + "</div>"
-        + (ap ? '<div class="act-prog' + (ap.idle ? " idle" : "") + (ap.cls ? " " + ap.cls : "") + '">'
-          + '<div class="act-prog-top"><span>' + esc(ap.label) + '</span><b>' + (ap.idle ? "空闲" : Math.round(ap.progress * 100) + "%") + '</b></div>'
-          + (ap.idle ? "" : '<div class="act-prog-track"><i style="width:' + (ap.progress * 100).toFixed(1) + '%"></i></div>')
-          + '<div class="act-prog-sub">' + esc(ap.detail) + '</div></div>' : '')
+        + '<div class="act-prog-slot">' + actProgressHtml(ap) + "</div>"
         + "</div>";
     }
     html += "</div>";
     const prev = $actDrawer.scrollTop;
     $actDrawer.innerHTML = html;
     $actDrawer.scrollTop = prev;
+    $actSig = sig;
   }
   function openActivityDrawer() { renderActivityDrawer(); $actDrawer.classList.add("show"); }
   function hideActivityDrawer() { $actDrawer.classList.remove("show"); }
@@ -409,10 +469,27 @@
       if (!r) return "#5ad1a0";
       return MAP_SEC_COLOR[r.secLevel] || r.color;
     };
+    // 安等真值：节点据点自带 secLevel（raids.attach），老档回退所属星域。
+    const secOfNode = n => (n.raid && n.raid.secLevel) || (regionById[n.region] || {}).secLevel || "1.0-0.8";
+    const secColorOfNode = n => MAP_SEC_COLOR[secOfNode(n)] || "#9fb6bd";
+    // 安等数字（2026-12-12）：数据只有四档区间键（如 "1.0-0.8"），没有逐星系数值。
+    // 按节点 id 做确定性哈希，在区间内取一位小数（EVE 式 0.0~1.0），同一节点恒定；
+    // 纯显示层计算，不写存档、不消耗星图生成 PRNG。颜色仍按档位走 secColorOfNode。
+    const _secHash01 = s => {
+      let h = 2166136261 >>> 0;
+      for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; }
+      return h / 4294967296;
+    };
+    const secNumOfNode = n => {
+      const parts = String(secOfNode(n)).split("-");
+      const hi = parseFloat(parts[0]), lo = parseFloat(parts[1]);
+      if (!isFinite(hi) || !isFinite(lo)) return "1.0";
+      return (lo + (hi - lo) * _secHash01("sec:" + n.id)).toFixed(1);
+    };
 
     let html = "<h2>星图 · 当前舰基位于「" + esc(curNode.name) + "」</h2>";
     html += '<div class="panel map-hint"><span class="dim">燃料 <b>' + fmt(fuelOf(state)) +
-      '</b></span><span class="dim">拖拽平移 · 滚轮缩放 · 点星系弹出查看 / 跃迁</span></div>';
+      '</b></span><span class="dim">拖拽平移 · 滚轮/双指缩放（最高 6×） · 点星系弹出查看 / 跃迁</span></div>';
 
     // 空间星图（SVG viewBox 自适应；pan/zoom 由 UI 层 transform 控制）
     html += '<div class="starmap-wrap" id="nsk-map"><div class="starmap-canvas" id="nsk-map-canvas"><svg viewBox="0 0 ' + W + " " + H + '" preserveAspectRatio="xMidYMid meet">';
@@ -451,11 +528,12 @@
       if (isCur) html += '<circle class="pulse" r="' + r + '" />';
       // 未探明只留雾点（不写文字，避免「?」铺屏）；已探明才标注名称
       if (n.discovered) {
-        // 行距必须按字号算：.nlabel 18px（当前节点 20px），.nraid 12px，
-        // 加上 4px 描边，两行基线至少隔 26px 才不会糊成一坨（曾用 +12 直接叠字）。
+        // 行距必须按字号算：.nlabel 18px（当前节点 20px），新增 .nsec 11px 安等行，.nraid 12px。
+        // 基线：名称 labelY → 安等 +16 → 据点名再 +18（当前节点 +20），避免叠加糊字。
         const labelY = r + 22;
-        const raidY = labelY + (isCur ? 28 : 26);
-        html += '<text class="nlabel" y="' + labelY + '">' + esc(n.name) + "</text>";
+        const raidY = labelY + 16 + (isCur ? 20 : 18);
+        html += '<text class="nlabel" y="' + labelY + '">' + esc(n.name)
+          + '<tspan class="nsec" x="0" dy="16" fill="' + secColorOfNode(n) + '">' + esc(secNumOfNode(n)) + '</tspan></text>';
         // 据点名：每星系都有据点，所以不常显（207 个名字会糊屏），只在 hover / 当前 / 可达时淡入
         if (n.raid) html += '<text class="nraid" y="' + raidY + '">' + esc(n.raid.name) + "</text>";
         // ★ 2026-12-05：行星种类 / 基地 / 在岗改走独立 HTML 浮层，不再画进 SVG（会压到邻节点）
@@ -512,7 +590,7 @@
     // 已探明节点（丰度参考）
     html += "<h3>已探明节点（" + map.discovered.length + "/" + map.nodes.length + "）</h3><div class='grid'>";
     for (const n of map.nodes.filter(x => x.discovered)) {
-      const ab = Object.entries(n.abundance).map(([o, v]) =>
+      const ab = Object.entries(n.abundance).filter(([, v]) => v > 0).map(([o, v]) =>
         '<span class="tag ' + (v > 1 ? "good" : "") + '">' + resIcon(o) + resName(o) + " ×" + v.toFixed(1) + "</span>").join("");
       html += '<div class="node-card' + (n.id === cur ? " cur" : "") + '"><div class="row"><b>' + esc(n.name) + '</b></div>' +
         '<div class="dim">丰度（' + (n.id === cur ? "当前作业点" : "可派遣采矿") + "）</div><div>" + ab + "</div>" +
@@ -633,8 +711,19 @@
     const opts = state.starMap.nodes.filter(n => n.discovered)
       .map(n => '<option value="' + n.id + '"' + (n.id === node.id ? " selected" : "") + ">" + esc(n.name) + "</option>").join("");
     let html = "<h2>星系视图 · " + esc(node.name) + "</h2>";
+    // 母舰所在星系标识 + 一键跳回（data-act=sysHome，不把 nodeId 塞进属性，避免三段拆分踩坑）。
+    // 当前正在看的不是母舰星系时才高亮成可点按钮，避免与「已探明」状态标签挤在一起。
+    const homeNode = Data.StarMap.nodeById(state.starMap, state.base.nodeId);
+    const homeName = homeNode ? homeNode.name : "当前星系";
+    const atHome = node.id === state.base.nodeId;
+    // 两态都用 <span>，避免可点版吃全局 button 样式（font-weight:600/min-height:36px）
+    // 导致和 here 版的 <span> 视觉大小不一致；点击靠 document 的 [data-act] 委托，span 一样命中。
+    const homeTag = atHome
+      ? '<span class="sys-home here">母舰所在 · ' + esc(homeName) + "</span>"
+      : '<span class="sys-home" data-act="sysHome" title="跳回母舰所在星系">母舰所在 · ' + esc(homeName) + " ›</span>";
     const systemSelectPanel = '<div class="panel map-hint"><span class="dim">选择星系</span>' +
       '<select class="sys-sel">' + opts + "</select>" +
+      homeTag +
       '<span class="dim">' + (node.discovered ? "已探明" : "未探明") + "</span></div>";
     let systemRegionPanel = "";
     // 当前星域威胁（EVE 式安全等级分档 + 主导海盗）——星带/死亡空间风险总览
@@ -814,7 +903,7 @@
         ? acts.map(a => '<button class="sm" data-act="assignBody:' + node.id + ":" + b.id + ":" + a.type + '">' + a.label + "</button>").join(" ")
         : '<span class="dim">工业/势力锚点（后续接入）</span>';
       let sub = "";
-      if (b.kind === "belt" || b.kind === "gas") sub = Object.entries(b.abundance || {}).map(([o, v]) =>
+      if (b.kind === "belt" || b.kind === "gas") sub = Object.entries(b.abundance || {}).filter(([, v]) => v > 0).map(([o, v]) =>
         '<span class="tag ' + (v > 1 ? "good" : "") + '">' + resIcon(o) + resName(o) + " ×" + v.toFixed(1) + "</span>").join("");
       // 月岩区：富集度是个位数百分比级，×0.005 这种写法对玩家没意义 → 直接换算成「每小时产量」
       else if (b.kind === "moon") sub = '<span class="tag warn">' + moonBandTxt(b.band) + "</span>" + Object.entries(b.abundance || {}).map(([o, v]) =>
@@ -1337,7 +1426,7 @@
     let html = '<div class="pop-body"><h3>' + esc(body.name) + ' <span class="tag">' + kindCN(body.kind) + "</span></h3>";
     if (sceneArt) html += '<div class="sys-scene-art"><img src="' + sceneArt.src + '" alt="' + sceneArt.alt + '" loading="lazy" decoding="async"><div class="sys-scene-stamp"><span>目标影像</span><b>' + sceneArt.stamp + '</b></div></div>';
     html += '<div class="dim">所属星系：' + esc(node.name) + "</div>";
-    if (body.kind === "belt") html += '<div>可采矿种：' + Object.entries(body.abundance || {}).map(([o, v]) =>
+    if (body.kind === "belt") html += '<div>可采矿种：' + Object.entries(body.abundance || {}).filter(([, v]) => v > 0).map(([o, v]) =>
       '<span class="tag ' + (v > 1 ? "good" : "") + '">' + resIcon(o) + resName(o) + " ×" + v.toFixed(1) + "</span>").join("") + "</div>";
     else if (body.kind === "moon") {
       const ores = Object.entries(body.abundance || {}).sort((x, y) => y[1] - x[1]);
@@ -1424,9 +1513,13 @@
         ? '<div class="dim aura-hint">⚡ 本星系采矿光环：' + esc(au.ship.name) + " +" + Math.round(au.bonus * 100) + "%　采矿/采气 ×" + (1 + au.bonus).toFixed(2) + "</div>"
         : '<div class="dim aura-hint">⚡ 本星系暂无采矿光环 —— 派一艘工业舰（驮星级 / 云津级 / 山海级）来，可给全星系采矿采气 +10%~20%</div>';
     }
+    // 采矿 / 采气 / 考古增强剂（2026-12-12）：槽状态全宇宙共用一份，浮层只放本天体相关的 2 槽。
+    // 瓶只在对应活动在岗时才消耗（Booster.tick 按 activeCategories 判定），所以入口贴在派工旁边最合适。
+    if (body.kind === "belt" || body.kind === "moon") html += boosterGroupHtml("mining");
+    else if (body.kind === "gas") html += boosterGroupHtml("gas");
+    else if (body.kind === "derelict") html += boosterGroupHtml("archaeology");
     if (acts.length) {
-      const idle = state.members.filter(m => m.status === "idle" && !m.destroyed);
-      if (!idle.length) html += '<div class="dim">无空闲成员可派遣（召回或等待）。</div>';
+      const idle = state.members.filter(m => m.status === "idle" && !m.destroyed);      if (!idle.length) html += '<div class="dim">无空闲成员可派遣（召回或等待）。</div>';
       else {
         // 采集目标选择：belt 全矿种 / moon 六种月矿 / gas 七种气体，默认自动选最丰富。
         // 引擎（settle.js 目标矿分支）与派遣（dispatch.js oreId）本来就支持气云，这里只是补上入口。
@@ -1434,8 +1527,8 @@
         if ((body.kind === "belt" || body.kind === "moon" || body.kind === "gas") && body.abundance) {
           const isMoon = body.kind === "moon";
           const valTxt = v => isMoon ? moonAbTxt(v) : "×" + v.toFixed(1);
-          const ores = Object.entries(body.abundance).sort((x, y) => y[1] - x[1]);
-          oreSel = '<div class="row"><select id="body-ore" class="mbr-sel"><option value="">自动（最丰富 ' +
+          const ores = Object.entries(body.abundance).filter(([, v]) => v > 0).sort((x, y) => y[1] - x[1]);
+          if (ores.length) oreSel = '<div class="row"><select id="body-ore" class="mbr-sel"><option value="">自动（最丰富 ' +
             resIconTxt(ores[0][0]) + resName(ores[0][0]) + "）</option>" +
             ores.map(([o, v]) => '<option value="' + o + '">' + resIconTxt(o) + resName(o) + " " + valTxt(v) + "</option>").join("") +
             "</select></div>";
@@ -1695,9 +1788,13 @@
             + '<span class="bs-tx"><b>' + esc(d.name || m.type) + '</b><small>⚡' + (d.energy || 0) + ' · 同类×' + cnt + '</small></span>'
             + '</button>';
         }).join("")
-      : '<div class="bs-empty">所有舱段都已装配。<br>拆下或建造新舱段会回到这里。</div>';
-    return '<aside class="mod-stock' + (baseStockPick ? " picking" : "") + '" id="mod-stock">'
-      + '<div class="bs-head"><b>舱段库</b><small>待装配 ' + list.length + '</small></div>'
+      : '<div class="bs-empty">所有舱段都已装配。<span class="bs-e2">拆下或建造新舱段会回到这里。</span></div>';
+    return '<aside class="mod-stock' + (baseStockPick ? " picking" : "") + (list.length ? "" : " is-empty") + '" id="mod-stock">'
+      + '<div class="bs-head"><b>舱段库</b><small>待装配 ' + list.length + '</small>'
+      // 2026-12-12：手机横条塞不下「新建舱段请到 总装船坞 → 舱段」那两行字，
+      // 改成一个小按钮直达（桌面仍用下方 bs-build-hint 文案，按钮在 &gt;760 隐藏）。
+      + '<button class="bs-new" data-act="stockNew" title="到总装船坞新建舱段">＋新建</button>'
+      + '</div>'
       + '<div class="bs-list">' + body + '</div>'
       + '<div class="bs-foot">拖到甲板<b>空位</b>=装配<br>拖到已占格 = <em>替换</em><br>拖回此处 = 拆下</div>'
       + '<div class="bs-build-hint">新建舱段请到 <b>总装船坞 → 舱段</b> 排队制造（与造船共用船坞槽位）。</div>'
@@ -2045,38 +2142,35 @@
     }
     html += '</div>';
     html += '<div class="base-queue-note"><span>新排产效率</span><b>精炼 ' + smelt.count + '/' + plan.smelt + ' · 耗时 -' + Math.round((1 - smeltMult) * 100) + '%</b><b>制造 ' + manufacture.count + '/' + plan.manufacture + ' · 耗时 -' + Math.round((1 - manufactureMult) * 100) + '%</b><b>发明 ' + invent.count + '/' + plan.invent + ' · 耗时 -' + Math.round((1 - inventMult) * 100) + '%</b><b>制造车间 ' + (state.base.industry.equipQueue || []).length + '/' + plan.equip + ' · 耗时 -' + Math.round((1 - Engine.Base.queueDurationMultiplier(state, "equip")) * 100) + '%</b><small>模块布局在排产时确定，本批次按已锁定耗时运行。</small></div>';
-    // 工业三队列（精炼 / 制造 / 发明 / 造船）已迁入「舱段工作台」：点击舰基页对应舱段卡片打开（独立弹窗）。
-    html += '<div class="panel dim">精炼 / 制造 / 发明 / 造船 / 增强剂 / 装备 统一在「舱段工作台」中操作：点击舰基页对应的 <b>精炼环 · 总装船坞 · 科研舱 · 反应实验室 · 制造车间</b> 卡片即可打开弹窗（可连续生产、加队列、随时取消）。</div>';
+    // 工业三队列（精炼 / 制造 / 发明 / 造船）已迁入「舱段工作台」：点击舰基页对应舱段卡片打开。
+    // 2026-12-12：原先这里还有一段「统一在舱段工作台操作」的说明条（109px）。它是一次性教学文案，
+    // 入口本身就在甲板卡片上，常驻等于永久噪音 —— 按用户决策删除。
     html += equipStockBlock();
     html += repairDockBlock();
-    // 剿匪编制上限（科技解锁 1→2→3，见「科技」页）——原先的「花钱升级小队协议」已退役
-    const capNow = Engine.Combat.squadCapacity(state);
-    html += '<div class="panel"><div class="row"><span>剿匪编制上限 <b>' + capNow + " 人 / 据点</b></span>" +
-      '<button class="sm ghost" data-act="tab:tech">前往科技</button></div>' +
-      '<div class="dim">编制由「战斗编制」科技解锁（1 → 2 → 3）。' +
-      (capNow < 3 ? "当前还能再提升 " + (3 - capNow) + " 人。" : "已达上限。") + '</div></div>';
     // 能源电网（§1.5）：供能预算 / 负载 / 状态（pw / pwPct 已在函数顶部取，供页脚读数共用）
-    // 电耗清单由 BASE_MODULES 生成，杜绝与数据表双份维护造成的文案漂移（2026-11-11 收口）。
+    // 2026-12-12：甲板页脚已有 ⚡ 读数，面板默认收起成一行，点开才看条形图与电耗清单。
     const pwMods = Data.Ships.BASE_MODULES;
     const pwList = Object.keys(pwMods).filter(k => k !== "energy")
       .map(k => esc(pwMods[k].name) + " " + pwMods[k].energy).join(" · ");
-    html += '<div class="panel"><div class="row"><b>能源电网</b>' +
+    html += '<details class="panel panel-fold" data-fold="pw"><summary><b>能源电网</b>' +
       '<span class="tag ' + (pw.ok ? "good" : "warn") + '">' + (pw.ok ? "供能充足" : "电网超载") + '</span>' +
       '<span class="tag">负载 ' + pw.consumed + ' / 供能 ' + pw.produced + '</span>' +
       (pw.ok ? '' : '<span class="tag warn">工业降速至 ' + Math.round(Engine.Base.powerMult(state) * 100) + '%</span>') +
-      '</div>' +
+      '</summary><div class="fold-body">' +
       '<div class="energy-bar"><div class="energy-fill ' + (pw.ok ? "ok" : "over") + '" style="width:' + Math.min(100, pwPct) + '%"></div></div>' +
       '<div class="dim">总供能 = 本体外壳电网 ' + Data.Ships.bodyLevelPlan(state.base.bodyLevel).energy + ' + ' + esc(pwMods.energy.name) + ' ×' + Data.Ships.ENERGY_OUTPUT + '。' +
-      '各舱段占用：' + pwList + '（' + esc(pwMods.energy.name) + '自身 ' + pwMods.energy.energy + '）。超载时工业队列按比例降速，安装舱段受电网预算门禁。</div></div>';
+      '各舱段占用：' + pwList + '（' + esc(pwMods.energy.name) + '自身 ' + pwMods.energy.energy + '）。超载时工业队列按比例降速，安装舱段受电网预算门禁。</div></div></details>';
     // 物流调度（2026-12-07 改）：补偿改为「舰队泊位·星际物流」驻员的瞬时值，不再按秒累积。
+    // 2026-12-12：泊位空缺时整块隐藏（-169px）；有值班才出现，且只留实际读数。
     const logiWorker = (Engine.Base && Engine.Base.dockDutyOf) ? Engine.Base.dockDutyOf(state, "logistics") : null;
     const logiComp = Engine.Logistics ? Engine.Logistics.compensationOf(state) : 0;
-    html += '<div class="panel"><div class="row"><b>物流调度</b>' +
-      '<span class="tag">瞬时补偿 +' + logiComp.toFixed(0) + 'pp / 软顶 ' + Engine.Logistics.COMP_CAP + '</span>' +
-      '<span class="tag ' + (logiWorker ? "good" : "warn") + '">' + (logiWorker ? "值班 " + esc(logiWorker.name) : "泊位空缺") + '</span></div>' +
-      '<div class="dim">在舰队泊位派驻「星际物流」岗后即时获得补偿 = ' + Engine.Logistics.COMP_PER_LEVEL + 'pp × 驾驶等级（软顶 ' + Engine.Logistics.COMP_CAP + 'pp），撤员即失效。' +
-      '远程提取 / 远程采矿效率 = clamp(100% − 20%×跳数 + 补偿, 0%, 100%)。' +
-      '行星缓冲不再自动入仓：需舰基在该星系全额回收，或由值班物流岗远程提取（按效率折算）。</div></div>';
+    if (logiWorker) {
+      html += '<div class="panel"><div class="row"><b>物流调度</b>' +
+        '<span class="tag">瞬时补偿 +' + logiComp.toFixed(0) + 'pp / 软顶 ' + Engine.Logistics.COMP_CAP + '</span>' +
+        '<span class="tag good">值班 ' + esc(logiWorker.name) + '</span></div>' +
+        '<div class="dim">远程提取 / 远程采矿效率 = clamp(100% − 20%×跳数 + 补偿, 0%, 100%)。' +
+        '行星缓冲不再自动入仓：需舰基在该星系全额回收，或由值班物流岗远程提取（按效率折算）。</div></div>';
+    }
     // 增强剂（整舱生效）
     html += boosterPanel();
     // 精通 · 军团全局强化
@@ -2085,13 +2179,15 @@
   }
 
   // 精通点面板（3 个全局强化节点 + 发点说明）
+  // 2026-12-12：默认收成一行摘要（-375px → ~44px）。⚠️ 不能整块删：`mastery:<id>`
+  // 的花费按钮只在这里生成（app.js 的 cmd==="mastery"），删了精通点就花不出去。
   function masteryPanel() {
     const M = Engine.Mastery;
     if (!M || !M.summary) return "";
     const s = M.summary(state);
-    let html = '<div class="panel"><div class="row"><b>精通 · 军团强化</b>'
+    let html = '<details class="panel panel-fold" data-fold="mastery"><summary><b>精通 · 军团强化</b>'
       + '<span class="tag good">精通点 ' + s.points + '</span>'
-      + '<span class="tag">累计 ' + s.earned + ' · 已用 ' + s.spent + '</span></div>';
+      + '<span class="tag">累计 ' + s.earned + ' · 已用 ' + s.spent + '</span></summary><div class="fold-body">';
     for (const n of s.nodes) {
       const effTxt = n.id === "industry" ? "工业耗时 −" + Math.round(n.cur * 100) + "%"
         : n.id === "combat" ? "声望/赏金 +" + Math.round(n.cur * 100) + "%"
@@ -2104,7 +2200,7 @@
           : '<button class="sm' + (n.canBuy ? "" : " disabled") + '"' + (n.canBuy ? ' data-act="mastery:' + n.id + '"' : " disabled") + '>强化 · ' + n.nextCost + ' 点</button>')
         + '</div>';
     }
-    html += '<div class="dim">精通点按「完成」发点、不按挂机 tick：工业批次 +1 · 势力任务 +2 · 事件决策 +1 · 人生目的 +2 · 总装完成 +3。</div></div>';
+    html += '<div class="dim">精通点按「完成」发点、不按挂机 tick：工业批次 +1 · 势力任务 +2 · 事件决策 +1 · 人生目的 +2 · 总装完成 +3。</div></div></details>';
     return html;
   }
 
@@ -2135,32 +2231,39 @@
   }
   // 已存装备（2026-11-03 装备制造迁入「制造车间」舱段工作台后，这里只留库存展示）
   // 制造入口：点击舰基页「制造车间」舱段卡片 → 舱段工作台（高槽/中槽/低槽/改装件 分类）。
+  // 2026-12-12：空库存整块隐藏（-216px）；有货只留一行 chips —— 那段「装备/改装件/燃料都在…」
+  // 的长文案与仓库页重复（仓库页「装备」段是同一份 state.equipment，还能点开详情/装配）。
   function equipStockBlock() {
     const Eq = Data.Equipment;
     if (!Eq) return "";
     const plan = Data.Ships.bodyLevelPlan(state.base.bodyLevel);
     const used = (state.base.industry.equipQueue || []).length;
-    let html = '<div class="panel"><h3>已存装备 · 制造车间 ' + used + "/" + plan.equip + '</h3>';
-    html += '<div class="dim">装备、改装件与<b>燃料</b>都在「制造车间」舱段生产（点击舰基页该舱段卡片打开工作台，分类：高槽 / 中槽 / 低槽 / 燃料 / 考古探针）。装备成品入此库存，到「舰队」页点「装配」按成员装上舰；燃料直接入舰基燃料池。三者共用制造车间槽位。</div>';
     const inv = Object.entries(state.equipment || {}).filter(([k, v]) => (v || 0) > 0);
-    html += '<div class="eq-inv"><b>已存装备</b>';
-    if (!inv.length) html += '<span class="dim"> 暂无（制造后在此显示）</span>';
-    else html += inv.map(([k, v]) => { const e = Eq.byId(k); return '<span class="eq-chip">' + (e ? esc(e.name) : k) + " ×" + v + "</span>"; }).join("");
+    if (!inv.length) return "";
+    let html = '<div class="panel"><div class="row"><b>已存装备</b>'
+      + '<span class="tag">制造车间 ' + used + "/" + plan.equip + '</span>'
+      + '<button class="sm ghost" data-act="tab:warehouse">去仓库</button></div>';
+    html += '<div class="eq-inv">';
+    html += inv.map(([k, v]) => { const e = Eq.byId(k); return '<span class="eq-chip">' + (e ? esc(e.name) : k) + " ×" + v + "</span>"; }).join("");
     html += "</div></div>";
     return html;
   }
 
   // ===== 增强剂面板（并入「舰基」页 · Task #52）=====
   const QUALITY_CN = { n: "普通", r: "精工", l: "传奇" };
+  // 槽位显示名（2026-12-12 改）：同一组的两个槽**除序号外完全同名**。
+  // 用户口径「两个位置不应该有任何区别」，原来的「采矿速度 / 采矿产出」「战斗武器 / 战斗维修」
+  // 属于 1 代按 effectType 分槽的残留叫法，会让人误以为两槽分工不同。
+  // 现在统一按装填组命名（值必须与 engine/booster.js 的 getDisplayState().groups[].label 一致）。
   const BOOSTER_SLOT_CN = {
-    miningSpeed: "采矿速度", miningYield: "采矿产出",
-    gasSpeed: "采气速度", gasYield: "采气产出",
-    archaeologySpeed: "考古速度", archaeologyRare: "考古稀有",
-    smeltSpeed: "冶炼速度", smeltYield: "冶炼产出",
-    shipSpeed: "舰船工程速度", shipYield: "舰船工程材料",
-    equipmentSpeed: "装备制造速度", equipmentYield: "装备制造材料",
-    boosterSpeed: "增幅剂速度", boosterYield: "增幅剂产出",
-    combatWeapon: "战斗武器", combatRepair: "战斗维修",
+    miningSpeed: "采矿", miningYield: "采矿",
+    gasSpeed: "采气", gasYield: "采气",
+    archaeologySpeed: "考古", archaeologyRare: "考古",
+    smeltSpeed: "冶炼", smeltYield: "冶炼",
+    shipSpeed: "舰船工程", shipYield: "舰船工程",
+    equipmentSpeed: "装备制造", equipmentYield: "装备制造",
+    boosterSpeed: "增幅剂制造", boosterYield: "增幅剂制造",
+    combatWeapon: "战斗", combatRepair: "战斗",
   };
 
   function boosterFxLabel(item) {
@@ -2202,79 +2305,162 @@
     return owned.join("");
   }
 
-  // 增强剂面板：反应实验室（制造）+ 16 槽装载 + 瓶身库存一览。纯呈现，写操作经 command。
-  function boosterPanel() {
-    const B = Engine.Booster;
-    const now = Date.now();
-    const plan = Data.Ships.bodyLevelPlan(state.base.bodyLevel);
-    const active = (state.boosters && state.boosters.active) ? Object.keys(state.boosters.active).length : 0;
-    let html = '<div class="panel"><div class="row"><b>增强剂 · 全局 ' + active + '/16 槽</b>'
-      + (active ? '<span class="tag good">生效中</span>' : '<span class="tag">未装载</span>')
-      + '<span class="tag">反应实验室 ' + (state.base.industry.boosterQueue || []).length + '/' + plan.booster + '</span></div>';
-    html += '<div class="dim">瓶身由下方「反应实验室」制造，装入 16 个全局槽位后自动续瓶（库存耗尽自动从瓶身库存拉取）。效果整军团共享。</div>';
+  // ============================================================
+  // 增强剂槽块（2026-12-12 按情境分散）
+  // ------------------------------------------------------------
+  // 16 槽 = 8 组，按「瓶在那儿烧」分成两半，不再全堆在舰基页：
+  //   · 常驻消耗（Booster.activeCategories 写死 refining / ship / equipment / booster）
+  //     → 冶炼 / 舰船工程 / 装备制造 / 增幅剂制造，各进对应工业舱段工作台；
+  //   · 按需消耗（有人在采矿 / 采气 / 考古、正在战斗才烧）
+  //     → 采矿 / 采气 / 考古进天体派遣浮层，战斗进据点派遣浮层。
+  // 槽本体仍只有一份 state.boosters.active（全宇宙通用），这里只是把同一份状态分组呈现。
+  // boosterGroupHtml 是槽块**唯一渲染出口**：舰基总览 / 舱段工作台 / 天体浮层 / 据点浮层都调它。
+  // ============================================================
+  const WB_BST_GROUP = { smelt: "refining", manufacture: "ship", equip: "equipment", booster: "booster" };
 
-    // —— 反应实验室（制造）已迁入点击舱段弹出的工作台：见舰基页「反应实验室」卡片 ——
-    html += '<div class="dim" style="margin:8px 0 2px">增强剂制造已并入舰基页 <b>反应实验室</b> 舱段：点击该舱段卡片打开工作台，可选配方连续制造、加队列、随时取消。本面板仅作 16 槽装载与瓶身库存管理。</div>';
-
-    // —— 16 槽装载 ——
-    html += '<div class="booster-sec"><h4>槽位装载（16 槽全局生效）</h4>';
-    const ds = B.getDisplayState(state, now);
-    html += '<div class="booster-grid">';
-    for (const g of ds.groups) {
-      html += '<div class="booster-group-head">' + esc(g.label) + '</div>';
-      for (const s of g.slots) {
-        const slotName = BOOSTER_SLOT_CN[s.slot] || s.slot;
-        if (s.empty) {
-          html += '<div class="booster-slot empty"><div class="bs-label">' + esc(slotName) + '</div>'
-            + '<button class="sm ghost" data-act="booster:load:' + s.slot + '">装载</button></div>';
-        } else {
-          const it = B.getItem(s.itemId);
-          const fx = boosterFxLabel(it || { effectType: s.effectType, effectValue: s.effectValue });
-          const qcn = QUALITY_CN[s.quality] || s.quality;
-          const sec = Math.max(0, Math.ceil(s.remainingMs / 1000));
-          const totalSec = B.DURATION_MS / 1000;
-          const pct = Math.round(sec / totalSec * 100);
-          html += '<div class="booster-slot">'
-            + '<div class="bs-label">' + esc(slotName) + '</div>'
-            + '<div class="bs-name">' + esc(s.name) + ' <span class="q q-' + s.quality + '">' + qcn + '</span></div>'
-            + '<div class="bs-fx">' + esc(fx) + '</div>'
-            + '<div class="bs-meta"><span>剩余 ' + s.remainingText + '</span><span>库存 ×' + s.inventory + '</span></div>'
-            + '<div class="bs-bar"><i style="width:' + pct + '%"></i></div>'
-            + '<div class="bs-acts"><button class="sm" data-act="booster:load:' + s.slot + '">替换</button>'
-            + '<button class="sm ghost" data-act="booster:unequip:' + s.slot + '">卸下</button></div>'
-            + '</div>';
-        }
-      }
+  // 单槽卡：空态给「装载」，有瓶给 名称 / 品质 / 效果 / 剩余 / 库存 / 进度条 + 替换·卸下
+  // 槽名 = 「组名 · 槽 N」：同组两槽除序号外一样，任何同组瓶都能进任意一槽（见 booster.js isCompatible）
+  function boosterSlotCard(s) {
+    const gname = s.groupLabel || BOOSTER_SLOT_CN[s.slot] || s.slot;
+    const slotName = gname + (s.index ? " · 槽 " + s.index : "");
+    if (s.empty) {
+      return '<div class="booster-slot empty"><div class="bs-label">' + esc(slotName) + '</div>'
+        + '<button class="sm ghost" data-act="booster:load:' + s.slot + '">装载</button></div>';
     }
-    html += '</div>';
-    // 瓶身库存一览
-    html += '<div class="booster-inv"><b style="width:100%;font-size:12px;color:#cdd8ea">瓶身库存</b>' + boosterInventoryChips() + '</div>';
-    html += '</div>';
+    const it = Engine.Booster.getItem(s.itemId);
+    const fx = boosterFxLabel(it || { effectType: s.effectType, effectValue: s.effectValue });
+    const qcn = QUALITY_CN[s.quality] || s.quality;
+    const sec = Math.max(0, Math.ceil(s.remainingMs / 1000));
+    const totalSec = Engine.Booster.DURATION_MS / 1000;
+    const pct = Math.round(sec / totalSec * 100);
+    return '<div class="booster-slot">'
+      + '<div class="bs-label">' + esc(slotName) + '</div>'
+      + '<div class="bs-name">' + esc(s.name) + ' <span class="q q-' + s.quality + '">' + qcn + '</span></div>'
+      + '<div class="bs-fx">' + esc(fx) + '</div>'
+      + '<div class="bs-meta"><span>剩余 ' + s.remainingText + '</span><span>库存 ×' + s.inventory + '</span></div>'
+      + '<div class="bs-bar"><i style="width:' + pct + '%"></i></div>'
+      + '<div class="bs-acts"><button class="sm" data-act="booster:load:' + s.slot + '">替换</button>'
+      + '<button class="sm ghost" data-act="booster:unequip:' + s.slot + '">卸下</button></div>'
+      + '</div>';
+  }
 
+  // 单组槽块。gkey = mining | gas | archaeology | refining | ship | equipment | booster | combat
+  // 最外层带 data-bslot-group，装载/卸下后由 refreshBoosterBlocks() 就地重画这一块。
+  function boosterGroupHtml(gkey, opts) {
+    const B = Engine.Booster;
+    if (!B || !B.getDisplayState) return "";
+    const o = opts || {};
+    const ds = B.getDisplayState(state, Date.now());
+    const g = (ds.groups || []).find(x => x.key === gkey);
+    if (!g) return "";
+    const nActive = g.slots.filter(s => !s.empty).length;
+    let html = '<div class="bst" data-bslot-group="' + gkey + '">';
+    if (!o.bare) {
+      html += '<div class="bst-head"><b>' + esc(g.label) + '增强剂</b>'
+        + '<span class="bst-n tag ' + (nActive ? "good" : "") + '">' + nActive + '/' + g.slots.length + '</span>'
+        + '<span class="dim">全局生效 · 全宇宙共用</span></div>';
+    }
+    html += '<div class="bst-slots">' + g.slots.map(boosterSlotCard).join("") + '</div>';
     html += '</div>';
     return html;
   }
 
+  // 工业舱段工作台用：舱段类型 → 对应增强剂组（科研舱无对应组，返回空串）
+  function boosterStripHtml(instType) {
+    const g = WB_BST_GROUP[instType];
+    return g ? boosterGroupHtml(g) : "";
+  }
+
+  // 装载 / 卸下后就地重画所有槽块（舰基总览、工作台、天体浮层、据点浮层同时更新）。
+  // 不整页重绘：浮层里有下拉与滚动位置，重绘会关掉下拉、丢滚动（与 refreshBodyRates 同理）。
+  function refreshBoosterBlocks() {
+    const B = Engine.Booster;
+    if (!B || !B.getDisplayState) return;
+    const nodes = document.querySelectorAll("[data-bslot-group]");
+    if (!nodes.length) return;
+    const ds = B.getDisplayState(state, Date.now());
+    for (let i = 0; i < nodes.length; i++) {
+      const k = nodes[i].getAttribute("data-bslot-group");
+      const g = (ds.groups || []).find(x => x.key === k);
+      if (!g) continue;
+      const box = nodes[i].querySelector(".bst-slots");
+      if (box) box.innerHTML = g.slots.map(boosterSlotCard).join("");
+      const n = nodes[i].querySelector(".bst-n");
+      if (n) {
+        const nActive = g.slots.filter(s => !s.empty).length;
+        n.textContent = nActive + "/" + g.slots.length;
+        if (nActive > 0) n.classList.add("good"); else n.classList.remove("good");
+      }
+    }
+  }
+
+  // 舰基页总览（折叠）：8 组全量 + 瓶身库存。槽已按情境分散，这里只留「一眼看全」，
+  // 不再是唯一入口，所以默认收起（原来常驻 1291px，占整页 49%）。
+  function boosterPanel() {
+    const B = Engine.Booster;
+    const plan = Data.Ships.bodyLevelPlan(state.base.bodyLevel);
+    const active = (state.boosters && state.boosters.active) ? Object.keys(state.boosters.active).length : 0;
+    const ds = B.getDisplayState(state, Date.now());
+    let html = '<details class="panel panel-fold" data-fold="booster"><summary><b>增强剂</b>'
+      + '<span class="tag ' + (active ? "good" : "") + '">全局 ' + active + '/16 槽</span>'
+      + '<span class="tag">反应实验室 ' + (state.base.industry.boosterQueue || []).length + '/' + plan.booster + '</span>'
+      + '</summary><div class="fold-body">';
+    html += '<div class="dim">瓶身由「反应实验室」制造。装载入口按情境分散：<b>冶炼 / 舰船工程 / 装备制造 / 增幅剂制造</b> 各在对应舱段工作台里；<b>采矿 / 采气 / 考古</b> 在天体派遣浮层；<b>战斗</b> 在据点派遣浮层。本表是一览，效果整军团共享、全宇宙通用。同一组的两槽完全等价：该组任何增强剂都能装进任意一槽；<b>同一种瓶全局只能放一个槽</b>。</div>';
+    html += '<div class="booster-sec">';
+    html += '<div class="booster-grid">';
+    for (const g of ds.groups) {
+      html += '<div class="booster-group-head">' + esc(g.label) + '</div>';
+      for (const s of g.slots) html += boosterSlotCard(s);
+    }
+    html += '</div>';
+    html += '<div class="booster-inv"><b style="width:100%;font-size:12px;color:#cdd8ea">瓶身库存</b>' + boosterInventoryChips() + '</div>';
+    html += '</div>';
+    html += '</div></details>';
+    return html;
+  }
+
   // 增强剂装载选择器（body-level 弹窗，复用批量弹窗遮罩样式）
+  // 2026-12-12：同种只能放一个 —— 已占其它槽的同款不再隐身，改为灰行「同种已在用」，
+  // 让玩家知道瓶去哪儿了（直接过滤掉会被误认为"瓶丢了"）。
   let boosterPickSlot = null;
+  function boosterSlotLabel(slot) {
+    const B = Engine.Booster;
+    const ds = (B && B.getDisplayState) ? B.getDisplayState(state, Date.now()) : null;
+    if (ds) for (const g of ds.groups) for (const s of g.slots) {
+      if (s.slot === slot) return (s.groupLabel || BOOSTER_SLOT_CN[slot] || slot) + (s.index ? " · 槽 " + s.index : "");
+    }
+    return BOOSTER_SLOT_CN[slot] || slot;
+  }
   function openBoosterPicker(slot) {
     const B = Engine.Booster;
     boosterPickSlot = slot;
     const items = B.items();
-    const owned = [];
+    const free = [], busy = [];
     for (const id in items) {
-      if (!B.canEquip(state, slot, id).ok) continue;   // 兼容性 + 库存 > 0
       const it = items[id];
+      const inv = B.inventoryCount(state, it.itemId);
+      if (inv <= 0) continue;                            // 没瓶不列
       const fx = boosterFxLabel(it);
       const qcn = QUALITY_CN[it.quality] || it.quality;
-      const inv = B.inventoryCount(state, it.itemId);
-      owned.push('<button class="bp-item" data-act="booster:equip:' + slot + ':' + id + '">'
+      const holder = B.slotHolding(state, it.itemId, slot);
+      if (holder) {                                       // 同种只能放一个：已在别的槽
+        busy.push('<div class="bp-item off"><span class="bp-left">'
+          + '<span class="bp-name">' + esc(it.name) + ' <span class="q q-' + it.quality + '">' + qcn + '</span></span>'
+          + '<span class="bp-meta">' + esc(fx) + ' · 已装在「' + esc(boosterSlotLabel(holder)) + '」</span></span>'
+          + '<span class="bp-q">已占用</span></div>');
+        continue;
+      }
+      if (!B.canEquip(state, slot, id).ok) continue;       // 兼容性（同组任意槽，见 booster.js isCompatible）
+      free.push('<button class="bp-item" data-act="booster:equip:' + slot + ':' + id + '">'
         + '<span class="bp-left"><span class="bp-name">' + esc(it.name) + ' <span class="q q-' + it.quality + '">' + qcn + '</span></span>'
         + '<span class="bp-meta">' + esc(fx) + ' · 库存 ×' + inv + '</span></span>'
         + '<span class="bp-q">装载 ▸</span></button>');
     }
-    const list = owned.length ? owned.join("") : '<div class="bp-empty">没有可用的瓶身（先用「反应实验室」制造，或瓶身库存为 0）。</div>';
-    const titleEl = document.getElementById("bp-title"); if (titleEl) titleEl.textContent = (BOOSTER_SLOT_CN[slot] || slot) + " · 选择瓶身";
+    const list = (free.length || busy.length)
+      ? free.join("") + busy.join("")
+      : '<div class="bp-empty">没有可用的瓶身（先用「反应实验室」制造，或瓶身库存为 0）。</div>';
+    const titleEl = document.getElementById("bp-title");
+    if (titleEl) titleEl.textContent = boosterSlotLabel(slot) + " · 选择瓶身";
     const listEl = document.getElementById("bp-list"); if (listEl) listEl.innerHTML = list;
     const ov = document.getElementById("nsk-booster-picker"); if (ov) ov.classList.add("active");
   }
@@ -2665,8 +2851,11 @@
         ? '精英：敌 HP <i>×1.5</i> · 伤害 <i>×1.5</i> · 闪避 <i>×1.3</i> · 燃料 <i>×1.5</i> · 掉率 <i>×1.2</i> · 经验 <i>×1.5</i>'
         : '标准敌人强度 · 无额外加成') + '</div>'
       + '</div>';
-    if (dsTab) return tabsHtml + diffHtml + raidDeathspaceBody(nodeId, raid) + raidDropPreviewHtml(nodeId, true);
-    return tabsHtml + diffHtml + raidBeltBody(nodeId, raid) + raidDropPreviewHtml(nodeId, false);
+    // 战斗增强剂（2026-12-12）：战斗组 2 槽（武器伤害 / 维修量），只在有战斗在岗时消耗。
+    // 槽状态全宇宙共用一份，浮层只做装卸，不按据点各存一套。
+    const bstHtml = boosterGroupHtml("combat");
+    if (dsTab) return tabsHtml + diffHtml + bstHtml + raidDeathspaceBody(nodeId, raid) + raidDropPreviewHtml(nodeId, true);
+    return tabsHtml + diffHtml + bstHtml + raidBeltBody(nodeId, raid) + raidDropPreviewHtml(nodeId, false);
   }
 
   // ★ 2026-12-04 掉落预览（照 1 代 combat-drop-preview 折叠面板的形态）：
@@ -5353,11 +5542,13 @@
     const R = Engine.Repair;
     if (!R) return "";
     const info = R.repairInfo(state);
+    const rows = info.repairing.concat(info.waiting);
+    // 2026-12-12：无受损舰船时整块隐藏（-169px）。船坞是「有船修才需要看」的面板，
+    // 空态只输出一句「无受损舰船」，等于常驻占位。
+    if (!rows.length) return "";
     let html = '<div class="panel"><h3>船坞 · 自动修复 ' + info.used + "/" + info.bays + '</h3>';
     html += '<div class="dim">受损舰船回港待命即自动入坞修复（护盾→装甲→结构）；泊位有限，越残越优先。修复不消耗资源。</div>';
-    const rows = info.repairing.concat(info.waiting);
-    if (!rows.length) html += '<div class="wh-note">无受损舰船。</div>';
-    else for (const e of rows) {
+    for (const e of rows) {
       const m = state.members.find(x => x.id === e.id);
       const ship = m ? Data.Ships.shipById(m.shipId) : null;
       const isRep = info.repairing.indexOf(e) >= 0;
@@ -5652,30 +5843,61 @@
 
   function applyMapTransform() {
     const c = document.getElementById("nsk-map-canvas");
-    if (c) {
-      // 首次进入 / 星图尺寸变化：把「当前所在节点」摆到视野中心。
-      // 旧 4×3 阵列里起点靠近图心，居中还能勉强看见自己；径向布局起点落在最外圈，
-      // 居中会把玩家甩到视野外（2026-11-28 布局改版实测）。
-      if (_mapSizeKey && mapView._key !== _mapSizeKey && c.clientWidth) {
-        mapView._key = _mapSizeKey;
-        const n = _mapFocusNode;
-        if (n && _mapBox.w && _mapBox.h) {
-          // SVG 是 preserveAspectRatio="meet"：先按短边等比缩放进容器，再居中留边（letterbox）。
-          // 不换算这一步，横向偏移会随节点位置漂移（实测起点会偏出中心约 80px）。
-          const k = Math.min(c.clientWidth / _mapBox.w, c.clientHeight / _mapBox.h);
-          const offX = (c.clientWidth - _mapBox.w * k) / 2;
-          const offY = (c.clientHeight - _mapBox.h * k) / 2;
-          const s = mapView.scale;
-          mapView.x = -((offX + n.x * k) - c.clientWidth / 2) * s;
-          mapView.y = -((offY + n.y * k) - c.clientHeight / 2) * s;
-        } else {
-          mapView.x = 0; mapView.y = 0;
-        }
-      }
-      c.style.transform = "translate(" + mapView.x + "px," + mapView.y + "px) scale(" + mapView.scale + ")";
-      // 缩放分层：先显示已探明节点，再显示星座标签；远景保留星域名作索引。
-      c.classList.toggle("show-nodes", mapView.scale >= NODE_LABEL_SHOW_SCALE);
-      c.classList.toggle("show-const", mapView.scale >= CONST_SHOW_SCALE);
+    if (!c) return;
+    const cw = c.clientWidth, ch = c.clientHeight;
+    // meet 基准比例（scale=1 时 SVG 用户单位 -> CSS px）。letterbox 偏移 offX/offY 在
+    // viewBox 等比缩放时恒定，这是对焦与坐标换算的共同基准。
+    const baseK = (cw && ch && _mapBox.w && _mapBox.h)
+      ? Math.min(cw / _mapBox.w, ch / _mapBox.h) : 0;
+    const offX = (cw - _mapBox.w * baseK) / 2;
+    const offY = (ch - _mapBox.h * baseK) / 2;
+
+    // 首次进入 / 星图尺寸变化：把「当前所在节点」摆到视野中心。
+    // 旧 4×3 阵列起点靠图心；径向布局起点在最外圈，不居中会把玩家甩出视野（2026-11-28 实测）。
+    // mapView.x/y 惯用 CSS 像素平移语义，这里对焦公式照旧，下面统一换算成 viewBox。
+    if (_mapSizeKey && mapView._key !== _mapSizeKey && cw) {
+      mapView._key = _mapSizeKey;
+      const n = _mapFocusNode;
+      if (n && baseK) {
+        const s = mapView.scale;
+        mapView.x = -((offX + n.x * baseK) - cw / 2) * s;
+        mapView.y = -((offY + n.y * baseK) - ch / 2) * s;
+      } else { mapView.x = 0; mapView.y = 0; }
+    }
+
+    // ★ 2026-12-12 治本：用 SVG viewBox 缩放替代 CSS transform: scale()。
+    // 旧方案把整张 SVG 栅格化成位图再放大，文字（.nlabel/.nsec/.nraid）发虚；
+    // viewBox 缩放让浏览器按最终设备像素矢量重绘，字锐利。屏幕坐标与旧方案逐点等价：
+    //   旧(CSS transform, origin=center): Px = s*k*nx + x + s*(offX-cw/2) + cw/2
+    //   新(viewBox vx, W/s):             Px = offX + (nx-vx)*s*k
+    //   联立得 vx = [(s-1)*(cw/2-offX) - x] / (s*k)，vy 同理。
+    // 因此拖拽 / 双指 / 滚轮对 mapView 的读写一行不用改，命中测试也仍走 elementFromPoint。
+    const svg = c.querySelector("svg");
+    if (svg && baseK) {
+      const s = mapView.scale;
+      const vx = ((s - 1) * (cw / 2 - offX) - mapView.x) / (s * baseK);
+      const vy = ((s - 1) * (ch / 2 - offY) - mapView.y) / (s * baseK);
+      svg.setAttribute("viewBox", vx + " " + vy + " " + (_mapBox.w / s) + " " + (_mapBox.h / s));
+    }
+    // 缩放分层：先显示已探明节点，再显示星座标签；远景保留星域名作索引。
+    c.classList.toggle("show-nodes", mapView.scale >= NODE_LABEL_SHOW_SCALE);
+    c.classList.toggle("show-const", mapView.scale >= CONST_SHOW_SCALE);
+  }
+
+  // 重绘后把玩家展开过的折叠面板重新打开（键见 details[data-fold]）
+  function restoreFolds() {
+    const nodes = $view.querySelectorAll("details[data-fold]");
+    for (let i = 0; i < nodes.length; i++) {
+      const k = nodes[i].getAttribute("data-fold");
+      if (k && foldOpen[k]) nodes[i].open = true;
+    }
+  }
+  // 重绘前把当前 DOM 里的开合状态抄下来 —— 比听 toggle 事件可靠（toggle 不冒泡、且是排队任务）
+  function captureFolds() {
+    const nodes = $view.querySelectorAll("details[data-fold]");
+    for (let i = 0; i < nodes.length; i++) {
+      const k = nodes[i].getAttribute("data-fold");
+      if (k) foldOpen[k] = !!nodes[i].open;
     }
   }
 
@@ -5694,7 +5916,9 @@
     // 避免 207 节点 SVG 每秒销毁重建导致的整图刷新 / 脉冲重播 / 视角闪烁。
     if (html === _lastViewHtml) { if (boNodeId) refreshBattleObserve(); return; }
     _lastViewHtml = html;
+    captureFolds();
     $view.innerHTML = html;
+    restoreFolds();
     if (boNodeId) refreshBattleObserve();
     if (tab === "starmap") applyMapTransform();   // 重建后保持平移/缩放视角
   }
@@ -5772,11 +5996,16 @@
       } else if (sub === "equip") {
         const slot = parts[2], id = parts[3];
         const r = Engine.Booster.equip(state, slot, id);
-        if (!r.ok) toast(r.err || "装载失败"); else toast("已装载 " + ((Engine.Booster.getItem(id) || {}).name || id));
-        closeBoosterPicker(); renderView();
+        if (!r.ok) toast(r.holder ? ("同种已装在「" + boosterSlotLabel(r.holder) + "」，同种只能放一个") : (r.err || "装载失败"));
+        else toast("已装载 " + ((Engine.Booster.getItem(id) || {}).name || id));
+        closeBoosterPicker();
+        // 槽块分散后要同时更新：舰基总览 / 舱段工作台 / 天体浮层 / 据点浮层
+        refreshBoosterBlocks();
+        renderView();
       } else if (sub === "unequip") {
         const r = Engine.Booster.unequip(state, parts[2]);
         if (!r.ok) toast(r.err || "卸下失败"); else toast("已卸下");
+        refreshBoosterBlocks();
         renderView();
       } else if (sub === "cancel") {
         closeBoosterPicker();
@@ -5866,6 +6095,7 @@
     }
     if (cmd === "fire_cancel") { pendingFireId = null; openNpcDetail(a); return; }
     if (cmd === "sys") { curSystem = a; tab = "system"; renderTabs(); renderView(); return; }
+    if (cmd === "sysHome") { curSystem = state.base.nodeId; tab = "system"; renderTabs(); renderView(); return; }
     if (cmd === "toggleActivity") { toggleActivityDrawer(); return; }
     if (cmd === "adbuff") {
       const W = (window.NSK && window.NSK.UI) ? window.NSK.UI.AdBuff : null;
@@ -5881,6 +6111,24 @@
     if (cmd === "stockPick") {
       baseStockPick = (baseStockPick === a) ? null : a;
       renderView();
+      return;
+    }
+    // 舱段库「＋新建」（2026-12-12）：直达总装船坞的「舱段」页签。
+    // 记得舱段库的选中态要先清，否则工作台里点回甲板会被当成「放置选中舱段」。
+    if (cmd === "stockNew") {
+      const Wb = window.NSK.UI && NSK.UI.Workbench;
+      if (!Wb || !Wb.open) { toast("工作台未加载（js/ui/workbench.js 缺失）"); return; }
+      const inst = (state.base.modules && state.base.modules.installed) || [];
+      let slotId = null;
+      for (let i = 0; i < inst.length; i++) {
+        const m = Engine.Base.moduleAt(state, inst[i].slotId);
+        if (m && m.type === "manufacture") { slotId = inst[i].slotId; break; }
+      }
+      // 只认已装配的总装船坞：舱段库里的（未装配）也开不出制造页。
+      if (!slotId) { toast("还没有「总装船坞」舱段 · 先在甲板装一个，再回这里新建"); return; }
+      baseStockPick = null;
+      Wb.open(slotId, moduleDetailHtml);
+      if (Wb.handle) Wb.handle("workbench:tab:module");
       return;
     }
     if (cmd === "baseinfo" && baseStockPick && a && a !== "close" && a !== "core") {
@@ -6193,14 +6441,21 @@
         if (raid) openRaidDispatch(here, a);
         // 文案口径（2026-12-04 修）：星图自 2026-11-01 起**不再画 ⚔ 角标**（207 个环会把图糊成噪点），
         //   旧文案却仍叫玩家「去星图上找标有 ⚔ 的据点」——指路指向一个已经不存在的图元。
-        //   现在据点信息只在「点开星图节点后的弹窗」里（⚔ 名字 + 派遣剿匪按钮），照实际路径写。
-        else { toast("本星系没有海盗据点 —— 在星图上点开一个星系，再从弹窗点「派遣剿匪」"); tab = "starmap"; renderTabs(); renderView(); }
+        //   现在据点信息只在「点开星图节点后的弹窗」里（⚔ 名字 + 快捷作业行的「战斗」按钮），照实际路径写。
+        else { toast("本星系没有海盗据点 —— 在星图上点开一个星系，再从弹窗快捷作业里点「战斗」"); tab = "starmap"; renderTabs(); renderView(); }
         return;
       }
       Engine.Dispatch.assign(state, a, b, { nodeId: state.base.nodeId });
     }
     else if (cmd === "recall") {
-      Engine.Dispatch.recall(state, a);
+      const mm = state.members.find(x => x.id === a);
+      const nm = mm ? mm.name : "成员";
+      const rr = Engine.Dispatch.recall(state, a);
+      if (rr && rr.ok === false) toast(rr.err || "召回失败");
+      else toast("已召回 " + nm);
+      // 成员动态抽屉里的就地召回：立刻刷新抽屉，不等 1Hz 轮询
+      if ($actDrawer && $actDrawer.classList.contains("show")) renderActivityDrawer();
+      renderView();
       // 天体面板开着时原地刷新，避免显示过期的在岗名单
       if ($pop.classList.contains("show") && $pop.dataset.nodeId) showBody($pop.dataset.nodeId, $pop.dataset.bodyId);
     }
@@ -6769,7 +7024,7 @@
       if (pointers.size === 2 && pinch) {
         const p = [...pointers.values()];
         const d = Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y);
-        mapView.scale = Core.clamp(pinch.startScale * (d / pinch.startDist), 0.5, 3.2);
+        mapView.scale = Core.clamp(pinch.startScale * (d / pinch.startDist), MAP_SCALE_MIN, MAP_SCALE_MAX);
         applyMapTransform();
       } else if (mapDrag) {
         mapView.x = mapDrag.ox + (e.clientX - mapDrag.sx);
@@ -6812,7 +7067,7 @@
       if (!e.target.closest(".starmap-wrap")) return;
       e.preventDefault();
       const f = e.deltaY < 0 ? 1.12 : 1 / 1.12;
-      mapView.scale = Core.clamp(mapView.scale * f, 0.5, 3.2);
+      mapView.scale = Core.clamp(mapView.scale * f, MAP_SCALE_MIN, MAP_SCALE_MAX);
       applyMapTransform();
       hideNodeTip();   // 缩放后节点位置变了，先收掉悬停框
     }, { passive: false });
@@ -6895,12 +7150,17 @@
       { kind: "gas", label: "☁ 采气" },
       { kind: "derelict", label: "⚒ 考古" },
     ];
+    // 2026-12-12：战斗并入快捷作业行（原底部「派遣剿匪」全宽按钮退役），
+    // 四个按钮同为 .sm、同尺寸，.np-quick 的 flex:1 自动均分。
+    // 忌用 primary：四项并列时单项高亮会破坏尺寸观感一致。
     const quickHtml = quickDefs.map(q => {
       const t = bodies.find(b => b.kind === q.kind);
       return t ? '<button class="sm" data-act="body:' + nodeId + ':' + t.id + '">' + q.label + "</button>" : "";
-    }).join("");
+    }).join("") + (node.raid
+      ? '<button class="sm" data-act="raidOpen:' + nodeId + '">⚔ 战斗</button>'
+      : "");
     if (quickHtml) {
-      html += '<div class="np-sec">快捷作业 · 直接跳到对应天体</div>'
+      html += '<div class="np-sec">快捷作业</div>'
         + '<div class="np-quick">' + quickHtml + "</div>";
     }
     if (bodies.length) {
@@ -6931,9 +7191,6 @@
         + "</div>";
     }
     html += '<div class="np-acts">';
-    if (node.raid) {
-      html += '<button class="sm primary" data-act="raidOpen:' + nodeId + '">派遣剿匪</button>';
-    }
     html += '<button class="sm" data-act="sys:' + nodeId + '">查看星系</button>';
     if (isCur) {
       html += '<button class="sm" disabled>跃迁（当前所在）</button>';
@@ -6951,14 +7208,26 @@
     $nodePop.innerHTML = html;
     $nodePop.classList.add("show");
     if ($nodeTip) $nodeTip.classList.remove("show");
-    // 在点击处就近定位（viewport 钳制，避免溢出）
-    const pw = $nodePop.offsetWidth, ph = $nodePop.offsetHeight;
+    // 定位：菜单必须「永不覆盖点击点」。否则 pointerup 的合成 click 会落到菜单里的
+    // body: 天体按钮上，把节点菜单误变成天体详情（灰之域有 6 个天体、菜单最高，
+    // 旧的视口底部钳制会把它拉回点击点，是唯一复现的星系）。
+    // 做法：按点击点上/下方的可用空间收缩菜单高度（CSS 已有 overflow-y:auto），
+    // 上方优先；这样合成 click 只会落到星图上，被原有抑制窗口吞掉，而用户主动
+    // 点菜单按钮时不受窗口影响，照常生效。
+    const pw = $nodePop.offsetWidth;
+    const gap = 14, pad = 8;
+    const cy = e ? e.clientY : window.innerHeight / 2;
+    const spaceUp = cy - gap - pad;
+    const spaceDown = window.innerHeight - cy - gap - pad;
+    const placeUp = spaceUp >= spaceDown || spaceUp >= 200;
+    const avail = Math.max(120, placeUp ? spaceUp : spaceDown);
+    $nodePop.style.maxHeight = avail + "px";
+    const ph = $nodePop.offsetHeight;   // 收缩后重读，保证 top 计算用真实高度
     let left = e ? e.clientX : window.innerWidth / 2;
-    let top = e ? e.clientY + 14 : 80;
-    left = Math.min(Math.max(8, left), window.innerWidth - pw - 8);
-    top = Math.min(Math.max(8, top), window.innerHeight - ph - 8);
+    left = Math.min(Math.max(pad, left), window.innerWidth - pw - pad);
+    const top = placeUp ? (cy - gap - ph) : (cy + gap);
     $nodePop.style.left = left + "px";
-    $nodePop.style.top = top + "px";
+    $nodePop.style.top = Math.max(pad, top) + "px";
   }
 
   // ---------- 设置 / 存档面板 ----------
@@ -7165,6 +7434,11 @@
     if (Tu && Tu.setCtx) Tu.setCtx({
       toast: toast,
       goto: (target) => { tab = target; renderTabs(); renderView(); },
+      // 新手任务正文点星系名 / 前往星系类目标：定位到母舰当前所在星系。
+      openSystem: (nodeId) => {
+        curSystem = nodeId || state.base.nodeId;
+        tab = "system"; renderTabs(); renderView();
+      },
       refresh: () => { renderTabs(); renderView(); },
     });
     curSystem = state.base.nodeId;
@@ -7179,7 +7453,7 @@
     const FitOrbit = NSK.UI && NSK.UI.FitOrbit;
     if (FitOrbit && FitOrbit.init) FitOrbit.init({ getState: () => state, toast: toast, onChanged: () => renderView() });
     const Workbench = NSK.UI && NSK.UI.Workbench;
-    if (Workbench && Workbench.init) Workbench.init({ getState: () => state, renderView: renderView, toast: toast, resIcon: resIcon, resName: resName, esc: esc, fmt: fmt, skillCn: (k) => SKILL_CN[k] || k, openItemDetail: openWhDetail });
+    if (Workbench && Workbench.init) Workbench.init({ getState: () => state, renderView: renderView, toast: toast, resIcon: resIcon, resName: resName, esc: esc, fmt: fmt, skillCn: (k) => SKILL_CN[k] || k, openItemDetail: openWhDetail, boosterStripHtml: boosterStripHtml });
     const BaseInfo = NSK.UI && NSK.UI.BaseInfo;
     if (BaseInfo && BaseInfo.init) BaseInfo.init({ getState: () => state, renderView: renderView, toast: toast, detailHtml: moduleDetailHtml });
     initBoosterPicker(); // 增强剂装载选择器弹窗

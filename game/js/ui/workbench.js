@@ -1841,6 +1841,9 @@
     return '<div class="wb-panel">'
       + '<div class="wb-head"><div><b>' + CTX.esc(hs.name) + '</b><span class="wb-sub">槽位 ' + hs.used + ' / ' + hs.total + ' · 耗时 −' + hs.speedPct + '%</span></div>'
       + '<span class="wb-close" data-act="workbench:close">×</span></div>'
+      // 本舱段对应的增强剂组（2026-12-12）：冶炼 / 舰船工程 / 装备制造 / 增幅剂制造
+      // 各在自家工作台顶部装卸，瓶子本来就只在这条产线烧（Booster.activeCategories 常驻）。
+      + (CTX.boosterStripHtml ? CTX.boosterStripHtml(cur.type) : "")
       + '<div class="wb-col-left">' + leftHtml + '</div>'
       + '<div class="wb-col-right">' + rightHtml + '</div>'
       + '</div>';

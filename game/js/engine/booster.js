@@ -56,8 +56,16 @@
     boosterSpeed: "booster", boosterYield: "booster",
     combatWeapon: "combat", combatRepair: "combat",
   };
-  // 槽位 → 分类 id（与 1 代 BOOSTER_CATEGORY_META.id 一致，用于兼容判定）
-  const SLOT_CATEGORY = {
+  // 槽位 → 「装填组」id（2026-12-12 改：兼容判定从「单槽」放宽到「组」）
+  // ------------------------------------------------------------
+  // 用户口径：「两个位置不应该有任何区别，所有能用在这个项目上的增强剂都可以随意放进去」。
+  // 1 代把战斗拆成 combatWeapon / combatRepair 两个互斥槽（武器瓶只能进武器槽、维修瓶只能进维修槽），
+  // 本作把两者并成同一个 combat 组 ⇒ 战斗两槽完全等价，任意战斗增强剂进任意一槽。
+  // 其余 7 组在原实现里已经同组等价（两槽按 category 判定本就一致），只是槽名还叫「速度 / 产出」，
+  // 这次一并把槽名的「位置差异」去掉（见 UI 的 boosterSlotCard）。
+  // ⚠️ 这张表只用于「能不能装」，与下面的计时表 SLOT_ACTION、技能表 SLOT_XP_SKILL 无关：
+  //    那两张表仍然按具体槽位取（同组两槽取到的值本来就相同）。
+  const SLOT_GROUP = {
     miningSpeed: "mining", miningYield: "mining",
     archaeologySpeed: "archaeology", archaeologyRare: "archaeology",
     gasSpeed: "gas", gasYield: "gas",
@@ -65,7 +73,7 @@
     shipSpeed: "ship", shipYield: "ship",
     equipmentSpeed: "equipment", equipmentYield: "equipment",
     boosterSpeed: "booster", boosterYield: "booster",
-    combatWeapon: "combatWeapon", combatRepair: "combatRepair",
+    combatWeapon: "combat", combatRepair: "combat",
   };
   // 槽位 → 技能经验键（神经增强器经验茶模型）。
   // ⚠️ 本作技能键名与 1 代不同：1 代 gasHarvesting/refining/shipEngineering/equipmentEngineering/
@@ -133,7 +141,46 @@
     if (!state.boosters || typeof state.boosters !== "object") state.boosters = { active: {}, lastTick: 0 };
     if (!state.boosters.active || typeof state.boosters.active !== "object") state.boosters.active = {};
     if (typeof state.boosters.lastTick !== "number") state.boosters.lastTick = 0;
+    dedupeActive(state.boosters);
     return state.boosters;
+  }
+
+  // 同种唯一（2026-12-12）：同一种瓶全局只能占一个槽。
+  // 玩家口径「同种只能放一个」——canEquip 已挡新装载，这里兜旧存档：
+  // 历史上（含上一版「两槽等价 + 可叠加」）可能残留同款占两槽，读档时保留剩余时间更长的那个，其余丢弃。
+  // 幂等：每 tick 调 ensure 也只是扫 16 个键。
+  function dedupeActive(b) {
+    if (!b || !b.active) return;
+    const all = slots();
+    const owner = Object.create(null); // itemId → slot
+    for (let i = 0; i < all.length; i++) {
+      const slot = all[i];
+      const e = b.active[slot];
+      if (!e || !e.itemId) continue;
+      const prev = owner[e.itemId];
+      if (prev === undefined) { owner[e.itemId] = slot; continue; }
+      if ((Number(e.remainingMs) || 0) > (Number(b.active[prev].remainingMs) || 0)) {
+        delete b.active[prev];
+        owner[e.itemId] = slot;
+      } else {
+        delete b.active[slot];
+      }
+    }
+  }
+
+  // 某瓶当前占着哪个槽（排除 exceptSlot，用于「替换本槽」与「同款别处已装」判定）
+  function slotHolding(state, itemId, exceptSlot) {
+    const b = ensure(state);
+    const id = String(itemId || "");
+    if (!id) return null;
+    const all = slots();
+    for (let i = 0; i < all.length; i++) {
+      const slot = all[i];
+      if (slot === exceptSlot) continue;
+      const e = b.active[slot];
+      if (e && e.itemId === id) return slot;
+    }
+    return null;
   }
 
   // ===== 库存（瓶身 = state.res["booster:<id>"]）=====
@@ -175,26 +222,38 @@
   }
 
   // ===== 兼容判定（isCompatible）=====
+  // 槽位所属的装填组（8 组 × 2 槽，组内两槽等价）
+  function slotGroup(slot) { return SLOT_GROUP[slot] || null; }
+  // 物品适用的装填组：category 归一（combatWeapon / combatRepair → combat），
+  // 数组 category（如 precision_rationing = ["ship","equipment"]）逐项归一后取并集。
+  function itemGroups(item) {
+    const c = item && item.category;
+    if (c == null) return [];
+    const arr = Array.isArray(c) ? c : [c];
+    const out = [];
+    for (const x of arr) out.push((x === "combatWeapon" || x === "combatRepair") ? "combat" : x);
+    return out;
+  }
+  // 兼容 = 物品的任意一个适用组 === 槽位所属组。
+  // 例外：技能超载（skillLevelBonus）是通用件但只给采集/制造类，禁战斗组（维持 1 代口径）。
   function isCompatible(item, slot) {
     if (!item) return false;
+    const grp = SLOT_GROUP[slot];
+    if (!grp) return !!item.slot && item.slot === slot; // 未知槽位只认精确匹配（防御）
     if (item.universal) {
-      // 技能超载（skillLevelBonus）只允许采集/制造类槽，禁战斗槽
-      if (item.effectType === "skillLevelBonus") {
-        const act = SLOT_ACTION[slot];
-        return !!act && act !== "combat";
-      }
+      if (item.effectType === "skillLevelBonus") return grp !== "combat";
       return true;
     }
-    const cat = SLOT_CATEGORY[slot];
-    if (!cat) return item.slot === slot;
-    const cats = Array.isArray(item.category) ? item.category : [item.category];
-    return cats.indexOf(cat) !== -1;
+    return itemGroups(item).indexOf(grp) !== -1;
   }
   function canEquip(state, slot, itemId) {
     if (!slots().includes(slot)) return { ok: false, err: "非法槽位" };
     const item = getItem(itemId);
     if (!item) return { ok: false, err: "物品不存在" };
     if (!isCompatible(item, slot)) return { ok: false, err: "槽位不兼容" };
+    // 同种唯一：同一种瓶全局只能占一个槽（本槽自己重装同款不算冲突，走「替换」）
+    const holder = slotHolding(state, item.itemId || ("booster:" + item.id), slot);
+    if (holder) return { ok: false, err: "同款已装在其它槽", holder: holder };
     if (inventoryCount(state, item.itemId) < 1) return { ok: false, err: "库存不足" };
     return { ok: true, item: item };
   }
@@ -338,9 +397,17 @@
       const remainingMs = Number(entry.remainingMs);
       if (!(remainingMs > 0)) continue;
       eff.activeEntries[slot] = {
-        itemId: item.id, name: item.name, quality: item.quality,
+        // ⚠️ 2026-12-12 修：这里原来写 item.id（裸 id，如 high_temp_flux_n），
+        // 而瓶身库存键是 state.res["booster:<id>"]（见 boosters.js:185 itemId）。
+        // 结果 getDisplayState 里的「库存 ×N」永远读到 undefined → 恒显示 ×0。
+        // equip 走的是 chk.item.itemId（带前缀）所以消耗本身正常，只有显示错。
+        itemId: item.itemId || ("booster:" + item.id),
+        name: item.name, quality: item.quality,
         effectType: item.effectType, effectValue: item.effectValue, remainingMs: remainingMs,
       };
+      // 叠加语义回到 1 代原式（2026-12-12 二改）：同种唯一后，同一 effectType 在一组里
+      // 最多只会出现一次（每类的 double / discount 都只有一件物品），所以概率类与材料折扣
+      // 保持「取最大值」，不做 1-(1-a)(1-b) 合并。速度 / 稀有 / 伤害 / 维修 / 经验仍是连乘。
       switch (item.effectType) {
         case "miningSpeed": eff.miningSpeedMultiplier *= (1 + Number(item.effectValue)); break;
         case "doubleMineral": { const v = Number(item.effectValue) || 0; if (v > eff.doubleMineralChance) eff.doubleMineralChance = v; break; }
@@ -355,7 +422,8 @@
         case "shipMaterialDiscount": {
           const dv = Number(item.effectValue) || 0;
           const lg = Number(item.levelGate) || 0;
-          const grp = (slot === "shipSpeed" || slot === "shipYield") ? "ship" : "equip";
+          // 按「装填组」而非具体槽位分流（组内两槽等价后，仍然只有 ship 组吃 ship 侧折扣）
+          const grp = (SLOT_GROUP[slot] === "ship") ? "ship" : "equip";
           if (dv > eff[grp + "MaterialDiscount"]) {
             eff[grp + "MaterialDiscount"] = dv;
             eff[grp + "MaterialRoundDown"] = (item.quality === "r" || item.quality === "l");
@@ -374,6 +442,8 @@
             eff.repairMultiplier[item.repairTarget] *= (1 + Number(item.effectValue));
           break;
         case "skillLevelBonus": {
+          // 取最大值：同种唯一后，同一技能等级的临时加成不可能来自两瓶（skill_overdrive 是通用件，
+          // 全局只能占一个槽），所以不必相加；若将来出现第二种技能等级物品，这里仍按最高值生效。
           const sB = Number(item.effectValue) || 0;
           const sSkill = SLOT_XP_SKILL[slot];
           if (sSkill && eff.skillLevelBySkill[sSkill] !== undefined && sB > eff.skillLevelBySkill[sSkill])
@@ -478,17 +548,20 @@
     const result = { effect: eff, groups: [] };
     for (const key in groups) {
       const grp = groups[key];
-      const slotsData = grp.slots.map(slot => {
+      // 槽对象带上 group / groupLabel / index：UI 槽名统一成「组名 · 槽 N」，
+      // 同组两槽除序号外完全同名（2026-12-12「两个位置不应该有任何区别」）。
+      const slotsData = grp.slots.map((slot, i) => {
         const entry = (eff.activeEntries && eff.activeEntries[slot]) || null;
-        if (!entry) return { slot: slot, empty: true };
+        const head = { slot: slot, group: key, groupLabel: grp.label, index: i + 1 };
+        if (!entry) return Object.assign({ empty: true }, head);
         const sec = Math.ceil(entry.remainingMs / 1000);
         const mm = Math.floor(sec / 60), ss = sec % 60;
-        return {
-          slot: slot, empty: false, itemId: entry.itemId, name: entry.name, quality: entry.quality,
+        return Object.assign({
+          empty: false, itemId: entry.itemId, name: entry.name, quality: entry.quality,
           effectType: entry.effectType, effectValue: entry.effectValue, remainingMs: entry.remainingMs,
           remainingText: (entry.remainingMs > 0) ? (mm + ":" + String(ss).padStart(2, "0")) : "耗尽",
           inventory: inventoryCount(state, entry.itemId),
-        };
+        }, head);
       });
       result.groups.push({ key: key, label: grp.label, slots: slotsData });
     }
@@ -533,6 +606,7 @@
     hasBlueprint, canCraft, craftCost,
     // 装备
     isCompatible, canEquip, equip, unequip, replace,
+    slotGroup, itemGroups, slotHolding, dedupeActive,
     // 计时
     calculateConsumption, consumeSlot, activeCategories, tick,
     // 效果

@@ -488,6 +488,9 @@
       }
       let keep = true;   // false = 该项本帧结束（跑满 或 续不上料）
       let finishedAt = it.startedAt;  // 最后一批的完成时刻（ms），接力给下一项
+      // 旧档幽灵项兼容（2026-12-12 修复前完成的项会留在队列里）：已完成 → 直接丢弃，不再白产一件。
+      // ⚠️ 丢弃时也要把它的起表点接力出去，否则下一项会拿到 cursor=0（1970）并瞬间跑满 MAX_BATCHES。
+      if (it.done >= it.repeat) { cursor = Math.max(cursor, now); continue; }
       // 停摆结算：先把「本项作业区间内被停摆覆盖的时间」剪进 startedAt（幂等，剪完再判进度）。
       applyStallOf(state, queueType, it, now);
       while (guard < MAX_BATCHES) {
@@ -557,6 +560,11 @@
         }
         it.done += 1;
         finishedAt = it.startedAt + d * 1000;   // 本批完成的虚拟时刻（接力给下一项起表）
+        // ★ 2026-12-12：起表点必须**无条件**推进到本批完成时刻。原实现把它写在「跑满」判定之后，
+        //   跑满那一批漏推进 ⇒ 完成后 elapsed 仍 ≥ d，该项每 tick 又白产一件
+        //   （玩家看到「选了做一件，做完还自己接着做」，UI 显示「批 22/1」）。
+        //   配套：跑满/断料的项必须出队（见本函数末尾 alive 分支），否则会变成占槽位的幽灵项。
+        it.startedAt += d * 1000;
         // 驻舱工头经验（2026-11-01）：**真产出一批才涨**，与 1 代「真正使用才涨」同口径。
         // 无人驻舱 = 没人涨（这是驻舱的第二个动机，第一个是耗时倍率）。
         // 用 it.dur 而非 effDur 发经验：effDur 含技能因子，会造成「技能越高练得越慢」。
@@ -570,8 +578,7 @@
           }
         }
         if (it.done >= it.repeat) { keep = false; break; }
-        // 续下一批：推进 startedAt（按等效耗时），重新校验原料（用队列项快照 it.in，避免依赖配方表）
-        it.startedAt += d * 1000;
+        // 续下一批：重新校验原料（用队列项快照 it.in，避免依赖配方表）
         // 研究循环例外（2026-11-29）：每批费用按「该图纸的下一循环序号」重算 —— 减免扩容已叠，
         // 「矩阵循环」按确定性种子逐循环掷免耗（settleCycle 已把刚完成的这一循环计入 count，
         // 所以此刻 cycleIndexOf 读到的正是下一循环的序号）。别的产线仍用入队快照。
@@ -588,12 +595,12 @@
       if (keep) {
         // 队首本帧没跑完 → 后续项都还排队，保持原样（不结算、不改 startedAt）。
         alive.push(it);
-      } else {
-        // 队首跑完 → 用最后一批完成时刻作为下一项的起表点，保证离线依次推进、不丢时间。
-        cursor = Math.max(finishedAt, it.startedAt);
-        alive.push(it);
+        break;   // 顺序队列：队首未完成，本帧不推进后面的排队项
       }
-      if (keep) break;   // 顺序队列：队首未完成，本帧不推进后面的排队项
+      // 跑满 / 续不上料 → 该项出队（1 代「料不够自动停队」）。
+      // 原实现这里也 alive.push(it)：已完成项变成幽灵项，永远占一个槽位、每帧再产一件。
+      // 用最后一批完成时刻作为下一项的起表点，保证离线依次推进、不丢时间。
+      cursor = Math.max(finishedAt, it.startedAt);
     }
     // 原地重写队列（保持 state.base.industry 上那个数组引用不变，外部捕获的引用不失效）
     if (alive.length !== q.length) { q.length = 0; for (let k = 0; k < alive.length; k++) q.push(alive[k]); }
@@ -682,10 +689,13 @@
     for (let qi = 0; qi < q.length; qi++) {
       const it = q[qi];
       if (qi > 0) it.startedAt = cursor;   // 排队项此刻才起表
+      // 旧档幽灵项兼容：已完成 → 丢弃（见 processQueue 同名守卫）
+      if (it.done >= (it.repeat || 1)) { cursor = Math.max(cursor, now); continue; }
       // 1 代主树补完·工程统筹：build 科研乘子缩短舰基模块建设耗时。
     const buildFm = (Tech && Tech.buildSpeedFactor) ? Tech.buildSpeedFactor(state) : 1;
     const effDur = it.dur / pm * mm * buildFm * techManu;
       let finishedAt = it.startedAt;
+      let bad = false;   // 异形项（模块类型已删）→ 本帧丢弃，避免永远卡在队首重试
       while (guard < MAX_BATCHES) {
         if ((now - it.startedAt) / 1000 < effDur) break;
         // 2026-12-05：同一条施工队列兼容「造舱段」与「舱段势力进化改造」
@@ -695,7 +705,7 @@
         const r = isEvo
           ? ((MEq && MEq.finish) ? MEq.finish(state, it) : { ok: false })
           : ((Base && Base.finishModuleBuild) ? Base.finishModuleBuild(state, it.moduleType) : { ok: false });
-        if (!r.ok) break;   // 异形项（类型已删）丢弃，不阻塞后续槽位
+        if (!r.ok) { bad = true; break; }   // 异形项（类型已删）丢弃，不阻塞后续槽位
         const def = Data.Ships.baseModuleByType(it.moduleType);
         log.push({ moduleType: it.moduleType, name: isEvo ? (r.branch ? r.branch.name + " Lv." + r.level : "进化改造") : (def ? def.name : it.moduleType) });
         it.done += 1;
@@ -715,12 +725,12 @@
         if (it.done >= (it.repeat || 1)) break;
         guard += 1;
       }
-      if (it.done < (it.repeat || 1)) {
+      if (it.done < (it.repeat || 1) && !bad) {
         alive.push(it);
         break;   // 顺序队列：队首未完工，后面排队项本帧不推进
       }
+      // 完工 / 异形项 → 出队（原实现无条件 alive.push，完工项会永远占一个槽位）
       cursor = Math.max(finishedAt, it.startedAt);
-      alive.push(it);
     }
     if (alive.length !== q.length) { q.length = 0; for (const it of alive) q.push(it); }
     return log;
@@ -1019,6 +1029,8 @@
       if (qi > 0) it.startedAt = cursor;   // 排队项此刻才起表
       let keep = true;
       let finishedAt = it.startedAt;
+      // 旧档幽灵项兼容：已完成 → 丢弃（见 processQueue 同名守卫）
+      if (it.done >= it.repeat) { cursor = Math.max(cursor, now); continue; }
       while (guard < MAX_BATCHES) {
         const elapsed = (now - it.startedAt) / 1000;
         if (elapsed < effDur(it)) break;
@@ -1071,8 +1083,8 @@
         }
         it.done += 1;
         finishedAt = it.startedAt + effDur(it) * 1000;
+        it.startedAt += effDur(it) * 1000;   // 起表点无条件推进（跑满那批也要，见 processQueue 注释）
         if (it.done >= it.repeat) { keep = false; break; }
-        it.startedAt += effDur(it) * 1000;
         // 续批扣下一级成本（失败照扣：同级也扣；成功则扣已晋级后的下一级）
         const nextCost = ES.getCost(state, m, shipId, Math.max(0, Math.floor(Number(shipInst.enhancementLevel) || 0)));
         if (!canAfford(state.res, nextCost)) { keep = false; break; }
@@ -1082,8 +1094,8 @@
         alive.push(it);
         break;   // 顺序队列：队首未完工，后面排队项本帧不推进
       }
+      // 跑满 / 续不上料 → 出队（原来无条件 alive.push，完成项会一直占槽位）
       cursor = Math.max(finishedAt, it.startedAt);
-      alive.push(it);
     }
     // 原地重写队列（保持数组引用不变，外部捕获的引用不失效）
     if (alive.length !== q.length) { q.length = 0; for (let k = 0; k < alive.length; k++) q.push(alive[k]); }
@@ -1163,6 +1175,8 @@
       if (qi > 0) it.startedAt = cursor;   // 排队项此刻才起表
       let keep = true;
       let finishedAt = it.startedAt;
+      // 旧档幽灵项兼容：已完成 → 丢弃（见 processQueue 同名守卫）
+      if (it.done >= it.repeat) { cursor = Math.max(cursor, now); continue; }
       while (guard < MAX_BATCHES) {
         guard++;
         const elapsed = (now - it.startedAt) / 1000;
@@ -1190,8 +1204,8 @@
         }
         it.done += 1;
         finishedAt = it.startedAt + effDur(it) * 1000;
+        it.startedAt += effDur(it) * 1000;   // 起表点无条件推进（跑满那批也要）
         if (it.done >= it.repeat) { keep = false; break; }
-        it.startedAt += effDur(it) * 1000;
         const nextCost = EE.costOf(it.itemId, EI.levelOf(state, it.uid) + 1);
         if (!nextCost || !canAfford(state.res, nextCost.res) || !equipDonorOk(state, nextCost)) { keep = false; break; }
         spendEquipCost(state, nextCost);
@@ -1200,8 +1214,8 @@
         alive.push(it);
         break;   // 顺序队列：队首未完工，后面排队项本帧不推进
       }
+      // 跑满 / 续不上料 → 出队（原来无条件 alive.push，完成项会一直占槽位）
       cursor = Math.max(finishedAt, it.startedAt);
-      alive.push(it);
     }
     if (alive.length !== q.length) { q.length = 0; for (let k = 0; k < alive.length; k++) q.push(alive[k]); }
     return log;

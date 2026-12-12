@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>深空星疆 · 商业与战争</title>
-<link rel="stylesheet" href="css/main.css?v=186">
+<link rel="stylesheet" href="css/main.css?v=204">
 <script type="importmap">{"imports":{"three":"js/vendor/three/three.module.js","three/addons/":"js/vendor/three/addons/"}}</script>
 </head>
 <body>
@@ -127,7 +127,7 @@
 <script src="js/core/persistence.js?v=3"></script>
 <!-- Data 层 -->
 <script src="js/data/resources.js?v=54"></script>
-<script src="js/data/starmap.js?v=31"></script>
+<script src="js/data/starmap.js?v=32"></script>
 <script src="js/data/archaeology.js?v=1"></script>
 <script src="js/data/archaeology-content.js?v=2"></script>
 <script src="js/data/ships.js?v=72"></script>
@@ -141,7 +141,7 @@
 <script src="js/data/planets.js?v=1"></script>
 <script src="js/data/tech.js?v=22"></script>
 <!-- 新手引导四章文案（2026-12-08）：须先于 engine/tutorial.js -->
-<script src="js/data/tutorial.js?v=2"></script>
+<script src="js/data/tutorial.js?v=3"></script>
 <!-- ============ lib: EVE-IDLE 复用（数据+纯函数，复制进本地库，非共享） ============ -->
 <!-- 加载顺序：宿主契约垫片 → 资源注册表 → 装备数据 → 强化/改装纯函数 → 纯数据表 -->
 <script src="js/lib/eveidle/host-stubs.js?v=2"></script>
@@ -167,7 +167,7 @@
 <script src="js/data/module-evolution.js?v=1"></script>
 <!-- Engine 层（无 DOM 依赖） -->
 <!-- 新手任务运行时：被 dispatch / settle / production / sites 挂接，须先于它们加载 -->
-<script src="js/engine/tutorial.js?v=2"></script>
+<script src="js/engine/tutorial.js?v=3"></script>
 <script src="js/engine/state.js?v=33"></script>
 <script src="js/engine/wage.js?v=2"></script>
 <script src="js/engine/recruit.js?v=8"></script>
@@ -176,14 +176,14 @@
 <script src="js/engine/module-evolution.js?v=1"></script>
 <script src="js/engine/dispatch.js?v=26"></script>
 <script src="js/engine/npc.js?v=4"></script>
-<script src="js/engine/booster.js?v=7"></script>
+<script src="js/engine/booster.js?v=10"></script>
 <script src="js/engine/invention.js?v=6"></script>
 <script src="js/engine/mastery.js?v=2"></script>
 <script src="js/engine/tech.js?v=22"></script>
 <!-- 脑突触加速（2026-11-30 广告系统）：纯乘区模块，settle/combat/production/invention 惰性取 -->
 <script src="js/engine/ad-buff.js?v=1"></script>
 <script src="js/engine/research-ad.js?v=1"></script>
-<script src="js/engine/production.js?v=65"></script>
+<script src="js/engine/production.js?v=66"></script>
 <script src="js/engine/faction-shop.js?v=6"></script>
 <script src="js/engine/faction.js?v=28"></script>
   <script src="js/engine/combat.js?v=87"></script>
@@ -196,7 +196,7 @@
 <!-- 剧情：数据（story.js 由 story-editor.html 生成）+ 运行时（播放状态机/头像解析/分支） -->
 <script src="js/narrative/story.js?v=3"></script>
 <script src="js/narrative/story-runtime.js?v=2"></script>
-<script src="js/engine/settle.js?v=122"></script>
+<script src="js/engine/settle.js?v=123"></script>
 <script src="js/engine/ship-enhancement.js?v=5"></script>
 <script src="js/engine/enhancement-chance.js?v=1"></script>
 <!-- 装备等级强化：实例级 level + 成本/成功率/预览（1 代生效版口径） -->
@@ -216,11 +216,11 @@
 <script src="js/ui/portraits.js?v=2"></script>
 <script src="js/ui/fit-orbit.js?v=10"></script>
 <script src="js/ui/baseinfo.js?v=4"></script>
-<script src="js/ui/workbench.js?v=54"></script>
+<script src="js/ui/workbench.js?v=55"></script>
 <script src="js/ui/ad-buff-widget.js?v=2"></script>
 <script src="js/ui/ship-preview.js?v=3"></script>
 <!-- 新手任务 UI（2026-12-08）：须先于 app.js 初始化上下文 -->
-<script src="js/ui/tutorial.js?v=3"></script>
-<script src="js/ui/app.js?v=265"></script>
+<script src="js/ui/tutorial.js?v=6"></script>
+<script src="js/ui/app.js?v=288"></script>
 </body>
 </html>

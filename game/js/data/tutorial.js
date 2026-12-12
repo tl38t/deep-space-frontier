@@ -93,7 +93,10 @@
         ]
       },
       {
+        // buildShip：要造的船（真源指针）。追踪面板据此从 Data.Ships.SHIPS[buildShip].cost
+        // 逐条展开「需要做哪些组件 + 数量」，组件名走 Data.Resources.meta——改蓝图即自动跟着变，不另写文案。
         id: "assembly", title: "新手任务：船只总装", icon: "🛠", path: "舰基 → 泊位 → 组件 / 总装",
+        buildShip: "rookie_corvette",
         lines: [
           L("act", "[F.I.O.N.A露出一个标准的微笑。]"),
           L("ai", "指挥官，为提高外勤效率，制造更多更强的船只是不二之选。总装依然在母舰界面完成。"),

@@ -1113,8 +1113,8 @@
         // 优先用星系内天体（belt）的 abundance 取矿；无 bodyId（旧档）回退节点 abundance
         const body = Dispatch.bodyById ? Dispatch.bodyById(state.starMap, a.nodeId, a.bodyId) : null;
         const ab = (body && body.abundance) ? body.abundance : node.abundance;
-        // 目标矿：assignment.oreId 指定且在该带 abundance 内则用之；否则自动选最丰富（默认行为）
-        let ore = (a.oreId && ab[a.oreId] != null) ? a.oreId : (Object.keys(ab).sort((x, y) => ab[y] - ab[x])[0] || Object.keys(node.abundance)[0]);
+        // 目标矿：assignment.oreId 指定且在该带丰度 >0 才用之；丰度为 0（如高安高档矿）或越界则自动选最丰富。
+        let ore = (a.oreId && ab[a.oreId] > 0) ? a.oreId : (Object.keys(ab).sort((x, y) => ab[y] - ab[x])[0] || Object.keys(node.abundance)[0]);
         const abv = ab[ore] || 0;
         const ym = (m.mods && m.mods.yieldMult && m.mods.yieldMult.mine) || 1;
         // 装配加成（Phase 2）：气云与矿石走**不同乘区**，高槽采集器与低槽提升器叠加。
