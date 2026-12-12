@@ -103,9 +103,9 @@ function hookErrors(){ ERRS=[]; try{ W().addEventListener("error",e=>ERRS.push(S
   const r4=P().enqueueModule(st3,"command",1);
   ok("E11 旧档无 moduleQueue 字段仍可入队", r4.ok && Array.isArray(st3.base.industry.moduleQueue));
 
-  // 耗时档位：轻45 / 中60 / 重75 / 特90（提议值）
-  ok("E12 耗时按造价分档递增", S().moduleBuildTime("energy")===45 && S().moduleBuildTime("smelt")===60
-     && S().moduleBuildTime("manufacture")===75 && S().moduleBuildTime("invent")===90);
+  // 耗时档位：轻300 / 中480 / 重720 / 特900（2026-12-12 拉长，1 代附属建筑 Lv1 = 900s 做上限锚点）
+  ok("E12 耗时按造价分档递增", S().moduleBuildTime("energy")===300 && S().moduleBuildTime("smelt")===480
+     && S().moduleBuildTime("manufacture")===720 && S().moduleBuildTime("invent")===900);
 
   ok("E13 无未捕获运行时错误", ERRS.length===0, ERRS.join(" | "));
   log("\n======== RESULT: PASS="+PASS+" FAIL="+FAIL+" ========");

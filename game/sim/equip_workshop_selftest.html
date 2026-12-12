@@ -139,10 +139,10 @@ const LIVE=()=>W().NSK.Core.Persistence&&W().NSK.Core.Persistence.state;
   await wait(150);
   ok("关闭后弹窗消失", !q(".wb-overlay.active"));
 
-  // === 7. 舰基页内联块已移除，库存展示还在 ===
+  // === 7. 舰基页内联块已移除；「已存装备」展示块 2026-12-12 也删了（成品直接进仓库页）===
   const vt=(q("#nsk-view")||{}).textContent||"";
   ok("内联「装备制造 · 总装船坞」标题已移除", !/装备制造 · 总装船坞/.test(vt));
-  ok("仍保留「已存装备」库存块", /已存装备/.test(vt));
+  ok("舰基页已无「已存装备」库存块", !/已存装备/.test(vt));
 
   ok("全程无未捕获错误", ERRS.length===0, ERRS.slice(0,2).join(" | ")||"无");
 

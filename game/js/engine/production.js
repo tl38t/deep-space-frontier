@@ -717,7 +717,8 @@
           const w = Base.stationWorker(state, "build");
           if (w) {
             // 进化改造的经验基数取它自己的施工秒数；造舱段仍按该舱段的建造时长。
-            const xpBase = isEvo ? (it.dur || 1800) : (def ? Data.Ships.moduleBuildTime(it.moduleType) : 45);
+            // 2026-12-12：舱段落档 5/8/12/15 分，兜底同步为 300s（旧 45 已作废）。
+            const xpBase = isEvo ? (it.dur || 1800) : (def ? Data.Ships.moduleBuildTime(it.moduleType) : 300);
             const meMul = (MEq && MEq.xpMultOfMember) ? MEq.xpMultOfMember(state, w.member, w.skill) : 1;
             Sx.grantBatchXp(state, w.member, w.skill, xpBase * 0.35 * meMul);
           }

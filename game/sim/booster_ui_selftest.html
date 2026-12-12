@@ -4,11 +4,11 @@
 <pre id="log">running...</pre>
 <iframe id="fr" style="width:1240px;height:1000px;border:1px solid #ccc"></iframe>
 <script>
-// 增强剂（增幅剂）UI 真机自测（2026-11-02）
-// 覆盖：舰基页签存在 / 反应实验室区块 / 16 槽元素 / 8 分组标题 /
-//       制造按钮（蓝图+买得起）点击 → 反应实验室产出（队列+1 或 原料已扣 或 瓶身已入库）/
-//       装载选择器开/关 / 兼容瓶身列出 / 装载（equip）落库 + 库存-1 + UI 反映 /
-//       卸下（unequip）落库 + UI 回到空槽 / 全程无未捕获错误
+// 增强剂（增幅剂）UI 真机自测（2026-11-02，2026-12-12 改）
+// 覆盖：舰基页签存在 / 反应实验室舱段卡片 / 舰基页**已无**增强剂总览面板（12-12 删除）/
+//       舱段工作台内的增幅剂组条（2 槽 + 0/2 计数）/ 装载选择器开/关 / 兼容瓶身列出 /
+//       装载（equip）落库 + 库存-1 + 工作台内 UI 就地重画 / 卸下（unequip）落库 + 回空槽 /
+//       全程无未捕获错误
 // 注：Core.load() 返回 localStorage 反序列化副本（非游戏实时 state），故每次点击后
 //     等一次 5s 自动存档把实时 state 刷入 localStorage，再用 Core.load() 读真实结果。
 const out=[]; let PASS=0, FAIL=0;
@@ -75,16 +75,19 @@ let BACKUP=null, KEY=null;
   const baseTab=D().querySelector('[data-act="tab:base"]');
   ok("存在「舰基」页签", !!baseTab);
   if(baseTab) baseTab.click();
-  const panelShown=await until(()=>D().querySelector(".booster-grid"),15000);
-  ok("舰基页已渲染增强剂面板", panelShown);
+  const baseReady=await until(()=>D().querySelector('[data-act="baseinfo:booster"]'),15000);
+  ok("舰基页已渲染（反应实验室舱段卡片在）", baseReady);
 
-  // 渲染结构断言（2026-11-03：内联「增幅剂制造」整段迁入舱段工作台，这里只剩 16 槽装载）
-  ok("只保留装载区块（1 个 .booster-sec）", D().querySelectorAll(".booster-sec").length===1, D().querySelectorAll(".booster-sec").length+" 个 .booster-sec");
-  ok("16 个槽位元素", D().querySelectorAll(".booster-slot").length===16, D().querySelectorAll(".booster-slot").length+" 个");
-  ok("8 个分组标题", D().querySelectorAll(".booster-group-head").length===8, D().querySelectorAll(".booster-group-head").length+" 个");
-  ok("反应实验室标题存在", /反应实验室/.test(D().querySelector("#nsk-view").textContent));
-  ok("装载选择器弹窗元素存在", !!D().querySelector("#nsk-booster-picker"));
-  ok("瓶身库存区存在", /瓶身库存/.test(D().querySelector("#nsk-view").textContent));
+  // 2026-12-12：舰基页增强剂总览面板已按用户决策删除 —— 槽位改按情境分散：
+  // 常驻组在「冶炼 / 舰船工程 / 装备制造 / 增幅剂制造」舱段工作台，按需组在天体/据点派遣浮层。
+  // 本自测相应改为断言「舰基页无面板」+「工作台内有对应组」。
+  ok("舰基页不再有增强剂面板（.booster-grid 0 个）", D().querySelectorAll(".booster-grid").length===0, D().querySelectorAll(".booster-grid").length+" 个");
+  ok("舰基页不再有槽块（.booster-sec / .booster-slot 均 0）",
+    D().querySelectorAll(".booster-sec").length===0 && D().querySelectorAll(".booster-slot").length===0,
+    D().querySelectorAll(".booster-sec").length+" / "+D().querySelectorAll(".booster-slot").length);
+  ok("舰基页不再有分组标题（.booster-group-head 0 个）", D().querySelectorAll(".booster-group-head").length===0);
+  ok("舰基页不再有瓶身库存清单", !/瓶身库存/.test(D().querySelector("#nsk-view").textContent));
+  ok("装载选择器弹窗元素存在（body 级静态节点）", !!D().querySelector("#nsk-booster-picker"));
 
   // 制造入口：内联按钮已删除，唯一入口是「反应实验室」舱段卡片 → 舱段工作台
   ok("舰基页不再有内联制造按钮", D().querySelectorAll('[data-act^="booster:craft:"]').length===0,
@@ -98,33 +101,40 @@ let BACKUP=null, KEY=null;
     D().querySelectorAll(".wb-overlay.active .wb-recipe").length+" 张");
   const capEl=D().querySelector(".wb-overlay.active .wb-cap");
   ok("工作台有「可产批数」提示", !!capEl && /最多|材料不足|选择配方/.test(capEl.textContent||""), capEl?capEl.textContent:"无");
-  const wbX=D().querySelector('.wb-overlay.active [data-act="workbench:close"]');
-  if(wbX) wbX.click();
-  await wait(300);
-  ok("关闭工作台回到舰基页", !D().querySelector(".wb-overlay.active"));
 
-  // 选择器开/关测试
-  const loadBtn=D().querySelector('[data-act^="booster:load:"]');
-  ok("存在「装载/替换」按钮", !!loadBtn);
+  // 舱段内的增强剂条：增幅剂制造组 = boosterSpeed + boosterYield 两槽
+  const strip=D().querySelector('.wb-overlay.active .bst[data-bslot-group="booster"]');
+  ok("工作台内出现增强剂条（data-bslot-group=booster）", !!strip);
+  ok("该条有 2 个槽位", strip?strip.querySelectorAll(".booster-slot").length===2:-1, (strip?strip.querySelectorAll(".booster-slot").length:"无")+" 个");
+  ok("条标题含「增幅剂制造」", strip?/增幅剂制造/.test(strip.textContent||""):false);
+  ok("条计数为 0/2（初始空槽）", strip?/0\/2/.test((strip.querySelector(".bst-n")||{}).textContent||""):false,
+    strip?((strip.querySelector(".bst-n")||{}).textContent||"无"):"无");
+
+  // 选择器开/关测试（工作台内）
+  const loadBtn=strip?strip.querySelector('[data-act^="booster:load:"]'):null;
+  ok("条内有「装载」按钮", !!loadBtn);
   if(loadBtn){ loadBtn.click(); await wait(300); }
   ok("点装载后选择器弹窗打开", !!D().querySelector("#nsk-booster-picker.active"));
-  ok("选择器内有可装载瓶身或空提示", !!D().querySelector("#bp-list .bp-item") || !!D().querySelector("#bp-list") && /没有可用/.test(D().querySelector("#bp-list").textContent));
+  const bpListEl=D().querySelector("#bp-list");
+  ok("选择器内有可装载瓶身或空提示", !!D().querySelector("#bp-list .bp-item") || (!!bpListEl && /没有可用/.test(bpListEl.textContent||"")));
   const cancel=D().querySelector("#bp-cancel"); if(cancel) cancel.click();
   await wait(200);
   ok("取消后选择器关闭", !D().querySelector("#nsk-booster-picker.active"));
 
-  // equip 真操作：找一个兼容的 slot + item
+  // equip 真操作：只在增幅剂组的两槽里找兼容瓶身
+  const TEST_SLOTS=["boosterSpeed","boosterYield"];
   let target=null;
   const stNow=W().NSK.Core.load();
-  for(const slot of W().BOOSTER_SLOTS){
+  for(const slot of TEST_SLOTS){
     for(const id in W().BOOSTER_ITEMS){
       if(B.canEquip(stNow, slot, id).ok){ target={slot,id}; break; }
     }
     if(target) break;
   }
-  ok("找到一个可装载的 槽+瓶身", !!target, target?(target.slot+"/"+target.id):"无");
+  ok("找到一个可装进增幅剂组的 槽+瓶身", !!target, target?(target.slot+"/"+target.id):"无");
   if(target){
-    const slotEl=D().querySelector('[data-act="booster:load:'+target.slot+'"]');
+    const slotEl=D().querySelector('.wb-overlay.active [data-act="booster:load:'+target.slot+'"]');
+    ok("工作台内有该槽的装载按钮", !!slotEl);
     if(slotEl){ slotEl.click(); await wait(300); }
     const eqBtn=D().querySelector('[data-act="booster:equip:'+target.slot+':'+target.id+'"]');
     ok("选择器列出该兼容瓶身", !!eqBtn);
@@ -136,17 +146,24 @@ let BACKUP=null, KEY=null;
     ok("装载后 state.boosters.active[slot] 已写入（刷盘后）", !!act && act.itemId===itemId, act?act.itemId:"无");
     const invAfter2=(stE.res[itemId])||0;
     ok("装载后瓶身库存 -1（刷盘后）", invAfter2===invBefore2-1, invBefore2+"→"+invAfter2);
-    ok("UI 该槽出现「卸下」按钮（已装载）", !!D().querySelector('[data-act="booster:unequip:'+target.slot+'"]'));
-    ok("UI 该槽不再是 .empty", !D().querySelector('.booster-slot.empty [data-act="booster:load:'+target.slot+'"]'));
+    // 装载后靠 refreshBoosterBlocks() 就地重画（不整页重绘）→ 工作台内槽位应立即反映
+    ok("UI 该槽出现「卸下」按钮（已装载）", !!D().querySelector('.wb-overlay.active [data-act="booster:unequip:'+target.slot+'"]'));
+    ok("UI 该槽不再是空态", !D().querySelector('.wb-overlay.active .booster-slot.empty [data-act="booster:load:'+target.slot+'"]'));
 
     // unequip 真操作
-    const unBtn=D().querySelector('[data-act="booster:unequip:'+target.slot+'"]');
+    const unBtn=D().querySelector('.wb-overlay.active [data-act="booster:unequip:'+target.slot+'"]');
     ok("找到「卸下」按钮", !!unBtn);
     if(unBtn){ unBtn.click(); }
     const stU=await flushRead();
     ok("卸下后 state.boosters.active[slot] 清除（刷盘后）", !(stU.boosters && stU.boosters.active && stU.boosters.active[target.slot]));
-    ok("卸下后 UI 回到「装载」空槽", !!D().querySelector('.booster-slot.empty [data-act="booster:load:'+target.slot+'"]'));
+    ok("卸下后 UI 回到空槽", !!D().querySelector('.wb-overlay.active .booster-slot.empty [data-act="booster:load:'+target.slot+'"]'));
   }
+
+  // 关工作台
+  const wbX=D().querySelector('.wb-overlay.active [data-act="workbench:close"]');
+  if(wbX) wbX.click();
+  await wait(300);
+  ok("关闭工作台回到舰基页", !D().querySelector(".wb-overlay.active"));
 
   // 全程无未捕获错误
   ok("全程无未捕获错误", ERRS.length===0, ERRS.slice(0,3).join(" | ")||"无");

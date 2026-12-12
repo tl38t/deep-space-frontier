@@ -6,7 +6,7 @@
 //
 // 设计要点：
 //   · 实例表放独立顶层字段 state.equipInstances，**不塞进 state.equipment**——
-//     后者是平铺计数库存，被 UI 用 Object.entries 遍历（app.js 已存装备面板），
+//     后者是平铺计数库存，被 UI 用 Object.entries 遍历（仓库页「装备」段，app.js），
 //     塞入 instances 键会产生 [object Object] ×NaN 的幽灵条目。
 //   · uid 格式 eq_<N>（1 代同款），由 state.nextEquipUid 确定性分配。
 //   · 存档形态：normalize 迁移后所有 fitted 元素都是 uid（完全式）。

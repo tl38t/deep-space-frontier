@@ -100,14 +100,20 @@
 
   // ---- 9 探针（材料键已按 display-names 冻结映射纠正）----
   // craft 字段仅基础/势力探针有：复原/深层探针只从稀有池掉，不可制造。
-  // credits 成本 = 1 代 economyCostISK ÷46（提议换算，与货柜战利品同锚点）。
+  // credits 成本 = 1 代 economyCostISK ÷46（提议换算，与货柜战利品同锚点）× 统一标定系数。
+  // ★ 2026-12-12 探针定价整体标定：全部可制造探针星币成本 ×PROBE_CREDITS_SCALE（=20，等比例放大）。
+  //   锚点：标准探针 I（1 代 250 ISK）→ 100 星币/批（20 支，5 星币/支），用户指定值。
+  //   原 ÷46 换算下 1 级探针仅 5 星币/批，被单独抬到 100 后会高于 35 级强化 II（33/批）⇒ 等级阶梯倒挂；
+  //   改为整条线同乘一个系数，阶梯与「成本占该 band 每周期收益的比例」全部保持原样。
+  //   ⚠️ 只作用 craft.credits（可制造探针）；复原/深层探针无可制造配方，不受影响。
+  const PROBE_CREDITS_SCALE = 20;
   const PROBES = Object.freeze([
-    { id:"core_probe_i",         name:"标准考古探针 I",      level:1,  scanBonus:0,  cycleReduction:0,    craft:{ batch:20, time:15, credits:isk(250),   cost:{ fe_alloy:40 } } },
-    { id:"enhanced_probe_ii",    name:"强化考古探针 II",     level:35, scanBonus:10, cycleReduction:0,    craft:{ batch:20, time:35, credits:isk(1500),  cost:{ fe_alloy:200, mx_alloy:60 } } },
-    { id:"deep_probe_iii",       name:"深空考古探针 III",    level:70, scanBonus:20, cycleReduction:0,    craft:{ batch:20, time:75, credits:isk(7800),  cost:{ fe_alloy:600, px_alloy:10, rb_moon:3 } } },
-    { id:"faction_probe_i",      name:"苍穹劫团考古探针·掠空型", level:1,  scanBonus:0,  cycleReduction:0.05, craft:{ batch:20, time:15, credits:isk(1200),  cost:{ fe_alloy:40 }, repCost:{ angel:60 },  repId:"angel" } },
-    { id:"faction_probe_ii",     name:"赤誓教团考古探针·血誓型", level:35, scanBonus:10, cycleReduction:0.10, craft:{ batch:20, time:35, credits:isk(6800),  cost:{ fe_alloy:200, mx_alloy:60 }, repCost:{ blood:60 },  repId:"blood" } },
-    { id:"faction_probe_iii",    name:"静默集群考古探针·同化型", level:70, scanBonus:20, cycleReduction:0.15, craft:{ batch:20, time:75, credits:isk(32000), cost:{ fe_alloy:600, px_alloy:10, rb_moon:3 }, repCost:{ sansha:60 }, repId:"sansha" } },
+    { id:"core_probe_i",         name:"标准考古探针 I",      level:1,  scanBonus:0,  cycleReduction:0,    craft:{ batch:20, time:15, credits:isk(250)  * PROBE_CREDITS_SCALE, cost:{ fe_alloy:40 } } },
+    { id:"enhanced_probe_ii",    name:"强化考古探针 II",     level:35, scanBonus:10, cycleReduction:0,    craft:{ batch:20, time:35, credits:isk(1500) * PROBE_CREDITS_SCALE, cost:{ fe_alloy:200, mx_alloy:60 } } },
+    { id:"deep_probe_iii",       name:"深空考古探针 III",    level:70, scanBonus:20, cycleReduction:0,    craft:{ batch:20, time:75, credits:isk(7800) * PROBE_CREDITS_SCALE, cost:{ fe_alloy:600, px_alloy:10, rb_moon:3 } } },
+    { id:"faction_probe_i",      name:"苍穹劫团考古探针·掠空型", level:1,  scanBonus:0,  cycleReduction:0.05, craft:{ batch:20, time:15, credits:isk(1200) * PROBE_CREDITS_SCALE, cost:{ fe_alloy:40 }, repCost:{ angel:60 },  repId:"angel" } },
+    { id:"faction_probe_ii",     name:"赤誓教团考古探针·血誓型", level:35, scanBonus:10, cycleReduction:0.10, craft:{ batch:20, time:35, credits:isk(6800) * PROBE_CREDITS_SCALE, cost:{ fe_alloy:200, mx_alloy:60 }, repCost:{ blood:60 },  repId:"blood" } },
+    { id:"faction_probe_iii",    name:"静默集群考古探针·同化型", level:70, scanBonus:20, cycleReduction:0.15, craft:{ batch:20, time:75, credits:isk(32000)* PROBE_CREDITS_SCALE, cost:{ fe_alloy:600, px_alloy:10, rb_moon:3 }, repCost:{ sansha:60 }, repId:"sansha" } },
     { id:"restored_probe_ii",       name:"复原强化考古探针 II",  level:15, scanBonus:15, cycleReduction:0 },
     { id:"restored_deep_probe_iii", name:"复原深空考古探针 III", level:35, scanBonus:30, cycleReduction:0 },
     { id:"deep_probe_iv",           name:"深层先驱遗迹探针 IV",  level:80, scanBonus:35, cycleReduction:0.20 },

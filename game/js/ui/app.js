@@ -104,6 +104,13 @@
   const MAP_SCALE_MAX = 6;
   let mapDrag = null;
   let suppressClickUntil = 0;
+  // 星系视图缩放/平移（2026-12-12）：手机端天体名 9px 根本看不清，需要能放大。
+  // 与星图同一套路 —— 改 SVG viewBox（矢量重绘、文字始终清晰），不用 CSS transform（会位图化发虚）。
+  // 状态跨 1Hz 重绘保持（渲染时直接写进 viewBox）；换星系（node.id 变）自动复位到 1×。
+  let sysView = { node: null, scale: 1, cx: 200, cy: 200 };
+  let sysBase = { x: 0, y: 0, w: 400, h: 400 };   // 当前星系的原始 viewBox（未缩放，含外扩 vbPad）
+  const SYS_SCALE_MIN = 1;
+  const SYS_SCALE_MAX = 5;
   let _starSig = "";        // 星图视图指纹（避免 207 节点每 1Hz 全量重建 SVG）
   let _starCache = "";
   let _nodeTips = {};       // 节点悬停信息（nodeId -> HTML），随星图重建一起刷新
@@ -668,6 +675,75 @@
     return out;
   }
 
+  // ---------- 星系视图缩放（2026-12-12）----------
+  // 缩放 = 用户坐标系里的窗口：底图 sysBase 固定，可见区 = sysBase.w/scale × sysBase.h/scale，
+  // 中心 (sysView.cx, sysView.cy) 必须落在底图内 → 放大后视野不会被拖到星图外面去。
+  function sysBoxStr() {
+    const s = Math.max(SYS_SCALE_MIN, Math.min(SYS_SCALE_MAX, sysView.scale || 1));
+    let w = sysBase.w / s, h = sysBase.h / s;
+    if (w > sysBase.w) w = sysBase.w;
+    if (h > sysBase.h) h = sysBase.h;
+    let cx = Math.min(sysBase.x + sysBase.w - w / 2, Math.max(sysBase.x + w / 2, sysView.cx));
+    let cy = Math.min(sysBase.y + sysBase.h - h / 2, Math.max(sysBase.y + h / 2, sysView.cy));
+    sysView.cx = cx; sysView.cy = cy;    // 回写：越界后不再累积，缩回时不会突然跳位
+    return (cx - w / 2).toFixed(2) + " " + (cy - h / 2).toFixed(2) + " " + w.toFixed(2) + " " + h.toFixed(2);
+  }
+  // 屏幕坐标 → 用户坐标的换算系数（preserveAspectRatio="xMidYMid meet"：等比缩放 + 居中留边）
+  function sysScreenK(svg) {
+    const r = svg.getBoundingClientRect();
+    const w = sysBase.w / Math.max(SYS_SCALE_MIN, sysView.scale || 1);
+    const h = sysBase.h / Math.max(SYS_SCALE_MIN, sysView.scale || 1);
+    const k = Math.min(r.width / w, r.height / h) || 1;
+    return { r: r, k: k, w: w, h: h, offX: (r.width - w * k) / 2, offY: (r.height - h * k) / 2 };
+  }
+  // 以某个屏幕点为不动点缩放（双指：两指中点；滚轮：鼠标位置；按钮：图中心）
+  function sysZoomTo(next, clientX, clientY) {
+    const svg = $view.querySelector(".sys-svg");
+    if (!svg) return;
+    const s0 = Math.max(SYS_SCALE_MIN, Math.min(SYS_SCALE_MAX, sysView.scale || 1));
+    const s1 = Math.max(SYS_SCALE_MIN, Math.min(SYS_SCALE_MAX, next));
+    if (Math.abs(s1 - s0) < 1e-3) { applySysTransform(); return; }
+    const m = sysScreenK(svg);
+    if (!m.r.width || !m.r.height) { sysView.scale = s1; applySysTransform(); return; }
+    const x0 = sysView.cx - m.w / 2, y0 = sysView.cy - m.h / 2;
+    const px = (clientX == null) ? m.r.left + m.r.width / 2 : clientX;
+    const py = (clientY == null) ? m.r.top + m.r.height / 2 : clientY;
+    const ux = x0 + (px - m.r.left - m.offX) / m.k;      // 不动点（用户坐标）
+    const uy = y0 + (py - m.r.top - m.offY) / m.k;
+    const kx = m.w > 0 ? (ux - x0) / m.w : 0.5;          // 不动点在视窗内的相对位置，缩放前后保持不变
+    const ky = m.h > 0 ? (uy - y0) / m.h : 0.5;
+    const w1 = sysBase.w / s1, h1 = sysBase.h / s1;
+    sysView.scale = s1;
+    sysView.cx = (ux - kx * w1) + w1 / 2;
+    sysView.cy = (uy - ky * h1) + h1 / 2;
+    applySysTransform();
+  }
+  // 按屏幕位移平移（放大后单指拖动）
+  function sysPanBy(dxScreen, dyScreen) {
+    if (!dxScreen && !dyScreen) return;
+    const svg = $view.querySelector(".sys-svg");
+    if (!svg) return;
+    const m = sysScreenK(svg);
+    sysView.cx -= dxScreen / m.k;
+    sysView.cy -= dyScreen / m.k;
+    applySysTransform();
+  }
+  // 就地更新（不整页重绘）：viewBox + .zoomed 类 + 按钮可用性
+  function applySysTransform() {
+    const svg = $view.querySelector(".sys-svg");
+    if (!svg) return;
+    svg.setAttribute("viewBox", sysBoxStr());
+    svg.classList.toggle("zoomed", sysView.scale > 1.001);
+    const zin = $view.querySelector('.sys-zoom [data-act="sysZoom:in"]');
+    const zout = $view.querySelector('.sys-zoom [data-act="sysZoom:out"]');
+    const zrst = $view.querySelector('.sys-zoom [data-act="sysZoom:reset"]');
+    if (zin) zin.disabled = sysView.scale >= SYS_SCALE_MAX - 1e-3;
+    if (zout) zout.disabled = sysView.scale <= SYS_SCALE_MIN + 1e-3;
+    if (zrst) zrst.disabled = sysView.scale <= SYS_SCALE_MIN + 1e-3;
+    const zlv = $view.querySelector(".sys-zoom-lv");
+    if (zlv) zlv.textContent = (Math.round(sysView.scale * 100) / 100) + "×";
+  }
+
   function viewSystem() {
     // 由 body id 派生的确定性伪随机（保证碎石带每次渲染一致、可复现）
     function beltRng(id) {
@@ -687,14 +763,142 @@
     // 标签点击热区：`.sys-label` 是 pointer-events:none 的（避免文字挡住天体），
     // 真实点击会穿透到 SVG 画布 → 「点小行星带的名字」完全没反应。
     // 方案：在文字下方垫一块透明 rect，命中后冒泡到父级 <g data-act>，文字仍不拦截别的天体。
-    function labelHitRect(name, cx, baselineY, fontSize) {
+    // ⚠️ 2026-12-12：标签不再恒居中（见 layoutSysLabels），热区必须跟着 anchor 走。
+    function labelHitRect(name, cx, baselineY, anchor, fontSize) {
       const fs = fontSize || 9;
       const txt = String(name || "");
       const w = Math.max(fs * 2.6, txt.length * fs * 1.02 + fs * 1.4);
       const h = fs * 1.9;
-      return '<rect class="hit-rect" x="' + (cx - w / 2).toFixed(1) + '" y="' + (baselineY - h * 0.78).toFixed(1) +
+      const x0 = anchor === "middle" ? cx - w / 2 : anchor === "end" ? cx - w : cx;
+      return '<rect class="hit-rect" x="' + x0.toFixed(1) + '" y="' + (baselineY - h * 0.78).toFixed(1) +
         '" width="' + w.toFixed(1) + '" height="' + h.toFixed(1) + '" fill="transparent"/>';
     }
+    // 星系图标签避让（2026-12-12 实装）
+    // 原实现：名字用固定偏移硬贴 —— 行星正下方 +13、气云 +18、月岩区 +(size+14)、星带写死在环顶 x=200。
+    // 谁都不看谁，相邻天体挤到同侧时名字就叠成一坨；实测全图 207 个星系里 51 个有互压（60 对），
+    // 且长名字还会被画布裁掉（vbPad 只按轨道+半径算，不知道名字有多宽）。
+    // 现在：把名字当 9px 文字盒，先占位（天体圆盘 + 在岗徽章 + 主星名），
+    //      再按「径向朝外 → 偏 ±15° → ±30° … → 反向 180°」×「近 4 / 中 12 / 远 20」找不撞的方位；
+    //      实在没位可用时按「压字面积 × 3 + 出界像素 × 60」打分取最轻的一档。
+    // 结果：51/207 → 0/207，0 处出界、0 处压到别的天体。纯几何、不消耗随机数、同星系每次渲染一致。
+    const SYS_LABEL_FS = 9;
+    const SYS_KIND_ORDER = { planet: 0, moon: 1, gas: 2, station: 3, derelict: 4, belt: 5, star: 9 };
+    const SYS_OFFS = [0, 15, -15, 30, -30, 45, -45, 60, -60, 80, -80, 100, -100, 125, -125, 155, -155, 180];
+    const SYS_GAPS = [4, 12, 20];
+    // 文字量宽：CJK 按全宽，数字/拉丁按 0.56 宽，间隔点/空格按 0.5
+    function sysLabelAdv(name) {
+      let w = 0;
+      for (const ch of String(name || "")) {
+        w += /[\u2E80-\u9FFF\uFF00-\uFFEF]/.test(ch) ? SYS_LABEL_FS
+          : (ch === "·" || ch === " " ? SYS_LABEL_FS * 0.5 : SYS_LABEL_FS * 0.56);
+      }
+      return w;
+    }
+    function sysLabelBox(anchor, px, py, w) {
+      const x0 = anchor === "middle" ? px - w / 2 : anchor === "end" ? px - w : px;
+      return { x0: x0, x1: x0 + w, y0: py - SYS_LABEL_FS * 0.78, y1: py + SYS_LABEL_FS * 0.22 };
+    }
+    function sysAnchorOf(c) { return c > 0.34 ? "start" : c < -0.34 ? "end" : "middle"; }
+    function sysBoxHit(a, b) {
+      return (Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0) > 0.5) && (Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0) > 0.5);
+    }
+    function sysBoxArea(a, b) {
+      const ox = Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0);
+      const oy = Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0);
+      return (ox > 0 && oy > 0) ? ox * oy : 0;
+    }
+    // 天体几何：位置 + 视觉半径（与下面各分支的绘制尺寸严格一致）
+    function sysGeom(b) {
+      const a = (b.ang || 0) * Math.PI / 180;
+      const x = b.kind === "star" ? 200 : 200 + (b.orbit || 0) * Math.cos(a);
+      const y = b.kind === "star" ? 200 : 200 + (b.orbit || 0) * Math.sin(a);
+      const r = b.kind === "gas" ? Math.min(60, b.size * 2.65) / 2
+        : b.kind === "derelict" ? 18
+        : b.kind === "moon" ? (b.size || 6) + 5
+        : b.size;
+      return { x: x, y: y, r: r };
+    }
+    // 在岗徽章占位（26×13，方位与 workerBadge() 的实参一一对应；没人时不存在就不占位）
+    function sysBadgeBox(nodeId, b) {
+      if (!bodyWorkers(nodeId, b.id).length) return null;
+      const g = sysGeom(b);
+      let bx, by;
+      if (b.kind === "belt") { bx = 200; by = 200 - b.orbit - Math.max(8, (b.size || 0) * 0.6) - 17; }
+      else if (b.kind === "gas") { bx = g.x; by = g.y + b.size + 35; }
+      else if (b.kind === "derelict") { bx = g.x; by = g.y - 21; }
+      else if (b.kind === "moon") { bx = g.x; by = g.y - (b.size || 6) - 4; }
+      else { bx = g.x; by = g.y - b.size - 3; }
+      return { x0: bx - 13, x1: bx + 13, y0: by - 13, y1: by };
+    }
+    // 求解：返回 body.id -> { px, py, anchor, w }（px/py 为 SVG 绝对坐标，基线对齐 <text> 的 y）
+    function layoutSysLabels(node, list, pad) {
+      const nodeId = node.id;
+      const vx0 = -pad + 2, vy0 = -pad + 2, vx1 = 400 + pad - 2, vy1 = 400 + pad - 2;
+      const blocked = [];
+      const res = Object.create(null);
+      const star = list.find(b => b.kind === "star");
+      for (const b of list) {
+        if (b.kind !== "belt") {
+          const g = sysGeom(b);
+          blocked.push({ x0: g.x - g.r - 2, x1: g.x + g.r + 2, y0: g.y - g.r - 2, y1: g.y + g.r + 2 });
+        }
+        const bd = sysBadgeBox(nodeId, b);
+        if (bd) blocked.push(bd);
+      }
+      // 海盗据点锚点也先占位：它在四角择最空，位置只由 bodies 决定，
+      // 若不提前挡住，标签挪进那个角就会踩「锚点不压任何天体标签」的断言。
+      const rg = raidAnchorGeom(node, list);
+      if (rg) blocked.push({ x0: rg.cx - rg.w / 2 - 3, x1: Math.max(rg.cx + rg.w / 2, rg.textEnd) + 3, y0: rg.cy - rg.h / 2 - 3, y1: rg.cy + rg.h / 2 + 3 });
+      // 主星名固定正下方，先占位（它是最稳的视觉锚点，不参与挪位）
+      if (star) {
+        const w = sysLabelAdv(star.name) + 2, py = 200 + star.size + 13;
+        blocked.push(sysLabelBox("middle", 200, py, w));
+        res[star.id] = { px: 200, py: py, anchor: "middle", w: w };
+      }
+      const order = list.filter(b => b.kind !== "star")
+        .sort((a, b) => (SYS_KIND_ORDER[a.kind] || 5) - (SYS_KIND_ORDER[b.kind] || 5) || String(a.id).localeCompare(String(b.id)));
+      for (const b of order) {
+        const w = sysLabelAdv(b.name) + 2;
+        const a0 = (b.ang || 0) * Math.PI / 180;
+        const g0 = sysGeom(b);
+        let best = null, bestScore = Infinity;
+        const tryCand = function (px, py, anchor) {
+          const box = sysLabelBox(anchor, px, py, w);
+          // 判定时各边多留 1px：SYSLABEL 量宽是估算（真实字形略宽），贴边会「看起来压住」。
+          const t = { x0: box.x0 - 1, x1: box.x1 + 1, y0: box.y0 - 1, y1: box.y1 + 1 };
+          const ov = Math.max(0, vx0 - t.x0, t.x1 - vx1, vy0 - t.y0, t.y1 - vy1);
+          let area = 0;
+          for (const r of blocked) if (sysBoxHit(t, r)) area += sysBoxArea(t, r);
+          const score = area * 3 + ov * 60;
+          if (score < bestScore) { bestScore = score; best = { px: px, py: py, anchor: anchor, w: w }; }
+          return score === 0;
+        };
+        if (b.kind === "belt") {
+          const halfW = Math.max(8, (b.size || 0) * 0.6);
+          const d = b.orbit + halfW + 8;
+          const ring = [-90, -110, -70, -130, -50, -150, -30, 180, 0, 30, 150, 50, 90, 110, 70];
+          for (const deg of ring) {
+            const a = deg * Math.PI / 180, c = Math.cos(a), s = Math.sin(a);
+            const anchor = sysAnchorOf(c);
+            if (tryCand(200 + c * d, 200 + s * d + (anchor === "middle" && s > 0 ? 3 : 0), anchor)) break;
+          }
+        } else {
+          let done = false;
+          for (const da of SYS_OFFS) {
+            for (const gap of SYS_GAPS) {
+              const a = a0 + da * Math.PI / 180, c = Math.cos(a), s = Math.sin(a);
+              const dist = g0.r + gap + 4.5;
+              if (tryCand(g0.x + c * dist, g0.y + s * dist + 3, sysAnchorOf(c))) { done = true; break; }
+            }
+            if (done) break;
+          }
+        }
+        blocked.push(sysLabelBox(best.anchor, best.px, best.py, w));
+        res[b.id] = best;
+      }
+      return res;
+    }
+
     // 天体在岗徽章：形如「⛏2」，hover 出名单（手机端看下面的卡片名单）。
     function workerBadge(cx, y, workers) {
       if (!workers || !workers.length) return "";
@@ -721,10 +925,18 @@
     const homeTag = atHome
       ? '<span class="sys-home here">母舰所在 · ' + esc(homeName) + "</span>"
       : '<span class="sys-home" data-act="sysHome" title="跳回母舰所在星系">母舰所在 · ' + esc(homeName) + " ›</span>";
+    // 缩放按钮（2026-12-12 从画布浮层搬到这里）：做过三版浮层——右上角压到海盗据点底板、
+    // 右侧垂直居中压到右侧天体的名字、右下角在桌面端被贴底栏吃掉半截。
+    // 画布上任何固定位置都会盖住东西；放进右栏面板行则永远零遮挡，也顺手露出当前倍率。
     const systemSelectPanel = '<div class="panel map-hint"><span class="dim">选择星系</span>' +
       '<select class="sys-sel">' + opts + "</select>" +
       homeTag +
-      '<span class="dim">' + (node.discovered ? "已探明" : "未探明") + "</span></div>";
+      '<span class="dim">' + (node.discovered ? "已探明" : "未探明") + "</span>" +
+      '<span class="sys-zoom"><span class="dim">缩放</span>' +
+      '<button class="sz" data-act="sysZoom:in" title="放大"' + (sysView.scale >= SYS_SCALE_MAX - 1e-3 ? " disabled" : "") + '>＋</button>' +
+      '<button class="sz" data-act="sysZoom:out" title="缩小"' + (sysView.scale <= SYS_SCALE_MIN + 1e-3 ? " disabled" : "") + '>－</button>' +
+      '<button class="sz sz-reset" data-act="sysZoom:reset" title="复位"' + (sysView.scale <= SYS_SCALE_MIN + 1e-3 ? " disabled" : "") + '>复位</button>' +
+      '<span class="tag sys-zoom-lv">' + (Math.round((sysView.scale || 1) * 100) / 100) + "×</span></span></div>";
     let systemRegionPanel = "";
     // 当前星域威胁（EVE 式安全等级分档 + 主导海盗）——星带/死亡空间风险总览
     const _reg = (state.starMap.regions || []).find(r => r.id === node.region) || null;
@@ -760,9 +972,18 @@
     }
     vbPad = Math.ceil(vbPad);
     const vb = (-vbPad) + " " + (-vbPad) + " " + (400 + vbPad * 2) + " " + (400 + vbPad * 2);
+    // 名字避让求一次解，下面所有分支都从这张表取坐标（不再各写各的固定偏移）
+    const sysLabels = layoutSysLabels(node, bodies, vbPad);
+
+    // 缩放态：换星系复位（各星系轨道不同，沿用上个星系的中心没意义）
+    if (sysView.node !== node.id) { sysView.node = node.id; sysView.scale = 1; sysView.cx = 200; sysView.cy = 200; }
+    sysBase = { x: -vbPad, y: -vbPad, w: 400 + vbPad * 2, h: 400 + vbPad * 2 };
+    const sysVB = sysBoxStr();
 
     // 主区：放大的星系图；右栏集中显示在岗成员与战斗据点情报。
-    html += '<div class="system-layout"><div class="system-main"><div class="system-wrap"><svg class="sys-svg" viewBox="' + vb + '" preserveAspectRatio="xMidYMid meet">';
+    // .sys-canvas 是画布定位盒（宽度规则与原来的 .sys-svg 完全等价；缩放按钮已搬到右栏，这里只留盒子）。
+    html += '<div class="system-layout"><div class="system-main"><div class="system-wrap"><div class="sys-canvas">'
+      + '<svg class="sys-svg' + (sysView.scale > 1.001 ? " zoomed" : "") + '" viewBox="' + sysVB + '" preserveAspectRatio="xMidYMid meet">';
     for (const b of bodies) if (b.orbit > 0) html += '<circle cx="200" cy="200" r="' + b.orbit + '" class="orbit"/>';
     for (const b of bodies) {
       const col = kindColor(b.kind);
@@ -793,14 +1014,15 @@
             peb += '<circle class="belt-dust" cx="' + dx.toFixed(1) + '" cy="' + dy.toFixed(1) + '" r="' + (0.35 + br0() * 0.55).toFixed(1) + '"/>';
           }
         }
+        const bl = sysLabels[b.id] || { px: 200, py: 200 - b.orbit - halfW - 4, anchor: "middle" };
         html += '<g class="sys-body belt click"' + act0 + '>'
           + '<circle class="belt-hit" cx="200" cy="200" r="' + b.orbit + '" fill="none" stroke="transparent" stroke-width="' + (halfW * 2 + 26) + '"/>'
           + '<circle class="belt-mass" cx="200" cy="200" r="' + b.orbit + '" fill="none" stroke="' + col + '" stroke-width="' + (halfW * 1.55).toFixed(1) + '"/>'
           + '<circle class="belt-lane" cx="200" cy="200" r="' + b.orbit + '" fill="none" stroke="' + col + '" stroke-width="1"/>'
           + peb
-          + labelHitRect(b.name, 200, 200 - b.orbit - halfW - 4)
+          + labelHitRect(b.name, bl.px, bl.py, bl.anchor)
           + workerBadge(200, 200 - b.orbit - halfW - 17, bodyWorkers(node.id, b.id))
-          + '<text class="sys-label" x="200" y="' + (200 - b.orbit - halfW - 4) + '" text-anchor="middle">' + esc(b.name) + "</text></g>";
+          + '<text class="sys-label" x="' + bl.px.toFixed(1) + '" y="' + bl.py.toFixed(1) + '" text-anchor="' + bl.anchor + '">' + esc(b.name) + "</text></g>";
         continue;
       }
       if (b.kind === "gas") {
@@ -808,12 +1030,13 @@
         const gx = 200 + b.orbit * Math.cos(b.ang * Math.PI / 180);
         const gy = 200 + b.orbit * Math.sin(b.ang * Math.PI / 180);
         const act0 = ' data-act="body:' + node.id + ":" + b.id + '"';
+        const gl = sysLabels[b.id] || { px: gx, py: gy + b.size + 18, anchor: "middle" };
         html += '<g class="sys-body gas click"' + act0 + '>'
           + '<circle class="gas-hit" cx="' + gx.toFixed(1) + '" cy="' + gy.toFixed(1) + '" r="' + (b.size + 10) + '" fill="transparent"/>'
           + sceneImageSvg(b.id, gx, gy, Math.min(60, b.size * 2.65), "assets/system-concepts/gas-cloud-concept.webp", "gas-image")
-          + labelHitRect(b.name, gx, gy + b.size + 18)
+          + labelHitRect(b.name, gl.px, gl.py, gl.anchor)
           + workerBadge(gx, gy + b.size + 35, bodyWorkers(node.id, b.id))
-          + '<text class="sys-label" x="' + gx.toFixed(1) + '" y="' + (gy + b.size + 18).toFixed(1) + '" text-anchor="middle">' + esc(b.name) + "</text></g>";
+          + '<text class="sys-label" x="' + gl.px.toFixed(1) + '" y="' + gl.py.toFixed(1) + '" text-anchor="' + gl.anchor + '">' + esc(b.name) + "</text></g>";
         continue;
       }
       const x = (200 + b.orbit * Math.cos(b.ang * Math.PI / 180)).toFixed(1);
@@ -822,14 +1045,16 @@
         // 残骸场使用生成的舰骸图像，保留原有扫描环和较大的点击热区。
         const act0 = ' data-act="body:' + node.id + ":" + b.id + '"';
         const drImageId = "derelict-" + b.id;
+        const dl = sysLabels[b.id] || { px: +x, py: +y + 29, anchor: "middle" };
+        const dlx = +(dl.px - x).toFixed(1), dly = +(dl.py - y).toFixed(1);
         html += '<g class="sys-body derelict click"' + act0 + ' transform="translate(' + x + "," + y + ')">'
           + '<circle class="derelict-hit" r="18" fill="transparent"/>'
           + sceneImageSvg(drImageId, 0, 0, 36, "assets/system-concepts/derelict-field-concept.webp", "derelict-image")
           + '<circle class="derelict-scan" r="16.5" fill="none"/>'
           + '<path class="derelict-orbit" d="M-17 -2 A17 17 0 0 1 -5 -16 M5 16 A17 17 0 0 1 17 2" fill="none"/>'
-          + labelHitRect(b.name, 0, 29)
+          + labelHitRect(b.name, dlx, dly, dl.anchor)
           + workerBadge(0, -21, bodyWorkers(node.id, b.id))
-          + '<text class="sys-label" y="29">' + esc(b.name) + "</text></g>";
+          + '<text class="sys-label" x="' + dlx + '" y="' + dly + '" text-anchor="' + dl.anchor + '">' + esc(b.name) + "</text></g>";
         continue;
       }
       if (b.kind === "moon") {
@@ -837,14 +1062,16 @@
         // 月牙用一枚背景色圆偏移压出缺角，比贴图便宜且不依赖资产。
         const act0 = ' data-act="body:' + node.id + ":" + b.id + '"';
         const sz = b.size || 6;
+        const ml = sysLabels[b.id] || { px: +x, py: +y + sz + 14, anchor: "middle" };
+        const mlx = +(ml.px - x).toFixed(1), mly = +(ml.py - y).toFixed(1);
         html += '<g class="sys-body moon click"' + act0 + ' transform="translate(' + x + "," + y + ')">'
           + '<circle class="moon-hit" r="13" fill="transparent"/>'
           + '<circle class="moon-zone" r="' + (sz + 5) + '" fill="none" stroke="#9fb4d0" stroke-width=".7" stroke-dasharray="2 3" opacity=".5"/>'
           + '<circle class="moon-disc" r="' + sz + '" fill="#cfd9e8"/>'
           + '<circle class="moon-shade" r="' + sz + '" fill="#080d1a" opacity=".66" transform="translate(' + (sz * 0.5).toFixed(1) + ',' + (-sz * 0.28).toFixed(1) + ')"/>'
-          + labelHitRect(b.name, 0, sz + 14)
+          + labelHitRect(b.name, mlx, mly, ml.anchor)
           + workerBadge(0, -sz - 4, bodyWorkers(node.id, b.id))
-          + '<text class="sys-label" y="' + (sz + 14) + '">' + esc(b.name) + "</text></g>";
+          + '<text class="sys-label" x="' + mlx + '" y="' + mly + '" text-anchor="' + ml.anchor + '">' + esc(b.name) + "</text></g>";
         continue;
       }
       const clickable = (b.kind === "planet" || b.kind === "derelict");
@@ -861,8 +1088,10 @@
         html += '<circle r="' + b.size + '" fill="' + col + '" />';
       }
       if (b.kind === "star") html += '<circle class="star-glow" r="' + b.size + '" fill="' + col + '" />';
-      if (clickable) html += labelHitRect(b.name, 0, b.size + 13);   // 名字也可点（行星/残骸）
-      html += '<text class="sys-label" y="' + (b.size + 13) + '">' + esc(b.name) + "</text>";
+      const pl = sysLabels[b.id] || { px: +x, py: +y + b.size + 13, anchor: "middle" };
+      const plx = +(pl.px - x).toFixed(1), ply = +(pl.py - y).toFixed(1);
+      if (clickable) html += labelHitRect(b.name, plx, ply, pl.anchor);   // 名字也可点（行星/残骸）
+      html += '<text class="sys-label" x="' + plx + '" y="' + ply + '" text-anchor="' + pl.anchor + '">' + esc(b.name) + "</text>";
       html += workerBadge(0, -b.size - 3, bodyWorkers(node.id, b.id));   // 天体上方在岗徽章
       html += "</g>";
     }
@@ -870,7 +1099,8 @@
     // 不是天体，所以这里**不参与轨道布点、不消耗任何随机数**——只按「四角哪边最空」挑个落点。
     // 星图标记保留直接入口；据点战况与派遣信息统一放在右侧栏，点标记即可打开编队弹窗。
     html += raidAnchorSvg(node, bodies);
-    html += "</svg></div></div><aside class='system-aside'>";
+    html += '</svg>'
+      + "</div></div></div><aside class='system-aside'>";
     html += systemSelectPanel + systemRegionPanel;
 
     // 本星系在岗汇总（含未指定天体的派遣，例如成员页直接点「采矿」）
@@ -960,11 +1190,12 @@
   // 少/多一次消耗就会让其后的行星与空间站整体错位、整张固定星图重排
   // （见 data/starmap.js 里 makeDerelict 的 void rand() 注释）。
   // 所以这里只做「四角择最空」，纯读 bodies，不写、不随机，反复渲染结果恒定。
-  function raidAnchorSvg(node, bodies) {
+  // ⚠️ 2026-12-12：选角逻辑抽成 raidAnchorGeom() 单出口——标签避让要提前把这块占位，
+  //    否则名字可能被挪进锚点所在的角，踩「锚点不压任何天体标签」那条断言。
+  function raidAnchorGeom(node, bodies) {
     const raid = (Data.Raids && Data.Raids.raidAt) ? Data.Raids.raidAt(state.starMap, node.id) : null;
-    if (!raid) return "";
+    if (!raid) return null;
     const engaged = state.members.some(m => !m.destroyed && m.assignment && m.assignment.type === "combat" && m.assignment.nodeId === node.id);
-    // 敌对锚点是战术信号而不是天体：据点实景小图 + 据点名，整枚标记可点击。
     let nameW = 0;
     for (const ch of raid.name) nameW += (ch.charCodeAt(0) > 0x2000 ? 10.5 : 7);
     const w = Math.round(Math.max(110, nameW + 54)), h = 34, pad = 10;
@@ -996,8 +1227,15 @@
       }
       if (!best || gap > best.gap) best = { cx: c.cx, cy: c.cy, gap: gap };
     }
-    const cx = best.cx.toFixed(1), cy = best.cy.toFixed(1);
-    const markerState = engaged ? " engaged" : "";
+    // textEnd：据点名可能比底板长（名字按估算量宽），标签避让要按「实际画到哪」占位
+    return { raid: raid, engaged: engaged, w: w, h: h, cx: best.cx, cy: best.cy, textEnd: best.cx - w / 2 + 38 + nameW };
+  }
+  function raidAnchorSvg(node, bodies) {
+    const g = raidAnchorGeom(node, bodies);
+    if (!g) return "";
+    const raid = g.raid, w = g.w, h = g.h;
+    const cx = g.cx.toFixed(1), cy = g.cy.toFixed(1);
+    const markerState = g.engaged ? " engaged" : "";
     const iconX = -w / 2 + 18;
     const textX = -w / 2 + 38;
     let s = '<g class="sys-raid click' + markerState + '" data-faction="' + esc(raid.faction) + '" data-act="raidOpen:' + node.id + '" transform="translate(' + cx + "," + cy + ')">';
@@ -1031,8 +1269,18 @@
 
   function raidSiteIconSvg(raid, x, y, size) {
     const sprite = raidSiteSpriteInfo(raid);
-    return '<svg class="sys-raid-art" x="' + x + '" y="' + y + '" width="' + size + '" height="' + size + '" viewBox="' + sprite.viewBox
-      + '" preserveAspectRatio="xMidYMid meet" aria-hidden="true"><image href="' + sprite.src + '" x="0" y="0" width="1086" height="1448" preserveAspectRatio="none"/></svg>';
+    // 2026-12-12：原来是嵌套 <svg viewBox="单元格"><image 1086×1448></svg>。
+    // 视觉没问题（内层 viewport 会裁），但**包围盒会按未裁的整张雪碧图算**：
+    // 一枚 28×28 的图标把 .sys-raid 组的 bbox 撑成 110×115，
+    // 于是「据点锚点不压标签/天体」那类按 bbox 判定的断言会对着一大片看不见的区域误报，
+    // 标签避让也没法正确避开它。改成 pattern 铺满一块 rect：像素一致，bbox 精确等于图标。
+    const parts = String(sprite.viewBox).split(" ");
+    const ox = -parseFloat(parts[0] || 0), oy = -parseFloat(parts[1] || 0);
+    const pid = "raid-art-" + sprite.faction + "-" + Math.round(ox) + "-" + Math.round(oy);
+    return '<defs><pattern id="' + pid + '" x="' + x + '" y="' + y + '" width="' + size + '" height="' + size +
+      '" patternUnits="userSpaceOnUse" viewBox="0 0 362 362" preserveAspectRatio="xMidYMid slice">' +
+      '<image href="' + sprite.src + '" x="' + ox + '" y="' + oy + '" width="1086" height="1448" preserveAspectRatio="none"/></pattern></defs>'
+      + '<rect class="sys-raid-art" x="' + x + '" y="' + y + '" width="' + size + '" height="' + size + '" fill="url(#' + pid + ')"/>';
   }
 
   // ============================================================================
@@ -2145,21 +2393,10 @@
     // 工业三队列（精炼 / 制造 / 发明 / 造船）已迁入「舱段工作台」：点击舰基页对应舱段卡片打开。
     // 2026-12-12：原先这里还有一段「统一在舱段工作台操作」的说明条（109px）。它是一次性教学文案，
     // 入口本身就在甲板卡片上，常驻等于永久噪音 —— 按用户决策删除。
-    html += equipStockBlock();
     html += repairDockBlock();
-    // 能源电网（§1.5）：供能预算 / 负载 / 状态（pw / pwPct 已在函数顶部取，供页脚读数共用）
-    // 2026-12-12：甲板页脚已有 ⚡ 读数，面板默认收起成一行，点开才看条形图与电耗清单。
-    const pwMods = Data.Ships.BASE_MODULES;
-    const pwList = Object.keys(pwMods).filter(k => k !== "energy")
-      .map(k => esc(pwMods[k].name) + " " + pwMods[k].energy).join(" · ");
-    html += '<details class="panel panel-fold" data-fold="pw"><summary><b>能源电网</b>' +
-      '<span class="tag ' + (pw.ok ? "good" : "warn") + '">' + (pw.ok ? "供能充足" : "电网超载") + '</span>' +
-      '<span class="tag">负载 ' + pw.consumed + ' / 供能 ' + pw.produced + '</span>' +
-      (pw.ok ? '' : '<span class="tag warn">工业降速至 ' + Math.round(Engine.Base.powerMult(state) * 100) + '%</span>') +
-      '</summary><div class="fold-body">' +
-      '<div class="energy-bar"><div class="energy-fill ' + (pw.ok ? "ok" : "over") + '" style="width:' + Math.min(100, pwPct) + '%"></div></div>' +
-      '<div class="dim">总供能 = 本体外壳电网 ' + Data.Ships.bodyLevelPlan(state.base.bodyLevel).energy + ' + ' + esc(pwMods.energy.name) + ' ×' + Data.Ships.ENERGY_OUTPUT + '。' +
-      '各舱段占用：' + pwList + '（' + esc(pwMods.energy.name) + '自身 ' + pwMods.energy.energy + '）。超载时工业队列按比例降速，安装舱段受电网预算门禁。</div></div></details>';
+    // 能源电网面板（2026-12-12 按用户决策删除）：电网读数仍在甲板页脚常驻（⚡ 负载 / 供能 / 百分比，
+    // 超载时变红），舱段安装门禁与超载降速都在引擎侧生效，不依赖这块面板。
+    // 唯一丢失的是「总供能怎么算出来的 + 各舱段电耗清单」这段说明文字（见 1 代 §1.5）。
     // 物流调度（2026-12-07 改）：补偿改为「舰队泊位·星际物流」驻员的瞬时值，不再按秒累积。
     // 2026-12-12：泊位空缺时整块隐藏（-169px）；有值班才出现，且只留实际读数。
     const logiWorker = (Engine.Base && Engine.Base.dockDutyOf) ? Engine.Base.dockDutyOf(state, "logistics") : null;
@@ -2171,38 +2408,23 @@
         '<div class="dim">远程提取 / 远程采矿效率 = clamp(100% − 20%×跳数 + 补偿, 0%, 100%)。' +
         '行星缓冲不再自动入仓：需舰基在该星系全额回收，或由值班物流岗远程提取（按效率折算）。</div></div>';
     }
-    // 增强剂（整舱生效）
-    html += boosterPanel();
-    // 精通 · 军团全局强化
-    html += masteryPanel();
+    // 增强剂总览面板（2026-12-12 按用户决策删除）：槽位已按情境分散到
+    // 「冶炼 / 舰船工程 / 装备制造 / 增幅剂制造」四个舱段工作台 + 天体派遣浮层（采矿/采气/考古）
+    // + 据点派遣浮层（战斗），舰基页再留一份 16 槽总览属于重复展示。
+    // 槽本体仍只有一份 state.boosters.active（全宇宙通用），入口一个不少。
+    // 精通 · 军团全局强化面板（2026-12-12 按用户决策一起删除）：3 节点 × 3 级封顶，
+    // 全满只需 1+2+3 点 × 3 节点 = **18 点**，当前档已用 18 → 三节点全 Lv.3「已满级」，
+    // 面板里本就没有可点的按钮，删掉对当前档零功能损失。
+    // ⚠️ 遗留债：`mastery:<id>` 的花费按钮原本只由这块面板生成（见下方 cmd==="mastery" handler，
+    // 保留未删）。将来若加节点或提高 MAX_LEVEL，必须同步补回一个消耗入口，否则精通点无处可花。
     return html;
   }
 
-  // 精通点面板（3 个全局强化节点 + 发点说明）
-  // 2026-12-12：默认收成一行摘要（-375px → ~44px）。⚠️ 不能整块删：`mastery:<id>`
-  // 的花费按钮只在这里生成（app.js 的 cmd==="mastery"），删了精通点就花不出去。
-  function masteryPanel() {
-    const M = Engine.Mastery;
-    if (!M || !M.summary) return "";
-    const s = M.summary(state);
-    let html = '<details class="panel panel-fold" data-fold="mastery"><summary><b>精通 · 军团强化</b>'
-      + '<span class="tag good">精通点 ' + s.points + '</span>'
-      + '<span class="tag">累计 ' + s.earned + ' · 已用 ' + s.spent + '</span></summary><div class="fold-body">';
-    for (const n of s.nodes) {
-      const effTxt = n.id === "industry" ? "工业耗时 −" + Math.round(n.cur * 100) + "%"
-        : n.id === "combat" ? "声望/赏金 +" + Math.round(n.cur * 100) + "%"
-        : "每跳惩罚 −" + Math.round(n.cur * 100) + "pp";
-      html += '<div class="ms-node"><span class="ms-ic">' + n.icon + '</span>'
-        + '<div class="ms-body"><div class="ms-name">' + esc(n.name) + ' <b>Lv.' + n.level + "/" + n.max + '</b></div>'
-        + '<div class="dim">' + esc(n.desc) + '（当前 ' + effTxt + '）</div></div>'
-        + (n.nextCost == null
-          ? '<span class="tag good">已满级</span>'
-          : '<button class="sm' + (n.canBuy ? "" : " disabled") + '"' + (n.canBuy ? ' data-act="mastery:' + n.id + '"' : " disabled") + '>强化 · ' + n.nextCost + ' 点</button>')
-        + '</div>';
-    }
-    html += '<div class="dim">精通点按「完成」发点、不按挂机 tick：工业批次 +1 · 势力任务 +2 · 事件决策 +1 · 人生目的 +2 · 总装完成 +3。</div></div></details>';
-    return html;
-  }
+  // 精通点面板（2026-12-12 已从舰基页整块移除；函数体一并删除，不留死代码）
+  // 复现要点（若日后要放回）：<details class="panel panel-fold" data-fold="mastery"> 一行摘要
+  // 「精通点 N · 累计 M · 已用 K」，展开后按 Engine.Mastery.summary(state).nodes 渲染 3 行，
+  // 每行「图标 + 名称 Lv.x/max + 效果（当前 …）」+ 右侧 `data-act="mastery:<id>"` 按钮
+  // （nextCost == null 时显示「已满级」）。CSS 需要 .ms-node（12-12 随面板删除，见 main.css）。
 
   // 里程碑徽章（成员卡紧凑条）
   function milestoneChips(m) {
@@ -2229,25 +2451,12 @@
     if (h > 0) return h + "h" + (m ? " " + m + "m" : "");
     return m + "m";
   }
-  // 已存装备（2026-11-03 装备制造迁入「制造车间」舱段工作台后，这里只留库存展示）
-  // 制造入口：点击舰基页「制造车间」舱段卡片 → 舱段工作台（高槽/中槽/低槽/改装件 分类）。
-  // 2026-12-12：空库存整块隐藏（-216px）；有货只留一行 chips —— 那段「装备/改装件/燃料都在…」
-  // 的长文案与仓库页重复（仓库页「装备」段是同一份 state.equipment，还能点开详情/装配）。
-  function equipStockBlock() {
-    const Eq = Data.Equipment;
-    if (!Eq) return "";
-    const plan = Data.Ships.bodyLevelPlan(state.base.bodyLevel);
-    const used = (state.base.industry.equipQueue || []).length;
-    const inv = Object.entries(state.equipment || {}).filter(([k, v]) => (v || 0) > 0);
-    if (!inv.length) return "";
-    let html = '<div class="panel"><div class="row"><b>已存装备</b>'
-      + '<span class="tag">制造车间 ' + used + "/" + plan.equip + '</span>'
-      + '<button class="sm ghost" data-act="tab:warehouse">去仓库</button></div>';
-    html += '<div class="eq-inv">';
-    html += inv.map(([k, v]) => { const e = Eq.byId(k); return '<span class="eq-chip">' + (e ? esc(e.name) : k) + " ×" + v + "</span>"; }).join("");
-    html += "</div></div>";
-    return html;
-  }
+  // 已存装备面板（2026-12-12 按用户决策删除：「造出来直接进仓库就行了」）
+  // 事实核对：制造完成本来就写进 state.equipment 计数池（production.js processQueue
+  //   `state.equipment[it.out] += outQty`），仓库页「装备」段读的就是同一份，且卡片
+  //   可点开详情（`whinfo:equip:<id>`）。舰基页这块是同一份数据的**只读镜像**（chips 不可点），
+  //   属于纯重复展示 —— 删掉不改变任何流程，装备产出照旧进仓库。
+  // 若日后要恢复「一眼看到有几件装备」：仓库页筛选「装备」已经是唯一入口，不需要回填这里。
 
   // ===== 增强剂面板（并入「舰基」页 · Task #52）=====
   const QUALITY_CN = { n: "普通", r: "精工", l: "传奇" };
@@ -2290,19 +2499,6 @@
       case "skillLevelBonus": return "技能等级 +" + Math.round(v);
       default: return item.effectType;
     }
-  }
-
-  function boosterInventoryChips() {
-    const B = Engine.Booster;
-    const owned = [];
-    for (const k in (state.res || {})) {
-      if (!k.startsWith("booster:") || (state.res[k] || 0) <= 0) continue;
-      const it = B.getItem(k);
-      if (!it) continue;
-      owned.push('<span class="eq-chip">' + esc(it.name) + " ×" + state.res[k] + "</span>");
-    }
-    if (!owned.length) return '<span class="dim">暂无瓶身（先用下方「反应实验室」制造）</span>';
-    return owned.join("");
   }
 
   // ============================================================
@@ -2392,31 +2588,6 @@
         if (nActive > 0) n.classList.add("good"); else n.classList.remove("good");
       }
     }
-  }
-
-  // 舰基页总览（折叠）：8 组全量 + 瓶身库存。槽已按情境分散，这里只留「一眼看全」，
-  // 不再是唯一入口，所以默认收起（原来常驻 1291px，占整页 49%）。
-  function boosterPanel() {
-    const B = Engine.Booster;
-    const plan = Data.Ships.bodyLevelPlan(state.base.bodyLevel);
-    const active = (state.boosters && state.boosters.active) ? Object.keys(state.boosters.active).length : 0;
-    const ds = B.getDisplayState(state, Date.now());
-    let html = '<details class="panel panel-fold" data-fold="booster"><summary><b>增强剂</b>'
-      + '<span class="tag ' + (active ? "good" : "") + '">全局 ' + active + '/16 槽</span>'
-      + '<span class="tag">反应实验室 ' + (state.base.industry.boosterQueue || []).length + '/' + plan.booster + '</span>'
-      + '</summary><div class="fold-body">';
-    html += '<div class="dim">瓶身由「反应实验室」制造。装载入口按情境分散：<b>冶炼 / 舰船工程 / 装备制造 / 增幅剂制造</b> 各在对应舱段工作台里；<b>采矿 / 采气 / 考古</b> 在天体派遣浮层；<b>战斗</b> 在据点派遣浮层。本表是一览，效果整军团共享、全宇宙通用。同一组的两槽完全等价：该组任何增强剂都能装进任意一槽；<b>同一种瓶全局只能放一个槽</b>。</div>';
-    html += '<div class="booster-sec">';
-    html += '<div class="booster-grid">';
-    for (const g of ds.groups) {
-      html += '<div class="booster-group-head">' + esc(g.label) + '</div>';
-      for (const s of g.slots) html += boosterSlotCard(s);
-    }
-    html += '</div>';
-    html += '<div class="booster-inv"><b style="width:100%;font-size:12px;color:#cdd8ea">瓶身库存</b>' + boosterInventoryChips() + '</div>';
-    html += '</div>';
-    html += '</div></details>';
-    return html;
   }
 
   // 增强剂装载选择器（body-level 弹窗，复用批量弹窗遮罩样式）
@@ -5945,6 +6116,13 @@
   function onAction(act, e) {
     hideNodeMenu();   // 任何操作先收起星图节点浮层
     const [cmd, a, b] = act.split(":");
+    // 星系视图缩放（2026-12-12）：只改 viewBox 就地重画，不整页重绘（不丢滚动、不闪）。
+    if (cmd === "sysZoom") {
+      if (a === "in") sysZoomTo(sysView.scale * 1.5, null, null);
+      else if (a === "out") sysZoomTo(sysView.scale / 1.5, null, null);
+      else if (a === "reset") { sysView.scale = 1; sysView.cx = 200; sysView.cy = 200; applySysTransform(); }
+      return;
+    }
     // 战斗观测弹窗（星系页右侧栏入口）
     if (cmd === "battle") {
       if (a === "open") openBattleObserve(b);
@@ -7070,6 +7248,61 @@
       mapView.scale = Core.clamp(mapView.scale * f, MAP_SCALE_MIN, MAP_SCALE_MAX);
       applyMapTransform();
       hideNodeTip();   // 缩放后节点位置变了，先收掉悬停框
+    }, { passive: false });
+
+    // 星系图缩放 / 平移（2026-12-12）：双指 pinch + 放大后单指拖动 + 桌面滚轮。
+    // 与星图共用 suppressClickUntil：真拖过/缩过就吞掉紧跟的 click，避免误开天体详情。
+    // ⚠️ touch-action（见 main.css .sys-svg）：
+    //   1× 时是 pan-y（单指上下仍滚页面、双指交给 JS）；放大后加 .zoomed 变 none（进入地图模式）。
+    const sysPointers = new Map();
+    let sysPinch = null, sysPan = null;
+    $view.addEventListener("pointerdown", e => {
+      if (!(e.target.closest && e.target.closest(".system-wrap"))) return;
+      if (e.target.closest(".sys-zoom")) return;          // 按钮自己处理，不进手势
+      sysPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (sysPointers.size === 2) {
+        const p = [...sysPointers.values()];
+        const mx = (p[0].x + p[1].x) / 2, my = (p[0].y + p[1].y) / 2;
+        sysPinch = { dist: Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y) || 1, scale: sysView.scale, mx: mx, my: my, moved: false };
+        sysPan = null;
+      } else if (sysPointers.size === 1) {
+        sysPan = { lastX: e.clientX, lastY: e.clientY, moved: 0 };
+      }
+    });
+    $view.addEventListener("pointermove", e => {
+      if (!sysPointers.has(e.pointerId)) return;
+      const prev = sysPointers.get(e.pointerId);
+      sysPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (sysPointers.size === 2 && sysPinch) {
+        const p = [...sysPointers.values()];
+        const d = Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y);
+        if (Math.abs(d - sysPinch.dist) > 4) sysPinch.moved = true;
+        sysZoomTo(sysPinch.scale * (d / sysPinch.dist), sysPinch.mx, sysPinch.my);
+      } else if (sysPan && sysView.scale > 1.001) {
+        // 只在放大后平移：1× 时拖动无意义，还容易和页面滚动打架
+        const dx = e.clientX - prev.x, dy = e.clientY - prev.y;
+        sysPan.moved += Math.abs(dx) + Math.abs(dy);
+        sysPanBy(dx, dy);
+      }
+    });
+    function sysEndPointer(e) {
+      if (!sysPointers.has(e.pointerId)) return;
+      sysPointers.delete(e.pointerId);
+      if (sysPointers.size < 2) sysPinch = null;
+      if (sysPointers.size === 0) {
+        const dragged = (sysPan && sysPan.moved > 12);
+        if (dragged) suppressClickUntil = Date.now() + 350;
+        sysPan = null;
+      }
+    }
+    $view.addEventListener("pointerup", sysEndPointer);
+    $view.addEventListener("pointercancel", sysEndPointer);
+    $view.addEventListener("wheel", e => {
+      if (!e.target.closest || !e.target.closest(".system-wrap")) return;
+      if (e.target.closest(".sys-zoom")) return;
+      e.preventDefault();
+      const f = e.deltaY < 0 ? 1.15 : 1 / 1.15;
+      sysZoomTo(sysView.scale * f, e.clientX, e.clientY);
     }, { passive: false });
 
     // 节点悬停信息：独立 HTML 浮层，跟着鼠标走，不占 SVG 坐标（避免压到邻近节点）。

@@ -109,11 +109,12 @@ const CATS=()=>{const M=W().BOOSTER_CATEGORY_META||[],R=W().BOOSTER_RECIPES||[];
     ok("关闭后弹窗消失", !q(".wb-overlay.active"));
   }
 
-  // 5) 舰基页内联：制造段已移除，16 槽装载仍在
+  // 5) 舰基页：制造段与 16 槽总览面板都已在 2026-12-12 删除
+  // （槽位改按情境分散：常驻组进舱段工作台、按需组进天体/据点派遣浮层 → 见 booster_ui_selftest.html）
   const viewText=(q("#nsk-view")||{}).textContent||"";
   ok("舰基页内联不再有「反应实验室（增幅剂制造）」标题", !/反应实验室（增幅剂制造）/.test(viewText));
-  ok("舰基页仍保留「槽位装载（16 槽全局生效）」", /槽位装载（16 槽全局生效）/.test(viewText));
-  ok("舰基页仍保留「瓶身库存」", /瓶身库存/.test(viewText));
+  ok("舰基页已无「槽位装载（16 槽全局生效）」", !/槽位装载/.test(viewText));
+  ok("舰基页已无「瓶身库存」", !/瓶身库存/.test(viewText));
 
   log("RESULT: PASS="+pass+" FAIL="+fail);
 })();

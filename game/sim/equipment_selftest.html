@@ -80,12 +80,12 @@ const sid=(type)=>{ if(type==="core") return "core"; try{ const _w=fr.contentWin
     ok("在位：" + label, seen.has(id));
   }
 
-  // 已存装备库存（原内联面板的位置，现在只做展示）
+  // 舰基页「已存装备」面板已于 2026-12-12 删除（成品本来就进 state.equipment，仓库页「装备」段是同一份）
   const stock=await until(()=>{
     const els=[...qa(".panel h3")];
-    return els.some(h=>/已存装备/.test(h.textContent));
+    return !els.some(h=>/已存装备/.test(h.textContent));
   },6000);
-  ok("舰基页保留「已存装备」库存区", stock);
+  ok("舰基页已无「已存装备」库存区（改由仓库页「装备」段承担）", stock);
 
   // 关掉工作台，后面的舰队页断言需要点得到底层页面
   const wbX=q('.wb-overlay.active [data-act="workbench:close"]');

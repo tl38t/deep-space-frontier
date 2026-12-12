@@ -288,13 +288,20 @@
   }
   const BUILD_TIER_LABEL = { 4000: "轻型", 8000: "中型", 12000: "重型", 16000: "特种" };
   // 舱段建造耗时（2026-11-25：从即时建造改为走总装船坞队列，与造船同管线）。
-  // 按造价四档锚定：45 / 60 / 75 / 90 秒，落在造船 30~120 秒区间内，
-  // Light < 驱逐 60s、特种 < 巡洋 90s，保证「造舱段快于造舰」的直觉。
-  const MODULE_BUILD_TIME = { 4000: 45, 8000: 60, 12000: 75, 16000: 90 };
+  // ★ 2026-12-12 整体拉长（用户决策）：按造价四档 5 / 8 / 12 / 15 分钟。
+  //   锚点：1 代空间站附属建筑 Lv1 施工 = 15min（stations/station.js:429 durationMs 900000），
+  //   让「最贵的特种舱段 = 1 代最便宜建筑的等待时长」作为上限；轻型取 1/3，保留轻/中/重/特梯度。
+  //   ⚠️ 旧值 45/60/75/90 秒作废：当时为对齐「造舱段快于造舰 30~120s」的直觉，但舱段是永久产能、
+  //   造一次用一辈子，理应比消耗品性质的舰船更耗时；改成顺序队列（production.js processModuleQueue）
+  //   后，多座舱段串行累计才是真实等待时长。
+  //   实际入队时长仍会乘 queueDurationMultiplier（电网/增强剂/精通/科技/特化格），与 1 代
+  //   「研究 build 组 ÷ getResearchMultiplier」等价。
+  const MODULE_BUILD_TIME = { 4000: 300, 8000: 480, 12000: 720, 16000: 900 };
+  const MODULE_BUILD_TIME_FALLBACK = 300;   // 未登记造价档 → 按最轻档，避免出现 0 秒白嫖
   function moduleBuildCost(type) { return MODULE_BUILD_COST[type] || null; }
   function moduleBuildTime(type) {
     const c = MODULE_BUILD_COST[type];
-    return c ? (MODULE_BUILD_TIME[c.credits] || 45) : 0;
+    return c ? (MODULE_BUILD_TIME[c.credits] || MODULE_BUILD_TIME_FALLBACK) : 0;
   }
   function buildCostLabel(type) {
     const c = MODULE_BUILD_COST[type];

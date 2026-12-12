@@ -65,6 +65,18 @@
   // 直接上屏会露出英文标识符（玩家反馈「精炼下面还是显示的英文」）。一律过 Resources 显示名，
   // 与配方卡的写法（CTX.resName(r.out)）保持同口径。
   function outName(resId) { return CTX.resName(resId); }
+  // 时长 → 可读文案。2026-12-12 舱段拉长到 5/8/12/15 分钟后，原来的 `+"s / 个"` 会吐「900s / 个」；
+  // 统一走 Core 的 fmtDur（唯一实现，rng.js:52，⚠️ rng.js 是 **平铺** 挂到 NSK.Core，
+  // 不是命名子键 —— 读的是 NSK.Core.fmtDur，写成 Core.Rng.fmtDur 会一直落到兜底分支）。
+  // 输出形如 45s / 5m / 8m / 12m / 15m / 45m / 1h50m。
+  function durFmt(sec) {
+    const C = (window.NSK && window.NSK.Core) ? window.NSK.Core : null;
+    if (C && typeof C.fmtDur === "function") return C.fmtDur(sec);
+    const n = Math.max(0, Math.round(Number(sec) || 0));
+    if (n < 60) return n + "s";
+    const m = Math.floor(n / 60), s = n % 60;
+    return m + "m" + (s ? s + "s" : "");
+  }
   function clampN(n) { return Math.max(1, Math.min(MAX_CONTINUOUS, n | 0 || 1)); }
   function I() { return window.NSK.Engine && window.NSK.Engine.Invention; }
   function isStudy() { return !!cur && cur.type === "invent" && cur.tab === "study"; }
@@ -566,7 +578,7 @@
     }
     if (isModule()) {
       const t = Data().Ships.moduleBuildTime(id);
-      return Math.round(t * durMult) + "s / 个";
+      return durFmt(t * durMult) + " / 个";
     }
     if (cur.type === "equip") {
       const am = ammoRecipe(id);             // 2026-12-06：弹药迁入制造车间
@@ -1393,7 +1405,7 @@
         + '<div class="wb-ric"><span class="wb-ic" style="color:' + CTX.esc(def.color || '') + '">' + CTX.esc(def.icon || '▣') + '</span> '
         + CTX.esc(def.name) + ' <span class="wb-qty">已有 ' + have + '/' + modCap + (queued ? ' · 排队 ' + queued : '') + '</span></div>'
         + '<span class="wb-badge ' + badgeCls + '">' + badge + '</span>'
-        + '<div class="wb-r2">' + dur + 's / 个 · ' + CTX.esc(costTxt) + '</div>'
+        + '<div class="wb-r2">' + durFmt(dur) + ' / 个 · ' + CTX.esc(costTxt) + '</div>'
         + '</button>';
     }).join("");
   }
@@ -1673,8 +1685,7 @@
       // 精炼停摆期间进度与剩余时间自动冻结：停摆秒数已剪进 it.startedAt（Production.applyStallOf）
       const p = queued ? 0 : Math.max(0, Math.min(1, (now - it.startedAt) / 1000 / it.dur));
       const remain = queued ? 0 : Math.max(0, (it.repeat - it.done - p) * it.dur);
-      const remainTxt = queued ? '等待前 ' + job.i + ' 项完成'
-        : (remain > 60 ? Math.floor(remain / 60) + 'm ' + Math.round(remain % 60) + 's' : Math.round(remain) + 's');
+      const remainTxt = queued ? '等待前 ' + job.i + ' 项完成' : durFmt(remain);   // 2026-12-12：舱段到分钟级后统一走 durFmt，避免吐「5m 0s」
       // 进度中的状态词按队列区分，避免增强剂显示成「冶炼中」
       const QK_LABEL = { buildQueue: '建造中', moduleQueue: '建造中', boosterQueue: '合成中', inventQueue: '研发中', manufactureQueue: '制造中', equipQueue: '制造中', smeltQueue: '冶炼中', enhanceQueue: '强化中', equipEnhanceQueue: '装备强化中' };
       const status = it.done >= it.repeat ? '完成'
@@ -1785,7 +1796,7 @@
       : (cur.type === "equip" && equipCat() === "probe")
       ? '<div class="wb-note">一次入队产出整批探针，成品直接进考古探针池（仓库「消耗品」可见），考古页选中后消耗。与装备共用制造车间槽位；复原/深层探针只从考古稀有池掉落。</div>'
       : (cur.type === "equip")
-      ? '<div class="wb-note">成品入「已存装备」库存，到「舰队」页点「装配」按成员装上舰；制造车间为独立产线，不再占用总装船坞槽位。</div>'
+      ? '<div class="wb-note">成品直接入仓库（仓库页 → 装备 段），到「舰队」页点「装配」按成员装上舰；制造车间为独立产线，不再占用总装船坞槽位。</div>'
       : "";
     let detail = "";
     if (cur.detailBuilder) {
