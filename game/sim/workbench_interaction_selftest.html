@@ -6,7 +6,7 @@
 <script>
 // 2026-11-13：修复「点任意按钮整面板重建 / 滚动归零」后的真实 DOM 回归。
 // B：轻量变化（选配方 / 数量 / 快捷倍数 / ME·TE）只就地更新，.wb-panel 节点身份与滚动位置不变。
-// A：结构性变化（切页签）仍整块重建，但 render() 必须恢复 scrollTop。
+// A：结构性变化（切页签 / 换分类 / 换研究档位）只重画右栏，头与左栏节点身份、scrollTop 均不变。
 const out=[]; let PASS=0, FAIL=0;
 const log=s=>{ out.push(s); document.getElementById("log").textContent=out.join("\n"); };
 const ok=(name,cond,extra)=>{ cond?PASS++:FAIL++; log((cond?"[PASS] ":"[FAIL] ")+name+(extra!==undefined?("  → "+extra):"")); };
@@ -95,7 +95,7 @@ function saveKey(){ try{ return Object.keys(W().localStorage).find(k=>/^nsk_save
   ok("[B·×10] 滚动位置保持", q(".wb-panel").scrollTop===TOP, "after="+q(".wb-panel").scrollTop);
   ok("[B·×10] 计数显示为 10", ((q(".wb-count")||{}).textContent||"").trim()==="10", (q(".wb-count")||{}).textContent);
 
-  // ---------- A：结构性变化仍重建，但滚动位置须恢复 ----------
+  // ---------- A：结构性变化只换右栏，头与左栏（含 scrollTop）不动 ----------
   click(".wb-close"); await wait(200);
   const mf=q("button.base-manufacture");
   if(mf && !mf.classList.contains("empty")){
@@ -104,16 +104,20 @@ function saveKey(){ try{ return Object.keys(W().localStorage).find(k=>/^nsk_save
     ok("总装船坞工作台已打开", opened2);
     if(opened2){
       const pA=q(".wb-panel");
+      const L0=q(".wb-col-left"), R0=q(".wb-col-right");
       const maxA=pA.scrollHeight-pA.clientHeight;
       const TOPA=Math.min(200,Math.max(0,maxA-1));
       pA.scrollTop=TOPA;
       click('[data-act="workbench:tab:ship"]'); await wait(220);
       const pB=q(".wb-panel");
-      const maxB=pB.scrollHeight-pB.clientHeight;
-      const expect=Math.min(TOPA,Math.max(0,maxB));
-      ok("[A·切页签] 结构性变化确实整块重画", pA!==pB);
-      ok("[A·切页签] 滚动位置已恢复（非归零）", TOPA>0 && Math.abs(pB.scrollTop-expect)<=2,
-          "before="+TOPA+" after="+pB.scrollTop+" expect="+expect);
+      // 2026-12-12：切页签改为 render("right")，面板 / 左栏都不再被替换。
+      ok("[A·切页签] 面板节点未被替换（只换右栏）", pA===pB);
+      ok("[A·切页签] 左栏节点未被替换", !!L0 && q(".wb-col-left")===L0);
+      ok("[A·切页签] 右栏节点未被替换（换的是其内容）", !!R0 && q(".wb-col-right")===R0);
+      ok("[A·切页签] 面板滚动位置原样保持", Math.abs(pB.scrollTop-TOPA)<=2,
+          "before="+TOPA+" after="+pB.scrollTop);
+      ok("[A·切页签] 右栏内容确实换过（造船页签已高亮）",
+          !!q('.wb-col-right .wb-tab.on') && /造船/.test((q('.wb-col-right .wb-tab.on')||{}).textContent||""));
       const onTab=q(".wb-tabs .wb-tab.on");
       ok("[A·切页签] 页签高亮正确", !!onTab && /造船/.test(onTab.textContent), onTab?onTab.textContent:"null");
       ok("[A·切页签] 造船配方卡已渲染", qa(".wb-recipe").length>=1, qa(".wb-recipe").length);

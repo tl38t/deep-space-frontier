@@ -104,8 +104,8 @@
       members: members,
       // 科技树研究（单线队列）：levels 已完成节点 / active 正在研究的 {id,startedAt,endsAt}
       // prog：取消研究后保留的半截进度（0~1），研究完成即清除
-      // schemaVersion：科技数据格式版本（2026-11-30，旧档由 Tech.ensure 幂等补 1）
-      tech: { levels: {}, prog: {}, active: null, schemaVersion: 1 },
+      // schemaVersion：科技数据格式版本；旧档由 Tech.ensure 按版本逐步迁移。
+      tech: { levels: {}, prog: {}, active: null, schemaVersion: 3 },
       // 发明系统状态（2026-11-29）：1 代 state.invention.rigEnhance 原式（invention.js:594-600）。
       // 目前只有改装件强化用到 attempts / success / pending；将来接潜能芯片解码、
       // 蓝图效率研究时同在此对象下扩字段，不要再另开顶层键。
@@ -120,9 +120,11 @@
       // ★ 2026-11-27 P1a 逐敌实例（D1 = 路线 B）：nodeId → [{k:"n"|"e"|"b", hp:[盾,甲,构]}]
       //   · 这是战斗敌方的唯一真相；旧 combatWaveHp（聚合累计伤害）已退役，仅在迁移时读取一次
       combatEnemies: {},
-      // ★ 2026-11-27 P1b 索敌模式：nodeId → "formation"|"elite"|"boss"|"highest_damage"|"lowest_hp"|"highest_hp"
-      //   · "formation" 是默认值，**不写进存档**（保持干净）；未解锁时引擎强制回落 formation，不清存档
+      // 索敌模式：nodeId → "elite"|"boss"|"highest_damage"|"lowest_hp"|"highest_hp"
+      //   · 顺序索敌（内部 id="formation"）是默认值，不写进存档；科技等级不足时暂时回落默认值
       combatTargeting: {},
+      // 战斗阵型：nodeId → "assault"|"bastion"|"volley"；默认标准阵型不落盘。
+      combatFormations: {},
       // ★ 2026-11-27 打捞臂：主动打捞开关（1 代 settings.salvageArmActive 的本作映射）
       //   关 = 仅被动（打捞效率放大货柜掉率）；开 = 每击杀耗同位素换舰船组件（见 engine/salvage.js）
       salvage: { active: false },
@@ -138,10 +140,10 @@
       },
       // ★ 2026-11-27 考古复刻（S2）：探针/文物/凭证独立库存（不进 state.res、不进 Resources.ALL）
       //   probes: {probeId: qty} / artifacts: {artId: qty} / vouchers: {voucherId: 1}（唯一）
-      //   protocols: {autosell:bool, autoconv:bool}；probeSavingRemainder ∈ [0,1) 确定性节省累计器
+      //   protocols: {autoconv:bool}；probeSavingRemainder ∈ [0,1) 确定性节省累计器
       archaeology: {
         probes: {}, artifacts: {}, vouchers: {},
-        protocols: { autosell: false, autoconv: false },
+        protocols: { autoconv: false },
         probeSavingRemainder: 0,
         // 1 代考古干扰锁站：失败但舰船未毁时 now+干扰秒数×1000，期间禁止开工（1 代 core/tick.js:603）
         interferenceUntil: 0,
@@ -175,7 +177,7 @@
           "升级舰基核心可解锁更大电网、更多工业槽与更高级舰种。",
         ] },
       ],             // [{ts, title, lines:[str]}] 最多 30
-      logistics: { compensation: 0 },  // 物流补偿（pp），由 logistics 岗累积，软顶见 Logistics.COMP_CAP
+      logistics: { compensation: 0 },  // 物流补偿百分比，由 logistics 岗累积，软顶见 Logistics.COMP_CAP
       sites: {},                       // 行星采集设施（EVE 式收菜）：bodyId → {nodeId, level, buffer}，见 engine/sites.js
       mastery: { points: 0, earned: 0, spent: 0, nodes: {} }, // 精通点与全局强化（见 engine/mastery.js）
       pendingEvents: [],               // 待决事件（含 options / chain）→ 玩家在「日报」页决策
@@ -198,7 +200,7 @@
         ? Data.Equipment.FREE_BLUEPRINT_KEYS.slice() : [];
       st.shopMigrated = true;
     }
-    // 舱段势力进化（2026-12-05）：新档补独立蓝图/改造字段（不进 ownedBlueprints）
+    // 舱段「势力进化」旧档清账（2026-12-12 起该机制改为 2 级舱段制造件，ensure 只做作废）
     const ME = (typeof window !== "undefined" && window.NSK && window.NSK.Engine)
       ? window.NSK.Engine.ModuleEvolution : null;
     if (ME && ME.ensure) ME.ensure(st);

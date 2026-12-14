@@ -1,8 +1,8 @@
 // ================================================================
 // 深空星疆 —— Engine.Logistics：物流效率系统（§1.2）
-// 公式：最终效率 = clamp(100% − 20%×跳数 + 物流补偿, 0%, 100%)；补偿软顶 40pp。
+// 公式：最终效率 = clamp(100% − 20%×跳数 + 物流补偿, 0%, 100%)；补偿软顶 40%。
 // ★ 2026-12-07 用户定案：物流岗改为驻「舰队泊位 · 星际物流」岗位，补偿改**瞬时模型**：
-//   补偿 = min(40pp, 1pp × 驻员驾驶等级)，人在就有、撤员即失效，不累积、不存盘。
+//   补偿 = min(40%, 1% × 驻员驾驶等级)，人在就有、撤员即失效，不累积、不存盘。
 //   旧「派到星系 + 每秒累积 + 自动抽缓冲」整套退役（累积 3 分钟就永久满额，会让距离惩罚形同虚设）。
 // 远程提取（Sites.remoteCollect）与远程采矿的产出 × 物流效率（独立乘区）。
 //
@@ -27,8 +27,8 @@
 
   // —— 标定常量（2026-12-07 定案，数值为提议值）——
   const HOP_PENALTY = 0.20;   // 每跳距离惩罚 -20%
-  const COMP_CAP = 40;        // 物流补偿软顶 40pp（L40 驾驶封顶）
-  const COMP_PER_LEVEL = 1;   // 每级驾驶给 1pp 补偿：L10 抵消 1 跳、L20 抵消 2 跳、L40 封顶
+  const COMP_CAP = 40;        // 物流补偿软顶 40%（L40 驾驶封顶）
+  const COMP_PER_LEVEL = 1;   // 每级驾驶给 1% 补偿：L10 抵消 1 跳、L20 抵消 2 跳、L40 封顶
 
   function ensure(state) { if (!state.logistics) state.logistics = { compensation: 0 }; }
 
@@ -64,7 +64,7 @@
   // 兼容旧调用点：补偿已不需要按 dt 累积，这里只清残留值。
   function accumulate(state, dt) { compensationOf(state); }
 
-  // 距离惩罚：基础 HOP_PENALTY，受精通点「航线优化」按级下调（惰性取用 Mastery，最低 5pp），
+  // 距离惩罚：基础 HOP_PENALTY，受精通点「航线优化」按级下调（惰性取用 Mastery，最低 5%），
   //   再被科技树·航线优化减项进一步下压（两条独立减项，非重复逻辑）。
   function hopPenaltyOf(state) {
     const M = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Mastery : null;

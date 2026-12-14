@@ -39,20 +39,91 @@
     return (D && D.Tech) ? D.Tech : null;
   }
 
+  const TITAN_RESEARCH_LOCK_TEXT = "完成一艘泰坦装配后解放";
+  function isTitanResearchNode(node, T) {
+    return !!node && ((node.line || "") === "titan" || (!!(T && T.lineOf) && T.lineOf(node) === "titan"));
+  }
+  function titanResearchUnlocked(state) {
+    if (!state) return false;
+    const t = ensureShape(state);
+    if (t.titanResearchUnlocked) return true;
+    // 兼容接入前已拥有泰坦的存档；首舰后来损失也保留解锁状态。
+    const hasTitan = Array.isArray(state.ships) && state.ships.some(s => s && s.shipId === "titan");
+    if (hasTitan) {
+      t.titanResearchUnlocked = true;
+      state._dirty = true;
+      return true;
+    }
+    return false;
+  }
+  function recordTitanAssembly(state) {
+    if (!state) return false;
+    const t = ensureShape(state);
+    if (t.titanResearchUnlocked) return false;
+    t.titanResearchUnlocked = true;
+    state._dirty = true;
+    return true;
+  }
+
+  let _lineNodeCacheTech = null;
+  let _lineNodeIdsByKey = null;
+  function lineNodeIds(T, key) {
+    if (_lineNodeCacheTech !== T || !_lineNodeIdsByKey) {
+      _lineNodeCacheTech = T;
+      _lineNodeIdsByKey = Object.create(null);
+      const nodes = T && T.all ? T.all() : [];
+      for (const node of nodes) {
+        const line = T.lineOf ? T.lineOf(node) : (node.line || "");
+        (_lineNodeIdsByKey[line] || (_lineNodeIdsByKey[line] = [])).push(node.id);
+      }
+    }
+    return _lineNodeIdsByKey[key] || [];
+  }
+  function hasLineProgress(state, T, key) {
+    if (!state || !state.tech) return false;
+    const ids = lineNodeIds(T, key);
+    for (const id of ids) if (levelOf(state, id) > 0) return true;
+    const isInLine = id => {
+      const node = T.byId && T.byId(id);
+      return !!node && (T.lineOf ? T.lineOf(node) : (node.line || "")) === key;
+    };
+    if (state.tech.active && isInLine(state.tech.active.id)) return true;
+    for (const queued of (state.tech.queue || [])) {
+      const step = parseStepKey(queued);
+      if (step && isInLine(step.id)) return true;
+    }
+    return false;
+  }
+  function lineUnlockState(state, key) {
+    if (key === "titan") {
+      const unlocked = titanResearchUnlocked(state);
+      return { unlocked: unlocked, reason: unlocked ? "" : TITAN_RESEARCH_LOCK_TEXT };
+    }
+    const T = _Tech();
+    const rule = T && T.lineUnlockOf ? T.lineUnlockOf(key) : null;
+    if (!rule) return { unlocked: true, reason: "" };
+    const groups = Array.isArray(rule.anyOf) ? rule.anyOf : [];
+    const unlocked = groups.some(group => Array.isArray(group) && group.every(req =>
+      levelOf(state, req.id) >= (req.level || 1)));
+    if (unlocked || hasLineProgress(state, T, key)) return { unlocked: true, reason: "" };
+    return { unlocked: false, reason: rule.reason || "完成基础科技后解锁。" };
+  }
+
   // ⚡ 读路径轻量守卫（2026-11-30 全量回归：arch_probe 闭式 0.166ms→0.859ms 的性能回退根因）。
   //   bonusSum/levelOf 在战斗热路径每门武器×每层血量被调用，原来每次跑完整 ensure
   //   （含 for-in levels/prog 全量清洗 + T.byId 查表），profile 里 ensure 占 19006 采样 / _Tech 12367。
   //   读路径只需保证「结构在」即可安全取值为 0；深度清洗属于写路径职责（start/cancel/UI）。
   function ensureShape(state) {
     if (!state || !state.tech || typeof state.tech !== "object") {
-      if (!state) return { levels: {}, prog: {}, cycle: {}, active: null, queue: [], schemaVersion: 1, hourBank: 0, researchSec: 0 };
-      state.tech = { levels: {}, prog: {}, cycle: {}, active: null, queue: [], schemaVersion: 1, hourBank: 0, researchSec: 0 };
+      if (!state) return { levels: {}, prog: {}, cycle: {}, active: null, queue: [], schemaVersion: 7, hourBank: 0, researchSec: 0, titanResearchUnlocked: false };
+      state.tech = { levels: {}, prog: {}, cycle: {}, active: null, queue: [], schemaVersion: 7, hourBank: 0, researchSec: 0, titanResearchUnlocked: false };
     }
     const t = state.tech;
     if (!t.levels || typeof t.levels !== "object") t.levels = {};
     if (!t.prog || typeof t.prog !== "object") t.prog = {};
     if (!t.cycle || typeof t.cycle !== "object") t.cycle = {};
     if (t.active === undefined) t.active = null;
+    if (t.titanResearchUnlocked === undefined) t.titanResearchUnlocked = false;
     // 2026-12-05 研究队列（1 代 pendingQueue 等价物）：老档补空数组，不升 STATE_VERSION。
     if (!Array.isArray(t.queue)) t.queue = [];
     return t;
@@ -107,10 +178,122 @@
 
   function ensure(state) {
     const t = ensureShape(state);
-    // 科技数据格式版本（2026-11-30 用户拍板）：旧档幂等补 1，不升 STATE_VERSION。
-    // 以后要重标定科研数值时按此版本做一次性迁移（v1→v2 读档换算一次），
+    // 科技数据格式版本：不升 STATE_VERSION，研究系统内部做一次性迁移。
+    // v1→v2 将旧 mining_all 的已完成等级同步到新气云专精，保持旧档原有气体加成。
     // 不必让引擎永远背着旧算法兼容分支。
     if (!isFinite(Number(t.schemaVersion)) || Number(t.schemaVersion) < 1) t.schemaVersion = 1;
+    if (Number(t.schemaVersion) < 2) {
+      const legacyMiningLv = Math.min(5, Math.max(0, Math.floor(Number(t.levels.mining_all) || 0)));
+      const gasLv = Math.max(0, Math.floor(Number(t.levels.gas_theory) || 0));
+      if (legacyMiningLv > gasLv) t.levels.gas_theory = legacyMiningLv;
+      t.schemaVersion = 2;
+      if (state) state._dirty = true;
+    }
+    // v2→v3 拆分矿脉/气云勘测：旧「矿脉勘测」同时给两类伴生资源概率，
+    // 将已有等级复制到新气云节点，保持旧档已获得的采气伴生概率不变。
+    if (Number(t.schemaVersion) < 3) {
+      const legacySurveyLv = Math.min(5, Math.max(0, Math.floor(Number(t.levels.mining_survey) || 0)));
+      const gasSurveyLv = Math.max(0, Math.floor(Number(t.levels.gas_survey) || 0));
+      if (legacySurveyLv > gasSurveyLv) t.levels.gas_survey = legacySurveyLv;
+      t.schemaVersion = 3;
+      if (state) state._dirty = true;
+    }
+    // v3→v4：索敌改由科技等级解锁。旧档已经研究三人编制或存有索敌设置时，
+    // 自动补齐索敌理论 III，保持既有编制与已选策略可用。
+    if (Number(t.schemaVersion) < 4) {
+      const legacyTargeting = state && state.combatTargeting && Object.keys(state.combatTargeting).length > 0;
+      if ((Number(t.levels.combat_squad_2) || 0) >= 1 || legacyTargeting)
+        t.levels.combat_targeting = Math.max(3, Number(t.levels.combat_targeting) || 0);
+      t.schemaVersion = 4;
+      if (state) state._dirty = true;
+    }
+    // v4→v5：通用弹药配给拆成激光 / 导弹 / 射弹三条专属分支。
+    // 已完成等级复制到三种武器，保证原先的通用免耗收益不丢；未完成进度、当前研究和队列转到激光分支承接。
+    if (Number(t.schemaVersion) < 5) {
+      const legacyAmmoIds = {
+        ammo_supply: "ammo_supply_laser",
+        advanced_ammo_supply: "advanced_ammo_supply_laser",
+      };
+      const weaponTypes = ["laser", "missile", "cannon"];
+      for (const oldId of Object.keys(legacyAmmoIds)) {
+        const oldLevel = Math.min(5, Math.max(0, Math.floor(Number(t.levels[oldId]) || 0)));
+        const oldProg = Math.max(0, Math.min(0.999999, Number(t.prog[oldId]) || 0));
+        const suffix = oldId === "ammo_supply" ? "ammo_supply_" : "advanced_ammo_supply_";
+        for (const type of weaponTypes) {
+          const id = suffix + type;
+          t.levels[id] = Math.max(oldLevel, Math.floor(Number(t.levels[id]) || 0));
+        }
+        const continuationId = legacyAmmoIds[oldId];
+        if (oldProg > (Number(t.prog[continuationId]) || 0)) t.prog[continuationId] = oldProg;
+        if (t.active && t.active.id === oldId) t.active.id = continuationId;
+        t.queue = t.queue.map(key => {
+          const step = parseStepKey(key);
+          return step && step.id === oldId ? formatStepKey(continuationId, step.targetLevel) : key;
+        });
+        delete t.levels[oldId];
+        delete t.prog[oldId];
+      }
+      t.schemaVersion = 5;
+      if (state) state._dirty = true;
+    }
+    // v5→v6：把旧版合并节点 prod_all 拆为 boostereng / shipcomp / shipasm。
+    // 已完成等级复制到三条专精；进行中的等级与队列转到增强剂工程续接，之后各专精只作用于对应产线。
+    if (Number(t.schemaVersion) < 6) {
+      const oldLevel = Math.min(5, Math.max(0, Math.floor(Number(t.levels.prod_all) || 0)));
+      for (const id of ["boostereng", "shipcomp", "shipasm"])
+        t.levels[id] = Math.max(oldLevel, Math.floor(Number(t.levels[id]) || 0));
+      const oldProg = Math.max(0, Math.min(0.999999, Number(t.prog.prod_all) || 0));
+      if (oldProg > (Number(t.prog.boostereng) || 0)) t.prog.boostereng = oldProg;
+      if (t.active && t.active.id === "prod_all") t.active.id = "boostereng";
+      t.queue = (Array.isArray(t.queue) ? t.queue : []).map(key => {
+        const step = parseStepKey(key);
+        return step && step.id === "prod_all" ? formatStepKey("boostereng", step.targetLevel) : key;
+      });
+      delete t.levels.prod_all;
+      delete t.prog.prod_all;
+      t.schemaVersion = 6;
+      if (state) state._dirty = true;
+    }
+    // v6→v7：首舰制造许可独立留在制造线，原泰坦专项研究统一归入首舰装配后解锁的泰坦线。
+    // 已研究过旧泰坦制造链的存档自动获得新许可；只排队/正在研究旧材料学时转为许可研究。
+    if (Number(t.schemaVersion) < 7) {
+      const oldTitanIds = ["titan_materials", "titan_metallurgy", "titan_structures", "titan_propulsion",
+        "titan_assembly", "titan_weapons", "titan_shielding", "titan_command"];
+      const hasOldTitanLevel = oldTitanIds.some(id => (Number(t.levels[id]) || 0) > 0);
+      const activeOldTitan = t.active && oldTitanIds.indexOf(t.active.id) >= 0;
+      if (!Number(t.levels.titan_license) && hasOldTitanLevel) t.levels.titan_license = 1;
+      if (!Number(t.levels.titan_license) && activeOldTitan) {
+        const base = Math.max(0, Math.min(0.999999, Number(t.active.base) || 0));
+        t.active.id = "titan_license";
+        if (base > (Number(t.prog.titan_license) || 0)) t.prog.titan_license = base;
+        t.queue = (Array.isArray(t.queue) ? t.queue : []).filter(key => {
+          const step = parseStepKey(key);
+          return !step || oldTitanIds.indexOf(step.id) < 0;
+        });
+      } else if (!hasOldTitanLevel && !activeOldTitan && !Number(t.levels.titan_license)) {
+        let addedLicense = false;
+        t.queue = (Array.isArray(t.queue) ? t.queue : []).reduce((out, key) => {
+          const step = parseStepKey(key);
+          if (!step || oldTitanIds.indexOf(step.id) < 0) { out.push(key); return out; }
+          if (!addedLicense) { out.push(formatStepKey("titan_license", 1)); addedLicense = true; }
+          return out;
+        }, []);
+      }
+      t.schemaVersion = 7;
+      if (state) state._dirty = true;
+    }
+    // v7→v8：移除文物自动出售协议，只保留第五层的自动兑换协议；清理旧等级、研究和队列项。
+    if (Number(t.schemaVersion) < 8) {
+      delete t.levels.autosell;
+      delete t.prog.autosell;
+      if (t.active && t.active.id === "autosell") t.active = null;
+      t.queue = (Array.isArray(t.queue) ? t.queue : []).filter(key => {
+        const step = parseStepKey(key);
+        return !step || step.id !== "autosell";
+      });
+      t.schemaVersion = 8;
+      if (state) state._dirty = true;
+    }
     // 科研工时银行（2026-11-30 广告系统）：1 代 researchHourBank 的等价物，单位秒。
     // 只在 start() 时抵扣，不自动消耗；跨天不清零（与 1 代一致）。
     if (!isFinite(Number(t.hourBank)) || Number(t.hourBank) < 0) t.hourBank = 0;
@@ -294,25 +477,127 @@
     return s;
   }
 
+  // 热路径需要读取单一节点加成时，避免 bonusSum 扫描整棵科技树。
+  function bonusOfNode(state, id, key) {
+    const T = _Tech();
+    const node = T && T.byId ? T.byId(id) : null;
+    const perLevel = node && node.bonus ? Number(node.bonus[key]) || 0 : 0;
+    return levelOf(state, id) * perLevel;
+  }
+
+  // 小行星核钻取：全宇宙普通矿石丰度的加性增量（不作用于气云或月矿）。
+  function miningAbundanceBonus(state) {
+    return bonusOfNode(state, "asteroid_core", "asteroidMiningAbundance");
+  }
+
+  const INDUSTRIAL_SHIP_TECH = {
+    mining: {
+      cruiser: ["ind_mining_cruiser", "indMineCruiser"],
+      battleship: ["ind_mining_battleship", "indMineBattleship"],
+      flagship: ["ind_mining_flagship", "indMineFlagship"],
+      command_cruiser: ["mining_fleet", "commandCruiserMining"],
+      command_battleship: ["ind_command_battleship", "commandBattleshipMining"],
+      command_flagship: ["ind_command_flagship", "commandFlagshipMining"],
+    },
+    gas: {
+      cruiser: ["ind_gas_cruiser", "indGasCruiser"],
+      battleship: ["ind_gas_battleship", "indGasBattleship"],
+      flagship: ["ind_gas_flagship", "indGasFlagship"],
+      command_cruiser: ["mining_fleet", "commandCruiserGas"],
+      command_battleship: ["ind_command_battleship", "commandBattleshipGas"],
+      command_flagship: ["ind_command_flagship", "commandFlagshipGas"],
+    },
+  };
+  const INDUSTRIAL_COMMAND_AURA_TECH = {
+    command_cruiser: ["mining_fleet", "commandCruiserAura"],
+    command_battleship: ["ind_command_battleship", "commandBattleshipAura"],
+    command_flagship: ["ind_command_flagship", "commandFlagshipAura"],
+  };
+  // 工业作业舰与工业指挥舰分别按工业级别读取采矿/采气效率专精。
+  function industrialShipEfficiencyMult(state, industrialClass, operation) {
+    const group = INDUSTRIAL_SHIP_TECH[operation];
+    const entry = group && group[industrialClass];
+    return entry ? 1 + bonusOfNode(state, entry[0], entry[1]) : 1;
+  }
+  // 指挥舰光环强度科技是相对加成，由 Ships.starMiningAuraOf 乘到舰船基础光环上。
+  function industrialShipAuraBonus(state, industrialClass) {
+    const entry = INDUSTRIAL_COMMAND_AURA_TECH[industrialClass];
+    return entry ? bonusOfNode(state, entry[0], entry[1]) : 0;
+  }
+
   // —— 方案 A 六乘区访问器（纯 O(节点)，热路径可安全调用）——
   // 命中：加性叠加到武器 hit（独立于指挥塔的命中加成，不同乘区）
   function hitBonus(state) { return bonusSum(state, "hitAdd"); }
   // 剿匪赏金：连乘（1 + Σ 每级比例）。本作赏金的**唯一**活源，不接精通点死代码 combatYieldMult。
   function bountyMult(state) { return 1 + bonusSum(state, "bountyMult"); }
+  // T1/T2 弹药免耗概率，按激光 / 导弹 / 射弹分别研究；战斗按期望值结算连续弹耗。
+  function ammoSaveChance(state, tier, weaponType) {
+    const tierKey = String(tier || "T1").toUpperCase() === "T2" ? "T2" : "T1";
+    const typeKey = { laser: "Laser", missile: "Missile", cannon: "Cannon" }[String(weaponType || "").toLowerCase()];
+    const key = typeKey ? "ammoSave" + typeKey + tierKey : "ammoSave" + tierKey;
+    // 旧档迁移或外部调用留下的通用值仍能安全叠加；正常科技树只写入类型专属键。
+    const legacy = typeKey ? bonusSum(state, "ammoSave" + tierKey) : 0;
+    return Math.max(0, Math.min(0.5, bonusSum(state, key) + legacy));
+  }
+  function repairFuelMult(state) { return Math.max(0.1, 1 - bonusSum(state, "repairFuel")); }
+  function tacticalDropMult(state) { return 1 + bonusSum(state, "tacticalDrop"); }
+  function combatCargoBonus(state) { return Math.max(0, bonusSum(state, "combatCargo")); }
+  function combatSalvagePartsMult(state) { return 1 + bonusSum(state, "combatSalvageParts"); }
   // 冶炼产出：连乘（仅 smelt 队列）
   function smeltYieldMult(state) { return 1 + bonusSum(state, "smeltYield"); }
   // 制造耗时：缩短因子（<1 缩短；封顶 90% 缩减，防止除零/反向）。仅 manufacture 分支。
   function manuSpeedFactor(state) { return Math.max(0.1, 1 - bonusSum(state, "manuSpeed")); }
-  // 跳数惩罚：在精通点·航线优化之后再减的 pp 量（最低地板由 logistics.hopPenaltyOf 收口）
+  // 常用制造配方的原料节省；星币、势力声望与文物不受影响，实际扣料由生产队列按重复批次累计取整。
+  function manufacturingMaterialDiscount(state, category) {
+    const key = {
+      fuel: "fuelMaterialCost", ammo: "ammoMaterialCost",
+      component: "componentMaterialCost", probe: "probeMaterialCost",
+      booster: "boosterMaterialCost",
+    }[String(category || "")];
+    return key ? Math.max(0, Math.min(0.5, bonusSum(state, key))) : 0;
+  }
+  // 生产队列可预排订单数加成；产线仍按顺序逐项运行，不会提高并行产能。
+  function queueOrderBonus(state, queueType) {
+    const key = {
+      smelt: "smeltQueueSlot", equip: "equipQueueSlot",
+      manufacture: "manufactureQueueSlot", booster: "boosterQueueSlot",
+    }[String(queueType || "")];
+    return key ? Math.max(0, Math.floor(bonusSum(state, key))) : 0;
+  }
+  // 强化剂双倍产出几率，与植入体/增强剂效果相加后统一掷骰。
+  function boosterDoubleChance(state) { return Math.max(0, Math.min(1, bonusSum(state, "boosterDoubleChance"))); }
+  // 制造车间内的燃料、弹药、探针分别读取自己的双倍产出专精。
+  function manufacturingDoubleChance(state, category) {
+    const key = {
+      fuel: "fuelDoubleChance", ammo: "ammoDoubleChance", probe: "probeDoubleChance",
+    }[String(category || "")];
+    return key ? Math.max(0, Math.min(1, bonusSum(state, key))) : 0;
+  }
+  // 跳数惩罚：在精通点·航线优化之后再减的百分比（最低值由 logistics.hopPenaltyOf 收口）
   function hopReduce(state) { return bonusSum(state, "hopReduce"); }
   // 燃料消耗：缩短因子（<1 减耗；封顶 90% 缩减）
   function fuelMult(state) { return Math.max(0.1, 1 - bonusSum(state, "fuelEff")); }
+
+  // 一代 Frontier 泰坦研究支线的专属效果。
+  function titanSlotBonus(state, slot) {
+    const key = { high: "titanHighSlot", mid: "titanMidSlot", low: "titanLowSlot", rig: "titanRigSlot" }[slot];
+    return key ? Math.max(0, Math.floor(bonusSum(state, key))) : 0;
+  }
+  function titanFuelMult(state) { return Math.max(0.1, 1 - bonusSum(state, "titanConsumption")); }
+  function titanRepairMult(state) { return 1 + bonusSum(state, "titanRepair"); }
+  function titanForgeTimeFactor(state) { return 1 / (1 + bonusSum(state, "titanForge")); }
+  function titanMaterialCostMult(state) { return Math.max(0.1, 1 - bonusSum(state, "titanMatCost")); }
+  function titanCapFuelMult(state) { return Math.max(0.1, 1 - bonusSum(state, "titanCapFuel")); }
 
   // —— 1 代主树补完 12 乘区（2026-11-30）——
   // 口径全照 1 代 core/research-state.js:418：同类加成纯加法汇总，唯一乘子 1+Σ，科研内部绝不复利。
   // researchGroups 分组表见 1 代 core/selectors.js:2461-2470 / systems/manufacturing.js:170。
   function allMiningMult(state) { return 1 + bonusSum(state, "allMining") + bonusSum(state, "mining") + bonusSum(state, "gas"); }
-  function allMfgMult(state) { return 1 + bonusSum(state, "allMfg") + bonusSum(state, "booster") + bonusSum(state, "shipComp") + bonusSum(state, "shipAsm"); }
+  // 全制造乘区与三条队列专精分开，避免把增强剂/组件/总装加成互相串到别的产线。
+  function allMfgMult(state) { return 1 + bonusSum(state, "allMfg"); }
+  function boosterMfgMult(state) { return 1 + bonusSum(state, "booster"); }
+  function shipCompMfgMult(state) { return 1 + bonusSum(state, "shipComp"); }
+  function shipAsmMfgMult(state) { return 1 + bonusSum(state, "shipAsm"); }
   function allWeaponMult(state) { return 1 + bonusSum(state, "allWeapon") + bonusSum(state, "weaponDmg"); }
   function combatExpMult(state) { return 1 + bonusSum(state, "combatExp"); }
   function tierHpMult(state) { return 1 + bonusSum(state, "tierHp"); }
@@ -320,6 +605,7 @@
   function reclaimBonus(state) { return bonusSum(state, "reclaim"); }
   function buildSpeedFactor(state) { return Math.max(0.1, 1 - bonusSum(state, "build")); }
   function planProdMult(state) { return 1 + bonusSum(state, "planProd"); }
+  function planBuildCostMult(state) { return Math.max(0.1, 1 - bonusSum(state, "planBuildCost")); }
   function autoRenewUnlocked(state) { return levelOf(state, "planauto") >= 1; }
   // 势力委托板容量加成（2026-12-01）：每级 +1 单，上限由 data/reputation.js 的 BOARD_CAP_MAX 收口。
   //   这里只返回「加多少」，基础值与上限都在数据层，避免两处各自写死数字。
@@ -344,8 +630,12 @@
     return 1 + bonusSum(state, "allWeapon") + bonusSum(state, "weaponDmg")
       + bonusSum(state, key) + bonusSum(state, "tactical");
   }
-  function researchHpMult(state, layer) {
-    return 1 + bonusSum(state, "tierHp") + bonusSum(state, layer) + bonusSum(state, "tactical");
+  function researchHpMult(state, layer, shipClass) {
+    const cls = Math.floor(Number(shipClass) || 0);
+    const coreDefense = (cls === 3 || cls === 4)
+      ? bonusSum(state, "coreDefenseCruiserBattleship")
+      : ((cls === 5 || cls === 6) ? bonusSum(state, "coreDefenseFlagship") : 0);
+    return 1 + bonusSum(state, "tierHp") + bonusSum(state, layer) + bonusSum(state, "tactical") + coreDefense;
   }
 
   // 循环研究的可行性（与 canStart 同构，规则差异只有「无 maxLevel」与「累计时长解锁门」）
@@ -379,6 +669,9 @@
     const node = T.byId(id);
     if (!node) return { ok: false, err: "没有这项科技" };
     ensure(state);
+    const lineKey = T.lineOf ? T.lineOf(node) : (node.line || "");
+    const lineGate = lineUnlockState(state, lineKey);
+    if (!lineGate.unlocked) return { ok: false, err: lineGate.reason };
     const maxLv = T.maxLevelOf ? T.maxLevelOf(node) : 1;
     if (levelOf(state, id) >= maxLv) return { ok: false, err: "已研究完成" };
     if (state.tech.active) {
@@ -405,6 +698,15 @@
     const cid = cyc ? cycleIdOf(id) : id;
     const def = cyc ? cycleOf(state, cid) : T.byId(id);
     if (!def) return { ok: false, reason: "UNKNOWN_TECH", err: "没有这项科技" };
+    if (!cyc) {
+      const lineKey = T.lineOf ? T.lineOf(def) : (def.line || "");
+      const lineGate = lineUnlockState(state, lineKey);
+      if (!lineGate.unlocked) return {
+        ok: false,
+        reason: lineKey === "titan" ? "TITAN_RESEARCH_LOCKED" : "TECH_LINE_LOCKED",
+        err: lineGate.reason,
+      };
+    }
     const maxLv = cyc ? Infinity : (T.maxLevelOf ? T.maxLevelOf(def) : 1);
     const cur = levelOfProjected(state, id);
     const want = (isFinite(targetLevel) && targetLevel > 0) ? Math.floor(targetLevel) : cur + 1;
@@ -726,6 +1028,9 @@
         const ME = (E3 && E3.ModuleEvolution) ? E3.ModuleEvolution : null;
         if (w) S3.grantBatchXp(state, w, "research", 60 * (ME && ME.xpMultOfMember ? ME.xpMultOfMember(state, w, "research") : 1));   // 与 60min 档同量级
       }
+      // 新手任务·科技研究：循环科技也属于真实完成的研究等级。
+      const Tm3 = E3 ? E3.Tutorial : null;
+      if (Tm3) Tm3.record(state, "research", 1);
       return { cycle: true, def: def, level: want, bonus: { [def.bonusKey]: def.per }, endedAt: a.endsAt };
     }
 
@@ -752,6 +1057,9 @@
       const ME = (E2 && E2.ModuleEvolution) ? E2.ModuleEvolution : null;
       if (w) S2.grantBatchXp(state, w, "research", rxp * (ME && ME.xpMultOfMember ? ME.xpMultOfMember(state, w, "research") : 1));
     }
+    // 新手任务·科技研究：只有科技等级真正写入后才算完成。
+    const Tm2 = E2 ? E2.Tutorial : null;
+    if (Tm2) Tm2.record(state, "research", 1);
     return { node: node, bonus: node.bonus || {}, level: want, endedAt: a.endsAt };
   }
 
@@ -811,12 +1119,15 @@
     const a = state.tech.active;
     const isActive = !!(a && a.id === id);
     const topLevel = level >= maxLevel;
+    const lineKey = T.lineOf ? T.lineOf(node) : (node.line || "");
+    const lineGate = lineUnlockState(state, lineKey);
+    const branchLocked = !lineGate.unlocked;
     const verdict = topLevel ? { ok: false, err: "已研究完成" } : canStart(state, id);
 
     let status;
     if (topLevel) status = "completed";
     else if (isActive) status = "active";
-    else if (T.prereqOk(node, k => levelOf(state, k))) status = "available";
+    else if (!branchLocked && T.prereqOk(node, k => levelOf(state, k))) status = "available";
     else status = "locked";
 
     const targetLevel = topLevel ? maxLevel : (isActive && isFinite(a.targetLevel) ? a.targetLevel : level + 1);
@@ -842,7 +1153,7 @@
       maxLevel: maxLevel,
       isSingle: isSingle,
       status: status,
-      statusLabel: STATUS_CN[status] || status,
+      statusLabel: branchLocked ? "未解锁" : (STATUS_CN[status] || status),
       targetLevel: targetLevel,
       levelMarks: levelMarks,
       shortEffect: eff,
@@ -855,7 +1166,7 @@
       remainSec: isActive ? Math.max(0, Math.ceil((a.endsAt - t) / 1000)) : 0,
       progress: isActive ? progress(state, t) : saved,
       canStart: verdict.ok,
-      reason: verdict.ok ? "" : verdict.err,
+      reason: branchLocked ? lineGate.reason : (verdict.ok ? "" : verdict.err),
     };
   }
 
@@ -921,7 +1232,7 @@
 
   // 清空（设置页「删除存档」/ 探针用）
   function reset(state) {
-    state.tech = { levels: {}, prog: {}, cycle: {}, active: null, queue: [], hourBank: 0, researchSec: 0 };
+    state.tech = { levels: {}, prog: {}, cycle: {}, active: null, queue: [], schemaVersion: 7, hourBank: 0, researchSec: 0, titanResearchUnlocked: false };
     return state.tech;
   }
 
@@ -932,15 +1243,21 @@
 
   return {
     ensure, levelOf, isDone, squadCapacity, canStart, start, cancel, advance,
+    titanResearchUnlocked, recordTitanAssembly, TITAN_RESEARCH_LOCK_TEXT, lineUnlockState,
     progress, savedProgressOf, nodeView, list, reset, STATUS_CN, researchSpeedMult, secOf,
     RESEARCH_SPEED_PER_LV,
     addResearchHours, hourBankOf,
     // 研究队列（2026-12-05）
     QUEUE_LIMIT, enqueue, enqueueCascade, dequeue, moveQueue, moveQueueToTop, moveQueueToBottom,
     queueView, startNextFromQueue, startQueued, formatStepKey, parseStepKey, levelOfProjected,
-    bonusSum, hitBonus, bountyMult, smeltYieldMult, manuSpeedFactor, hopReduce, fuelMult,
-    allMiningMult, allMfgMult, allWeaponMult, combatExpMult, tierHpMult, repairMult,
-    reclaimBonus, buildSpeedFactor, planProdMult, autoRenewUnlocked, questSlots,
+    bonusSum, bonusOfNode, miningAbundanceBonus, hitBonus, bountyMult, ammoSaveChance, repairFuelMult,
+    manufacturingMaterialDiscount, queueOrderBonus, boosterDoubleChance, manufacturingDoubleChance,
+    tacticalDropMult, combatCargoBonus, combatSalvagePartsMult, smeltYieldMult, manuSpeedFactor, hopReduce, fuelMult,
+    titanSlotBonus, titanFuelMult, titanRepairMult, titanForgeTimeFactor,
+    titanMaterialCostMult, titanCapFuelMult,
+    allMiningMult, allMfgMult, boosterMfgMult, shipCompMfgMult, shipAsmMfgMult,
+    allWeaponMult, combatExpMult, tierHpMult, repairMult,
+    reclaimBonus, buildSpeedFactor, planProdMult, planBuildCostMult, industrialShipEfficiencyMult, industrialShipAuraBonus, autoRenewUnlocked, questSlots,
     researchWeaponMult, researchHpMult,
     // 循环研究
     CYCLE_PREFIX, isCycleId, cycleIdOf, cycleView, cycleList, cycleLevelOf, cycleUnlocked,

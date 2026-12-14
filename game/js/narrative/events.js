@@ -93,11 +93,11 @@
       lines: ["一艘断成两截的旧式运输舰漂在航道边，货舱似乎还有人封存过。"],
       options: [
         { label: "深入残骸搜索", chance: 0.55, chanceBonus: { deep_diver: 0.2 },
-          success: { deltas: { bp: 1, credits: 300 }, skillKey: "archaeology", skill: 60, title: "残骸场 · 找到封存货柜", lines: ["切开舱壁，里面是一份完整图纸与少量货款。"] },
+          success: { deltas: { bp: 1, credits: 300 }, skillKey: "archaeology", skill: 60, title: "残骸场 · 找到封存货柜", lines: ["切开舱壁，找到一枚解析矩阵和少量货款。"] },
           fail: { skillKey: "gas", skill: 20, title: "残骸场 · 空手而归", lines: ["舱室早被扫空，只留下锈蚀的支架。"] } },
         { label: "标记坐标后撤离（无风险）", dels: { deltas: { credits: 150 }, skillKey: "gas", skill: 20, lines: ["把坐标上报给航道局，换了一笔情报费。"] } },
         { label: "老手拆解（需「遗迹嗅觉」）", require: { trait: "deep_diver" },
-          dels: { deltas: { bp: 1 }, skillKey: "archaeology", skill: 80, lines: ["熟门熟路地拆走核心数据模块。"] } },
+          dels: { deltas: { bp: 1 }, skillKey: "archaeology", skill: 80, lines: ["熟门熟路地拆走核心数据模块，提取出一枚解析矩阵。"] } },
       ],
     },
 
@@ -161,7 +161,7 @@
       lines: ["据点深处是指挥舰的对接舱。走私团头目就在里面。"],
       options: [
         { label: "突入斩首", chance: 0.5, chanceBonus: { war_surgeon: 0.1 },
-          success: { deltas: { credits: 2000, rep: 12, bp: 1 }, skillKey: "combatLaser", skill: 80, title: "断链行动 · 完成", lines: ["头目被击毙，整条走私链瓦解。指挥部发来嘉奖令。"] },
+          success: { deltas: { credits: 2000, rep: 12, bp: 1 }, skillKey: "combatLaser", skill: 80, title: "断链行动 · 完成", lines: ["头目被击毙，整条走私链瓦解。缴获一枚解析矩阵，指挥部发来嘉奖令。"] },
           fail: { deltas: { rep: 2 }, skillKey: "defense", skill: 40, title: "断链行动 · 功亏一篑", lines: ["头目从应急通道逃走，只留下一地残骸。"] } },
       ],
     },
@@ -199,16 +199,16 @@
     },
 
     // ================= 发明 invent =================
-    { id: "inv_insight", activity: "invent", weight: 6, title: "逆向顿悟", lines: ["拆解样机时捕捉到关键工艺节点。"], deltas: { bp: 1 } },
+    { id: "inv_insight", activity: "invent", weight: 6, title: "逆向顿悟", lines: ["拆解样机时提取出一枚解析矩阵，捕捉到关键工艺节点。"], deltas: { bp: 1 } },
     { id: "inv_skill", activity: "invent", weight: 4, title: "图纸推演", lines: ["在草图上反复推演，思路逐渐清晰。"], skillKey: "research", skill: 50 },
     {
-      id: "inv_risk_choice", activity: "invent", weight: 5, title: "图纸 · 破译与复刻",
+      id: "inv_risk_choice", activity: "invent", weight: 5, title: "解析矩阵 · 破译与复刻",
       lines: ["一份加密的先驱工艺档案摆在面前：强行破译可能拿到更多，也可能一无所获。"],
       options: [
         { label: "强行破译先驱协议", chance: 0.5, chanceBonus: { inventor_wind: 0.2 },
-          success: { deltas: { bp: 2 }, skillKey: "research", skill: 70, title: "图纸 · 破译成功", lines: ["协议被解开，附带两套完整图纸。"] },
-          fail: { skillKey: "research", skill: 20, title: "图纸 · 破译失败", lines: ["自毁程序触发，档案清空。"] } },
-        { label: "稳妥复刻现有图纸（无风险）", dels: { deltas: { bp: 1 }, skillKey: "research", skill: 25, lines: ["照着现有图纸复刻一份，稳妥推进。"] } },
+          success: { deltas: { bp: 2 }, skillKey: "research", skill: 70, title: "解析矩阵 · 破译成功", lines: ["协议被解开，提取出两枚解析矩阵。"] },
+          fail: { skillKey: "research", skill: 20, title: "解析矩阵 · 破译失败", lines: ["自毁程序触发，档案清空。"] } },
+        { label: "稳妥复刻现有矩阵（无风险）", dels: { deltas: { bp: 1 }, skillKey: "research", skill: 25, lines: ["按现有解析矩阵复刻一枚，稳妥推进。"] } },
       ],
     },
 

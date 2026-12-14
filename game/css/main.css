@@ -867,6 +867,15 @@ button:disabled { transform: none; }
 .rdp-table td i.rdp-na { color:#5d7079; font-style:normal; }
 .rdp-table td.rdp-sub-cell { color:#6f858e; font-size:9px; border-bottom:none; padding-top:0; }
 .rdp-table td i.rdp-no { color:#4e6068; font-style:normal; font-size:9px; }
+/* 货柜尺寸后缀（12-12）：只在「货柜」列出现，窄屏按 9px 收，避免撑宽六列表 */
+.rdp-mix { color:#7b9099; font-size:9px; margin-left:3px; white-space:nowrap; }
+/* 可点物资（12-12，照 1 代 .drop-row[data-drop-id] 的交互）：点开统一物品卡。
+   虚线底 + 同一字号，避免在六列表里被当成按钮撑宽；:active 给触屏按下反馈。 */
+.rdp-link { color:#8cecff; cursor:pointer; border-bottom:1px dotted rgba(140,236,255,.5); }
+.rdp-link:hover { color:#d6fbff; border-bottom-color:#8cecff; }
+.rdp-link:active { color:#fff; background:rgba(140,236,255,.14); }
+.rdp-table .rdp-link { font-weight:600; }
+.rdp-mix .rdp-link { font-weight:600; margin-right:1px; }
 .rdp-dim { color:#7b9099; font-size:10px; line-height:1.6; margin:4px 0; }
 .rdp-note { color:#8fa6ae; font-size:10px; line-height:1.6; margin-top:6px; padding-top:6px;
   border-top:1px dashed rgba(255,255,255,.08); }
@@ -1003,6 +1012,7 @@ button:disabled { transform: none; }
 .node circle { stroke: #0b1426; stroke-width: 2; }
 .node.cur circle { stroke: #ffe08a; stroke-width: 3; }
 .node.reach { cursor: pointer; }
+.node.adjacent { cursor: pointer; }
 .node.reach circle { stroke: #7fffd0; stroke-width: 3; }
 /* 节点悬停信息浮层（2026-12-05）：独立 HTML，跟着鼠标走，不占 SVG 坐标，
    所以不会再压到邻近节点 / 据点名 / 下一个星系名。pointer-events:none 不挡点击。 */
@@ -1302,22 +1312,8 @@ img.res-img { width: 1.15em; height: 1.15em; object-fit: contain; vertical-align
 .base-module-action{margin-top:10px}.base-module-library-title{margin:12px 0 6px;color:var(--cyan);font-size:11px}
 .base-module-choice{display:flex;width:100%;align-items:center;gap:8px;margin:5px 0;padding:8px;border:1px solid var(--btn-border);border-radius:var(--btn-radius);background:linear-gradient(180deg,var(--btn-neutral-top),var(--btn-neutral-bottom));text-align:left;color:var(--fg)}.base-module-choice:hover{border-color:var(--btn-hover-border);background:linear-gradient(180deg,var(--btn-hover-top),var(--btn-hover-bottom))}.base-module-choice>span{font-size:17px;color:var(--cyan)}.base-module-choice b{font-size:11px;color:#fff}.base-module-choice small{margin-left:auto;color:var(--dim);font-size:9px}
 .base-focus-energy{margin:8px 0;padding:6px 9px;border:1px solid var(--line);border-left:2px solid var(--warn);border-radius:5px;background:rgba(231,180,93,.07);font-size:11px;color:#e8c46a}
-/* 舱段势力进化（2026-12-05）：三条互斥路线，门禁/成本只读引擎 viewOf */
-.mevo{margin:10px 0 12px;border-top:1px solid var(--line);padding-top:9px}
-.mevo-head{font-size:12px;font-weight:700;color:#dbe9f5;margin-bottom:7px}
-.mevo-head small{font-weight:400;color:var(--dim);font-size:10px;margin-left:6px}
-.mevo-build{font-size:11px;color:var(--gold);background:rgba(231,180,93,.08);border:1px solid rgba(231,180,93,.25);border-radius:5px;padding:5px 8px;margin-bottom:6px}
-.mevo-card{border:1px solid var(--line);border-radius:6px;padding:7px 9px;margin-bottom:6px;background:#0b1a28;border-left:2px solid var(--mevo,#4fc4d3)}
-.mevo-card.active{border-color:var(--mevo,#4fc4d3);background:#0e2230}
-.mevo-top{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:11.5px}
-.mevo-top b{color:var(--mevo,#4fc4d3)}
-.mevo-top span{color:var(--dim);font-size:10px}
-.mevo-top i{font-style:normal;font-size:9.5px;color:var(--dim);border:1px solid var(--line);border-radius:3px;padding:0 4px;margin-left:auto}
-.mevo-eff{font-size:11px;color:#8ef0c2;margin:3px 0}
-.mevo-detail{font-size:10px;color:var(--dim);line-height:1.5}
-.mevo-cost{font-size:10px;color:#cbb884;margin:4px 0}
-.mevo-card .sm{width:100%;margin-top:5px;font-size:11px}
-.mevo-card .sm[disabled]{opacity:.5;cursor:not-allowed}
+/* 舱段「势力进化」面板样式（.mevo*）随 2026-12-12 改造一并删除：
+   三条加成改为 Ships.MODULE_TIER2 的 8 种 2 级舱段，在总装船坞制造，舱段详情不再有专属面板 */
 /* 电网条形图 .energy-bar 随舰基页「能源电网」面板一并删除（2026-12-12），电网读数改由甲板页脚 ⚡ 常驻承担 */
 @media(max-width:760px){.base-hull-card{flex-basis:145px}.base-stage{min-height:500px}}
 @media(max-width:450px){.base-hull-selector{padding:7px}.base-hull-card{flex-basis:132px;min-height:82px;padding:7px}.base-hull-selector-head small{max-width:230px}.base-stage{min-height:400px}.base-module-choice small{max-width:72px;text-align:right}}
@@ -1825,6 +1821,18 @@ img.res-img { width: 1.15em; height: 1.15em; object-fit: contain; vertical-align
 .wb-badge.can { color: #8ff0b0; background: rgba(54,178,110,.16); border: 1px solid rgba(54,178,110,.5); }
 .wb-badge.short { color: #f09595; background: rgba(200,70,70,.14); border: 1px solid rgba(200,70,70,.5); }
 .wb-badge.lock { color: #f0b48a; background: rgba(200,140,60,.12); border: 1px solid rgba(200,140,60,.5); }
+/* 舱段页分组标题（2026-12-12）：1 级 / 2 级两组。.wb-recipes 是 2 列网格，
+   标题必须横跨整行，否则会占掉一个卡片位把第一张挤到第 2 格。 */
+.wb-mgroup { grid-column: 1 / -1; display: flex; align-items: baseline; gap: 8px;
+  margin: 6px 0 1px; padding-bottom: 4px; border-bottom: 1px solid rgba(60,110,130,.35); }
+.wb-mgroup b { font-size: 12px; color: #cfe6ee; font-weight: 600; letter-spacing: .4px; }
+.wb-mgroup span { font-size: 10.5px; color: var(--dim); }
+.wb-mgroup:first-child { margin-top: 0; }
+/* 2 级舱段标签 + 效果副行：让 8 型在卡片上就能分辨（原本只有名字差别） */
+.wb-t2 { display: inline-block; margin-left: 4px; padding: 0 5px; border-radius: 3px;
+  font-size: 9.5px; font-weight: 700; color: #e8c46a;
+  background: rgba(231,180,93,.14); border: 1px solid rgba(231,180,93,.45); vertical-align: 1px; }
+.wb-r2-eff { color: #8ef0c2; }
 /* 右侧「配方明细面板」（1 代式：材料 + 实时库存 + 批量控制），与 .wb-detail 共享文字/标题样式 */
 .wb-recipe-detail { flex: 0 1 auto; min-height: 0; overflow-y: auto; margin-top: 12px; padding-top: 12px;
   border-top: 1px solid rgba(60,110,130,.35); }
@@ -2519,8 +2527,10 @@ img.res-img { width: 1.15em; height: 1.15em; object-fit: contain; vertical-align
   border-top: 1px solid rgba(255,255,255,.07); border-right: 1px solid rgba(255,255,255,.07);
   border-bottom: 1px solid rgba(255,255,255,.07); }
 .rt-pack-head b { font-size: 15px; letter-spacing: 1px; color: #eaf2fb; text-shadow: 0 1px 2px rgba(0,0,0,.55); }
+.rt-pack-head > b, .rt-pack-code { flex: 0 0 auto; white-space: nowrap; }
 .rt-pack-code { font-family: var(--font-tech); font-size: 9px; font-weight: 600; letter-spacing: 2px; opacity: .5; }
-.rt-pack-desc { margin-left: auto; font-size: 11px; color: #6d8493; letter-spacing: .5px; }
+.rt-pack-desc { flex: 1 1 auto; min-width: 0; margin-left: auto; overflow: hidden; text-overflow: ellipsis;
+  white-space: nowrap; font-size: 11px; color: #6d8493; letter-spacing: .5px; }
 
 .rt-era-band { position: absolute; top: 0; z-index: 0; border-left: 1px dashed rgba(90,150,165,.16); }
 .rt-era-head { position: absolute; z-index: 2; text-align: center;
@@ -2546,6 +2556,8 @@ img.res-img { width: 1.15em; height: 1.15em; object-fit: contain; vertical-align
 .rt-node-eff { font-size: 10px; color: #7fa9d6; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rt-node-pips { display: flex; gap: 3px; margin-top: 2px; }
 .rt-pip { width: 16px; height: 5px; border-radius: 2px; border: 1px solid #33465c; background: transparent; }
+.rt-node--many-levels .rt-node-pips { width: 100%; gap: 2px; }
+.rt-node--many-levels .rt-pip { flex: 1 1 0; min-width: 0; width: auto; }
 .rt-pip--filled { background: var(--acc); border-color: var(--acc); }
 .rt-pip--active { background: #9fd0ff; border-color: var(--acc); animation: rt-pip-blink 1.4s infinite; }
 @keyframes rt-pip-blink { 0%,100% { opacity: 1; } 50% { opacity: .3; } }
@@ -2624,6 +2636,8 @@ img.res-img { width: 1.15em; height: 1.15em; object-fit: contain; vertical-align
   border-top: 2px solid var(--rt-tab-c, #253a46); transition: color .12s, background .12s; }
 .rt-tab:hover { color: #d6e8f4; background: #101d27; }
 .rt-tab.on { color: #eaf6ff; background: #122530; box-shadow: inset 0 -2px 0 var(--acc); }
+.rt-tab--locked { opacity: .72; }
+.rt-tab--locked .rt-tab-n { color: #e2b66e; opacity: 1; }
 .rt-tab-n { font-family: var(--font-tech); font-size: 10px; font-weight: 600;
   letter-spacing: .5px; opacity: .62; }
 .rt-tab--cycle { border-top-color: #6a4f8c; }
@@ -2904,6 +2918,7 @@ img.res-img { width: 1.15em; height: 1.15em; object-fit: contain; vertical-align
 .fac-chance { min-width: 64px; display: flex; flex-direction: column; gap: 3px; padding: 4px 7px; border: 1px solid rgba(226,189,104,.28); background: rgba(226,189,104,.05); }
 .fac-chance span { color: #9a8d6d; font-size: 8px; white-space: nowrap; }
 .fac-chance b { color: #ebd497; font: 700 13px/1 var(--font-tech); }
+.fac-chance small { color: #8d98a6; font-size: 8px; line-height: 1; white-space: nowrap; }
 .fac-mission-tools .sm { min-height: 32px; padding: 5px 8px; white-space: nowrap; }
 .fac-rewards { display: flex; align-items: center; gap: 8px; margin-top: 8px; padding-top: 7px; border-top: 1px solid rgba(78,119,135,.16); }
 .fac-rewards > span { margin-right: auto; color: #68828c; font-size: 9px; }
@@ -2987,6 +3002,8 @@ img.res-img { width: 1.15em; height: 1.15em; object-fit: contain; vertical-align
 .shop-price small { color: #7d9ba3; font-size: 9px; font-weight: 400; }
 /* 外交线「市场准入」折后价：原价划掉，折后价保持主色 */
 .shop-price-old { margin-left: 4px; color: #5f7683; font-size: 10px; font-weight: 400; }
+/* 蓝图解锁材料（12-12，1 代 LP_STORE_BLUEPRINTS.dataMaterial）：跟在价格后，紫调与资源卡区分 */
+.shop-reqmat { margin-left: 5px; color: #b79cf0; font: 600 9px/1.3 var(--font-tech); white-space: nowrap; }
 .shop-card-foot .sm { min-height: 28px; padding: 4px 10px; font-size: 10px; }
 .shop-state { padding: 3px 6px; border: 1px solid rgba(120,150,160,.35); border-radius: 2px;
   color: #8fa8b0; font: 600 9px/1.3 var(--font-tech); white-space: nowrap; }
@@ -3040,7 +3057,7 @@ img.res-img { width: 1.15em; height: 1.15em; object-fit: contain; vertical-align
 .cd-n { font-family: var(--font-tech); font-size: 13px; color: var(--dim); min-width: 42px; text-align: right; }
 .cd-row .wb-add { padding: 2px 10px; font-size: 12px; }
 
-/* 植入体面板（2026-11-29）：账号级永久被动，已激活高亮 */
+/* 宇宙奇珍面板：账号级永久被动，已收集条目高亮 */
 .imp-sec { margin: 10px 0 6px; font-size: 12px; color: var(--dim); letter-spacing: .04em; }
 .imp-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 8px; }
 .imp-card { display: flex; align-items: flex-start; gap: 8px; padding: 8px 10px;
@@ -3054,12 +3071,76 @@ img.res-img { width: 1.15em; height: 1.15em; object-fit: contain; vertical-align
 .imp-get { font-size: 11px; color: var(--dim); line-height: 1.35; }
 .imp-st { flex: 0 0 auto; font-size: 11px; color: var(--dim); padding-top: 2px; }
 .imp-card.on .imp-st { color: var(--good); }
+.imp-lock-note { margin-top: 10px; padding-top: 7px; border-top: 1px solid rgba(75,119,137,.2); color: var(--dim); font-size: 10px; }
 
-/* 研究协议面板（2026-11-30） */
-.rp-sub { margin-top: 8px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: rgba(255,255,255,.02); }
-.rp-sub > b { display: block; font-size: 12px; color: var(--acc); margin-bottom: 5px; }
-.rp-sub select, .rp-sub input { background: rgba(0,0,0,.25); color: var(--fg); border: 1px solid var(--line); border-radius: 4px; padding: 4px 6px; font-size: 12px; }
-.rp-sub .dim { margin-top: 5px; font-size: 11px; line-height: 1.4; }
+/* 研究协议面板：集中开关 / 分组清晰 / 行星设置按装置对齐 */
+.rp-panel { padding: 14px; border-left: 2px solid var(--acc); }
+.rp-panel-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-bottom: 10px; border-bottom: 1px solid rgba(75,119,137,.28); }
+.rp-panel-head > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.rp-panel-head b { color: #fff; font-size: 14px; }
+.rp-panel-head > div > span { color: var(--dim); font-size: 11px; }
+.rp-panel-mark { flex: 0 0 auto; padding: 3px 8px; border: 1px solid rgba(79,196,211,.28); border-radius: 3px; color: var(--acc); font: 600 10px/1.3 var(--font-tech); }
+.rp-main-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; margin-top: 10px; }
+.rp-section { min-width: 0; padding: 10px; border: 1px solid rgba(75,119,137,.26); border-radius: 5px; background: rgba(5,14,20,.32); }
+.rp-section-sites { grid-column: 1 / -1; }
+.rp-section-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-bottom: 6px; padding-bottom: 6px; border-bottom: 1px solid rgba(75,119,137,.22); }
+.rp-section-head b { color: #d9e8ec; font-size: 12px; }
+.rp-section-head > span { flex: 0 0 auto; color: var(--dim); font: 500 10px/1.3 var(--font-tech); }
+.rp-toggle-list { display: flex; flex-direction: column; gap: 2px; }
+.rp-toggle-row { position: relative; display: flex; align-items: center; gap: 9px; min-width: 0; min-height: 52px; padding: 7px 6px; border: 1px solid transparent; border-radius: 4px; cursor: pointer; }
+.rp-toggle-row + .rp-toggle-row { border-top-color: rgba(75,119,137,.16); }
+.rp-toggle-row.is-locked { cursor: not-allowed; }
+.rp-switch-input { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
+.rp-switch-track { position: relative; flex: 0 0 34px; width: 34px; height: 19px; border: 1px solid rgba(93,145,161,.48); border-radius: 999px; background: rgba(8,19,27,.9); transition: background .16s,border-color .16s; }
+.rp-switch-track::after { content: ""; position: absolute; top: 2px; left: 2px; width: 13px; height: 13px; border-radius: 50%; background: #708993; transition: transform .16s,background .16s; }
+.rp-switch-input:checked + .rp-switch-track { border-color: var(--acc); background: rgba(79,196,211,.23); }
+.rp-switch-input:checked + .rp-switch-track::after { transform: translateX(15px); background: var(--acc); }
+.rp-switch-input:focus-visible + .rp-switch-track { outline: 2px solid var(--acc); outline-offset: 3px; }
+.rp-switch-input:disabled + .rp-switch-track { border-color: rgba(84,112,124,.34); background: rgba(22,34,41,.7); }
+.rp-switch-input:disabled + .rp-switch-track::after { background: #536871; }
+.rp-toggle-copy { display: flex; flex: 1 1 auto; flex-direction: column; gap: 1px; min-width: 0; }
+.rp-toggle-copy b { color: var(--fg); font-size: 12px; line-height: 1.35; overflow-wrap: anywhere; }
+.rp-toggle-copy small { color: var(--dim); font-size: 10px; line-height: 1.4; }
+.rp-toggle-state { flex: 0 0 auto; color: #69818b; font-size: 10px; white-space: nowrap; }
+.rp-switch-input:checked ~ .rp-toggle-state { color: var(--good); }
+.rp-toggle-row.is-locked .rp-toggle-state { color: var(--warn); }
+@media (hover: hover) {
+  .rp-toggle-row:not(.is-locked):hover { border-color: rgba(79,196,211,.2); background: rgba(79,196,211,.045); }
+}
+.rp-site-list { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,320px),1fr)); gap: 6px; }
+.rp-site-row { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 4px 6px; border: 1px solid rgba(75,119,137,.19); border-radius: 4px; background: rgba(11,23,31,.45); }
+.rp-site-toggle-row { flex: 1 1 auto; min-height: 44px; padding: 4px; }
+.rp-reserve { display: flex; align-items: center; gap: 5px; flex: 0 0 auto; color: var(--dim); font-size: 10px; white-space: nowrap; }
+.rp-reserve span { color: var(--warn); }
+.rp-reserve input, .rp-action-card select, .rp-action-card input { min-height: 30px; border: 1px solid var(--line); border-radius: 4px; background: rgba(0,0,0,.25); color: var(--fg); padding: 4px 7px; font: inherit; font-size: 12px; line-height: 1.3; }
+.rp-reserve input { width: 92px; font-variant-numeric: tabular-nums; }
+.rp-empty { padding: 10px 6px 4px; color: var(--dim); font-size: 11px; }
+.rp-lock-note { margin: 7px 4px 0; color: var(--warn); font-size: 10px; line-height: 1.4; }
+.rp-ops { margin-top: 12px; padding-top: 10px; border-top: 1px solid rgba(75,119,137,.24); }
+.rp-ops > .rp-section-head { margin: 0 2px 7px; padding: 0; border: 0; }
+.rp-ops > .rp-section-head > span { color: var(--dim); }
+.rp-action-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; }
+.rp-action-card { min-width: 0; padding: 9px 10px; border: 1px solid rgba(75,119,137,.24); border-radius: 4px; background: rgba(5,14,20,.24); }
+.rp-action-card > b { display: block; margin-bottom: 5px; color: #d9e8ec; font-size: 11px; }
+.rp-action-card .row { justify-content: flex-start; gap: 6px; }
+.rp-action-card select { min-width: 120px; max-width: 100%; }
+.rp-action-card .dim { display: block; margin-top: 5px; font-size: 10px; line-height: 1.4; }
+.rp-action-card .sm { min-height: 30px; padding: 5px 9px; }
+@media (max-width: 720px) {
+  .rp-main-grid, .rp-action-grid { grid-template-columns: 1fr; }
+  .rp-section-sites { grid-column: auto; }
+  .rp-panel-mark { display: none; }
+}
+@media (max-width: 420px) {
+  .rp-panel { padding: 10px; }
+  .rp-section { padding: 8px; }
+  .rp-site-row { flex-wrap: wrap; }
+  .rp-site-toggle-row { flex-basis: 100%; }
+  .rp-reserve { margin-left: 40px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .rp-switch-track, .rp-switch-track::after { transition: none; }
+}
 
 /* ===== 战斗观测重构（2026-12-06）：收起入口 + 1代式战场弹窗 + 战斗日志 =====
    全部样式以 .bo- 前缀限定作用域；只在弹窗打开时才生成 DOM。 */
@@ -3253,6 +3334,7 @@ img.res-img { width: 1.15em; height: 1.15em; object-fit: contain; vertical-align
 .qx-av { width: 36px; height: 36px; flex: 0 0 36px; border-radius: 50%; overflow: hidden; background: #16465c; border: 1px solid #3e8fa1; display: flex; align-items: center; justify-content: center; color: #b7f3ff; font-weight: 700; }
 .qx-av img { width: 100%; height: 100%; object-fit: cover; object-position: center 18%; }
 .qx-s-txt { min-width: 0; flex: 1; }
+.qx-branch-label { display: block; margin-bottom: 2px; color: var(--acc); font-size: 9px; line-height: 1.1; font-weight: 700; }
 .qx-s-txt b { display: block; font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .qx-s-txt span { display: block; font-size: 11px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .qx-s-meta { flex: 0 0 auto; }

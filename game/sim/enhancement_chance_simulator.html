@@ -1,0 +1,333 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>强化概率模拟器</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0b1420;
+      --panel: #13202f;
+      --panel-raised: #0f1925;
+      --line: #284057;
+      --text: #d7e5ef;
+      --muted: #8ca2b5;
+      --cyan: #66d9e8;
+      --gold: #f0c66a;
+      --green: #67d7a4;
+      --red: #ff8282;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 24px;
+      background: radial-gradient(ellipse at 85% -20%, #16304a 0, transparent 46%), var(--bg);
+      color: var(--text);
+      font: 14px/1.55 "Segoe UI", system-ui, sans-serif;
+    }
+    main { max-width: 1100px; margin: 0 auto; }
+    header { margin-bottom: 20px; }
+    h1 { margin: 0 0 5px; font-size: 24px; color: var(--gold); letter-spacing: .01em; }
+    h2 { margin: 0 0 14px; font-size: 15px; color: var(--cyan); }
+    p { margin: 0; }
+    .intro, .hint { color: var(--muted); }
+    .layout { display: grid; grid-template-columns: minmax(290px, .9fr) minmax(360px, 1.3fr); gap: 16px; }
+    .card { min-width: 0; padding: 18px; border: 1px solid var(--line); border-radius: 12px; background: color-mix(in srgb, var(--panel) 94%, transparent); }
+    .field-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(110px, 150px); gap: 12px 14px; align-items: center; }
+    label { color: var(--muted); }
+    select, input {
+      width: 100%; min-width: 0; padding: 9px 10px; border: 1px solid var(--line); border-radius: 7px;
+      background: var(--panel-raised); color: var(--text); font: inherit;
+    }
+    select:focus, input:focus { outline: 2px solid color-mix(in srgb, var(--cyan) 55%, transparent); outline-offset: 1px; }
+    .wide { grid-column: 1 / -1; }
+    .hint { min-height: 42px; margin-top: 12px; padding: 10px 11px; border-left: 2px solid var(--cyan); background: var(--panel-raised); font-size: 12px; }
+    .results { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .result {
+      padding: 15px; border: 1px solid var(--line); border-radius: 9px; background: var(--panel-raised);
+    }
+    .result h3 { margin: 0; color: var(--muted); font-size: 12px; font-weight: 500; }
+    .percent { margin: 4px 0 2px; color: var(--gold); font-variant-numeric: tabular-nums; font-size: clamp(30px, 5vw, 42px); font-weight: 700; line-height: 1.15; }
+    .result.proposed { border-color: #3a6a72; }
+    .result.proposed .percent { color: var(--green); }
+    .result p { color: var(--muted); font-size: 12px; }
+    .delta { margin: 12px 0 0; padding-top: 11px; border-top: 1px solid var(--line); color: var(--text); }
+    .delta strong { color: var(--cyan); font-variant-numeric: tabular-nums; }
+    .facts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 13px; }
+    .fact { padding: 9px 10px; border-radius: 7px; background: var(--panel-raised); }
+    .fact span { display: block; color: var(--muted); font-size: 11px; }
+    .fact b { display: block; margin-top: 2px; font-variant-numeric: tabular-nums; }
+    details { margin-top: 16px; border-top: 1px solid var(--line); padding-top: 13px; }
+    summary { color: var(--cyan); cursor: pointer; }
+    .tuning { margin-top: 12px; }
+    .tuning .field-grid { grid-template-columns: minmax(0, 1fr) 100px; }
+    .chart-card { margin-top: 16px; }
+    .chart-head { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; flex-wrap: wrap; }
+    .legend { color: var(--muted); font-size: 12px; }
+    .legend i { display: inline-block; width: 8px; height: 8px; margin: 0 5px 0 12px; border-radius: 50%; background: var(--green); }
+    .legend i:first-child { margin-left: 0; background: var(--gold); }
+    svg { display: block; width: 100%; height: auto; margin-top: 8px; overflow: visible; }
+    .axis { stroke: #42596d; stroke-width: 1; }
+    .gridline { stroke: #23384b; stroke-width: 1; }
+    .candidate-line { fill: none; stroke: var(--green); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+    .reference-line { stroke: #73889a; stroke-width: 1.5; stroke-dasharray: 5 5; }
+    .selected-dot { fill: var(--gold); stroke: var(--bg); stroke-width: 2; }
+    .match-dot { fill: var(--green); stroke: var(--bg); stroke-width: 2; }
+    .chart-label { fill: var(--muted); font: 11px "Segoe UI", system-ui, sans-serif; }
+    .table-wrap { overflow-x: auto; margin-top: 12px; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    th, td { padding: 8px 9px; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }
+    th:first-child, td:first-child { text-align: left; }
+    th { color: var(--muted); font-weight: 500; }
+    td:last-child { color: var(--green); font-variant-numeric: tabular-nums; }
+    footer { margin-top: 16px; color: var(--muted); font-size: 12px; }
+    @media (max-width: 760px) {
+      body { padding: 16px; }
+      .layout { grid-template-columns: 1fr; }
+      .card { padding: 15px; }
+    }
+    @media (max-width: 440px) {
+      .results { grid-template-columns: 1fr; }
+      .field-grid { grid-template-columns: minmax(0, 1fr) 112px; }
+    }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>强化概率模拟器</h1>
+    <p class="intro">选择强化对象，调整对象制造等级、驻舱成员制造等级、强化等级和本级连败次数，对比当前实装概率与“等级降率 + 连败保底”试算。不会消耗游戏资源，也不会修改存档。</p>
+  </header>
+
+  <div class="layout">
+    <section class="card" aria-labelledby="settings-title">
+      <h2 id="settings-title">试算条件</h2>
+      <div class="field-grid">
+        <label for="kind">强化对象类型</label>
+        <select id="kind"><option value="ship">舰船</option><option value="equipment">装备</option></select>
+
+        <label for="object">强化对象</label>
+        <select id="object"></select>
+
+        <label for="targetLevel">对象所需制造技能等级</label>
+        <input id="targetLevel" type="number" min="1" max="10000" step="1" value="">
+
+        <label for="workerLevel">驻舱成员制造等级</label>
+        <input id="workerLevel" type="number" min="1" max="10000" step="1" value="1">
+
+        <label for="enhanceLevel">对象当前强化等级</label>
+        <input id="enhanceLevel" type="number" min="0" max="1000" step="1" value="0">
+
+        <label for="failedAttempts">本级连续失败次数</label>
+        <input id="failedAttempts" type="number" min="0" max="100" step="1" value="0">
+      </div>
+      <p class="hint" id="dataHint" role="status"></p>
+
+      <details>
+        <summary>调整试算曲线</summary>
+        <div class="tuning field-grid">
+          <label for="perLevel">制造等级每高／低 1 级，概率变化</label>
+          <input id="perLevel" type="number" min="0" max="50" step="0.5" value="2">
+          <label for="perEnhancement">每多 1 级强化，基础率降低</label>
+          <input id="perEnhancement" type="number" min="0" max="50" step="0.5" value="2">
+        </div>
+        <p class="hint">候选规则分两步：基础率 = 限制在 5%～95% 的 [50% + 制造等级差 × 每级变化 − 强化等级 × 难度修正]；本次概率 = 限制在 100% 以内的 [基础率 × (1 + 本级连续失败次数)]。每次失败累积一份基础率，成功后清零。</p>
+      </details>
+    </section>
+
+    <section class="card" aria-labelledby="result-title" aria-live="polite">
+      <h2 id="result-title">单次强化成功率</h2>
+      <div class="results">
+        <div class="result">
+          <h3>当前实装公式</h3>
+          <div class="percent" id="currentChance">—</div>
+          <p id="currentFormula">—</p>
+        </div>
+        <div class="result proposed">
+          <h3>降率 + 连败保底试算</h3>
+          <div class="percent" id="candidateChance">—</div>
+          <p id="candidateFormula">—</p>
+        </div>
+      </div>
+      <p class="delta">候选曲线相对当前实装：<strong id="difference">—</strong></p>
+      <div class="facts">
+        <div class="fact"><span>实际公式使用的需求值</span><b id="actualReq">—</b></div>
+        <div class="fact"><span>成员与对象制造等级差</span><b id="skillGap">—</b></div>
+        <div class="fact"><span>本次尝试</span><b id="attemptLevel">—</b></div>
+        <div class="fact"><span>本级连续失败</span><b id="failedCount">—</b></div>
+        <div class="fact"><span>必成最迟尝试</span><b id="guaranteeAt">—</b></div>
+      </div>
+    </section>
+  </div>
+
+  <section class="card chart-card" aria-labelledby="curve-title">
+    <div class="chart-head">
+      <h2 id="curve-title">制造等级与成功率</h2>
+      <div class="legend"><i></i>当前选择的驻舱成员<i></i>对象与成员同级</div>
+    </div>
+    <svg id="chart" viewBox="0 0 760 270" role="img" aria-label="候选强化成功率随驻舱成员制造等级变化的曲线"></svg>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>驻舱成员制造等级</th><th>与对象相差</th><th>候选成功率</th></tr></thead>
+        <tbody id="sampleRows"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <footer>“当前实装公式”沿用游戏现有算法；“降率 + 连败保底试算”参考常见强化机制，仅供讨论，尚未写入游戏系统。</footer>
+</main>
+
+<script src="../js/data/ships.js"></script>
+<script src="../js/data/equipment.js"></script>
+<script src="../js/engine/enhancement-chance.js"></script>
+<script src="../js/engine/ship-enhancement.js"></script>
+<script>
+(() => {
+  const N = window.NSK;
+  const ships = N.Data.Ships;
+  const equipment = N.Data.Equipment;
+  const chance = N.Engine.EnhancementChance;
+  const shipEnhancement = N.Engine.ShipEnhancement;
+  const $ = id => document.getElementById(id);
+  const shipRows = Object.values(ships.SHIPS).sort((a, b) => {
+    return ships.shipClassOf(a.id) - ships.shipClassOf(b.id) || a.name.localeCompare(b.name, "zh-CN");
+  });
+  const equipRows = Object.values(equipment.EQUIPMENT).sort((a, b) => {
+    return (a.level || 1) - (b.level || 1) || a.name.localeCompare(b.name, "zh-CN");
+  });
+
+  function selectedObject() {
+    const list = $("kind").value === "ship" ? shipRows : equipRows;
+    return list.find(item => item.id === $("object").value) || list[0] || null;
+  }
+  function actualRequirement(item) {
+    if ($("kind").value === "ship") return shipEnhancement.reqOf(item.id);
+    return Math.max(1, Number(item.level) || 1);
+  }
+  function candidateBaseRate(worker, target, level) {
+    const perLevel = Math.max(0, Number($("perLevel").value) || 0) / 100;
+    const perEnhancement = Math.max(0, Number($("perEnhancement").value) || 0) / 100;
+    const raw = 0.5 + (worker - target) * perLevel - level * perEnhancement;
+    return Math.max(0.05, Math.min(0.95, raw));
+  }
+  function candidateRate(worker, target, level, failures) {
+    const base = candidateBaseRate(worker, target, level);
+    return Math.min(1, base * (Math.max(0, failures) + 1));
+  }
+  const pct = value => (value * 100).toFixed(1) + "%";
+  const signed = value => (value > 0 ? "+" : "") + value;
+
+  function populateObjects(resetTarget = true) {
+    const kind = $("kind").value;
+    const list = kind === "ship" ? shipRows : equipRows;
+    $("object").innerHTML = list.map(item => {
+      const req = actualRequirement(item);
+      const extra = `· 制造技能 Lv${req}`;
+      return `<option value="${item.id}">${item.name} ${extra}</option>`;
+    }).join("");
+    if (resetTarget) {
+      const item = selectedObject();
+      $("targetLevel").value = item ? actualRequirement(item) : "";
+    }
+    render();
+  }
+
+  function renderChart(item, target, worker, level, failures) {
+    const svg = $("chart");
+    const x0 = Math.max(1, target - 10);
+    const x1 = Math.max(x0 + 1, target + 10);
+    const y0 = 0.05, y1 = 1;
+    const left = 55, right = 735, top = 18, bottom = 220;
+    const px = v => left + (v - x0) / (x1 - x0) * (right - left);
+    const py = v => bottom - (v - y0) / (y1 - y0) * (bottom - top);
+    let markup = "";
+    [0.05, 0.25, 0.5, 0.75, 1].forEach(value => {
+      const y = py(value);
+      markup += `<line class="${value === 0.5 ? "reference-line" : "gridline"}" x1="${left}" x2="${right}" y1="${y}" y2="${y}"/>`;
+      markup += `<text class="chart-label" x="8" y="${y + 4}">${Math.round(value * 100)}%</text>`;
+    });
+    markup += `<line class="axis" x1="${left}" x2="${right}" y1="${bottom}" y2="${bottom}"/>`;
+    const points = [];
+    for (let x = x0; x <= x1; x += 1) points.push(`${px(x)},${py(candidateRate(x, target, level, failures))}`);
+    markup += `<polyline class="candidate-line" points="${points.join(" ")}"/>`;
+    const matchX = Math.max(x0, Math.min(x1, target));
+    const workerX = Math.max(x0, Math.min(x1, worker));
+    markup += `<circle class="match-dot" cx="${px(matchX)}" cy="${py(candidateRate(target, target, level, failures))}" r="5"/>`;
+    markup += `<circle class="selected-dot" cx="${px(workerX)}" cy="${py(candidateRate(worker, target, level, failures))}" r="6"/>`;
+    [x0, target, x1].forEach(value => {
+      markup += `<text class="chart-label" text-anchor="middle" x="${px(value)}" y="246">Lv ${value}</text>`;
+    });
+    markup += `<text class="chart-label" text-anchor="middle" x="${(left + right) / 2}" y="266">驻舱成员制造等级</text>`;
+    svg.innerHTML = markup;
+    svg.setAttribute("aria-label", `${item.name}，对象制造等级 ${target}，成员制造等级 ${worker}，本级连续失败 ${failures} 次时，候选成功率 ${pct(candidateRate(worker, target, level, failures))}`);
+  }
+
+  function renderSamples(target, level, failures) {
+    const unique = [...new Set([Math.max(1, target - 5), target, target + 5])];
+    $("sampleRows").innerHTML = unique.map(value => {
+      const rate = candidateRate(value, target, level, failures);
+      return `<tr><td>Lv ${value}</td><td>${signed(value - target)} 级</td><td>${pct(rate)}</td></tr>`;
+    }).join("");
+  }
+
+  function render() {
+    const item = selectedObject();
+    if (!item) return;
+    const kind = $("kind").value;
+    const targetInput = Number($("targetLevel").value);
+    const hasTarget = Number.isFinite(targetInput) && targetInput >= 1;
+    const target = hasTarget ? Math.floor(targetInput) : 0;
+    const worker = Math.max(1, Math.floor(Number($("workerLevel").value) || 1));
+    const level = Math.max(0, Math.floor(Number($("enhanceLevel").value) || 0));
+    const failures = Math.max(0, Math.floor(Number($("failedAttempts").value) || 0));
+    const req = actualRequirement(item);
+    const current = chance.chance(worker, req, level);
+    const base = hasTarget ? candidateBaseRate(worker, target, level) : 0;
+    const proposal = hasTarget ? candidateRate(worker, target, level, failures) : null;
+    const gap = hasTarget ? worker - target : null;
+    const guaranteedAttempt = hasTarget ? Math.ceil(1 / base) : 0;
+
+    $("currentChance").textContent = pct(current);
+    $("candidateChance").textContent = hasTarget ? pct(proposal) : "待设定";
+    $("currentFormula").textContent = kind === "ship"
+      ? `使用舰船制造技能要求 Lv${req} 与当前强化等级 ${level} 计算。`
+      : `使用装备制造技能要求 Lv${req} 与当前强化等级 ${level} 计算。`;
+    $("candidateFormula").textContent = hasTarget
+      ? `基础率 ${pct(base)}；连续失败 ${failures} 次后，本次按基础率 × ${failures + 1} 计算。`
+      : "请填入该对象制作所需的制造技能等级后试算。";
+    $("difference").textContent = hasTarget
+      ? signed(Number(((proposal - current) * 100).toFixed(1))) + " 个百分点" : "—";
+    $("actualReq").textContent = `制造技能要求 Lv${req}`;
+    $("skillGap").textContent = hasTarget ? `${signed(gap)} 级` : "—";
+    $("attemptLevel").textContent = `Lv${level} → Lv${level + 1}`;
+    $("failedCount").textContent = `${failures} 次`;
+    $("guaranteeAt").textContent = !hasTarget ? "—" : failures + 1 >= guaranteedAttempt
+      ? `本次已保底（第 ${failures + 1} 次）`
+      : `第 ${guaranteedAttempt} 次（再失败 ${guaranteedAttempt - failures - 1} 次）`;
+    $("dataHint").textContent = kind === "ship"
+      ? `舰船制造技能要求按旧版舰船工程技能档位写入数据（该舰需求 Lv${req}）；舰基核心门槛仍是另一项条件。`
+      : `装备制造技能要求从原有 level=${req} 字段显式映射；制造时的舰基核心门槛仍单独检查。`;
+    if (hasTarget) {
+      renderChart(item, target, worker, level, failures);
+      renderSamples(target, level, failures);
+    } else {
+      $("chart").innerHTML = '<text class="chart-label" x="380" y="135" text-anchor="middle">请先填写该对象所需的制造技能等级</text>';
+      $("sampleRows").innerHTML = '<tr><td colspan="3" style="text-align:center">等待对象制造技能等级</td></tr>';
+    }
+  }
+
+  $("kind").addEventListener("change", () => populateObjects(true));
+  $("object").addEventListener("change", () => {
+    const item = selectedObject();
+    $("targetLevel").value = item ? actualRequirement(item) : "";
+    render();
+  });
+  ["targetLevel", "workerLevel", "enhanceLevel", "failedAttempts", "perLevel", "perEnhancement"].forEach(id => {
+    $(id).addEventListener("input", render);
+  });
+  populateObjects(true);
+})();
+</script>
+</body>
+</html>

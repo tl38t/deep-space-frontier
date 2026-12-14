@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>货柜开箱 · 战利品兑换 改版 DEMO</title>
+<link rel="stylesheet" href="../css/main.css?v=174">
+<style>
+  body { margin:0; background:#0a141c; color:#dde4ea; font-family:system-ui,"Microsoft YaHei",sans-serif; padding:22px 26px 60px; }
+  .demo-h { font:700 18px/1.4 var(--font-tech); color:#9fe8d8; margin:0 0 4px; }
+  .demo-sub { color:#7f96a2; font-size:12px; margin:0 0 22px; }
+  .cmp { display:grid; grid-template-columns:1fr 1fr; gap:18px; max-width:1080px; }
+  .pane { border:1px solid rgba(60,110,130,.4); border-radius:10px; padding:14px 16px 18px; background:rgba(9,20,28,.55); }
+  .pane.old { border-color:rgba(150,90,90,.35); }
+  .pane.new { border-color:rgba(90,180,150,.4); }
+  .pane-t { font:700 12px/1 var(--font-tech); letter-spacing:.05em; margin-bottom:14px; }
+  .pane.old .pane-t { color:#e08a8a; } .pane.new .pane-t { color:#7fd6b0; }
+  .tag { display:inline-block; font-size:10px; padding:2px 7px; border-radius:4px; margin-left:8px; vertical-align:1px; }
+  .tag.del { background:rgba(200,80,80,.16); color:#f09595; border:1px solid rgba(200,80,80,.4); }
+  .tag.add { background:rgba(70,190,140,.14); color:#8fe0bd; border:1px solid rgba(70,190,140,.4); }
+  .tag.keep{ background:rgba(90,140,200,.14); color:#9dc4f0; border:1px solid rgba(90,140,200,.4); }
+  .mini-h { font-size:11px; color:#6f8496; margin:16px 0 7px; border-top:1px dashed rgba(120,150,170,.18); padding-top:10px; }
+  .mini-h:first-of-type { border-top:0; padding-top:0; margin-top:0; }
+  /* 模拟仓库分段 */
+  .wh-sec { display:flex; align-items:center; gap:8px; margin:2px 0 8px; }
+  .wh-sec .nm { font-size:13px; font-weight:700; color:#cfe; }
+  .wh-sec .cnt { font-size:11px; color:#7f96a2; }
+  .wh-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+  .wh-item { position:relative; display:flex; flex-direction:column; gap:7px; min-height:82px; padding:10px;
+    border:1px solid rgba(60,110,130,.35); border-radius:8px; background:rgba(8,18,26,.6); }
+  .wh-item .wh-top { display:flex; align-items:center; gap:8px; }
+  .wh-item .wh-ic { width:30px;height:30px;display:grid;place-items:center;font-size:16px;border-radius:6px;background:rgba(90,140,170,.12); }
+  .wh-item .wh-nm { font-size:13px;font-weight:600; }
+  .wh-item .wh-q { margin-top:auto;text-align:right;font:700 16px/1 var(--font-tech);color:#dde4ea; }
+  .btnrow { display:flex; flex-wrap:wrap; gap:6px; margin-top:10px; }
+  .sm { padding:5px 11px; font-size:11.5px; border-radius:5px; border:1px solid rgba(90,140,170,.45); background:rgba(30,60,80,.5); color:#cfe0ea; cursor:pointer; }
+  .sm.ghost { background:transparent; color:#93aac0; }
+  .sm.primary { background:linear-gradient(180deg,#1c7a68,#155a4c); border-color:#2ba98a; color:#eafff8; font-weight:600; }
+  .sm.strike { text-decoration:line-through; opacity:.45; }
+  .note-line { font-size:11px; color:#7f96a2; margin-top:8px; }
+  .strike-box { border:1px dashed rgba(200,80,80,.4); border-radius:6px; padding:8px 10px; background:rgba(200,80,80,.05); }
+  /* 详情卡开箱区 */
+  .wi-sec { margin:0 0 12px; }
+  .wi-sec-t { font-size:12px; color:#7f8ca3; margin-bottom:7px; font-weight:600; }
+  .wi-open-row { display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin-bottom:9px; }
+  .wi-qbtn { width:26px;height:26px;border:1px solid rgba(90,140,170,.45);border-radius:3px;background:rgba(30,60,80,.5);color:#cfe0ea;cursor:pointer; }
+  .wi-qinput { width:54px;height:26px;padding:0 4px;text-align:center;border:1px solid rgba(90,140,170,.45);border-radius:3px;background:#0c1a24;color:#dde4ea; }
+  .wi-have { color:#7f96a2; font-size:11.5px; }
+  .wi-open-acts { display:flex; gap:8px; }
+  .wi-open-acts .wi-act { flex:1 1 0; padding:7px 10px; font-size:12px; border-radius:5px; border:1px solid rgba(90,140,170,.45); background:rgba(30,60,80,.5); color:#cfe0ea; cursor:pointer; text-align:center; }
+  .wi-open-acts .wi-act.primary { background:linear-gradient(180deg,#1c7a68,#155a4c); border-color:#2ba98a; color:#eafff8; font-weight:600; }
+  /* 1 代报价行 */
+  .trade-toolbar { display:flex; flex-direction:column; gap:8px; margin:4px 0 12px; padding:10px 12px;
+    border:1px solid rgba(70,190,140,.3); border-radius:8px; background:rgba(20,70,60,.16); }
+  .trade-quote { font-size:12px; color:#bfe8d6; }
+  .trade-quote b { color:#ffd88a; font-weight:700; }
+  @media (max-width:820px){ .cmp { grid-template-columns:1fr; } }
+</style>
+</head>
+<body>
+  <div class="demo-h">货柜开箱 · 战利品独立标签 改版 DEMO</div>
+  <p class="demo-sub">左＝现状（要删的标红划线）　右＝改后：货柜段只留卡片（点卡片进详情卡开箱），战利品独立标签 + 1 代一键回收报价。全部用真实 main.css 的类与真实文案，独立页不写存档。</p>
+
+  <div class="cmp">
+    <!-- ============ 现状 ============ -->
+    <div class="pane old">
+      <div class="pane-t">现状 BEFORE</div>
+
+      <div class="mini-h">① 仓库列表页「货柜」分段尾部</div>
+      <div class="wh-sec"><span class="nm">货柜</span><span class="cnt">2 / 4 种在库</span></div>
+      <div class="wh-grid">
+        <div class="wh-item"><div class="wh-top"><span class="wh-ic">📦</span><span class="wh-nm">货柜 M</span></div><div class="wh-q">9</div></div>
+        <div class="wh-item"><div class="wh-top"><span class="wh-ic">📦</span><span class="wh-nm">货柜 S</span></div><div class="wh-q">7</div></div>
+      </div>
+      <div class="note-line strike-box">开箱即揭晓内容；具名战利品进背包，材料直接入仓。 <span class="tag del">删</span></div>
+      <div class="btnrow">
+        <button class="sm strike">开 1 个</button><button class="sm ghost strike">连开 9</button>
+        <button class="sm strike">开 1 个</button><button class="sm ghost strike">连开 7</button>
+        <span class="tag del">整排删</span>
+      </div>
+      <div class="btnrow"><button class="sm primary">兑换战利品 2 件</button><span class="tag keep">保留</span></div>
+
+      <div class="mini-h">② 货柜物品详情卡（点卡片打开）</div>
+      <div class="wi-sec">
+        <div class="wi-sec-t">开箱</div>
+        <div class="wi-open-row"><span class="wi-have">开箱数量</span>
+          <button class="wi-qbtn">−</button><input class="wi-qinput" value="1" readonly><button class="wi-qbtn">＋</button>
+          <span class="wi-have">/ 持有 9 个</span></div>
+        <div class="wi-open-acts"><div class="wi-act primary">📦 开箱揭晓内容</div><div class="wi-act">全部打开（9）</div></div>
+      </div>
+      <div class="note-line">兑换按钮无报价预览，玩家不知道能换回多少。</div>
+    </div>
+
+    <!-- ============ 改后 ============ -->
+    <div class="pane new">
+      <div class="pane-t">改后 AFTER <span class="tag add">照 1 代</span></div>
+
+      <div class="mini-h">① 仓库列表页「货柜」分段尾部</div>
+      <div class="wh-sec"><span class="nm">货柜</span><span class="cnt">2 / 4 种在库</span></div>
+      <div class="wh-grid">
+        <div class="wh-item"><div class="wh-top"><span class="wh-ic">📦</span><span class="wh-nm">货柜 M</span></div><div class="wh-q">9</div></div>
+        <div class="wh-item"><div class="wh-top"><span class="wh-ic">📦</span><span class="wh-nm">货柜 S</span></div><div class="wh-q">7</div></div>
+      </div>
+      <div class="note-line">点货柜卡片 → 详情卡里开箱（入口在详情卡，不再平铺）。</div>
+      <div class="mini-h">② 独立「战利品」标签 <span class="tag add">新增</span></div>
+      <div class="wh-sec"><span class="nm">战利品</span><span class="cnt">4 件在库</span></div>
+      <div class="trade-toolbar">
+        <button class="sm primary">♻ 一键回收全部（4 件）</button>
+        <div class="trade-quote">预计回收：<b>💰 12.4K 星币 · 🎖 5 功勋</b></div>
+      </div>
+      <div class="wh-grid">
+        <div class="wh-item"><div class="wh-top"><span class="wh-ic">💰</span><span class="wh-nm">星币战利品·甲</span></div><div class="wh-q">×1 <small>回收 12.4K ⛁/件</small></div></div>
+        <div class="wh-item"><div class="wh-top"><span class="wh-ic">🎖</span><span class="wh-nm">功勋信标·丙</span></div><div class="wh-q">×1 <small>折算 3 🎖/件</small></div></div>
+      </div>
+
+      <div class="mini-h">③ 货柜物品详情卡（点卡片打开）</div>
+      <div class="wi-sec">
+        <div class="wi-sec-t">开箱</div>
+        <div class="wi-open-row"><span class="wi-have">开箱数量</span>
+          <button class="wi-qbtn">−</button><input class="wi-qinput" value="1" readonly><button class="wi-qbtn">＋</button>
+          <span class="wi-have">/ 持有 9 个</span></div>
+        <div class="wi-open-acts"><div class="wi-act primary">📦 开箱揭晓内容</div><div class="wi-act">全部打开（9）</div></div>
+      </div>
+      <div class="note-line">开箱入口与 1 代完全一致（本作已有，无需改）。</div>
+    </div>
+  </div>
+</body>
+</html>

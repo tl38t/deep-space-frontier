@@ -1743,7 +1743,9 @@ ok("词条修正O(1):多倍率词条不增加结算耗时", traitRatio < 3, "无
     "rep=" + rel0 + " err=" + (denied.err || ""));
 
   // 声望达标后放行（angel_mining_laser 门槛 3800；600 只是前哨型的门槛）
+  // 2026-12-12：配方已按 1 代加回「装备生产许可」真材料（lic_angel_c ×3）—— 补齐库存才能验到放行。
   st4.factions.find(f => f.id === "angel").rep = 3800;
+  st4.res.lic_angel_c = 99;
   const allowed = Engine.Production.buildEquipment(st4, REQ_EQ);
   ok("装备:声望达标后允许制造", allowed.ok === true, "rep=3800 err=" + (allowed.err || "ok"));
 })();

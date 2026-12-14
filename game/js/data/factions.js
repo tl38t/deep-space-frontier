@@ -714,19 +714,27 @@
   // ================================================================
   // 战斗（击杀）任务 —— 2026-12-03 用户拍板的本作扩展（1 代无先例）。
   //   · A 口径：按舰种/band 出击杀单，不指定具体敌舰型号；band 即舰级 1~7。
-  //   · 数量统一 qty=40，前后期靠 band 区分，不递减。
+  //   · 每单数量在 40~200 之间随机；星币与声望都按数量相对 40 等比例放大。
   //   · 门禁：按玩家拥有过的「最高船级」抽 band，上限 min(船级, 7)（见 faction.js 的 highestShipClass）。
-  //   · 报酬：星币 = 该 band 普通敌舰赏金(iskDrop) × qty × 难度系数；声望只给任务份 repOfTier（击杀过程那点零头不补）。
+  //   · 报酬：星币 = 该 band 普通敌舰赏金(iskDrop) × qty × 难度系数；声望 = 档位基础值 × qty/40。
   //   · 进度由战斗结算按 r.band 累加（settle.js → Faction.recordKillProgress），刷新保留有进度的单。
   // ================================================================
-  const KILL_QTY = 40;
+  const KILL_QTY_MIN = 40;
+  const KILL_QTY_MAX = 200;
   const KILL_CHANCE = 0.22;                    // 提交/派遣之外的第三类占比（提议值待标定）
   const KILL_CREDIT_MULT = { D: 1.0, C: 1.15, B: 1.3, A: 1.5, S: 1.7 };
   const KILL_BAND_CAP = 7;
   // 玩家可打架的 band：星图据点封顶 5；band6/7 敌舰虽已搬入，但入口（死亡空间 10/10）未开。
   //   → 抽单上限取 min(玩家最高船级, KILL_FIGHTABLE_BAND)，杜绝刷出打不到的死单。
   const KILL_FIGHTABLE_BAND = 5;
-  function killCreditsOf(band, difficulty) {
+  // 击杀悬赏按敌舰战斗 band 分档：band1~5（护卫→旗舰）依次对应 D/C/B/A/S。
+  // 这是悬赏目标的战斗难度；交付舰船仍沿用 SHIP_TIER_BY_CLASS 的分组规则。
+  const KILL_TIER_BY_BAND = Object.freeze({ 1: "D", 2: "C", 3: "B", 4: "A", 5: "S", 6: "S", 7: "S" });
+  function killTierOfBand(band) {
+    const b = Math.max(1, Math.min(KILL_BAND_CAP, Math.floor(Number(band) || 1)));
+    return KILL_TIER_BY_BAND[b];
+  }
+  function killCreditsOf(band, difficulty, qty) {
     const P = piratesDataApi();
     let isk = 0;
     if (P && P.fleetFor) {
@@ -735,9 +743,14 @@
       isk = (normal && normal.iskDrop) || 0;
     }
     // ★ 2026-12-04：iskDrop 是 1 代 ISK，必须 ÷46 换成星币（唯一汇率见 data/resources.js ISK_TO_CREDITS）。
-    //   此前直接用 iskDrop × 40 当星币发（band1 = 20,000），与真实战斗收益（band1 一轮 670 星币）
+    //   此前直接用 iskDrop × 数量当星币发（band1 ×40 = 20,000），与真实战斗收益（band1 一轮 670 星币）
     //   差 46 倍 —— 同一件事两套价，和「星带打 50 艘给 120」是同一个 bug 的两头。
-    return Math.max(1, iskToCredits(isk * KILL_QTY * (KILL_CREDIT_MULT[difficulty] || 1)));
+    const count = Math.max(1, Math.floor(Number(qty) || KILL_QTY_MIN));
+    return Math.max(1, iskToCredits(isk * count * (KILL_CREDIT_MULT[difficulty] || 1)));
+  }
+  function killRepOf(difficulty, qty) {
+    const count = Math.max(1, Math.floor(Number(qty) || KILL_QTY_MIN));
+    return Math.max(1, Math.round(repOfTier(difficulty) * count / KILL_QTY_MIN));
   }
   // targetBand：从 1..min(maxShipClass, cap) 里按权重抽，越高档越稀有（近似 1 代的档位梯度）。
   function rollKillBand(rng, maxShipClass) {
@@ -752,22 +765,28 @@
   // 联邦海军击杀单的目标敌方阵营（pirates.js 真实存在的三家，绝不含 fed_navy 自己）。
   const NAVY_TARGET_FACTIONS = ["angel", "blood", "sansha"];
   const NAVY_CREDITS_MULT = 2;  // 2026-12-04 用户拍板：联邦海军任务星币 = 正常双倍
-  function makeKillQuest(rng, faction, difficulty, maxShipClass) {
+  function killRewardCreditsOf(band, difficulty, killOnly, qty) {
+    return killCreditsOf(band, difficulty, qty) * (killOnly ? NAVY_CREDITS_MULT : 1);
+  }
+  function makeKillQuest(rng, faction, rolledDifficulty, maxShipClass) {
     const band = rollKillBand(rng, maxShipClass);
+    // 悬赏档位由实际目标舰级决定；rolledDifficulty 仍由调用方先抽取，以保持既有 RNG 序列稳定。
+    const difficulty = killTierOfBand(band);
     const P = piratesDataApi();
     const cls = (P && P.CLASS_CN && P.CLASS_CN[band]) ? P.CLASS_CN[band] : ("舰级 " + band);
     const killOnly = !!(faction && faction.killOnly);
     // 联邦海军：额外抽一个目标敌方阵营（消耗 1 次 rng，仅海军单，其它势力序列不变）。
     const targetFaction = killOnly ? NAVY_TARGET_FACTIONS[Math.floor(rng() * NAVY_TARGET_FACTIONS.length)] : null;
     const targetName = (P && P.FACTION_NAME && P.FACTION_NAME[targetFaction]) ? P.FACTION_NAME[targetFaction] : (targetFaction || "");
-    const credits = killCreditsOf(band, difficulty) * (killOnly ? NAVY_CREDITS_MULT : 1);
+    const qty = KILL_QTY_MIN + Math.floor(rng() * (KILL_QTY_MAX - KILL_QTY_MIN + 1));
+    const credits = killRewardCreditsOf(band, difficulty, killOnly, qty);
     return {
       id: "q_" + Date.now().toString(36) + "_" + Math.floor(rng() * 1e6).toString(36),
       factionId: faction.id,
       mode: "kill",
       kind: "kill",
       band: band,
-      qty: KILL_QTY,
+      qty: qty,
       progress: 0,
       difficulty: difficulty,
       targetFaction: targetFaction,   // null = 旧口径（不区分阵营，任意来源击坠都算）
@@ -775,11 +794,11 @@
       reward: {
         credits: credits,
         // 声望只给任务份 10~65：联邦海军**不叠双倍**（用户口径只说星币双倍）。
-        rep: questRepOf("kill", band, difficulty, 0),
+        rep: killRepOf(difficulty, qty),
       },
       desc: killOnly
-        ? (faction.name + " 悬赏歼灭【" + targetName + "】" + cls + " " + KILL_QTY + " 艘，仅击毁该势力该舰级计入进度。")
-        : (faction.name + " 悬赏击沉 " + cls + " " + KILL_QTY + " 艘，在据点战斗中累计击坠即可领取酬劳。"),
+        ? (faction.name + " 悬赏歼灭【" + targetName + "】" + cls + " " + qty + " 艘，仅击毁该势力该舰级计入进度。")
+        : (faction.name + " 悬赏击沉 " + cls + " " + qty + " 艘，在据点战斗中累计击坠即可领取酬劳。"),
     };
   }
 
@@ -818,7 +837,7 @@
         difficulty: difficulty,
         title: DISPATCH_TITLE[skill] || "突发任务",
         reward: reward,
-        desc: faction.name + " 发布「" + (DISPATCH_TITLE[skill] || "突发") + "」：需派遣擅长「" + (DISPATCH_SKILL_CN[skill] || "综合") + "」的团员执行（成功率按技能+舰船+出身）。",
+        desc: faction.name + " 发布「" + (DISPATCH_TITLE[skill] || "突发") + "」：需派遣擅长「" + (DISPATCH_SKILL_CN[skill] || "综合") + "」的团员执行（成功率按技能、舰船、势力亲和及任务难度综合判定）。",
       };
     }
     // 船单可造门禁（2026-12-03）：白名单与船模板求交，交为空则整类船单不出。
@@ -942,7 +961,7 @@
     // 增强剂交付单（2026-12-03）
     BOOSTER_CREDITS_MULT, BOOSTER_QTY_MIN, BOOSTER_QTY_MAX, boosterCatalog, boosterRecipeOf,
     // 击杀任务常量/工具（引擎判定与探针共用唯一口径）
-    KILL_QTY, KILL_CHANCE, KILL_CREDIT_MULT, KILL_BAND_CAP, KILL_FIGHTABLE_BAND,
-    killCreditsOf, rollKillBand,
+      KILL_QTY_MIN, KILL_QTY_MAX, KILL_CHANCE, KILL_CREDIT_MULT, KILL_BAND_CAP, KILL_FIGHTABLE_BAND,
+      KILL_TIER_BY_BAND, killTierOfBand, killCreditsOf, killRepOf, killRewardCreditsOf, rollKillBand,
     shipEnhSunkCost, shipEnhanceRewardOf };
 });

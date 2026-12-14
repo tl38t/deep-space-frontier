@@ -42,7 +42,10 @@ function hookErrors(){ ERRS=[]; try{ W().addEventListener("error",e=>ERRS.push(S
   if(tabModule) tabModule.click();
   await wait(450);
   const cards=qa(".wb-panel .wb-recipe");
-  ok("U5 舱段页列出 9 种舱段", cards.length===9, "cards="+cards.length);
+  // 2026-12-12：9 种 1 级 + 8 种 2 级（原势力进化改造改为可制造件）
+  const t2cards=cards.filter(c=>/2 级/.test(c.textContent)).length;
+  ok("U5 舱段页列出 17 种舱段（9 一级 + 8 二级）", cards.length===17 && t2cards===8, "cards="+cards.length+" t2="+t2cards);
+  ok("U5b 舱段页有「1 级舱段 / 2 级舱段」分组标题", qa(".wb-panel .wb-mgroup").length===2);
   const tabOn=q('[data-act="workbench:tab:module"].on');
   ok("U6 舱段页签高亮", !!tabOn);
   // 选一张卡 → 详情弹窗
@@ -61,7 +64,9 @@ function hookErrors(){ ERRS=[]; try{ W().addEventListener("error",e=>ERRS.push(S
   const S=()=>W().NSK.Data.Ships, P=()=>W().NSK.Engine.Production, B=()=>W().NSK.Engine.Base;
   function mk(){
     const ships=S();
-    const st={res:{credits:999999,fe_alloy:9999,ni_alloy:9999,struct:9999},members:[],factions:[],logistics:{compensation:0}};
+    // 2026-12-14 修夹具：energy 舱段成本 2026-12-08 已改为「星币 4000 + 钛材 300 + 稀有气体 300 + 燃料 2000」，
+    //   旧夹具缺 planet_gas / fuel → E2 起全部误报「材料不足」。补齐这两个键。
+    const st={res:{credits:999999,fe_alloy:9999,ni_alloy:9999,struct:9999,planet_gas:9999,fuel:9999},members:[],factions:[],logistics:{compensation:0}};
     st.base=ships.createInitialBase(); st.base.bodyLevel=0; st.base.industry={};
     B().normalize(st);
     return st;
@@ -83,8 +88,10 @@ function hookErrors(){ ERRS=[]; try{ W().addEventListener("error",e=>ERRS.push(S
   ok("E6 同类上限计入队列中未完成的", !r2.ok && /上限/.test(r2.err||""), JSON.stringify(r2));
 
   // 结算：把 startedAt 推到过去，触发完成
+  // 2026-12-14 修夹具：舱段耗时 2026-12-12 已从 45s 拉长到 5/8/12/15 分钟，
+  //   本项 repeat=2 需累计 600s，旧的「回推 100s」再也推不完 → 改为回推 10,000s。
   const it=st.base.industry.moduleQueue[0];
-  it.startedAt -= 100000;
+  it.startedAt -= 1e7;
   const logDone=P().processModuleQueue(st,Date.now());
   ok("E7 结算产出 2 个舱段", logDone.length===2, JSON.stringify(logDone));
   const owned=st.base.modules.owned.filter(m=>m.type==="energy").length;
@@ -99,15 +106,122 @@ function hookErrors(){ ERRS=[]; try{ W().addEventListener("error",e=>ERRS.push(S
   ok("E10 总装槽满时舱段入队被拒", !r3.ok && /槽位/.test(r3.err||""), JSON.stringify(r3));
 
   // 旧档无 moduleQueue 字段：normalize 不补也能工作（enqueue 内自建）
+  // 2026-12-14 修夹具：command 上限已锁 1 且开局自带 1 座（12-08），改回可再造的 energy（上限 3）。
   const st3=mk(); delete st3.base.industry.moduleQueue;
-  const r4=P().enqueueModule(st3,"command",1);
-  ok("E11 旧档无 moduleQueue 字段仍可入队", r4.ok && Array.isArray(st3.base.industry.moduleQueue));
+  const r4=P().enqueueModule(st3,"energy",1);
+  ok("E11 旧档无 moduleQueue 字段仍可入队", r4.ok && Array.isArray(st3.base.industry.moduleQueue), JSON.stringify(r4));
 
   // 耗时档位：轻300 / 中480 / 重720 / 特900（2026-12-12 拉长，1 代附属建筑 Lv1 = 900s 做上限锚点）
   ok("E12 耗时按造价分档递增", S().moduleBuildTime("energy")===300 && S().moduleBuildTime("smelt")===480
      && S().moduleBuildTime("manufacture")===720 && S().moduleBuildTime("invent")===900);
 
-  ok("E13 无未捕获运行时错误", ERRS.length===0, ERRS.join(" | "));
+  // ===== 2 级舱段（2026-12-12：原「势力进化」三级改造 → 8 型可制造件）=====
+  const ME=()=>W().NSK.Engine.ModuleEvolution;
+  const T2=Object.keys(S().MODULE_TIER2||{});
+  ok("E13 2 级舱段共 8 型", T2.length===8, "n="+T2.length);
+  ok("E14 2 级耗时统一 1800s（1 代附属建筑 Lv2）", T2.every(k=>S().moduleBuildTime(k)===1800));
+  ok("E15 2 级星币 = 1 级 ×5", T2.every(k=>{
+    const b=S().MODULE_BUILD_COST[S().MODULE_TIER2[k].type];
+    return S().moduleBuildCost(k).credits===b.credits*5;
+  }), T2.map(k=>k+":"+S().moduleBuildCost(k).credits).join(" "));
+  ok("E16 2 级材料照 1 代 Lv2（三钛 5000 / 铂 350 / 等离子 25）",
+     S().moduleBuildCost("smelt2_study").fe_alloy===5000 && S().moduleBuildCost("smelt2_study").pt_moon===350
+     && S().moduleBuildCost("smelt2_study").planet_plasma===25);
+  ok("E17 2 级每型上限 1 座", S().moduleInstanceCapOf("smelt2_study")===1 && S().moduleInstanceCapOf("invent2_study")===1);
+
+  // 富资源 state 工厂（造 2 级要 6 种材料，全给足）
+  // 2026-12-14：2 级舱段新增蓝图门禁 → 默认把这 8 张蓝图记入 ownedBlueprints；
+  //   bp:false 用于验证「缺蓝图」分支，bodyLevel:0 用于验证「未到星堡」分支。
+  function mkRich(opts){
+    const o=opts||{};
+    const s=mk(); s.base.bodyLevel=(o.bodyLevel===undefined?1:o.bodyLevel);
+    s.res={credits:9e9,fe_alloy:9e5,mx_alloy:9e5,bo_alloy:9e5,pt_moon:9e5,stable_fullerene:9e5,planet_plasma:9e5};
+    s.ownedBlueprints = (o.bp===false) ? [] : Object.keys(S().MODULE_TIER2).map(k=>S().tier2BlueprintKey(k));
+    return s;
+  }
+  // 缺蓝图：即便材料/本体都够也拒绝
+  const stNoBp=mkRich({bp:false});
+  const rNoBp=P().enqueueModule(stNoBp,"smelt2_study",1);
+  ok("E18a 未购 2 级蓝图时入队被拒（提示去对应势力商店）",
+     !rNoBp.ok && /蓝图/.test(rNoBp.err||"") && /深空研究院/.test(rNoBp.err||""), JSON.stringify(rNoBp));
+  // 未到星堡：蓝图已买也不给造（顺序上蓝图先过，再卡本体）
+  const stNoLv=mkRich({bodyLevel:0});
+  const rNoLv=P().enqueueModule(stNoLv,"smelt2_study",1);
+  ok("E18 本体未到星堡时 2 级入队被拒", !rNoLv.ok && /星堡/.test(rNoLv.err||""), JSON.stringify(rNoLv));
+  const st4=mkRich();
+  const g1=P().enqueueModule(st4,"smelt2_study",1);
+  ok("E19 星堡 + 蓝图齐备后可入队且扣整套材料", !!g1.ok && st4.res.fe_alloy===9e5-5000 && st4.res.credits===9e9-40000, JSON.stringify(g1));
+  const g2=P().enqueueModule(st4,"smelt2_study",1);
+  ok("E20 同型 2 级上限 1 座（含队列中）", !g2.ok && /上限/.test(g2.err||""), JSON.stringify(g2));
+
+  // 结算入库：实例落 type（仍为 1 级类型）+ tier + branch 三字段
+  const itQ=st4.base.industry.moduleQueue[0]; itQ.startedAt-=1e7;
+  P().processModuleQueue(st4,Date.now());
+  const t2inst=st4.base.modules.owned.find(m=>m.tier===2 && m.branch==="study" && m.type==="smelt");
+  ok("E21 完成后入库的实例 type=smelt / tier=2 / branch=study", !!t2inst, JSON.stringify(t2inst||null));
+  ok("E22 2 级实例的配方键可反查（smelt2_study）", !!t2inst && S().moduleKeyOf(t2inst)==="smelt2_study"
+     && (S().moduleSpecOf(t2inst)||{}).name==="研习精炼环");
+
+  // 装上后效果：研习 +15% 经验 / 速炼 ×0.95 / 富矿 +8%；只算已安装的
+  function installT2(key){
+    const s=mkRich();
+    P().enqueueModule(s,key,1);
+    const q0=s.base.industry.moduleQueue[0]; q0.startedAt-=1e7;
+    P().processModuleQueue(s,Date.now());
+    const inst=s.base.modules.owned.find(m=>S().moduleKeyOf(m)===key);
+    if(!inst) return null;
+    ok("   · 库存中（未装）不生效 "+key, ME().refineSpeedMult(s)===1 && ME().refineYieldMult(s)===1
+       && ME().xpMultOfMember(s,{assignment:{type:"station",slotId:"3,1"}},"refine")===1);
+    const cell=B().stateSlots(s).find(c=>!c.core && !s.base.modules.installed.some(e=>e.slotId===c.id));
+    const r=B().installModule(s,cell.id,inst.id);
+    return r.ok ? {s:s,cell:cell,inst:inst} : null;
+  }
+  const A=installT2("smelt2_study");
+  ok("E23 装上研习精炼环：驻舱者精炼经验 ×1.15", !!A
+     && Math.abs(ME().xpMultOfMember(A.s,{assignment:{type:"station",slotId:A.cell.id}},"refine")-1.15)<1e-9,
+     A?String(ME().xpMultOfMember(A.s,{assignment:{type:"station",slotId:A.cell.id}},"refine")):"install-fail");
+  ok("E24 研习加成不串技能（同格问制造经验仍为 1）", !!A
+     && ME().xpMultOfMember(A.s,{assignment:{type:"station",slotId:A.cell.id}},"manufacture")===1);
+  const Bs=installT2("smelt2_speed");
+  ok("E25 装上速炼环：精炼耗时 ×0.95", !!Bs && Math.abs(ME().refineSpeedMult(Bs.s)-0.95)<1e-9);
+  const Y=installT2("smelt2_yield");
+  ok("E26 装上富矿精炼环：矿材产出 ×1.08", !!Y && Math.abs(ME().refineYieldMult(Y.s)-1.08)<1e-9);
+  ok("E27 2 级舱段仍计入该族产能（installedTypeCount 按 1 级类型算）", !!A
+     && B().installedTypeCount(A.s,"smelt")===2, A?String(B().installedTypeCount(A.s,"smelt")):"install-fail");
+  ok("E28 旧档 evolutions 字段被清空（迁移不废档）", (function(){
+    const s=mkRich(); s.base.modules.evolutions={"module_smelt_01":{branch:"speed",level:3}};
+    s.base.industry.moduleQueue=[{kind:"evolution",moduleId:"module_smelt_01",branchId:"speed",dur:900,startedAt:Date.now(),repeat:1,done:0}];
+    ME().ensure(s);
+    return Object.keys(s.base.modules.evolutions).length===0 && s.base.industry.moduleQueue.length===0;
+  })());
+
+  // ===== 2 级舱段蓝图（2026-12-14：进对应势力商店，1,500 功勋 + 500,000 星币双币）=====
+  const FS=()=>W().NSK.Engine.FactionShop;
+  const modItems=()=>FS().items().filter(x=>x.kind==="module");
+  ok("E30 商店上架 8 张 2 级舱段蓝图", modItems().length===8, "n="+modItems().length);
+  ok("E31 蓝图价 = 1,500 功勋 + 500,000 星币（双币）", modItems().every(x=>
+       x.price===1500 && x.currency==="lp" && x.reqMat && x.reqMat.key==="credits" && x.reqMat.qty===500000));
+  ok("E32 全部友善门禁 + 需星堡", modItems().every(x=>x.relMin===600 && x.bodyLevel===1));
+  ok("E33 归属：研习 6 型→深空研究院 / 速炼→拾荒者 / 富矿→矿业公会", (function(){
+    const by=k=>(modItems().find(x=>x.id===k)||{}).factionId;
+    const study=["smelt2_study","manufacture2_study","invent2_study","equip2_study","booster2_study","habitat2_study"];
+    return study.every(k=>by(k)==="abyssal_inst") && by("smelt2_speed")==="salvage_union" && by("smelt2_yield")==="mining_guild";
+  })());
+  ok("E34 购买扣双币并写入 module: 前缀键", (function(){
+    const s=mk(); s.base.bodyLevel=1;
+    s.res={lp:1e6,credits:1e6};
+    s.factions=[{id:"abyssal_inst",rep:600}];
+    const r=FS().buy(s,"module","smelt2_study");
+    return r.ok && s.res.lp===1e6-1500 && s.res.credits===1e6-500000
+      && s.ownedBlueprints.indexOf("module:smelt2_study")>=0 && S().hasTier2Blueprint(s,"smelt2_study");
+  })());
+  ok("E35 声望不足 600 时蓝图锁死", (function(){
+    const s=mk(); s.base.bodyLevel=1; s.res={lp:1e6,credits:1e6}; s.factions=[{id:"abyssal_inst",rep:599}];
+    const it=modItems().find(x=>x.id==="smelt2_study");
+    return FS().check(s,it).tone==="lock";
+  })());
+
+  ok("E29 无未捕获运行时错误", ERRS.length===0, ERRS.join(" | "));
   log("\n======== RESULT: PASS="+PASS+" FAIL="+FAIL+" ========");
 })().catch(e=>{ log("\n[FATAL] "+e.stack); log("\n======== RESULT: PASS="+PASS+" FAIL="+FAIL+" ========"); });
 </script>

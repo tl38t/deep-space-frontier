@@ -21,7 +21,7 @@ const IMPLANT_DB = {
   // —— 批次一：99 级生产技能成就（战斗轴）——
   implant_laser: {
     id: "implant_laser",
-    name: "破岩·激光植入体",
+    name: "破岩·激光遗珍",
     icon: "🔫",
     desc: "激光武器伤害 +5%",
     type: "weaponDamage",
@@ -32,7 +32,7 @@ const IMPLANT_DB = {
   },
   implant_cannon: {
     id: "implant_cannon",
-    name: "熔铸·炮弹植入体",
+    name: "熔铸·炮弹遗珍",
     icon: "💥",
     desc: "炮弹武器伤害 +5%",
     type: "weaponDamage",
@@ -43,7 +43,7 @@ const IMPLANT_DB = {
   },
   implant_missile: {
     id: "implant_missile",
-    name: "舰构·导弹植入体",
+    name: "舰构·导弹遗珍",
     icon: "🚀",
     desc: "导弹武器伤害 +5%",
     type: "weaponDamage",
@@ -54,7 +54,7 @@ const IMPLANT_DB = {
   },
   implant_shield: {
     id: "implant_shield",
-    name: "精密·护盾植入体",
+    name: "精密·护盾遗珍",
     icon: "🛡️",
     desc: "护盾容量上限 +10%",
     type: "hpCap",
@@ -65,7 +65,7 @@ const IMPLANT_DB = {
   },
   implant_armor: {
     id: "implant_armor",
-    name: "催化·装甲植入体",
+    name: "催化·装甲遗珍",
     icon: "🔩",
     desc: "装甲容量上限 +10%",
     type: "hpCap",
@@ -76,7 +76,7 @@ const IMPLANT_DB = {
   },
   implant_structure: {
     id: "implant_structure",
-    name: "气云·结构植入体",
+    name: "气云·结构遗珍",
     icon: "🏗️",
     desc: "结构容量上限 +10%",
     type: "hpCap",
@@ -89,7 +89,7 @@ const IMPLANT_DB = {
   // —— 批次二：采集/制造过程随机掉落 ——
   implant_repair_alpha: {
     id: "implant_repair_alpha",
-    name: "维修增强植入体·阿尔法",
+    name: "采矿·维修α型遗珍",
     icon: "🛠️",
     desc: "主动维修量 +10%（护盾/装甲/结构）",
     type: "repair",
@@ -99,7 +99,7 @@ const IMPLANT_DB = {
   },
   implant_repair_beta: {
     id: "implant_repair_beta",
-    name: "维修增强植入体·贝塔",
+    name: "采气·维修β型遗珍",
     icon: "🔧",
     desc: "主动维修量 +10%（护盾/装甲/结构）",
     type: "repair",
@@ -109,7 +109,7 @@ const IMPLANT_DB = {
   },
   implant_arch_scan: {
     id: "implant_arch_scan",
-    name: "工造·扫描植入体",
+    name: "工造·扫描遗珍",
     icon: "📡",
     desc: "考古扫描强度 +10%",
     type: "archaeologyScan",
@@ -119,7 +119,7 @@ const IMPLANT_DB = {
   },
   implant_arch_speed: {
     id: "implant_arch_speed",
-    name: "舰构·解析植入体",
+    name: "舰构·解析遗珍",
     icon: "⚙️",
     desc: "考古解析速度 +10%",
     type: "archaeologySpeed",
@@ -129,7 +129,7 @@ const IMPLANT_DB = {
   },
   implant_arch_unique: {
     id: "implant_arch_unique",
-    name: "萃炼·独特植入体",
+    name: "萃炼·独特遗珍",
     icon: "💎",
     desc: "考古独特文物掉率 +10%",
     type: "archaeologyUnique",
@@ -142,7 +142,7 @@ const IMPLANT_DB = {
   // 考古 → 采集轴（4 枚）
   implant_collect_mining: {
     id: "implant_collect_mining",
-    name: "采集·采矿增效植入体",
+    name: "矿脉·增产遗珍",
     icon: "⛏️",
     desc: "采矿效率 +3%",
     type: "collect",
@@ -153,7 +153,7 @@ const IMPLANT_DB = {
   },
   implant_collect_gas: {
     id: "implant_collect_gas",
-    name: "采集·采气增效植入体",
+    name: "气云·增产遗珍",
     icon: "☁️",
     desc: "采气效率 +3%",
     type: "collect",
@@ -164,7 +164,7 @@ const IMPLANT_DB = {
   },
   implant_double_mining: {
     id: "implant_double_mining",
-    name: "采集·采矿双生植入体",
+    name: "矿脉·双生遗珍",
     icon: "✨",
     desc: "采矿 4% 概率产出×2",
     type: "doubleOutput",
@@ -175,7 +175,7 @@ const IMPLANT_DB = {
   },
   implant_double_gas: {
     id: "implant_double_gas",
-    name: "采集·采气双生植入体",
+    name: "气云·双生遗珍",
     icon: "🌟",
     desc: "采气 4% 概率产出×2",
     type: "doubleOutput",
@@ -187,7 +187,7 @@ const IMPLANT_DB = {
   // 货柜 T3 → 行星轴（2 枚）
   implant_planet_speed: {
     id: "implant_planet_speed",
-    name: "行星·加速植入体",
+    name: "行星·时序遗珍",
     icon: "🪐",
     desc: "行星开发加速 +5%",
     type: "planetSpeed",
@@ -197,7 +197,7 @@ const IMPLANT_DB = {
   },
   implant_planet_slot: {
     id: "implant_planet_slot",
-    name: "行星·扩展植入体",
+    name: "行星·拓界遗珍",
     icon: "🛰️",
     desc: "行星槽位 +1",
     type: "planetSlot",
@@ -208,7 +208,7 @@ const IMPLANT_DB = {
   // 货柜 T4 → 冶炼/增强剂轴（4 枚）
   implant_refine_eff: {
     id: "implant_refine_eff",
-    name: "冶炼·增效植入体",
+    name: "冶炼·增效遗珍",
     icon: "🔥",
     desc: "冶炼效率 +6%",
     type: "refiningEff",
@@ -218,7 +218,7 @@ const IMPLANT_DB = {
   },
   implant_double_refine: {
     id: "implant_double_refine",
-    name: "冶炼·双生植入体",
+    name: "冶炼·双生遗珍",
     icon: "🌋",
     desc: "冶炼 3% 概率产出×2",
     type: "doubleOutput",
@@ -229,7 +229,7 @@ const IMPLANT_DB = {
   },
   implant_booster_eff: {
     id: "implant_booster_eff",
-    name: "增强剂·增效植入体",
+    name: "增强剂·增效遗珍",
     icon: "💉",
     desc: "增强剂制造效率 +6%",
     type: "boosterEff",
@@ -239,7 +239,7 @@ const IMPLANT_DB = {
   },
   implant_double_booster: {
     id: "implant_double_booster",
-    name: "增强剂·双生植入体",
+    name: "增强剂·双生遗珍",
     icon: "⚗️",
     desc: "增强剂 3% 概率产出×2",
     type: "doubleOutput",
@@ -251,7 +251,7 @@ const IMPLANT_DB = {
   // 死亡空间（仅 6/10 三处清场）→ 舰船制造轴（1 枚）
   implant_ship_mfg: {
     id: "implant_ship_mfg",
-    name: "舰构·精通植入体",
+    name: "舰构·精工遗珍",
     icon: "🚢",
     desc: "舰船制造效率 +6%",
     type: "shipMfgEff",
@@ -352,7 +352,7 @@ function implantSourceNav(imp) {
 // 脑插「如何获得」玩家视角文案（不暴露内部设计语言）。
 function getImplantHowToGet(imp) {
   if (imp.sourceSkill) {
-    return "将【" + imp.sourceSkillName + "】技能练至 99 级即可自动激活。获得后永久生效，不占装备槽。";
+    return "将【" + imp.sourceSkillName + "】技能练至 99 级即可自动收集。收集后永久生效，不占装备槽。";
   }
   switch (imp.source) {
     case "mining":
@@ -551,7 +551,7 @@ function getImplantDoubleOutputChance(state, activity) {
 
 function announceImplant(id) {
   const name = (IMPLANT_DB[id] && IMPLANT_DB[id].name) || id;
-  if (typeof showToast === "function") showToast("🧠 获得脑插：" + name);
+  if (typeof showToast === "function") showToast("💠 发现宇宙奇珍：" + name);
   const GE = (typeof globalThis !== "undefined" && globalThis.GameEvents) ||
     (typeof window !== "undefined" && window.GameEvents) || null;
   if (GE && typeof GE.emit === "function") GE.emit("implant:granted", { id });
@@ -657,7 +657,7 @@ function announceImplant(id) {
         // 已拥有：仍按同概率掷骰，命中即转换（grantImplant 对已拥有 id 内部加 1 个小型提取剂）。
         if (p > 0 && Math.random() < p) {
           grantImplant(st, tid);
-          if (typeof showToast === "function") showToast("🧠 重复脑插已转换为小型脑突触加速提取剂");
+          if (typeof showToast === "function") showToast("重复奇珍已折算为小型脑突触加速提取剂");
         }
         continue;
       }

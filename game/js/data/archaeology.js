@@ -2,7 +2,7 @@
 // 深空星疆 —— Data.Archaeology：残骸场考古数据（§13 扩展，§14 接舰船装配）
 // 机制复刻 1 代（EVE-IDLE systems/archaeology.js）：成功率 = 扫描强度 − 难度 模型，
 // 扫描强度 = 考古技能等级 + 舰船扫描×强化倍率 + 装配 archaeologyScan。
-// 全部中文解耦（ISK→星币、LP→功勋、文物→改装图纸📐）。
+// 全部中文解耦（ISK→星币、LP→功勋、文物→解析矩阵📐）。
 //
 // 遗址等级 I–V 与安等分档 band 1:1 对齐（见 starmap.SECLEVEL_TABLE.band）。
 // 玩家在残骸场自选「焦点」（3 类），焦点决定收益倾向/难度修正/反噬烈度，与遗址等级正交。
@@ -63,7 +63,7 @@
     },
     research: {
       id: "research", name: "科研遗迹", risk: 2,
-      desc: "解析远古装置，改装图纸掉落率高，中等风险，失败有实质船体损伤。",
+      desc: "解析远古装置，解析矩阵掉落率高，中等风险，失败有实质船体损伤。",
       difficultyMod: 0,
       credits: (b) => Math.round(40 * b),
       bpChance: 0.50, bp: (b) => 1,

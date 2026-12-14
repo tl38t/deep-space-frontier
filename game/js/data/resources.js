@@ -2,7 +2,7 @@
 // 深空星疆 —— Data.Resources：资源注册表
 // 续作 Path B：复用 EVE-IDLE「IP 去相似化」解耦显示名（铁硅原矿/赤镍矿…星币/苍穹劫团…），
 // 内部键用 ASCII 稳定键（fe_ore 等），代码层不出现任何 EVE 裸名（凡晶石/veldspar/ISK 等）。
-// 资源 = 顶层(星币/燃料/声望) + 矿石(ore) + 矿材(mineral) + 部件(component) + 图纸(blueprint)
+// 资源 = 顶层(星币/燃料/声望) + 矿石(ore) + 矿材(mineral) + 部件(component) + 解析矩阵
 // ================================================================
 (function (root, factory) {
   const mod = factory();
@@ -84,7 +84,7 @@
     no_alloy:    { id: "no_alloy",    name: "诺瓦陶金",   icon: "🟧", img: "assets/icons/minerals/no_alloy.webp", cat: "mineral", from: "no_ore",  desc: "诺瓦陶金，由诺瓦矿精炼。" },
     zr_alloy:    { id: "zr_alloy",    name: "重锆晶材",   icon: "🟫", img: "assets/icons/minerals/zr_alloy.webp", cat: "mineral", from: "zr_ore",  desc: "重锆晶材，由重锆岩精炼。" },
     px_alloy:    { id: "px_alloy",    name: "奇点合金",   icon: "🟥", img: "assets/icons/minerals/px_alloy.webp", cat: "mineral", from: "px_ore",  desc: "奇点合金，由极星矿精炼。" },
-    morph_alloy: { id: "morph_alloy", name: "暗质晶核",   icon: "🟣", img: "assets/icons/minerals/morph_alloy.webp", cat: "mineral", from: "px_ore", desc: "暗质晶核，极星矿精炼的稀有副产物。" },
+    morph_alloy: { id: "morph_alloy", name: "暗质晶核",   icon: "🟣", img: "assets/icons/minerals/morph_alloy.webp", cat: "mineral", from: "px_ore", desc: "外环侵袭区（band5）精英 5% / 首领 100% 掉落，货柜亦可开出。超旗组件与终焉型装备的必需材料，不可精炼。" },
   };
 
   // 行星产物（MVP 瘦移植 EVE-IDLE PLANET_TYPES 数据模型，2026-10-26 B 决策）：
@@ -148,9 +148,9 @@
     supercapital_functional_system:{ id: "supercapital_functional_system",name:"超级旗舰舰船功能组件",icon: "🔧", img: "assets/icons/ship-components/supercapital_func.webp",      cat: "component", desc: "超级旗舰舰船功能组件：承载武器与作战系统。" },
   };
 
-  // 图纸（发明产出，可自用或交付势力）
+  // 解析矩阵（发明合成、考古获得；供蓝图研究循环与改装件强化消耗）
   const BLUEPRINT = {
-    bp: { id: "bp", name: "改装图纸", icon: "📐", cat: "blueprint", desc: "改装图纸，由发明产出，可自用制造可装配装备或交付势力领取奖励。" },
+    bp: { id: "bp", name: "解析矩阵", icon: "📐", cat: "blueprint", desc: "可由发明合成或考古获得；用于蓝图效率研究循环与改装件强化。" },
   };
 
   // 弹药（2026-10-31 新增，分 3 弹种照搬 1 代）：武器每轮开火各吃自己弹种的弹药。
@@ -217,6 +217,27 @@
     //   ⚠️ 必须进 ALL + startingResources 补 0（见 12-03 母核同一坑）。
     //   持有即精炼环效率 +50%（production.js smeltFit 出口，与母核同维度叠加，不进 50% 封顶）。
     stellar_forge_core: { id: "stellar_forge_core", name: "恒星锻核", icon: "🌟", cat: "cosmic", desc: "理论模型里才存在的合金，在炉膛最深处凝成的一枚晶体。它不发光，也不发热，只是安静地让经过它的每一份物质都走得更省力一点。" },
+    // ★ 2026-12-13 空间站核心五件（1 代 stationCoresObtained 的四种核心 + 先驱核心）：
+    //   用户定案「不做全部产线提速，就是单纯强化所有同类舱段」⇒ 作用点是**该类型舱段的驻舱工位效率**
+    //   （Engine.Cores.stationEffMult → base.js stationSpeedMult 的技能系数 ×1.5），
+    //   不进任何产线耗时乘区、不改变产量/掉落/成功率。
+    //   ⚠️ 唯一出口 Engine.Cores；本表只登记名称与说明，效果数值在 cores.js，禁在这里写第二份。
+    cosmic_smelt:      { id: "cosmic_smelt",      name: "炉心晶核", icon: "🔥", cat: "cosmic", desc: "取自低安废墟深处的冶炼核心残片。持有后，你装上/在用的每一座精炼环，其驻舱工位的效率 ×1.5（技能加成由每级 2% 提到 3%）。全游戏唯一。" },
+    cosmic_ship_eng:   { id: "cosmic_ship_eng",   name: "龙骨晶核", icon: "⚓", cat: "cosmic", desc: "从深空船坞龙骨里长出的一枚结晶。持有后，每一座总装船坞的驻舱工位效率 ×1.5。全游戏唯一。" },
+    cosmic_equip_eng:  { id: "cosmic_equip_eng",  name: "装配晶核", icon: "⚙", cat: "cosmic", desc: "外环装配线上凝成的校准晶体。持有后，每一座制造车间的驻舱工位效率 ×1.5。全游戏唯一。" },
+    cosmic_booster:    { id: "cosmic_booster",    name: "反应晶核", icon: "🧪", cat: "cosmic", desc: "深域反应堆里唯一存活的催化剂核心。持有后，每一座反应实验室的驻舱工位效率 ×1.5。全游戏唯一。" },
+    cosmic_precursor:  { id: "cosmic_precursor",  name: "先驱晶核", icon: "🌌", cat: "cosmic", desc: "先驱者留下的产线总控核心。持有后，精炼环 / 总装船坞 / 制造车间 / 反应实验室四类舱段的驻舱工位效率同时 ×1.5（与四枚专属晶核不叠乘，取同一系数）。全游戏唯一。" },
+    // ★ 2026-12-13 B 组「排队深度」四件（用户定「一个新奇珍对应一个舱段」）：
+    //   效果 = **该产线的顺序列队排队位 +2**（Engine.Cores.queueBonusOf → base.js queueCap）。
+    //   ⚠️ 与 A 组（驻舱工位效率 ×1.5）是两条完全独立的轴，不叠乘、不互替代：
+    //     A 组让「同一批做得更快」，B 组让「一次能排更多不同配方」。
+    //   ⚠️ 排队位 ≠ 并行槽：本作 production.js 的队列是 1 代 activeIndex 单活动项模型
+    //     （一次只推队首，见 processQueue 的 cursor 接力），加位**不提产能**，只减少回来手动续排的次数。
+    //   命名走科幻典故（用户 12-13 否掉古典器物与「核」字重复）：凯伯水晶 / 原分子 / 零号元素 / 香料。
+    cosmic_kaiber:     { id: "cosmic_kaiber",     name: "凯伯棱晶", icon: "🔶", cat: "cosmic", desc: "一束在晶体内部来回折返、很久都不衰减的冷光。它让精炼环的每道工序都能被单独排出来、各走各的那一列。持有后，精炼队列排队位 +2。全游戏唯一。" },
+    cosmic_primordium: { id: "cosmic_primordium", name: "原序母质", icon: "🧬", cat: "cosmic", desc: "一团不肯安分的自组织物质，沿着看不见的次序把自己重组成结构。持有后，总装船坞（部件 / 造船 / 舱段共用队列）排队位 +2。全游戏唯一。" },
+    cosmic_zerofield:  { id: "cosmic_zerofield",  name: "零素镜阵",  icon: "🪞", cat: "cosmic", desc: "物质在它附近会短暂变轻，仿佛同一件活儿在好几个位置同时开工。持有后，制造车间排队位 +2。全游戏唯一。" },
+    cosmic_spice:      { id: "cosmic_spice",      name: "香脉催化",   icon: "🟠", cat: "cosmic", desc: "一撮让人同时握住更多变量的香。不是让反应变快，是让几路配比在一只手里互不打架。持有后，反应实验室排队位 +2。全游戏唯一。" },
   };
 
   const CARGO = {
@@ -341,7 +362,33 @@
     return "deep_data_" + (faction === "angel" ? "firmament" : faction === "blood" ? "bastion" : "rift");
   }
 
-  const ALL = Object.assign({}, TOP, ORE, GAS, MINERAL, COMPONENT, BLUEPRINT, AMMO, PLANET, MOON_ORE, TACTIC, TITAN, CARGO, COSMIC, DS_TICKET, CHIP, DS_MAT, ENC);
+  // ================================================================
+  // 势力装备生产许可（2026-12-12 回填，1 代 data/equipment.js 的 cost 键原样）
+  //   1 代：3 势力 × D/C/B/A/S 五档，31 条势力装备配方各吃 2~10 个；
+  //        掉落见 COMBAT_ZONES.gearDrops：精英 1% / BOSS 7%（前三档）或 4%（后两档）。
+  //   本作此前把这条线**整条换成**「势力声望档门槛」（production.js 的 requiresRel），
+  //   与 1 代不符 —— 本次按 1 代回填成真材料，掉落走 engine/combat.js 的 licenseDropOf。
+  //   ⚠️ 内部键全 ASCII；档位字母保留 1 代 D/C/B/A/S，便于与掉落表/配方逐条对照。
+  //   ⚠️ 必须进 ALL + startingResources 补 0（漏一个 = 新档 undefined，成本检查 NaN）。
+  // ================================================================
+  const LIC = {};
+  (function () {
+    const F = { angel: "劫团", blood: "赤誓", sansha: "静默" };
+    const TIER = { d: "D", c: "C", b: "B", a: "A", s: "S" };
+    const KIND = { d: "入门型", c: "标准型", b: "强化型", a: "精锐型", s: "终焉型" };
+    for (const fid in F) for (const t in TIER) {
+      const k = "lic_" + fid + "_" + t;
+      LIC[k] = { id: k, name: F[fid] + "装备生产许可" + TIER[t], icon: "📄", cat: "special",
+        desc: KIND[t] + "势力装备的制造许可（" + TIER[t] + " 档）。据点精英 / BOSS 掉落，制造对应档位的势力装备时消耗。" };
+    }
+  })();
+  function licKey(faction, tier) {
+    const f = (faction === "angel" || faction === "blood" || faction === "sansha") ? faction : "sansha";
+    const t = String(tier || "d").toLowerCase();
+    return "lic_" + f + "_" + ((t === "c" || t === "b" || t === "a" || t === "s") ? t : "d");
+  }
+
+  const ALL = Object.assign({}, TOP, ORE, GAS, MINERAL, COMPONENT, BLUEPRINT, AMMO, PLANET, MOON_ORE, TACTIC, TITAN, CARGO, COSMIC, DS_TICKET, CHIP, DS_MAT, ENC, LIC);
 
   // 增强剂瓶身（booster:<id>）与战术材料（tactic:*）的显示名回退：
   // 增强剂数据由 js/lib/eveidle/data/boosters.js 运行时全局加载（window.BOOSTER_ITEMS），
@@ -432,6 +479,15 @@
       deep_data_firmament: 0, deep_data_bastion: 0, deep_data_rift: 0,
       // 宇宙奇珍：全游戏唯一，新档为 0，只能由一次性事件授予。
       metal_crystal_core: 0, stellar_forge_core: 0,
+      // 空间站核心五件（2026-12-13）：战斗掉落，全游戏唯一，与 Resources.COSMIC 同步。
+      //   ⚠️ 漏登记 ⇒ 掉落写进 state.res 后被 store.js 按 ALL 清洗掉（掉落白给）。
+      cosmic_smelt: 0, cosmic_ship_eng: 0, cosmic_equip_eng: 0, cosmic_booster: 0, cosmic_precursor: 0,
+      // B 组排队深度四件（2026-12-13）：同一坑，漏登记 = 掉落白给。
+      cosmic_kaiber: 0, cosmic_primordium: 0, cosmic_zerofield: 0, cosmic_spice: 0,
+      // 势力装备生产许可（2026-12-12 回填）：3 势力 × 5 档 = 15 键全 0，与 Resources.LIC 同步。
+      lic_angel_d: 0, lic_angel_c: 0, lic_angel_b: 0, lic_angel_a: 0, lic_angel_s: 0,
+      lic_blood_d: 0, lic_blood_c: 0, lic_blood_b: 0, lic_blood_a: 0, lic_blood_s: 0,
+      lic_sansha_d: 0, lic_sansha_c: 0, lic_sansha_b: 0, lic_sansha_a: 0, lic_sansha_s: 0,
     };
   }
 
@@ -451,5 +507,5 @@
     "planet_lava", "planet_gas", "planet_ice", "planet_plasma", "planet_bio", "planet_mag",
     "ga_moon", "pt_moon", "hf_moon", "os_moon", "pm_moon", "rb_moon"];
 
-  return { TOP, ORE, GAS, MINERAL, MOON_ORE, COMPONENT, BLUEPRINT, AMMO, PLANET, TACTIC, TITAN, CARGO, COSMIC, CHIP, DS_MAT, dsMatKey, ENC, encKey, deepDataKey, ALL, HUD_ORDER, startingResources, meta, ISK_TO_CREDITS, iskToCredits };
+  return { TOP, ORE, GAS, MINERAL, MOON_ORE, COMPONENT, BLUEPRINT, AMMO, PLANET, TACTIC, TITAN, CARGO, COSMIC, CHIP, DS_MAT, dsMatKey, ENC, encKey, deepDataKey, LIC, licKey, ALL, HUD_ORDER, startingResources, meta, ISK_TO_CREDITS, iskToCredits };
 });

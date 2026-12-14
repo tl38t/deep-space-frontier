@@ -49,6 +49,20 @@
   function slots(state) { return 2 + ((state.base && state.base.bodyLevel) || 0) * 2; }  // Lv1 本体=2 … Lv4=8
   function byBody(state, bodyId) { ensure(state); return state.sites[bodyId] || null; }
 
+  // 行星资源测绘：部署与升级共用同一建设成本折扣，星币和材料按 0.01 精度计价。
+  function buildCostOf(state, baseCost) {
+    if (!baseCost) return null;
+    const T = _Tech();
+    const mult = (T && T.planBuildCostMult) ? T.planBuildCostMult(state) : 1;
+    const out = {};
+    for (const k in baseCost) {
+      const qty = Math.max(0, Number(baseCost[k]) || 0);
+      if (qty > 0) out[k] = Math.round(qty * mult * 100) / 100;
+    }
+    return out;
+  }
+  function deployCostOf(state) { return buildCostOf(state, DEPLOY_COST); }
+
   // 天体查找（nodeById + bodies，读星图不改数据）
   function findBody(state, nodeId, bodyId) {
     if (!Data || !Data.StarMap || !Data.StarMap.nodeById) return null;
@@ -210,15 +224,17 @@
     if (!body || body.kind !== "planet") return { ok: false, reason: "只能部署在行星" };
     if (state.sites[bodyId]) return { ok: false, reason: "该行星已有装置" };
     if (Object.keys(state.sites).length >= slots(state)) return { ok: false, reason: "装置槽已满（升级舰基核心可扩展）" };
-    if ((state.res.credits || 0) < DEPLOY_COST.credits) return { ok: false, reason: "星币不足" };
-    if ((state.res.fe_alloy || 0) < (DEPLOY_COST.fe_alloy || 0)) return { ok: false, reason: "标准钛材不足" };
+    const cost = deployCostOf(state);
+    if ((state.res.credits || 0) < cost.credits) return { ok: false, reason: "星币不足" };
+    if ((state.res.fe_alloy || 0) < (cost.fe_alloy || 0)) return { ok: false, reason: "标准钛材不足" };
     return { ok: true };
   }
   function deploy(state, nodeId, bodyId) {
     const chk = canDeploy(state, nodeId, bodyId);
     if (!chk.ok) return chk;
-    state.res.credits -= DEPLOY_COST.credits;
-    state.res.fe_alloy -= DEPLOY_COST.fe_alloy;
+    const cost = deployCostOf(state);
+    state.res.credits -= cost.credits;
+    state.res.fe_alloy -= cost.fe_alloy;
     const body = findBody(state, nodeId, bodyId);
     const P = _Planets();
     const type = (body && body.planetType) || null;
@@ -238,10 +254,11 @@
 
   // —— 升级：Lv1→3，成本递增（提议值）——
   function upCost(level) { return UP_COSTS[level + 1] || null; }
+  function upgradeCostOf(state, level) { return buildCostOf(state, upCost(level)); }
   function upgrade(state, bodyId) {
     const site = byBody(state, bodyId);
     if (!site) return { ok: false, reason: "无装置" };
-    const cost = upCost(site.level);
+    const cost = upgradeCostOf(state, site.level);
     if (!cost) return { ok: false, reason: "已满级" };
     if ((state.res.credits || 0) < cost.credits) return { ok: false, reason: "星币不足" };
     for (const k in cost) { if (k !== "credits" && (state.res[k] || 0) < cost[k]) return { ok: false, reason: "材料不足" }; }
@@ -355,6 +372,7 @@
     // 远程提取同属「手动收取」：有星际物流值班才有这条路径，成功即记一步。
     const Tm = (window.NSK && window.NSK.Engine) ? window.NSK.Engine.Tutorial : null;
     if (Tm) Tm.record(state, "collect", 1);
+    if (Tm && hops > 0) Tm.record(state, "logisticsRemote", 1);
     return {
       ok: true, resKey: resKey, amount: amount, gained: gained, lost: lost,
       eff: eff, hops: hops, comp: comp, workerId: worker.id, workerName: worker.name,
@@ -364,7 +382,7 @@
   return {
     ensure, slots, byBody, findBody, resKeyOf,
     levelMult, rateOf, capOf, capOfSite,
-    canDeploy, deploy, upCost, upgrade, demolish,
+    canDeploy, deploy, deployCostOf, upCost, upgradeCostOf, upgrade, demolish,
     tick, collect, remoteCollect,
     // ★ S5 维护费 / 到期 / 续费
     planetTypeOf, baseMaintOf, renewCostOf, durationOf, expiresAtOf, remainingSecOf, isActive,

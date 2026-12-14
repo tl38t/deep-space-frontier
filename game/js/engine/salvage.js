@@ -158,6 +158,8 @@
     if (!state || !kills) { out.reason = "no_state"; return out; }
     if (!isActive(state)) { out.reason = "off"; return out; }
     if (!hasArm(state, nodeId)) { out.reason = "no_arm"; return out; }
+    const Tech = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Tech : null;
+    const yieldMult = (Tech && Tech.combatSalvagePartsMult) ? Tech.combatSalvagePartsMult(state) : 1;
 
     // 先把浮点击坠数无偏取整（折叠段），后续全整数运算，逐波/折叠口径一致
     const n = {
@@ -185,7 +187,8 @@
           const tier = tierOfLevel(enemyLevelOf(faction, band, kind));
           const ids = IDS[tier] || IDS[""];
           const id = ids[Math.floor(fn() * ids.length)] || ids[0];
-          out.parts[id] = (out.parts[id] || 0) + qty;
+          const partQty = roundUnbiased(qty * yieldMult, fn);
+          out.parts[id] = (out.parts[id] || 0) + partQty;
           out.tier = tier;
         }
       }

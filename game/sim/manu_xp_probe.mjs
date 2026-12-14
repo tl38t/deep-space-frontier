@@ -102,7 +102,11 @@ ok("build 取 titan.xp=" + SHIP_XP("titan"),
 ok("smelt 取 smelt_fe_alloy.xp=10 (1代真值)", Settle.recipeBatchXp(A, "smelt", { recipeId: "smelt_fe_alloy" }) === 10,
    "got=" + Settle.recipeBatchXp(A, "smelt", { recipeId: "smelt_fe_alloy" }));
 ok("smelt 取 smelt_px_alloy.xp=580 (1代真值)", Settle.recipeBatchXp(A, "smelt", { recipeId: "smelt_px_alloy" }) === 580);
-ok("smelt 取 smelt_morph_alloy.xp=580 (同 Lv4 档)", Settle.recipeBatchXp(A, "smelt", { recipeId: "smelt_morph_alloy" }) === 580);
+// 2026-12-12：`smelt_morph_alloy`（极星矿→暗质晶核）已按 1 代删除 —— 1 代莫尔石只有外环战斗掉落。
+// 这里改成守卫：谁把它加回冶炼表，等于私自恢复一条「不用打的获取路」，必须显式拍板。
+ok("冶炼表已无 smelt_morph_alloy（12-12 按 1 代删除）",
+   !((Data.Recipes && Data.Recipes.SMELT) || []).some(r => r && r.id === "smelt_morph_alloy"),
+   "got=" + (((Data.Recipes && Data.Recipes.SMELT) || []).filter(r => r && r.id === "smelt_morph_alloy").length));
 ok("smelt 缺 recipeId 仍回退 0.9×10×0.5=4.5", Math.abs(Settle.recipeBatchXp(A, "smelt", { dur: 10 }) - 4.5) < 1e-9);
 ok("invent 回退 0.6×40×0.5=12", Math.abs(Settle.recipeBatchXp(A, "invent", { dur: 40 }) - 12) < 1e-9);
 // 增强剂：已接 1 代 xp 真值（BOOSTER_RECIPES），不再走回退

@@ -361,7 +361,12 @@
       : 1 + (fitB.miningEfficiency || 0) + (fitB.miningLaserEfficiency || 0);
     let shipEff = 1;
     const ship = (Data && Data.Ships && Data.Ships.shipById) ? Data.Ships.shipById(m.shipId) : null;
-    if (ship && ship.bonuses) shipEff = 1 + (isGas ? (ship.bonuses.gasLaserEfficiency || 0) : (ship.bonuses.miningLaserEfficiency || 0));
+    if (ship && ship.bonuses) {
+      shipEff = 1 + (isGas ? (ship.bonuses.gasLaserEfficiency || 0) : (ship.bonuses.miningLaserEfficiency || 0));
+      if (E && E.Tech && E.Tech.industrialShipEfficiencyMult) {
+        shipEff *= E.Tech.industrialShipEfficiencyMult(state, ship.industrialClass, isGas ? "gas" : "mining");
+      }
+    }
     const bEff = (E && E.Booster && E.Booster.getEffectState) ? E.Booster.getEffectState(state) : null;
     const bSpeed = bEff ? (isGas ? bEff.gasSpeedMultiplier : bEff.miningSpeedMultiplier) : 1;
     const bDouble = bEff ? (isGas ? bEff.doubleGasChance : bEff.doubleMineralChance) : 0;
@@ -370,7 +375,7 @@
     const techMining = (E && E.Tech && E.Tech.allMiningMult) ? E.Tech.allMiningMult(state) : 1;
     // ★ 2026-12-04 星系采矿光环（与主循环同源，保证 UI 预览与实收一致）；未派遣 → 无光环。
     const auraB = (Data && Data.Ships && Data.Ships.starMiningAuraOf && m.assignment)
-      ? Data.Ships.starMiningAuraOf(state, m.assignment.nodeId) : null;
+      ? Data.Ships.starMiningAuraOf(state, m.assignment.nodeId, isGas ? "gas" : "mining") : null;
     const auraMult = 1 + ((auraB && auraB.bonus) || 0);
     return skillBonusOf(state, m, isGas ? "gas" : "mining") * fitEff * shipEff * bSpeed
       * (1 + bDouble + impDouble) * impCollect * techMining * auraMult * (adMult == null ? 1 : adMult);
@@ -486,6 +491,9 @@
     _setFuel(state, state.base.fuel - need);
     state.base.nodeId = toNodeId;
     if (node && !node.discovered) { node.discovered = true; state.starMap.discovered.push(toNodeId); }
+    // 新手任务·星际跃迁：只在一次跃迁真实成功、燃料已扣除后记进度。
+    const Tm = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Tutorial : null;
+    if (Tm) Tm.record(state, "warp", 1);
     return { ok: true, fuelCost: need };
   }
 
@@ -795,9 +803,11 @@
     const eff = fuelEfficiencyMult(state, m);
     const capLv = skillLvOf(state, m, "capacitor");   // xp=0 → Lv1（Lv1 电容即有 2% 折扣，对回 1 代）
     const capMult = 1 / (1 + capLv * 0.02);   // 1 代 selectors.js:2671：电容管理降燃料消耗 2%/级，战斗+考古通用
+    const Tech = Eng && Eng.Tech;
+    const titanCapMult = Tech && Tech.titanCapFuelMult ? Tech.titanCapFuelMult(state) : 1;
     const R = Eng && Eng.Repair;
     const save = (R && R.fuelSaveOf) ? R.fuelSaveOf(state) : 0;
-    return baseFuel * ARCH_FUEL_MULT * eff * capMult * (1 - save);
+    return baseFuel * ARCH_FUEL_MULT * eff * capMult * titanCapMult * (1 - save);
   }
 
   function settle(state, now) {
@@ -895,6 +905,11 @@
           const dsSite = (window.NSK && window.NSK.Data && window.NSK.Data.DeathSpace)
             ? window.NSK.Data.DeathSpace.byId(dr.siteId) : null;
           if (dsSite) b.band = dsSite.band;
+          // 战斗进阶只认完整通关：DS.advance 的 dsClears 在全部波次结算后才增加。
+          if (dr.dsClears > 0 && dsSite && dsSite.dedTier === 2) {
+            const Tm = (window.NSK && window.NSK.Engine) ? window.NSK.Engine.Tutorial : null;
+            if (Tm) Tm.record(state, "combatDeathspace", dr.dsClears);
+          }
           // ★ 2026-12-03 击杀任务进度：副本击坠也按 band 累加（10/10 band=0 则跳过，入口未开）。
           if (FnKill && dr.kills) {
             const dkn = (dr.kills.normal || 0) + (dr.kills.elite || 0) + (dr.kills.boss || 0);
@@ -913,6 +928,10 @@
         const legacyHp = (state.combatWaveHp && state.combatWaveHp[nid]) || 0;
         const r = Combat.advance(state, nid, dt, legacyHp, focus);
         if (state.combatWaveHp && state.combatWaveHp[nid] !== undefined) delete state.combatWaveHp[nid];
+        if (r.waves > 0) {
+          const Tm = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Tutorial : null;
+          if (Tm) Tm.record(state, "combatWave", r.waves);
+        }
         if (r.credits) state.res.credits += r.credits * wageOut;
         // 2026-12-01：据点肃清 LP → 功勋（与星币分开两本账，1 代 currency:lp）
         if (r.rep) state.res.lp = (state.res.lp || 0) + r.rep * wageOut;
@@ -955,21 +974,25 @@
             for (let ci = 0; ci < r.chipDrop; ci++) Cc.decodeOne(state);
           }
         }
-        // ★ 2026-11-27 P2 货柜（S2）：按本 tick 击坠的 kind 逐档掷（1 代掉率原值，
-        //   与据点安等无关；折叠段用期望击坠数，见 Combat.expectedRound 的 kills）。
+        // ★ 2026-11-27 P2 货柜（S2）：按本 tick 击坠的**敌舰模板 key** 逐组掷（1 代掉率原值，
+        //   与据点安等无关；折叠段用期望击坠数，见 Combat.expectedRound 的 kills.byType）。
         //   drawKills 内部直接把 cargo_* 写进 state.res，这里只留战报计数。
         //   第五参是打捞臂被动效率（1 代 data/cargo.js:539：×(1+Σeff)，上限 50%）。
         let cargoGot = 0;
         const Eng = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine : null;
         const Cargo = Eng ? Eng.Cargo : null;
         const Salvage = Eng ? Eng.Salvage : null;
+        const Tch = Eng ? Eng.Tech : null;
         const salvageEff = (Salvage && Salvage.efficiencyOf) ? Salvage.efficiencyOf(state, nid) : 0;
         if (Cargo && Cargo.drawKills && r.kills) {
           // ★ 12-04 精英难度：货柜掉率同吃 drop ×1.2（第六参；1 代 cargo.js:537 同口径）
           // ★ 12-07 欠薪：物品掉率概率 ×0.5（第六参叠乘，与产出 ×0.5 为两个独立乘区）。
+          // ★ 12-12：不再传 band —— 船级改由账本里的敌舰模板 key 直接查 1 代表，
+          //   少一层「(band,kind) → 唯一模板」的反查（那层是折叠架构的权宜，多模板时会串档）。
           const wageDrop = Wg ? Wg.dropChanceMult(state) : 1;
           const got = Cargo.drawKills(state, r.kills, r.faction, Math.random, salvageEff,
-            ((r.difficulty && r.difficulty.drop) ? r.difficulty.drop : 1) * wageDrop);
+            ((r.difficulty && r.difficulty.drop) ? r.difficulty.drop : 1) * wageDrop,
+            (Tch && Tch.combatCargoBonus) ? Tch.combatCargoBonus(state) : 0);
           cargoGot = got.total || 0;
         }
         // ★ 2026-11-27 死亡空间密钥：据点精英/BOSS 按 1 代 ticketChances 各 5% 掉落。
@@ -1094,7 +1117,7 @@
     // 1) 燃料不自动回复（2026-11-27 定案）：删除原 FUEL_REGEN 每 tick 累加，唯一来源为制造车间制造。
     //    电容管理（capacitor）仍只降战斗/考古燃料消耗，见 Combat.advance / archaeologyFuelCost。
 
-    // 1.5) 物流补偿累积（由 logistics 岗成员持续产生，软顶 70pp）
+    // 1.5) 物流补偿累积（由 logistics 岗成员持续产生，软顶 70%）
     if (Logistics) Logistics.accumulate(state, dt);
 
     // 1.6) 行星采集设施（EVE 式收菜）：装置产缓冲 + 物流岗自动回收
@@ -1115,7 +1138,11 @@
         const ab = (body && body.abundance) ? body.abundance : node.abundance;
         // 目标矿：assignment.oreId 指定且在该带丰度 >0 才用之；丰度为 0（如高安高档矿）或越界则自动选最丰富。
         let ore = (a.oreId && ab[a.oreId] > 0) ? a.oreId : (Object.keys(ab).sort((x, y) => ab[y] - ab[x])[0] || Object.keys(node.abundance)[0]);
-        const abv = ab[ore] || 0;
+        const isGas = !!(Data.Resources && Data.Resources.GAS && Data.Resources.GAS[ore]);
+        const isMoonOre = !!(Data.Resources && Data.Resources.MOON_ORE && Data.Resources.MOON_ORE[ore]);
+        const isAsteroidOre = !!(Data.Resources && Data.Resources.ORE && Data.Resources.ORE[ore]);
+        const abundanceBonus = isAsteroidOre && Tech && Tech.miningAbundanceBonus ? Tech.miningAbundanceBonus(state) : 0;
+        const abv = (ab[ore] || 0) + abundanceBonus;
         const ym = (m.mods && m.mods.yieldMult && m.mods.yieldMult.mine) || 1;
         // 装配加成（Phase 2）：气云与矿石走**不同乘区**，高槽采集器与低槽提升器叠加。
         //   气云 → gasEfficiency + gasLaserEfficiency
@@ -1125,7 +1152,6 @@
         const fitB = (ArchM && ArchM.fittedBonuses) ? ArchM.fittedBonuses(m, state) : null;
         // 采气 / 采矿分流（2026-11-01 技能体系）：同一采矿派遣按目标矿种自动分派技能。
         // 判定用现成的 Data.Resources.GAS —— 与装配乘区用的是同一个标记，不另起一套判据。
-        const isGas = !!(Data.Resources && Data.Resources.GAS && Data.Resources.GAS[ore]);
         const mineKey = isGas ? "gas" : "mining";
         let fitEff = 1;
         if (fitB) {
@@ -1133,8 +1159,7 @@
             ? 1 + (fitB.gasEfficiency || 0) + (fitB.gasLaserEfficiency || 0)
             : 1 + (fitB.miningEfficiency || 0) + (fitB.miningLaserEfficiency || 0);
         }
-        // 舰船工业加成（专项①+②-min）：工业舰 miningLaserEfficiency / gasLaserEfficiency 为引擎真读活字段，
-        // 与装备 fitEff 平行叠加（独立乘区 ×），使采矿/采气产出随舰种放大，避免工业舰成空壳。
+        // 舰船工业加成：舰船基础采矿/采气效能与按工业舰级研究的专精，在独立乘区放大产出。
         // 普通战斗/考古舰无 bonuses 字段 → shipEff=1，零影响。
         let shipEff = 1;
         const mineShip = (Data && Data.Ships && Data.Ships.shipById) ? Data.Ships.shipById(m.shipId) : null;
@@ -1142,6 +1167,10 @@
           shipEff = isGas
             ? 1 + (mineShip.bonuses.gasLaserEfficiency || 0)
             : 1 + (mineShip.bonuses.miningLaserEfficiency || 0);
+          // 工业舰级专精：采矿/采气作业舰与工业指挥舰分别读取对应系列。
+          if (Tech && Tech.industrialShipEfficiencyMult) {
+            shipEff *= Tech.industrialShipEfficiencyMult(state, mineShip.industrialClass, mineKey);
+          }
         }
         // 增强剂（忠实 1 代）：采矿/气云速度与「翻倍概率」由全局 16 槽聚合。
         // 连续产出模型下，翻倍概率按期望值并入（×(1+chance)），避免离线大 dt 单次掷骰的剧烈波动。
@@ -1158,16 +1187,24 @@
         // 1 代主树补完·系统工程/采矿学（2026-11-30）：allMining + mining + gas 三键纯加法汇总，
         //   唯一乘子 1+Σ（1 代 core/research-state.js:418 口径，科研内部绝不复利）。矿/气共用同一乘子。
         const techMining = Tech ? Tech.allMiningMult(state) : 1;
+        // 月岩深钻只作用于月矿，不放大普通矿石/气云；月矿本身仍吃通用采矿学加成。
+        const moonMiningMult = isMoonOre && Tech ? 1 + Tech.bonusOfNode(state, "moon_deep", "moonMining") : 1;
         // 临时减益（碎石雨/海盗失败：采矿效率降低 20%，30min）：独立乘区，惰性判活。
         const debuffMult = debuffMultOf(state, m, "miningEff", now);
-        // ★ 2026-12-04 星系采矿光环（用户拍板：按当前星系，非全星图）：
-        //   被派遣到该 nodeId 的工业舰（驮星级 0.10 / 云津级 0.17 / 山海级 0.20）取最高一艘，
-        //   EVE 式「脉冲含发射者自己」、同类不叠加；矿/气共用同一数值（1 代只管采矿，本作按用户要求扩到采气）。
+        // 星系采集光环按作业类型筛选：指挥舰可切换采矿/采气，同类型只取最高一艘。
         //   每成员每 tick 一次、成员数十级 ⇒ O(成员²) 常数级，§14.5「与离线时长无关」不破。
-        const auraB = (Data && Data.Ships && Data.Ships.starMiningAuraOf) ? Data.Ships.starMiningAuraOf(state, a.nodeId) : null;
+        const auraB = (Data && Data.Ships && Data.Ships.starMiningAuraOf) ? Data.Ships.starMiningAuraOf(state, a.nodeId, mineKey) : null;
         const auraMult = 1 + ((auraB && auraB.bonus) || 0);
-        const y = BASE_MINE * skillBonusOf(state, m, mineKey) * abv * dt * ym * effLogi * fitEff * shipEff * bSpeed * (1 + bDouble + impDouble) * impCollect * techMining * adMult * debuffMult * auraMult * wageOut;
+        const y = BASE_MINE * skillBonusOf(state, m, mineKey) * abv * dt * ym * effLogi * fitEff * shipEff * bSpeed * (1 + bDouble + impDouble) * impCollect * techMining * moonMiningMult * adMult * debuffMult * auraMult * wageOut;
         state.res[ore] = (state.res[ore] || 0) + y;
+        if (y > 0) {
+          const Tm = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Tutorial : null;
+          if (Tm) {
+            const keys = { fe_ore: "industryore1", ni_ore: "industryore2", bo_ore: "industryore3", mx_ore: "industryore4", crude_fullerene: "industrygas1", he_gas: "industrygas2", stable_fullerene: "industrygas3", hy_gas: "industrygas4" };
+            if (keys[ore]) Tm.record(state, keys[ore], y);
+            if (auraB && auraB.bonus > 0) Tm.record(state, "industrialAura", 1);
+          }
+        }
         // 新手任务·采矿（2026-12-08）：真实采矿产出直接记进度，离线大 dt 也只调用一次 O(1)。
         // 只认基准矿 fe_ore；伴生矿奖励不算「采集 10 个铁硅原矿」的任务量。
         if (ore === "fe_ore" && y > 0) {
@@ -1199,7 +1236,11 @@
         //     离线可封顶 24h（5760 周期），逐周期掷骰会破坏 §14.5「与离线时长无关」红线。
         //   两者同均值、仅方差不同（用户 2026-11-28 拍板 A 方案）。
         //   奖励独立发放：不进任何乘区、不吃双倍/脑插、不给 XP（1 代 production.js:1000 同口径）。
-        const richChance = fitB ? (fitB[isGas ? "gasRichChance" : "miningRichChance"] || 0) : 0;
+        const richGearChance = fitB ? (Number(fitB[isGas ? "gasRichChance" : "miningRichChance"]) || 0) : 0;
+        const richTechChance = (!isMoonOre && Tech)
+          ? Tech.bonusOfNode(state, isGas ? "gas_survey" : "mining_survey", isGas ? "gasRichChance" : "miningRichChance")
+          : 0;
+        const richChance = Math.max(0, Math.min(1, richGearChance + richTechChance));
         if (richChance > 0) {
           const RICH_T = isGas ? 22.5 : 15;   // 1 代基准区 baseTime（production.js:1001）
           const acc = (a.richProgress || 0) + dt / RICH_T;

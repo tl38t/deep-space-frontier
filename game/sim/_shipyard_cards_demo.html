@@ -1,0 +1,303 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>总装船坞 · 造船配方卡改版 DEMO</title>
+<link rel="stylesheet" href="../css/main.css?v=173">
+<style>
+  body { margin:0; padding:18px; background:#070e16; color:#c8d8e0; font-family:system-ui,"Microsoft YaHei",sans-serif; }
+  .demo-wrap { max-width:760px; margin:0 auto; }
+  .demo-note { padding:10px 14px; margin-bottom:14px; border:1px solid #24455a; border-radius:8px;
+    background:rgba(12,30,42,.8); color:#9ec4d0; font-size:12px; line-height:1.7; }
+  .demo-note b { color:#7dd3fc; }
+  .demo-frame { padding:14px; border:1px solid #1d3245; border-radius:12px; background:#0a121d; }
+  .demo-head { display:flex; justify-content:space-between; align-items:center; padding-bottom:10px;
+    border-bottom:1px solid #1b2c3c; margin-bottom:12px; }
+  .demo-head b { color:#e8f2f8; font-size:14px; }
+  .demo-head span { color:#6f8294; font-size:11px; }
+  .sec-label { font-size:12px; color:#7f8ca3; margin:12px 0 6px; }
+  .sec-label em { font-style:normal; float:right; color:#5f7086; }
+
+  /* ===== 候选样式：确认后并入 css/main.css ===== */
+  /* 一级「线」标签复用现有 .wb-cats / .wb-cat，这里只补计数与选中态的细微调整 */
+  .wsc-tabs { display:flex; flex-wrap:wrap; gap:6px; padding:7px 8px; border:1px solid rgba(40,70,85,.75);
+    border-radius:9px; background:rgba(9,20,28,.75); }
+  .wsc-tab { padding:5px 10px; border-radius:7px; border:1px solid rgba(60,110,130,.55);
+    background:rgba(16,32,44,.7); color:#a9cdd6; font-size:12px; cursor:pointer; transition:background .14s,border-color .14s,color .14s; }
+  .wsc-tab:hover { border-color:#58bed0; color:#eaf6fa; }
+  .wsc-tab.on { border-color:#38bdf8; color:#eaf6fa; background:rgba(29,78,120,.6); box-shadow:inset 0 -2px #38bdf8; }
+  .wsc-tab small { font-size:10px; opacity:.62; margin-left:3px; font-variant-numeric:tabular-nums; }
+
+  .wsc-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; }
+  .wsc-card { position:relative; display:flex; flex-direction:column; gap:6px; padding:10px;
+    border:1px solid #1f2e3d; border-radius:9px; background:#0c151f; text-align:left;
+    cursor:pointer; color:#cdd9e5; transition:border-color .14s,background .14s,box-shadow .14s; }
+  .wsc-card:hover { border-color:#38bdf8; }
+  .wsc-card.on { border-color:#38bdf8; background:rgba(56,189,248,.12); box-shadow:0 0 0 1px #38bdf8; }
+  .wsc-card.locked { opacity:.62; }
+  .wsc-card.locked:hover { opacity:.85; }
+  .wsc-card.locked.on { opacity:1; border-color:#e0913a; background:rgba(224,145,58,.12); box-shadow:0 0 0 1px #e0913a; }
+  .wsc-icon-lock { position:absolute; top:7px; right:7px; width:19px; height:19px; border-radius:50%;
+    background:rgba(217,106,106,.92); color:#fff; display:grid; place-items:center; font-size:11px; z-index:2; }
+  .wsc-top { display:flex; justify-content:space-between; align-items:center; gap:4px;
+    font-size:11px; color:#7d8da0; padding-right:16px; }
+  .wsc-role { padding:1px 6px; border-radius:4px; font-size:10px; font-weight:600; white-space:nowrap;
+    background:rgba(56,189,248,.14); color:#7dd3fc; border:1px solid rgba(56,189,248,.35); }
+  .wsc-role.arch { background:rgba(167,139,250,.14); color:#c4b5fd; border-color:rgba(167,139,250,.38); }
+  .wsc-role.ind  { background:rgba(110,199,143,.14); color:#94e0b0; border-color:rgba(110,199,143,.38); }
+  .wsc-role.sp   { background:rgba(202,161,74,.14); color:#e7c878; border-color:rgba(202,161,74,.4); }
+  .wsc-name { display:flex; align-items:center; gap:7px; min-width:0; }
+  .wsc-name .ic { font-size:23px; line-height:1; color:#60c7ef; flex:0 0 auto; }
+  .wsc-name strong { font-size:14px; color:#e6eef6; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .wsc-bottom { display:flex; justify-content:space-between; align-items:center; gap:6px;
+    border-top:1px solid #1a2836; padding-top:6px; font-size:11px; color:#8a9aae;
+    font-variant-numeric:tabular-nums; }
+  .wsc-status { font-size:10px; font-weight:600; border-radius:4px; padding:2px 7px; white-space:nowrap; }
+  .wsc-status.can { color:#5fd39a; background:rgba(95,211,154,.10); border:1px solid rgba(95,211,154,.35); }
+  .wsc-status.short { color:#e5705a; background:rgba(229,112,90,.10); border:1px solid rgba(229,112,90,.35); }
+  .wsc-status.lock { color:#e0913a; background:rgba(224,145,58,.14); border:1px solid rgba(224,145,58,.45); }
+  .wsc-status.lvl { color:#e07a7a; background:rgba(217,106,106,.14); border:1px solid rgba(217,106,106,.45); }
+  .wsc-empty { grid-column:1/-1; padding:28px; text-align:center; color:#5a6a7a; font-size:12px; }
+  /* ===== 预览区：属性 + 可拖拽 3D（demo 用 Canvas 2D 等距投影演示交互形态） ===== */
+  .wsc-preview { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:14px;
+    padding-top:12px; border-top:1px solid #1b2c3c; }
+  .wsc-pane { border:1px solid #1d3245; border-radius:9px; background:#0a121d; overflow:hidden; }
+  .wsc-pane-t { padding:8px 10px; border-bottom:1px solid #1b2c3c; color:#8fb6c6; font-size:12px;
+    background:rgba(16,32,44,.7); }
+  .wsc-attrs { display:grid; grid-template-columns:1fr 1fr; gap:1px; padding:8px; background:#0c151f; }
+  .wsc-attr { display:flex; justify-content:space-between; gap:6px; padding:6px 7px;
+    background:#0a121d; font-size:11px; color:#7d8da0; }
+  .wsc-attr b { color:#dceaf0; font-variant-numeric:tabular-nums; font-weight:600; }
+  .wsc-extra { padding:4px 10px 10px; font-size:11px; line-height:1.6; color:#8a9aae; }
+  .wsc-extra .t { color:#c4b5fd; }
+  .wsc-3dbox { position:relative; height:224px; background:radial-gradient(ellipse at 50% 45%,#12283a 0%,#070e16 72%); }
+  .wsc-3dbox canvas { width:100%; height:100%; display:block; cursor:grab; }
+  .wsc-3dbox canvas:active { cursor:grabbing; }
+  .wsc-3dtip { position:absolute; left:8px; bottom:6px; font-size:10px; color:#5f7086; pointer-events:none; }
+  @media (max-width:560px) { .wsc-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+    .wsc-preview { grid-template-columns:1fr; } }
+</style>
+</head>
+<body>
+<div class="demo-wrap">
+  <div class="demo-note">
+    <b>DEMO · 独立预览页</b> —— 不加载 app.js / workbench.js，不写存档。舰船名称与耗时取自真实
+    <code>js/data/ships.js</code>；六线分组照 1 代 <code>SHIP_ASSEMBLY_LINES</code>，卡片结构照 1 代
+    <code>renderShipAsmGrid</code>（角色标签 → 舰名 → 等级/耗时 + 状态）。状态为演示用假数据。
+  </div>
+
+  <div class="demo-frame">
+    <div class="demo-head"><b>总装船坞 · 造船</b><span>槽位 0/2 · 耗时 −0%</span></div>
+    <div class="sec-label">选择配方 <em id="cnt"></em></div>
+    <div class="wsc-tabs" id="tabs"></div>
+    <div style="height:10px"></div>
+    <div class="wsc-grid" id="grid"></div>
+    <div class="wsc-preview">
+      <div class="wsc-pane">
+        <div class="wsc-pane-t">舰船属性 · <span id="pv-name">—</span></div>
+        <div class="wsc-attrs" id="pv-attrs"></div>
+        <div class="wsc-extra" id="pv-extra"></div>
+      </div>
+      <div class="wsc-pane">
+        <div class="wsc-pane-t">3D 预览 · <span id="pv-name2">—</span></div>
+        <div class="wsc-3dbox"><canvas id="pv-canvas" width="360" height="224"></canvas>
+          <div class="wsc-3dtip">拖拽旋转 · 滚轮缩放（demo 为 Canvas 等距投影）</div></div>
+      </div>
+    </div>
+    <div class="demo-note" style="margin:14px 0 0">
+      <b>状态四档</b>：可建造（绿）· 材料不足（红）· 需蓝图（橙 + 🔒）· 核心 Lv 未达（红 + 🔒）。
+      锁定卡仍可点开看明细，选中时转橙色高亮 —— 与 1 代一致。
+    </div>
+  </div>
+</div>
+
+<script src="../js/data/ships.js"></script>
+<script>
+(function () {
+  var S = window.NSK && window.NSK.Data && window.NSK.Data.Ships;
+  var grid = document.getElementById("grid");
+  var tabs = document.getElementById("tabs");
+  var cnt = document.getElementById("cnt");
+  if (!S) { grid.innerHTML = '<div class="wsc-empty">舰船数据未加载</div>'; return; }
+
+  // 六线：照 1 代 SHIP_ASSEMBLY_LINES（selectors.js:92-99）。本作用 bonuses 派生，不新增手写舰船字段。
+  var LINES = [
+    { id:"shield_laser", name:"护盾激光系" },
+    { id:"armor_missile", name:"装甲导弹系" },
+    { id:"structure_cannon", name:"结构火炮系" },
+    { id:"industrial", name:"工业系" },
+    { id:"archaeology", name:"考古系" },
+    { id:"special", name:"特殊" }
+  ];
+  function lineOf(s) {
+    var b = s.bonuses || {};
+    if ((s.archaeologyScanStrength || 0) > 0) return "archaeology";
+    if ((b.miningLaserEfficiency || 0) > 0 || (b.gasLaserEfficiency || 0) > 0 || (b.fleetMiningSpeed || 0) > 0) return "industrial";
+    if (s.type === "titan") return "special";
+    if ((b.laserDamage || 0) > 0) return "shield_laser";
+    if ((b.missileDamage || 0) > 0) return "armor_missile";
+    if ((b.cannonDamage || 0) > 0) return "structure_cannon";
+    return "special";
+  }
+  function roleMeta(s) {
+    var line = lineOf(s), b = s.bonuses || {};
+    // 左侧已是舰级，右侧给「战术定位」——照 1 代 sec-top 的 role 语义，不能重复舰级。
+    if (line === "archaeology") return { text:"考古", cls:"arch" };
+    if (line === "industrial") {
+      if ((b.gasLaserEfficiency || 0) > 0 && !(b.miningLaserEfficiency > 0)) return { text:"采气", cls:"ind" };
+      return { text:"采矿", cls:"ind" };
+    }
+    if (line === "special") return { text: s.type === "titan" ? "泰坦" : "特殊", cls:"sp" };
+    if (line === "shield_laser") return { text:"激光", cls:"" };
+    if (line === "armor_missile") return { text:"导弹", cls:"" };
+    if (line === "structure_cannon") return { text:"火炮", cls:"" };
+    return { text:"舰船", cls:"" };
+  }
+  var SHIPS = Object.keys(S.SHIPS).map(function (id) { return S.SHIPS[id]; })
+    .sort(function (a, b) { return S.shipClassOf(a.id) - S.shipClassOf(b.id) || a.bodyLevelReq - b.bodyLevelReq; });
+  var curLine = "shield_laser", curSel = SHIPS[0].id;
+
+  function demoStatus(s, i) {
+    // 演示固定节奏：每 4 张一轮 可建造 / 材料不足 / 需蓝图 / 核心锁
+    var k = i % 4;
+    if (k === 0) return { txt:"可建造", cls:"can", locked:false };
+    if (k === 1) return { txt:"材料不足", cls:"short", locked:false };
+    if (k === 2) return { txt:"需蓝图", cls:"lock", locked:true };
+    return { txt:"核心 Lv" + (s.bodyLevelReq + 1), cls:"lvl", locked:true };
+  }
+  function iconOf(s) {
+    if (lineOf(s) === "archaeology") return "🛰";
+    if (lineOf(s) === "industrial") return "🚚";
+    if (s.type === "titan") return "✦";
+    return "🚀";
+  }
+  function drawTabs() {
+    var out = ['<button class="wsc-tab' + (curLine === "all" ? " on" : "") + '" data-line="all">全部<small>' + SHIPS.length + '</small></button>'];
+    LINES.forEach(function (l) {
+      var n = SHIPS.filter(function (s) { return lineOf(s) === l.id; }).length;
+      if (!n) return;
+      out.push('<button class="wsc-tab' + (curLine === l.id ? " on" : "") + '" data-line="' + l.id + '">' + l.name + '<small>' + n + '</small></button>');
+    });
+    tabs.innerHTML = out.join("");
+  }
+  function drawGrid() {
+    var list = SHIPS.filter(function (s) { return curLine === "all" || lineOf(s) === curLine; });
+    cnt.textContent = "共 " + list.length + " 艘";
+    var out = list.map(function (s, i) {
+      var st = demoStatus(s, i), role = roleMeta(s);
+      return '<button class="wsc-card' + (curSel === s.id ? " on" : "") + (st.locked ? " locked" : "") + '">'
+        + (st.locked ? '<span class="wsc-icon-lock">🔒</span>' : "")
+        + '<div class="wsc-top"><span>' + S.shipClassName(s.id) + '</span><span class="wsc-role ' + role.cls + '">' + role.text + '</span></div>'
+        + '<div class="wsc-name"><span class="ic">' + iconOf(s) + '</span><strong>' + s.name + '</strong></div>'
+        + '<div class="wsc-bottom"><span>' + s.buildTime + 's / 艘</span><span class="wsc-status ' + st.cls + '">' + st.txt + '</span></div>'
+        + '</button>';
+    });
+    grid.innerHTML = out.join("") || '<div class="wsc-empty">该系列暂无舰船</div>';
+  }
+  tabs.addEventListener("click", function (e) {
+    var b = e.target.closest("[data-line]"); if (!b) return;
+    curLine = b.getAttribute("data-line"); drawTabs(); drawGrid();
+  });
+  grid.addEventListener("click", function (e) {
+    var b = e.target.closest(".wsc-card"); if (!b) return;
+    var name = b.querySelector("strong").textContent;
+    var hit = SHIPS.filter(function (s) { return s.name === name; })[0];
+    if (hit) { curSel = hit.id; drawGrid(); drawPreview(hit); }
+  });
+
+  // ---------- 预览：属性 + 可拖拽 3D（Canvas 2D 等距投影演示形态） ----------
+  var BONUS_CN = {
+    shieldCapacity:"护盾容量", armorCapacity:"装甲容量", structureCapacity:"结构容量",
+    laserDamage:"激光伤害", missileDamage:"导弹伤害", cannonDamage:"火炮伤害",
+    hitBonus:"命中", armorRepair:"装甲修复", structureRepair:"结构修复",
+    structureEmergencyRepair:"结构应急修复", miningLaserEfficiency:"采矿效率",
+    gasLaserEfficiency:"采气效率", fleetMiningSpeed:"舰队采矿光环"
+  };
+  function bonusText(k, v) {
+    if (k === "hitBonus" || k === "structureRepair" || k === "structureEmergencyRepair"
+        || k.indexOf("Scan") >= 0) return "+" + v;
+    return "+" + Math.round((Number(v) || 0) * 100) + "%";
+  }
+  function drawPreview(s) {
+    if (!s) return;
+    document.getElementById("pv-name").textContent = s.name;
+    document.getElementById("pv-name2").textContent = s.name;
+    var h = s.hp || { shield:0, armor:0, structure:0 };
+    var total = (h.shield || 0) + (h.armor || 0) + (h.structure || 0);
+    var items = [
+      ["舰级", S.shipClassName(s.id)], ["护盾", h.shield], ["装甲", h.armor], ["结构", h.structure],
+      ["总血量", total], ["闪避", s.dodge], ["槽位", s.slots],
+      ["燃料效率", Math.round((s.fuelEfficiency || 1) * 100) + "%"]
+    ];
+    document.getElementById("pv-attrs").innerHTML = items.map(function (kv) {
+      return '<div class="wsc-attr"><span>' + kv[0] + '</span><b>' + kv[1] + '</b></div>';
+    }).join("");
+    var extra = [];
+    if (s.bonuses) for (var k in s.bonuses) {
+      if (s.bonuses[k]) extra.push((BONUS_CN[k] || k) + " " + bonusText(k, s.bonuses[k]));
+    }
+    if ((s.archaeologyScanStrength || 0) > 0) extra.push("考古扫描 +" + s.archaeologyScanStrength);
+    var html = '<div>加成：' + (extra.join(" · ") || "—") + '</div>';
+    if (s.capitalTrait) html += '<div><span class="t">固有特性 · ' + s.capitalTrait.name + '</span>：'
+      + s.capitalTrait.description + '</div>';
+    document.getElementById("pv-extra").innerHTML = html;
+    draw3D();
+  }
+
+  var yaw = 0.62, zoom = 1, dragging = false, lastX = 0;
+  function draw3D() {
+    var c = document.getElementById("pv-canvas"), ctx = c && c.getContext("2d");
+    if (!ctx) return;
+    var W = c.width, H = c.height, cx = W / 2, cy = H / 2 + 6;
+    ctx.clearRect(0, 0, W, H);
+    var s = SHIPS.filter(function (x) { return x.id === curSel; })[0] || SHIPS[0];
+    var cls = S.shipClassOf(s.id);
+    var k = (19 + cls * 3.1) * zoom;
+    function proj(p) {
+      var x = p[0] * Math.cos(yaw) - p[2] * Math.sin(yaw);
+      var z = p[0] * Math.sin(yaw) + p[2] * Math.cos(yaw);
+      return [cx + x * k, cy + z * k * 0.55 - p[1] * k * 0.62];
+    }
+    function poly(pts, fill, stroke) {
+      ctx.beginPath();
+      pts.forEach(function (p, i) { var q = proj(p); i ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1]); });
+      ctx.closePath(); ctx.fillStyle = fill; ctx.fill();
+      if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = 1; ctx.stroke(); }
+    }
+    // 舰体：前尖 → 舷侧 → 舰尾，上下两层制造厚度
+    var body = [[0,0,-2.3],[-0.52,0.12,-0.55],[0.52,0.12,-0.55],
+                [0.62,0.05,1.15],[-0.62,0.05,1.15],[0,0.3,1.5]];
+    var top = [[0,0.34,-2.15],[-0.4,0.42,-0.5],[0.4,0.42,-0.5],
+               [0.5,0.36,1.05],[-0.5,0.36,1.05],[0,0.55,1.35]];
+    var line = lineOf(s);
+    var hull = line === "archaeology" ? "#7c6fa8" : line === "industrial" ? "#5f8f78" : "#3d6e8c";
+    poly([body[0],body[1],body[2]], hull, "#7dd3fc");
+    poly([body[1],body[3],body[4],body[2]], "#1d3b52", "#4f8fb2");
+    poly(top, hull + "cc", "#8fd8f0");
+    // 两侧翼
+    poly([[body[1][0],0.06,0.15],[body[1][0]-1.35,0.02,1.05],[body[3][0],0.06,1.05]], "#294b63", "#5b9cbe");
+    poly([[body[2][0],0.06,0.15],[body[2][0]+1.35,0.02,1.05],[body[4][0],0.06,1.05]], "#294b63", "#5b9cbe");
+    // 尾部引擎光
+    [-0.4,0.4].forEach(function (x) {
+      var q = proj([x,0.1,1.3]);
+      var g = ctx.createRadialGradient(q[0],q[1],0,q[0],q[1],9);
+      g.addColorStop(0,"rgba(120,220,255,.95)"); g.addColorStop(1,"rgba(60,160,230,0)");
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(q[0],q[1],9,0,Math.PI*2); ctx.fill();
+    });
+  }
+  var cv = document.getElementById("pv-canvas");
+  cv.addEventListener("mousedown", function (e) { dragging = true; lastX = e.clientX; });
+  window.addEventListener("mouseup", function () { dragging = false; });
+  window.addEventListener("mousemove", function (e) {
+    if (!dragging) return; yaw += (e.clientX - lastX) * 0.012; lastX = e.clientX; draw3D();
+  });
+  cv.addEventListener("wheel", function (e) {
+    e.preventDefault(); zoom = Math.max(0.55, Math.min(2.2, zoom * (e.deltaY > 0 ? 0.92 : 1.08))); draw3D();
+  }, { passive:false });
+
+  drawTabs(); drawGrid(); drawPreview(SHIPS[0]);
+})();
+</script>
+</body>
+</html>

@@ -228,7 +228,7 @@
   //   命中 = baseHit + lv×4     伤害 = baseDamage × (1 + lv×0.02)
   // ⚠️ 旧实现是「三技能 skillBonus 取算术平均」再统一乘到所有武器：既不按类型分，
   //    练指挥也会让激光炮变强，与 1 代不符，已删（见架构设计「六次修订」之前的一节）。
-  function scanFit(m, evasion, split, cmd, state) {
+  function scanFit(m, evasion, split, cmd, state, formation, combatTechProfile) {
     const Eq = _Eq(), Arch = _Arch(), Settle = _Settle();
     const Bm = (state && window.NSK && window.NSK.Engine && window.NSK.Engine.Booster) ? window.NSK.Engine.Booster : null;
     const eff = (Bm && Bm.getEffectState) ? Bm.getEffectState(state) : null;
@@ -239,6 +239,15 @@
     const _adB = (state && typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.AdBuff : null;
     const _adDmg = _adB ? _adB.multiplier(state) : 1;
     const Th = (state && typeof window !== "undefined" && window.NSK && window.NSK.Engine && window.NSK.Engine.Tech) ? window.NSK.Engine.Tech : null;
+    const ammoSaveOf = (tier, weaponType) => {
+      const tierKey = String(tier || "T1").toUpperCase() === "T2" ? "T2" : "T1";
+      const byType = combatTechProfile && combatTechProfile["ammoSave" + tierKey + "ByType"];
+      if (byType && byType[weaponType] != null) return Math.max(0, Number(byType[weaponType]) || 0);
+      const legacyKey = "ammoSave" + tierKey;
+      if (combatTechProfile && combatTechProfile[legacyKey] != null) return Math.max(0, Number(combatTechProfile[legacyKey]) || 0);
+      return (Th && Th.ammoSaveChance) ? Th.ammoSaveChance(state, tierKey, weaponType) : 0;
+    };
+    const repairFuelFactor = combatTechProfile ? combatTechProfile.repairFuelFactor : ((Th && Th.repairFuelMult) ? Th.repairFuelMult(state) : 1);
     // 1 代主树补完（2026-11-30）：科研伤害乘区必须**按武器类型**在武器循环里取
     //   （1 代 selectors.js:2461-2464 COMBAT_RESEARCH_GROUPS：allWeapon+weaponDmg+
     //   该型专精+tactical 同组相加）。在这里统一乘一次会让分武器专精失效，
@@ -340,7 +349,9 @@
             if (xf.kind === "vulnerability") dmg *= (1 + rate);
             else if (xf.kind === "lifesteal") out.xRepair += dmg * rate / ROUND_SEC;
           }
-          out.weapons.push({ type: c.weaponType, dmg: dmg, hitChance: hitChance, ammoCost: c.ammoCost || 0, tier: useT2 ? "T2" : "T1", mid: m.id });
+          const ammoSave = ammoSaveOf(useT2 ? "T2" : "T1", c.weaponType);
+          const ammoCost = Math.max(0, Number(c.ammoCost) || 0) * (1 - ammoSave);
+          out.weapons.push({ type: c.weaponType, dmg: dmg, hitChance: hitChance, ammoCost: ammoCost, tier: useT2 ? "T2" : "T1", mid: m.id });
           // 每轮 → 每秒：一轮占 ROUND_SEC 秒，故「每秒」量一律再除一次 ROUND_SEC。
           out.dpsByType[c.weaponType] = (out.dpsByType[c.weaponType] || 0) + dmg * hitChance / ROUND_SEC;
           // dot（灼蚀）：1 代轮首 tick 固定伤害，不掷命中、不吃克制，按层顺延。
@@ -349,7 +360,7 @@
             const dot = Math.max(1, Math.round((Number(c.baseDamage) || 0) * eqMult * Math.max(0, Number(c.xEffect.rate) || 0)));
             out.dpsByType[c.weaponType] += dot / ROUND_SEC;
           }
-          out.ammoRate[c.weaponType] = (out.ammoRate[c.weaponType] || 0) + (c.ammoCost || 0) / ROUND_SEC;
+          out.ammoRate[c.weaponType] = (out.ammoRate[c.weaponType] || 0) + ammoCost / ROUND_SEC;
         } else if (c.kind === "repair") {
           // ★ 12-06 回到 1 代分层（combat.js:2088-2102）：每件维修器只修自己 combat.target 那一层，
           //   增强剂 repairMultiplier 也按层取（旧实现取三层平均，是自创）。
@@ -358,8 +369,8 @@
           const perSec = (c.amount || 0) * eqMult / ROUND_SEC * rpm;   // 1 代每轮恢复绝对值 → 每秒
           out.repairBy[tgt] += perSec;
           out.repair += perSec;                                        // 兼容：三层之和
-          out.repairFuelBy[tgt] += (c.fuelCost || 0) / ROUND_SEC;
-          out.repairFuelVolley += (c.fuelCost || 0);
+          out.repairFuelBy[tgt] += (c.fuelCost || 0) / ROUND_SEC * repairFuelFactor;
+          out.repairFuelVolley += (c.fuelCost || 0) * repairFuelFactor;
         }
       }
     }
@@ -378,6 +389,7 @@
         const w = TIT.weaponById(shipDef.titanWeapon || TIT.DEFAULT_WEAPON);
         const core = TIT.coreById(shipDef.titanCore || TIT.DEFAULT_CORE);
         if (w) {
+          const titanAmmoSaveT1 = ammoSaveOf("T1", w.weaponType);
           const auraDmg = (core && core.squadDamageBonus) ? 1 + core.squadDamageBonus : 1;
           const auraHit = (core && core.squadHitBonus) ? core.squadHitBonus : 0;
           const skT = SKILL_OF_WEAPON[w.weaponType];
@@ -391,7 +403,8 @@
           const base = rd.mainDamage * (1 + lvT * 0.02) * dmgMult * wbT * impT
             * (1 + (shipB[w.weaponType + "Damage"] || 0)) * enhDmg * auraDmg * critT;
           out.dpsByType[w.weaponType] = (out.dpsByType[w.weaponType] || 0) + base * hitT / ROUND_SEC;
-          out.weapons.push({ type: w.weaponType, dmg: base, hitChance: hitT, ammoCost: w.ammoCost || 0, tier: "T1", mid: m.id, titan: true });
+          const ammoCost = Math.max(0, Number(w.ammoCost) || 0) * (1 - titanAmmoSaveT1);
+          out.weapons.push({ type: w.weaponType, dmg: base, hitChance: hitT, ammoCost: ammoCost, tier: "T1", mid: m.id, titan: true });
 
           // 附带打击：1 代 sweep / layerPierce / retriggerSweep 全部按期望并入同型 DPS。
           // retrigger 的 chance 预缩放与 1 代离线 TITAN_ZERO_RNG 口径一致。
@@ -417,9 +430,9 @@
           // 资源：主武器每轮燃料 + 核心持续燃料；弹药按秒（perTrigger 核心按 everyRounds 均摊）。
           const coreFuelPct = (core && core.consumption && core.consumption.fuelPctOfVolley) || 0;
           out.fuelPerVolley += (w.fuelCost || 0) + Math.round((w.fuelCost || 0) * coreFuelPct);
-          out.ammoRate[w.weaponType] = (out.ammoRate[w.weaponType] || 0) + (w.ammoCost || 0) / ROUND_SEC;
+          out.ammoRate[w.weaponType] = (out.ammoRate[w.weaponType] || 0) + ammoCost / ROUND_SEC;
           if (core && core.consumption && core.consumption.mode === "perTrigger") {
-            out.ammoRate[w.weaponType] += (core.consumption.ammoPerTrigger || 0) / (core.everyRounds || 2) / ROUND_SEC;
+            out.ammoRate[w.weaponType] += (core.consumption.ammoPerTrigger || 0) * (1 - titanAmmoSaveT1) / (core.everyRounds || 2) / ROUND_SEC;
           }
         }
       }
@@ -442,6 +455,7 @@
     //   只乘主动维修池、不进 X 型回流/xRepair（后者是独立修理流，不进任何维修乘区）。
     let gRepair = 1;
     if (Th && Th.repairMult) { const tr = Th.repairMult(state); if (tr !== 1) gRepair *= tr; }
+    if (m && m.shipId === "titan" && Th && Th.titanRepairMult) gRepair *= Th.titanRepairMult(state);
     if (impB && impB.repair && impB.repair !== 1) gRepair *= impB.repair;
     for (const rk of ["shield", "armor", "structure"]) {
       if (out.repairBy[rk]) out.repairBy[rk] *= repMul[rk] * gRepair;
@@ -451,6 +465,37 @@
     out.repair = out.repairBy.shield + out.repairBy.armor + out.repairBy.structure;
     out.emergencyRepair = out.repair > 0 ? (shipB.structureEmergencyRepair || 0) : 0;
     out.dmgRed = ArchB ? (ArchB.globalDamageReduction || 0) : 0;
+    if (formation) {
+      const damageMult = Math.max(1, Number(formation.damageMult) || 1);
+      if (damageMult > 1) {
+        for (const ty of AMMO_TYPES) out.dpsByType[ty] *= damageMult;
+        for (const w of out.weapons) w.dmg *= damageMult;
+      }
+      const hitMult = Math.max(1, Number(formation.hitMult) || 1);
+      if (hitMult > 1) {
+        for (const w of out.weapons) {
+          const before = Math.max(0, Math.min(1, Number(w.hitChance) || 0));
+          const after = Math.min(1, before * hitMult);
+          out.dpsByType[w.type] += (Number(w.dmg) || 0) * (after - before) / ROUND_SEC;
+          w.hitChance = after;
+        }
+      }
+      const repairMult = Math.max(1, Number(formation.repairMult) || 1);
+      if (repairMult > 1) {
+        for (const rk of ["shield", "armor", "structure"]) out.repairBy[rk] *= repairMult;
+        out.repair *= repairMult;
+        out.emergencyRepair *= repairMult;
+      }
+      out.dmgRed += Math.max(0, Number(formation.dmgRed) || 0);
+    }
+    // 泰坦推进与供能只减泰坦自身战斗燃料；电容回充协议减全舰队战斗燃料（含实际发生的维修耗油）。
+    if (m && m.shipId === "titan" && Th && Th.titanFuelMult) out.fuelPerVolley *= Th.titanFuelMult(state);
+    if (Th && Th.titanCapFuelMult) {
+      const capFuel = Th.titanCapFuelMult(state);
+      out.fuelPerVolley *= capFuel;
+      out.repairFuelVolley *= capFuel;
+      for (const rk of ["shield", "armor", "structure"]) out.repairFuelBy[rk] *= capFuel;
+    }
     return out;
   }
 
@@ -582,6 +627,20 @@
     let repairFuelVolleyTotal = 0;
     // 指挥塔全局加成只算一次（驻塔者不参战，是远程指挥）
     const cmdBuff = stationCommandBuff(state);
+    const formation = formationStatsOf(state, nodeId);
+    const combatTechProfile = {
+      ammoSaveT1ByType: {
+        laser: (Tch && Tch.ammoSaveChance) ? Tch.ammoSaveChance(state, "T1", "laser") : 0,
+        missile: (Tch && Tch.ammoSaveChance) ? Tch.ammoSaveChance(state, "T1", "missile") : 0,
+        cannon: (Tch && Tch.ammoSaveChance) ? Tch.ammoSaveChance(state, "T1", "cannon") : 0,
+      },
+      ammoSaveT2ByType: {
+        laser: (Tch && Tch.ammoSaveChance) ? Tch.ammoSaveChance(state, "T2", "laser") : 0,
+        missile: (Tch && Tch.ammoSaveChance) ? Tch.ammoSaveChance(state, "T2", "missile") : 0,
+        cannon: (Tch && Tch.ammoSaveChance) ? Tch.ammoSaveChance(state, "T2", "cannon") : 0,
+      },
+      repairFuelFactor: (Tch && Tch.repairFuelMult) ? Tch.repairFuelMult(state) : 1,
+    };
 
     for (const m of state.members) {
       if (m.destroyed || !m.assignment || m.assignment.type !== "combat" || m.assignment.nodeId !== nodeId) continue;
@@ -593,7 +652,7 @@
       modCreditSum += (m.mods && m.mods.creditMult && m.mods.creditMult.combat) || 1;
 
       // 装配战斗贡献（每门武器按自己的类型取技能：命中 +lv×4、伤害 ×(1+lv×0.02)，见 scanFit）
-      const f = scanFit(m, fleet.evasion, fleet.split, cmdBuff, state);
+      const f = scanFit(m, fleet.evasion, fleet.split, cmdBuff, state, formation, combatTechProfile);
       fuelPerVolley += f.fuelPerVolley;
       emergencyRepairSum += f.emergencyRepair || 0;
       for (const rk of ["shield", "armor", "structure"]) {
@@ -698,7 +757,7 @@
 
     // 我方闪避（对回 1 代 getCombatPlayerDodgeFromState：ship.dodge + piloting 等级）：
     // 取参战成员「舰船闪避 + 驾驶等级」均值（1 代 piloting 每级 +1 闪避，selectors.js:2619）。
-    // ★ P1b：顺带取队内最高舰级 —— 索敌模式解锁门禁（1 代 capital-only 的本作映射）。
+    // 顺带取队内最高舰级供舰级统计；索敌模式门禁现在由 combat_targeting 研究等级控制。
     let dodgeSum = 0, maxTier = 0;
     for (let mi = 0; mi < members.length; mi++) {
       const m = members[mi];
@@ -764,8 +823,13 @@
     //   真实结算在 advance 收尾按 acc.kills 逐类折算，两者同源（同一张敌舰表、同一乘区）。
     let creditsPerWave = 0;
     if (creditFactor > 0) {
-      if (Pirates && Pirates.iskDropOf) {
-        for (const s of (fleet.ships || [])) creditsPerWave += Pirates.iskDropOf(band, s.kind || "normal", faction);
+      if (Pirates && (Pirates.iskDropOfType || Pirates.iskDropOf)) {
+        // ★ 12-12：按敌舰模板 key 取（1 代逐只 `enemy.iskDrop`），无 type 的旧编队退回按 kind
+        for (const s of (fleet.ships || [])) {
+          creditsPerWave += (s.type && Pirates.iskDropOfType)
+            ? Pirates.iskDropOfType(faction, s.type)
+            : (Pirates.iskDropOf ? Pirates.iskDropOf(band, s.kind || "normal", faction) : 0);
+        }
         creditsPerWave *= creditFactor;
       }
     }
@@ -836,9 +900,9 @@
       emergencyRepair: emergencyRepairSum,
       incomingDps: incomingDps,
 
-      // ★ P1b：索敌模式门禁（1 代 capital-only 的本作映射：队内最高舰级 >= 4，即战列及以上）
+      // 索敌模式门禁由作战理论·索敌研究等级决定；targetTier 仅用于观测与其他战斗规则。
       targetTier: maxTier,
-      targetUnlocked: maxTier >= TARGET_UNLOCK_TIER,
+      targetUnlocked: targetUnlockedFor(state, nodeId),
 
       // ★ 12-04：星币改逐杀后，这里给「本波编队期望星币」与「乘区 bundle」两件东西；
       //   结算层用 kills × iskDrop × creditFactor，展示层用 creditsPerWave（二者同源）。
@@ -1216,26 +1280,62 @@
   // ================================================================
 
   // ================================================================
-  // P1b · 索敌模式（1 代 capital-combat.js:7-18 CAPITAL_TARGETING_MODES 逐项照搬）
-  // ----------------------------------------------------------------
-  // 1 代门禁：只有旗舰 / 超旗 / 泰坦（type = capital | supercapital | titan）能设索敌模式，
-  //   其余船一律「按编队顺序」（`capital-combat.js:45 if (!isCapitalCombatShip) return living[0]`）。
-  // 本作是**小队聚合**（没有单一一艘「本舰」）⇒ 映射为「队内最高舰级 >= 4（战列）」解锁。
-  //   7 档舰级：4 = 战列、5 = 旗舰（天穹/重垒/裂界/启明/山海）、6 = 超级旗舰（星冕/恒城/裁决）、
-  //   7 = 泰坦（渊灭级）⇒ 正好对齐 1 代 capital / supercapital / titan 三级。
-  //   拆档前 classTier>=3 等价于舰级>=4（旧 3 档含战列+旗舰），门禁行为零回归。
-  // ⚠️ 这是本作对 1 代「本舰是旗舰」门禁的**唯一映射**，不是 1 代原式（本作无「本舰」概念）。
+  // P1b · 索敌模式：combat_targeting Lv1–3 逐级开放策略，Lv4–5 继续加命中；阵型选择独立设置。
   // ================================================================
   const TARGET_MODES = [
-    { id: "formation",      name: "按编队顺序", desc: "永远打第一个还活着的（1 代默认）" },
-    { id: "elite",          name: "优先精英",   desc: "先打精英，没有精英则回落到按编队顺序" },
-    { id: "boss",           name: "优先BOSS",   desc: "先打 BOSS，没有 BOSS 则回落" },
-    { id: "highest_damage", name: "优先最高攻击", desc: "先打 baseDamage 最高的那只" },
-    { id: "lowest_hp",      name: "优先最低生命", desc: "先打剩余总血最少的，快速减员" },
-    { id: "highest_hp",     name: "优先最高生命", desc: "先啃最硬的，配 AOE 时避免溢出浪费" },
+    { id: "formation", name: "顺序索敌", desc: "永远打第一个还活着的目标；默认策略", level: 0 },
+    { id: "highest_damage", name: "优先最高攻击", desc: "先打 baseDamage 最高的目标", level: 1 },
+    { id: "elite", name: "优先精英", desc: "先打精英，没有精英则回落到顺序索敌", level: 2 },
+    { id: "lowest_hp", name: "优先最低生命", desc: "先打剩余总血最少的目标，快速减员", level: 2 },
+    { id: "boss", name: "优先 BOSS", desc: "先打 BOSS，没有 BOSS 则回落", level: 3 },
+    { id: "highest_hp", name: "优先最高生命", desc: "先啃最硬的目标，配 AOE 时避免溢出浪费", level: 3 },
   ];
-  const TARGET_UNLOCK_TIER = 4; // 舰级 4 = 战列（拆档前 classTier 3 = 战列+旗舰，等价）
+  const FORMATION_MODES = [
+    { id: "standard", name: "标准阵型", desc: "不附加阵型效果" },
+    { id: "assault", name: "突击阵列", desc: "提高小队武器伤害", tech: "formation_assault" },
+    { id: "bastion", name: "壁垒阵列", desc: "降低小队成员受到的伤害", tech: "formation_bastion" },
+    { id: "volley", name: "协同轮射", desc: "提高小队命中与主动维修", tech: "formation_volley" },
+  ];
   const KIND_OF_CODE = { n: "normal", e: "elite", b: "boss" };
+
+  function targetingLevelOf(state) {
+    const T = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Tech : null;
+    return (T && T.levelOf) ? T.levelOf(state, "combat_targeting") : 0;
+  }
+
+  function targetModeUnlockedFor(state, nodeId, mode) {
+    const id = normalizeTargetMode(mode);
+    const def = TARGET_MODES.find(x => x.id === id);
+    return !!def && targetingLevelOf(state) >= (def.level || 0);
+  }
+
+  function formationLevelOf(state, mode) {
+    const def = FORMATION_MODES.find(x => x.id === mode);
+    const T = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Tech : null;
+    return def && def.tech && T && T.levelOf ? Math.max(0, T.levelOf(state, def.tech)) : 0;
+  }
+
+  function formationUnlockedModes(state) {
+    return FORMATION_MODES.filter(x => x.id === "standard" || formationLevelOf(state, x.id) > 0);
+  }
+
+  function formationModeOf(state, nodeId) {
+    const raw = state && state.combatFormations ? state.combatFormations[nodeId] : "standard";
+    const mode = FORMATION_MODES.some(x => x.id === raw) ? raw : "standard";
+    return mode === "standard" || formationLevelOf(state, mode) > 0 ? mode : "standard";
+  }
+
+  function formationStatsOf(state, nodeId) {
+    const mode = formationModeOf(state, nodeId);
+    const level = formationLevelOf(state, mode);
+    return {
+      mode: mode, level: level,
+      damageMult: mode === "assault" ? 1 + level * 0.015 : 1,
+      dmgRed: mode === "bastion" ? level * 0.01 : 0,
+      hitMult: mode === "volley" ? 1 + level * 0.01 : 1,
+      repairMult: mode === "volley" ? 1 + level * 0.01 : 1,
+    };
+  }
 
   function normalizeTargetMode(mode) {
     const v = String(mode || "formation");
@@ -1249,28 +1349,16 @@
     return TARGET_MODES[0].name;
   }
 
-  // 该节点当前的索敌模式。未解锁（队内无舰级>=4 的船）→ 强制按编队顺序并忽略存档值。
+  // 未研究到对应等级时强制回落顺序索敌；保留存档选择，研究完成后自动恢复。
   function targetModeOf(state, nodeId, unlocked) {
-    if (!unlocked) return "formation";
     const raw = (state && state.combatTargeting) ? state.combatTargeting[nodeId] : "";
-    return normalizeTargetMode(raw);
+    const mode = normalizeTargetMode(raw);
+    return targetModeUnlockedFor(state, nodeId, mode) ? mode : "formation";
   }
 
-  // 门禁判定：该据点参战成员里最高舰级是否 >= 4（战列及以上）。
-  // 与 prepareNode 里的 maxTier 同口径（同一个成员过滤条件），但不需要跑完整装配扫描 —— UI 点击时用。
+  // 索敌理论 Lv1 起开放额外索敌模式，不再依赖参战舰船等级。
   function targetUnlockedFor(state, nodeId) {
-    // ★ 2026-12-06 修复：本文件是纯 factory 作用域，没有外部 Data 绑定，必须走 _Data()。
-    //   此前这里直接用裸 Data → 战斗一开始 bhp 面板调用即抛 ReferenceError，
-    //   renderView 中断 → 整个星系页空白（玩家以为「进不去战斗界面」）。
-    const Data = _Data();
-    const Ships = (Data && Data.Ships) ? Data.Ships : null;
-    for (const m of ((state && state.members) || [])) {
-      if (!m || m.destroyed || !m.assignment) continue;
-      if (m.assignment.type !== "combat" || m.assignment.nodeId !== nodeId) continue;
-      const cls = (Ships && Ships.shipClassOf) ? Ships.shipClassOf(m.shipId) : 1;
-      if (cls >= TARGET_UNLOCK_TIER) return true;
-    }
-    return false;
+    return targetingLevelOf(state) >= 1;
   }
 
   // 写入索敌模式（UI 唯一入口）。非法值 / 未解锁 → 拒绝。
@@ -1280,10 +1368,20 @@
   function setTargetMode(state, nodeId, mode) {
     const m = normalizeTargetMode(mode);
     if (m !== mode) return { ok: false, reason: "invalid" };
-    if (!targetUnlockedFor(state, nodeId)) return { ok: false, reason: "locked" };
+    if (!targetModeUnlockedFor(state, nodeId, m)) return { ok: false, reason: "locked" };
     if (!state.combatTargeting || typeof state.combatTargeting !== "object") state.combatTargeting = {};
     if (m === "formation") delete state.combatTargeting[nodeId];
     else state.combatTargeting[nodeId] = m;
+    return { ok: true, mode: m };
+  }
+
+  function setFormationMode(state, nodeId, mode) {
+    const m = String(mode || "");
+    if (!FORMATION_MODES.some(x => x.id === m)) return { ok: false, reason: "invalid" };
+    if (m !== "standard" && formationLevelOf(state, m) < 1) return { ok: false, reason: "locked" };
+    if (!state.combatFormations || typeof state.combatFormations !== "object") state.combatFormations = {};
+    if (m === "standard") delete state.combatFormations[nodeId];
+    else state.combatFormations[nodeId] = m;
     return { ok: true, mode: m };
   }
 
@@ -2368,7 +2466,7 @@
     const stKey = (siteOverride && siteOverride.stateKey) || nodeId;
     const ens = ensureEnemies(state, stKey, P.fleet, wHp);
     const enemies = ens.list;
-    // ★ P1b：索敌模式（队内无舰级>=4 的船 → 强制按编队顺序，与 1 代 capital-only 同规则）
+    // 索敌模式由 combat_targeting 研究等级控制，未解锁时回落顺序索敌。
     const tMode = targetModeOf(state, nodeId, P.targetUnlocked);
     let nextEnemies = enemies;
     let killed = [];
@@ -2470,12 +2568,15 @@
     const credits = (function () {
       if (!(P.creditFactor > 0) || !killed.length) return 0;
       const Pi = _Pirates();
-      if (!Pi || !Pi.iskDropOf) return 0;
+      if (!Pi || !(Pi.iskDropOfType || Pi.iskDropOf)) return 0;
       const ships = (P.fleet && P.fleet.ships) || [];
       let sum = 0;
       for (const idx of killed) {
         const s = ships[idx];
-        sum += Pi.iskDropOf(P.band, (s && s.kind) || "normal", P.faction);
+        // ★ 12-12：按模板 key 取（1 代逐只 enemy.iskDrop），无 type 时退回按 kind
+        sum += (s && s.type && Pi.iskDropOfType)
+          ? Pi.iskDropOfType(P.faction, s.type)
+          : (Pi.iskDropOf ? Pi.iskDropOf(P.band, (s && s.kind) || "normal", P.faction) : 0);
       }
       // ⚠️ 本字段仅作「本段击杀了多少赏金」的参考值，**外层不累加**（见 absorb 的注释）。
       //   仍按 ÷46 换算，避免日后有人接上它时拿到 46 倍的 ISK 原值。
@@ -2721,6 +2822,51 @@
     return Math.max(0, raw * (1 - P.dmgReduction) * defl - repair);
   }
 
+  // ==================================================================
+  // ★ 2026-12-12 击杀账本（与 1 代「逐只记账」对齐）
+  // ----------------------------------------------------------------
+  // 1 代掉落全部读**敌舰实例字段**：赏金 `enemy.iskDrop`、货柜船级 `enemy.type`、
+  //   掉率档 `enemy.kind`（systems/combat.js:1015 / data/cargo.js:537,543）。
+  // 本作折叠段没有实例，只有计数 ⇒ 账本必须同时记住「按模板 key」与「按 kind」两个视图：
+  //   byType  —— 唯一权威（货柜/赏金按模板取值，多模板时也不会串档）
+  //   normal/elite/boss —— 派生汇总（10 个只关心 kind 的出口继续零改动）
+  // ⚠️ 两侧**只准**由下面两个函数写，禁止任何地方单独 `kills.normal += …`；
+  //   否则 byType 与汇总会漂，而漂了的症状是「货柜按错的船级发」，很难查。
+  // ==================================================================
+  function mergeKill(kills, type, kind, w) {
+    if (!kills || !(Number(w) > 0)) return;
+    const n = Number(w);
+    const kk = (kind === "elite" || kind === "boss") ? kind : "normal";
+    if (!kills.byType) kills.byType = {};
+    if (type) kills.byType[type] = (Number(kills.byType[type]) || 0) + n;
+    kills[kk] = (Number(kills[kk]) || 0) + n;
+  }
+
+  // 把 src 账本按倍率 k 并入 dst（逐波折叠跨 k 轮、逐波路径合并整轮期望都走这里）
+  function mergeKills(dst, src, k) {
+    if (!dst || !src) return;
+    const mult = (Number(k) > 0) ? Number(k) : 1;
+    if (src.byType && typeof src.byType === "object") {
+      if (!dst.byType) dst.byType = {};
+      for (const t in src.byType) {
+        const v = Number(src.byType[t]) || 0;
+        if (!(v > 0)) continue;
+        dst.byType[t] = (Number(dst.byType[t]) || 0) + v * mult;
+      }
+    } else {
+      // 兼容：老账本没有 byType（理论不发生）—— 汇总照并，货柜侧会因缺 byType 显式告警
+      for (const kk of ["normal", "elite", "boss"]) {
+        const v = Number(src[kk]) || 0;
+        if (v > 0) dst[kk] = (Number(dst[kk]) || 0) + v * mult;
+      }
+      return;
+    }
+    for (const kk of ["normal", "elite", "boss"]) {
+      const v = Number(src[kk]) || 0;
+      if (v > 0) dst[kk] = (Number(dst[kk]) || 0) + v * mult;
+    }
+  }
+
   // 一轮的期望：**(MAX_WAVE-1) 个普通波 + 1 个 boss 波**。
   // ⚠️ 普通波必须乘 19 —— 只算一个普通波是「一波的期望」，整轮会小 19 倍（实测离线波数虚高 7 倍）。
   // 编队组合只有 4 种且概率已知 ⇒ 期望是**精确可算**的，不是抽样近似。
@@ -2793,17 +2939,20 @@
     const ammo = { laser: 0, missile: 0, cannon: 0 };
     for (const ty of AMMO_TYPES) ammo[ty] = wAmmo[ty] * np;
 
-    // ★ P2 货柜：折叠路径拿不到真实击坠，用「每轮期望击坠数（按 kind）」代替。
+    // ★ P2 货柜：折叠路径拿不到真实击坠，用「每轮期望击坠数（**按敌舰模板 key**）」代替。
     //   与折叠本身同口径（整轮用期望、余数真抽签），误差量级同样是 CV/√轮数。
-    const kills = { normal: 0, elite: 0, boss: 0 };
+    //   ⚠️ 必须按模板 key 记账，不能按 kind 汇总：同一 kind 下可能有多个船级，
+    //      汇总会把大箱子摊给小船（1 代逐只查的是 enemy.type）。
+    const kills = { normal: 0, elite: 0, boss: 0, byType: {} };
     for (const c of pool) {
       const f = Pirates.fleetFor(band, faction, c.id);
       for (const s of ((f && f.ships) || [])) {
-        const k = (s.kind === "elite" || s.kind === "boss") ? s.kind : "normal";
-        kills[k] += c.chance;
+        mergeKill(kills, s.type, s.kind, c.chance);
       }
     }
-    for (const k in kills) kills[k] *= np;
+    // ⚠️ 不能写 `for (const k in kills) kills[k] *= np` —— byType 是对象，会被乘成 NaN。
+    for (const t in kills.byType) kills.byType[t] *= np;
+    for (const k of ["normal", "elite", "boss"]) kills[k] *= np;
 
     // 第 20 波：boss 固定编队（不抽签）
     const bf = sf(Pirates.fleetFor(band, faction, "boss"));
@@ -2826,8 +2975,7 @@
         ammo[ty] += (Pb.ammoRate[ty] || 0) * ob.sec;
       }
       for (const s of ((bf.ships) || [])) {
-        const k = (s.kind === "elite" || s.kind === "boss") ? s.kind : "normal";
-        kills[k] += 1;
+        mergeKill(kills, s.type, s.kind, 1);
       }
     }
     // ★ 12-06 逐成员每轮失血（pool 部分已乘 np、boss 部分 ×1）：折叠时逐成员约束 k 并逐成员扣血
@@ -2888,22 +3036,132 @@
     return qty > 0 ? { key: key, qty: qty } : null;
   }
 
+  // ★ 2026-12-12 势力装备生产许可掉落（1 代 COMBAT_ZONES.gearDrops 逐值原样）
+  //   1 代按战区登记「<势力>装备生产许可 D/C/B/A/S」，本作 band 与 1 代战区档一一对应：
+  //     band1→D（高安） / band2→C（边境） / band3→B（低安） / band4→A（深空） / band5→S（外环）
+  //     band6 / band7（深域、先驱源区）1 代**没有** gearDrops ⇒ 不掉。
+  //   掉率：精英 1% / 首领 7%（前三档）、4%（后两档），精英难度 drop 倍率同乘。
+  //   整数部分直发、小数用节点确定性种子掷一次（与加密数据同口径，O(1) 不随离线时长变化）。
+  function licenseDropOf(st, nid, band, faction, kills, dropMult) {
+    if (!kills) return null;
+    const TIER = { 1: "d", 2: "c", 3: "b", 4: "a", 5: "s" };
+    const tier = TIER[Number(band) || 0];
+    if (!tier) return null;
+    let R = (typeof window !== "undefined" && window.NSK && window.NSK.Data) ? window.NSK.Data.Resources : null;
+    if (!R && typeof require === "function") {
+      try { R = require("../data/resources.js"); } catch (e) { R = null; }
+    }
+    if (!R || !R.licKey) return null;
+    const key = R.licKey(faction, tier);
+    const em = (Number(dropMult) > 0) ? Number(dropMult) : 1;
+    const bossChance = ((Number(band) || 0) <= 3 ? 0.07 : 0.04) * em;
+    const lam = (kills.elite || 0) * 0.01 * em + (kills.boss || 0) * bossChance;
+    if (!(lam > 0)) return null;
+    const whole = Math.floor(lam);
+    const qty = whole + ((lam - whole) > nodeNoise(st, nid, 0x4C49434B) ? 1 : 0);   // "LICK"
+    return qty > 0 ? { key: key, qty: qty } : null;
+  }
+
+  // ★ 2026-12-12 暗质晶核（1 代 mineral:莫尔石）战斗掉落回填
+  //   1 代只有外环三区带这段 specialDrops（js/data/combat.js:166-168）：精英 5% ×1 / 首领 100% ×1。
+  //   本作此前改成「极星矿精炼副产物」（recipes.smelt_morph_alloy），等于开了一条不用打的获取路，
+  //   12-12 按 1 代**删掉精炼产出**、加回本掉落（掉落是唯一主路径，货柜仍可开出，1 代同款）。
+  //   ⚠️ 只 band5（外环）：1 代深域三区（band6）走的是「深层舰船数据」，不出莫尔石。
+  function morphAlloyDropOf(st, nid, band, kills, dropMult) {
+    if (!kills || (Number(band) || 0) !== 5) return null;
+    const em = (Number(dropMult) > 0) ? Number(dropMult) : 1;
+    const lam = (kills.elite || 0) * 0.05 * em + (kills.boss || 0) * 1.0 * em;
+    if (!(lam > 0)) return null;
+    const whole = Math.floor(lam);
+    const qty = whole + ((lam - whole) > nodeNoise(st, nid, 0x4D4F5250) ? 1 : 0);   // "MORP"
+    return qty > 0 ? { key: "morph_alloy", qty: qty } : null;
+  }
+
+  // ★ 2026-12-13 空间站核心掉落（1 代 stationCoresObtained 的获取来源）
+  //   1 代每 zone 有 coreChance 逐杀判定（js/systems/combat.js:790-810），四种核心分别绑在外环/深域等区，
+  //   先驱核核来自 10/10 死亡空间。本作映射到 band：3 炉心 / 4 龙骨 / 5 装配 / 6 反应 / 7 先驱。
+  //   ⚠️ 1 代概率（0.0794% 精英 / 0.397% 首领）是「可重复掉落」口径，做成**全游戏唯一**后
+  //      等效约 12.6 万只精英才出一枚 = 事实上永不出现。故本作按「可达成」标定：
+  //      首领 2% / 精英 0.2%，期望 50 次首领击杀出一枚（band3 一轮 1 首领 ⇒ 约 50 轮）。待标定。
+  //   ⚠️ 唯一性锁定：state.res[key] > 0 时直接不再出 —— 不靠低概率自然限制，
+  //      否则玩家会刷出第二枚（1 代靠布尔 obtained + 库存>0 双判，这里单真源就是库存）。
+  const COSMIC_CORE_BY_BAND = { 3: "cosmic_smelt", 4: "cosmic_ship_eng", 5: "cosmic_equip_eng", 6: "cosmic_booster", 7: "cosmic_precursor" };
+  function cosmicCoreDropOf(st, nid, band, kills, dropMult) {
+    if (!kills) return null;
+    const key = COSMIC_CORE_BY_BAND[Number(band) || 0];
+    if (!key) return null;
+    if (st && st.res && (Number(st.res[key]) || 0) > 0) return null;   // 已持有 ⇒ 不再掉
+    const em = (Number(dropMult) > 0) ? Number(dropMult) : 1;
+    const lam = (kills.elite || 0) * 0.002 * em + (kills.boss || 0) * 0.02 * em;
+    if (!(lam > 0)) return null;
+    const whole = Math.floor(lam);
+    const hit = whole + ((lam - whole) > nodeNoise(st, nid, 0x434F5245) ? 1 : 0);   // "CORE"
+    // 唯一 ⇒ 无论掷出几次都只发 1 枚（多余部分直接丢弃，不叠成 x2）
+    return hit > 0 ? { key: key, qty: 1 } : null;
+  }
+
+  // ★ 2026-12-13 B 组：排队深度奇珍（一个奇珍对应一条产线）掉落
+  //   按「越早解锁的产线越早掉」铺在低安三档（用户 12-13 定：放进 band1-band3）：
+  //     band1 → 凯伯棱晶（精炼环，本体 Lv1 即有的第一条产线）
+  //             原序母质（总装船坞，同为 Lv1）
+  //     band2 → 零素镜阵（制造车间）
+  //     band3 → 香脉催化（反应实验室，基础位最少、最晚成形）
+  //   ⚠️ 与 A 组同掉率（精英 0.2% / 首领 2%）但**各自独立掷骰**：同一 band 有多枚时，
+  //      每枚一个独立盐，否则一次结算里两枚会同步命中（共享 nodeNoise 输入）。
+  //   ⚠️ 唯一性锁定同 A 组：state.res[key] > 0 即不再出，且一 tick 最多 1 枚/每键。
+  const QUEUE_CORE_BY_BAND = {
+    1: ["cosmic_kaiber", "cosmic_primordium"],
+    2: ["cosmic_zerofield"],
+    3: ["cosmic_spice"],
+  };
+  function queueCoreDropOf(st, nid, band, kills, dropMult) {
+    if (!kills) return null;
+    const keys = QUEUE_CORE_BY_BAND[Number(band) || 0];
+    if (!keys || !keys.length) return null;
+    const em = (Number(dropMult) > 0) ? Number(dropMult) : 1;
+    const lam = (kills.elite || 0) * 0.002 * em + (kills.boss || 0) * 0.02 * em;
+    if (!(lam > 0)) return null;
+    const whole = Math.floor(lam);
+    const out = [];
+    for (let i = 0; i < keys.length; i++) {
+      const key = keys[i];
+      if (st && st.res && (Number(st.res[key]) || 0) > 0) continue;      // 已持有 ⇒ 不再掉
+      // 每枚独立盐（"QUEU"+序号），保证同 band 两枚不会共用一个噪声值
+      const u = nodeNoise(st, nid, (0x51554555 + i) >>> 0);
+      // 整数部分对每枚「必中」；小数部分用各自的 u 掷。唯一 ⇒ 命中即 1 枚。
+      const hit = whole + ((lam - whole) > u ? 1 : 0);
+      if (hit > 0) out.push({ key: key, qty: 1 });
+    }
+    return out.length ? out : null;
+  }
+
   // ★ 2026-12-01 静默集群蓝图掉落（用户口径：静默不设声望，其图纸改为纯打怪掉落）。
   //   掉率照 1 代 COMBAT_ZONES.gearDrops 原值（js/data/combat.js:159-175）：
   //     低三档 {elite:0.01, boss:0.07} / 高两档 {elite:0.01, boss:0.04}。
   //   掉哪一件不另建表 —— 直接从 equipment 里取 faction:"sansha" 且「等级落在该 band」的条目，
   //   等级→band = 1:≤20 / 2:≤30 / 3:≤50 / 4:≤70 / 5:其余（与敌人表 band 的 lv 分档一致）。
   //   整数部分直发、小数用节点确定性种子掷一次（在线/离线同序列，O(1) 不随离线时长变化）。
+  // 静默蓝图池（按 band 取「等级落在该 band」的 sansha 装备）。
+  // ⚠️ 唯一出口：掉落（sanshaBlueprintDrops）与掉落预览（combatDropPreview 的 bpPool）**必须**同用这一份，
+  //   否则面板列出的池子和真掉的池子会分叉。改分档只改这里。
+  function sanshaBlueprintPoolOf(bnd) {
+    const Eq = _Eq();
+    if (!Eq || !Eq.all) return [];
+    const band = Number(bnd) || 0;
+    if (band < 1 || band > 5) return [];
+    const lo = band === 1 ? 0 : band === 2 ? 20 : band === 3 ? 30 : band === 4 ? 50 : 70;
+    const hi = band === 1 ? 20 : band === 2 ? 30 : band === 3 ? 50 : band === 4 ? 70 : 999;
+    return Eq.all().filter(e => e && e.faction === "sansha" && e.requiresBlueprint
+      && (Number(e.level) || 0) > lo - (band === 1 ? 1 : 0) && (Number(e.level) || 0) <= hi);
+  }
+
   function sanshaBlueprintDrops(st, nid, bnd, fac, kills, dropMult) {
     if (String(fac || "") !== "sansha" || !kills) return null;
     const Eq = _Eq();
     if (!Eq || !Eq.all || !Eq.bpKey) return null;
     const band = Number(bnd) || 0;
     if (band < 1 || band > 5) return null;
-    const lo = band === 1 ? 0 : band === 2 ? 20 : band === 3 ? 30 : band === 4 ? 50 : 70;
-    const hi = band === 1 ? 20 : band === 2 ? 30 : band === 3 ? 50 : band === 4 ? 70 : 999;
-    const pool = Eq.all().filter(e => e && e.faction === "sansha" && e.requiresBlueprint
-      && (Number(e.level) || 0) > lo - (band === 1 ? 1 : 0) && (Number(e.level) || 0) <= hi);
+    const pool = sanshaBlueprintPoolOf(band);
     if (!pool.length) return null;
     // ★ 12-04 精英难度：区域特殊装备料属「普通掉落」，λ 同吃 drop ×1.2（1 代 combat.js:708/725/756）。
     const em = (Number(dropMult) > 0) ? Number(dropMult) : 1;
@@ -2959,10 +3217,25 @@
   function creditDropOf(st, nid, band, faction, kills, factor) {
     if (!kills || !(Number(factor) > 0)) return 0;
     const Pi = _Pirates();
-    if (!Pi || !Pi.iskDropOf) return 0;
-    const lam = (Number(kills.normal) || 0) * Pi.iskDropOf(band, "normal", faction)
-      + (Number(kills.elite) || 0) * Pi.iskDropOf(band, "elite", faction)
-      + (Number(kills.boss) || 0) * Pi.iskDropOf(band, "boss", faction);
+    if (!Pi) return 0;
+    // ★ 12-12：按模板 key 逐项取 iskDrop（= 1 代 `Σ enemy.iskDrop`，每艘发自己表里的值）。
+    //   按 kind 反查只在「每 kind 单模板」时等价；多模板时会把高赏金的船按低档发。
+    let lam = 0, any = false;
+    if (kills.byType && typeof kills.byType === "object" && Pi.iskDropOfType) {
+      for (const t in kills.byType) {
+        const n = Number(kills.byType[t]) || 0;
+        if (!(n > 0)) continue;
+        lam += n * Pi.iskDropOfType(faction, t);
+        any = true;
+      }
+    }
+    if (!any) {
+      // 兼容：无 byType 的旧账本（理论不发生）退回按 kind 取该档模板值
+      if (!Pi.iskDropOf) return 0;
+      lam = (Number(kills.normal) || 0) * Pi.iskDropOf(band, "normal", faction)
+        + (Number(kills.elite) || 0) * Pi.iskDropOf(band, "elite", faction)
+        + (Number(kills.boss) || 0) * Pi.iskDropOf(band, "boss", faction);
+    }
     // ★ 12-04：iskDrop 是 1 代 ISK，必须 ÷46 换成星币（唯一锚点见文件头 iskToCredits）。
     const v = lam * Number(factor) / iskToCredits();
     if (!(v > 0)) return 0;
@@ -2977,9 +3250,11 @@
     const b = Number(band) || 0;
     if (!kills || !(b >= 1)) return null;
     const em = (Number(dropMult) > 0) ? Number(dropMult) : 1;
+    const Tch = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Tech : null;
+    const tacticMult = (Tch && Tch.tacticalDropMult) ? Tch.tacticalDropMult(st) : 1;
     const lam = ((Number(kills.normal) || 0) * TACTIC_NORMAL_CHANCE
       + (Number(kills.elite) || 0) * TACTIC_ELITE_AVG
-      + (Number(kills.boss) || 0) * TACTIC_BOSS_AVG) * em;
+      + (Number(kills.boss) || 0) * TACTIC_BOSS_AVG) * em * tacticMult;
     if (!(lam > 0)) return null;
     const whole = Math.floor(lam);
     const qty = whole + (nodeNoise(st, nid, 0x54414354) < (lam - whole) ? 1 : 0);   // "TACT"
@@ -3083,6 +3358,8 @@
     //   否则预览会比实收少一档（玩家点了战利品协议却看不到变化）。
     const Tch0 = Eng.Tech || null;
     const bountyMult = (Tch0 && Tch0.bountyMult) ? Tch0.bountyMult(state) : 1;
+    const tacticalDropMult = (Tch0 && Tch0.tacticalDropMult) ? Tch0.tacticalDropMult(state) : 1;
+    const cargoTechBonus = (Tch0 && Tch0.combatCargoBonus) ? Tch0.combatCargoBonus(state) : 0;
     const creditFactor = iskMult * modCreditSum * bountyMult * dropMult;
     // 星币 / 战术材料改成逐杀后，「每波」不再是一个有意义的单位 —— 面板改报**每艘敌舰**与**每轮 20 波**。
     // 每轮期望 = 19 个普通波（按该 band 的编队池抽签）+ 第 20 波首领（1 boss + BOSS_ESCORT 护卫）。
@@ -3116,6 +3393,42 @@
     // 静默蓝图：只有 sansha，按 band 门禁与 boss 档差（1 代 gearDrops 原值）
     const bp = (String(faction) === "sansha" && band >= 1 && band <= 5)
       ? { elite: 0.01 * dropMult, boss: (band <= 3 ? 0.07 : 0.04) * dropMult } : null;
+    // ★ 12-12 势力装备生产许可（band1→D … band5→S；band6/7 无）与暗质晶核（仅外环 band5）。
+    //   与 licenseDropOf / morphAlloyDropOf 同常量，面板改这里必须同改那两个。
+    let lic = null;
+    if (R && R.licKey && band >= 1 && band <= 5) {
+      lic = {
+        key: R.licKey(faction, ["", "d", "c", "b", "a", "s"][band]),
+        elite: 0.01 * dropMult,
+        boss: (band <= 3 ? 0.07 : 0.04) * dropMult,
+      };
+    }
+    const morph = (band === 5)
+      ? { key: "morph_alloy", elite: 0.05 * dropMult, boss: 1.0 * dropMult } : null;
+    // ★ 12-13 空间站核心（宇宙奇珍）：与 cosmicCoreDropOf 同常量（0.002 精英 / 0.02 首领）。
+    //   已持有时 owned=true，面板改显示「已持有」——否则玩家会以为还能再出一枚。
+    let cosmic = null;
+    {
+      // ⚠️ 与掉落同用 COSMIC_CORE_BY_BAND（唯一表），不另写一份 band→键映射。
+      const ck = COSMIC_CORE_BY_BAND[band];
+      if (ck) cosmic = {
+        key: ck, elite: 0.002 * dropMult, boss: 0.02 * dropMult,
+        owned: (Number(state.res && state.res[ck]) || 0) > 0,
+      };
+    }
+    // ★ 12-13 B 组：排队深度奇珍（band1-3，同 band 可能多枚，各自独立掷骰）。
+    let qcore = null;
+    {
+      const ks = QUEUE_CORE_BY_BAND[band];    // 与掉落共用同一张表
+      if (ks && ks.length) {
+        qcore = ks.map(function (k) {
+          return {
+            key: k, elite: 0.002 * dropMult, boss: 0.02 * dropMult,
+            owned: (Number(state.res && state.res[k]) || 0) > 0,
+          };
+        });
+      }
+    }
     // 潜能芯片（1 代精英 3% / 首领 20%）
     const Chips = Eng.Chips || null;
     const chipElite = (Chips && Chips.CHIP_DROP_ELITE != null) ? Chips.CHIP_DROP_ELITE : null;
@@ -3125,9 +3438,9 @@
     const Cargo = Eng.Cargo || null;
     const cargoRaw = (Cargo && Cargo.dropChance) ? Cargo.dropChance() : null;
     const cargoBase = cargoRaw ? {
-      normal: Math.min(0.5, (cargoRaw.normal || 0) * dropMult),
-      elite: Math.min(0.5, (cargoRaw.elite || 0) * dropMult),
-      boss: Math.min(0.5, (cargoRaw.boss || 0) * dropMult),
+      normal: Math.min(0.5, ((cargoRaw.normal || 0) + cargoTechBonus) * dropMult),
+      elite: Math.min(0.5, ((cargoRaw.elite || 0) + cargoTechBonus) * dropMult),
+      boss: Math.min(0.5, ((cargoRaw.boss || 0) + cargoTechBonus) * dropMult),
     } : null;
     // 副本密钥：本 band + 本势力那一种副本的通行密钥（据点精英/首领各 5%）
     let tk = null;
@@ -3146,22 +3459,34 @@
     //   1 代预览里这两项也是逐杀列出的（战术材料 70%×1 / 2~3 / 6~10），不按波折算。
     const iskOf = function (kind) {
       // ★ 12-04：iskDrop 是 1 代 ISK，必须 ÷46（与 creditDropOf 同一除法，否则面板比实际高 46 倍）
-      return (Pirates && Pirates.iskDropOf) ? (Pirates.iskDropOf(band, kind, faction) * creditFactor / iskToCredits()) : 0;
+      // ★ 12-12：按模板加权 —— 预览列的是「该 kind 一艘敌舰的期望赏金」，
+      //   多模板时取算术平均（1 代 enemyPool 同 kind 各模板等权抽取）。
+      //   今天每 (band, kind) 恒 1 个模板 ⇒ 与逐杀账本的取值完全相同。
+      if (!Pirates || !Pirates.iskDropOfType || !Pirates.templatesOf) return 0;
+      const types = Pirates.templatesOf(band, kind, faction);
+      if (!types.length) return 0;
+      let sum = 0;
+      for (const t of types) sum += Pirates.iskDropOfType(faction, t);
+      return (sum / types.length) * creditFactor / iskToCredits();
     };
     const ch = function (kind, label, chip, encC, bpC, cargoC, tkC) {
       return {
         kind: kind, label: label,
         credits: iskOf(kind),
-        tactic: kind === "boss" ? TACTIC_BOSS_AVG * dropMult
-          : kind === "elite" ? TACTIC_ELITE_AVG * dropMult
-            : TACTIC_NORMAL_CHANCE * dropMult,
+        tactic: (kind === "boss" ? TACTIC_BOSS_AVG
+          : kind === "elite" ? TACTIC_ELITE_AVG
+            : TACTIC_NORMAL_CHANCE) * dropMult * tacticalDropMult,
         chip: chip, enc: encC, bp: bpC, cargo: cargoC, ticket: tkC,
+        // ★ 12-12：货柜尺寸构成（该 kind 的敌舰模板 → 船级 → 尺寸权重；多模板按模板加权合并）。
+        //   与结算同源：Cargo.cargoMixOf 内部走 cargoClassOf + CARGO_CLASS_SIZES，
+        //   预览不再只显示掉率而藏起「掉出来多大」——那是这轮改动的核心手感。
+        cargoMix: (Cargo && Cargo.cargoMixOf) ? Cargo.cargoMixOf(faction, band, kind) : null,
       };
     };
     const chNormal = iskOf("normal"), chElite = iskOf("elite"), chBoss = iskOf("boss");
     return {
       mode: "belt", valid: true, band: band, faction: faction, iskMult: iskMult,
-      bountyMult: bountyMult, elite: elite, dropMult: dropMult,
+      bountyMult: bountyMult, tacticalDropMult: tacticalDropMult, elite: elite, dropMult: dropMult,
       tacticKey: "tactic:t" + Math.min(5, band),
       // 每轮 20 波期望（19 普通波 + 首领波）：面板的主口径。拿不到编队池时给 null，UI 显示「—」。
       perRound: killsPerRound ? {
@@ -3170,7 +3495,7 @@
         credits: chNormal * killsPerRound.normal + chElite * killsPerRound.elite + chBoss * killsPerRound.boss,
         tacticQty: (TACTIC_NORMAL_CHANCE * killsPerRound.normal
           + TACTIC_ELITE_AVG * killsPerRound.elite
-          + TACTIC_BOSS_AVG * killsPerRound.boss) * dropMult,
+          + TACTIC_BOSS_AVG * killsPerRound.boss) * dropMult * tacticalDropMult,
       } : { waves: MAX_WAVE, kills: null, credits: null, tacticQty: null },
       // 逐杀通道：一次击杀该类型敌舰的期望（0 表示该 band/势力没有这条通道）
       channels: [
@@ -3188,7 +3513,12 @@
           cargoBase ? cargoBase.boss : null,
           tk ? tk.boss : 0),
       ],
-      enc: enc, bp: bp, ticket: tk,
+      enc: enc, bp: bp, ticket: tk, lic: lic, morph: morph, cosmic: cosmic, qcore: qcore,
+      // ★ 12-12 掉落预览可点：静默蓝图是「一池多件随机」，单元格只有一个总概率，
+      //   面板必须能把池子摊开（1 代 signatureDrop 的「掉落池…点名称看属性」同款）。
+      //   池条目取 sanshaBlueprintPoolOf —— 与真掉落同源，不另写一份筛选。
+      bpPool: (bp && bp.elite > 0)
+        ? sanshaBlueprintPoolOf(band).map(e => ({ id: e.id, name: e.name })) : null,
     };
   }
 
@@ -3228,7 +3558,7 @@
       combatants: [], drops: null, fuelStarved: false, noWeapon: false, fuelPerVolley: 0,
       wave: state.combatWave[nodeId] || 1, clears: state.combatClears[nodeId] || 0,
       compId: compId, isBossWave: compId === "boss",
-      killed: [], kills: { normal: 0, elite: 0, boss: 0 }, enemiesLeft: 0,
+      killed: [], kills: { normal: 0, elite: 0, boss: 0, byType: {} }, enemiesLeft: 0,
     };
     if (!P0) return EMPTY;
 
@@ -3254,8 +3584,9 @@
       waves: 0, credits: 0, rep: 0, damage: 0, fightSec: 0, hits: 0, misses: 0,
       simmed: false, wiped: false, allDry: false, fuelStarved: false,
       killed: [],
-      // ★ P2 货柜：按 kind 的击坠计数（折叠路径是浮点期望值，逐波路径是整数真实值）
-      kills: { normal: 0, elite: 0, boss: 0 },
+      // ★ P2 货柜：按**敌舰模板 key** 的击坠账（byType 为权威）+ kind 汇总派生
+      //   （折叠路径是浮点期望值，逐波路径是整数真实值）。只准经 mergeKill/mergeKills 写。
+      kills: { normal: 0, elite: 0, boss: 0, byType: {} },
     };
     const ammoTotal = {};
     const ammoTier2Total = {};   // 按 type 的 T2 分摊量（settle 写回实例栈用）
@@ -3316,9 +3647,11 @@
       if (r.killed && r.killed.length) {
         const fships = (r.fleet && r.fleet.ships) || [];
         for (const idx of r.killed) {
-          const kd = fships[idx] ? (fships[idx].kind || "normal") : "normal";
+          const sh = fships[idx];
+          const kd = sh ? (sh.kind || "normal") : "normal";
+          // ★ 12-12：账本按敌舰模板 key 记（= 1 代 enemy.type），kind 汇总由 mergeKill 派生
+          mergeKill(acc.kills, sh ? sh.type : null, kd, 1);
           acc.killed.push(kd);
-          acc.kills[kd === "elite" || kd === "boss" ? kd : "normal"] += 1;
         }
       }
       lastFight = r;
@@ -3474,11 +3807,8 @@
                 if (clp > 0) acc.rep += clp * k;
               }
               // ★ P2 货柜：折叠跨过的 k 轮，其击坠按「每轮期望 × k」记账（浮点，settle 再抽样）
-              if (e.kills) {
-                acc.kills.normal += (e.kills.normal || 0) * k;
-                acc.kills.elite += (e.kills.elite || 0) * k;
-                acc.kills.boss += (e.kills.boss || 0) * k;
-              }
+              //   ★ 12-12：整本账按模板 key 并（byType 才是货柜/赏金的取值依据）
+              if (e.kills) mergeKills(acc.kills, e.kills, k);
               const np = planForWave(1, band, _waveFaction(state, nodeId), state);
               state.combatWavePlan[nodeId] = { compId: np.compId };
               // ★ P1a：整轮折叠跨过 k 轮 → 逐敌状态必须作废（下轮按新编队满血重建）
@@ -3635,6 +3965,23 @@
     if (encDrop) dropsTotal[encDrop.key] = (dropsTotal[encDrop.key] || 0) + encDrop.qty;
     // ★ 2026-12-01 静默集群蓝图掉落（静默无声望，图纸只从它的船身上捞）
     const bpDrops = sanshaBlueprintDrops(state, nodeId, band, P0.faction, acc.kills, dm ? dm.drop : 1);
+    // ★ 12-12 回填两条 1 代通道（此前缺失）：势力装备生产许可 / 暗质晶核（1 代莫尔石）。
+    //   都在 drops 账本里入账 ⇒ settle 的 wageOut 折减、战报、探针全部自动跟上，无需改 settle。
+    const licDrop = licenseDropOf(state, nodeId, band, P0.faction, acc.kills, dm ? dm.drop : 1);
+    if (licDrop) dropsTotal[licDrop.key] = (dropsTotal[licDrop.key] || 0) + licDrop.qty;
+    const morphDrop = morphAlloyDropOf(state, nodeId, band, acc.kills, dm ? dm.drop : 1);
+    if (morphDrop) dropsTotal[morphDrop.key] = (dropsTotal[morphDrop.key] || 0) + morphDrop.qty;
+    // ★ 12-13 空间站核心（宇宙奇珍）：全游戏唯一。同一 tick 内即使多次推进也只记 1 枚
+    //   （state.res 要到 settle 才写入，函数内的「已持有」判定挡不住同 tick 的重复）。
+    const coreDrop = cosmicCoreDropOf(state, nodeId, band, acc.kills, dm ? dm.drop : 1);
+    if (coreDrop && !dropsTotal[coreDrop.key]) dropsTotal[coreDrop.key] = coreDrop.qty;
+    // ★ 12-13 B 组排队深度奇珍：band1-3，同 tick 每键最多 1 枚（dropsTotal 去重）。
+    const qCoreDrops = queueCoreDropOf(state, nodeId, band, acc.kills, dm ? dm.drop : 1);
+    if (qCoreDrops) {
+      for (const d of qCoreDrops) {
+        if (d && d.key && !dropsTotal[d.key]) dropsTotal[d.key] = d.qty;
+      }
+    }
 
     const ammoOut = {};
     const ammoTier2Out = {};
@@ -3704,7 +4051,7 @@
       compId: curC,
       isBossWave: curC === "boss",
       killed: acc.killed,
-      kills: acc.kills,          // ★ P2 货柜：按 kind 的击坠数（折叠段为浮点期望）
+      kills: acc.kills,          // ★ P2 货柜：byType 按敌舰模板 key（权威）+ kind 汇总（折叠段为浮点期望）
       // ★ 2026-12-01 击坠声望：本 tick 的击坠按 band（= 舰级）折成声望分。
       //   走 acc.kills 而不是逐只记账，是因为 acc.kills 已经被三条路径（焦点真仿真 / 逐波闭式 /
       //   整轮折叠）统一维护好了 —— 取它就不用再往 fireSegments 里塞第二套计数器，
@@ -3797,6 +4144,8 @@
     evolveLayers, squadLedgerNew, squadTick, squadCap, squadPost, squadDropUnit, squadRefresh, squadStructureRatio,
     prepareNode, advance, advanceCore, fleetSnapshot, fireSegments, simulateVolley, drainHp, fittedFuelCost, fittedArchFuelCost, scanFit,
     encryptedDataDropOf,
+    // ★ 12-12 回填的两条 1 代通道（导出以便探针逐通道验掉率与 band 门禁）
+    licenseDropOf, morphAlloyDropOf, cosmicCoreDropOf, queueCoreDropOf,
     sanshaBlueprintDrops,   // ★ 12-04 导出以便探针逐通道验证精英掉率倍率
     combatDropPreview,   // ★ 2026-12-04 掉落预览（只读纯函数，照 1 代 getCombatDropPreview）
     // ★ 2026-11-27 P0 波次系统
@@ -3805,8 +4154,9 @@
     KIND_CODE, enemiesFromFleet, ensureEnemies, enemyAlive, enemiesAliveCount, enemiesRemainTotal,
     drainEnemies, volleyEnemies, applyDamage, enemiesRemainSec,
     // ★ 2026-11-27 P1b 索敌模式 + boss 特殊机制
-    TARGET_MODES, TARGET_UNLOCK_TIER, normalizeTargetMode, targetModeName, targetModeOf,
-    targetUnlockedFor, setTargetMode, pickTarget,
+    TARGET_MODES, normalizeTargetMode, targetModeName, targetModeOf,
+    targetModeUnlockedFor, targetUnlockedFor, setTargetMode,
+    FORMATION_MODES, formationModeOf, formationStatsOf, formationUnlockedModes, setFormationMode, pickTarget,
     // ★ 2026-11-27 P1c 敌方火力变量化
     enemyShotProfile, aliveFire, waveOutcomeOfFleet,
     fleetAuraMult, fleetRepairSuppr, fleetHasHealer,

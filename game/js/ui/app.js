@@ -79,6 +79,8 @@
   // 研究队列拖拽（2026-12-05，照 1 代 installQueueDrag + 本作 baseDrag 闸门）：
   // 非空期间 renderView 冻结，否则 1Hz 重绘会把跟随手指的克隆与占位一起销毁。
   let techQueueDrag = null;
+  // 科技树原生横向滚动条拖动中也冻结整页重绘，避免每秒刷新时替换掉滚动区。
+  let rtTreePointerId = null;
   // 舱段库触屏通道（2026-11-03）：先点库卡片选中，再点/拖到舱位放下。
   // 存的是 moduleId；null = 未选。渲染在 viewBase，点击在 baseinfo 分发前拦截。
   let baseStockPick = null;
@@ -445,6 +447,7 @@
     const warpTech = (Engine.Tech && Engine.Tech.fuelMult) ? Engine.Tech.fuelMult(state) : 1;
     const neighbours = (adj[cur] || []).map(e => ({ node: Data.StarMap.nodeById(map, e.to), fuelCost: e.fuelCost * warpMult * warpTech * (1 - fuelSave), rawFuel: e.fuelCost * warpMult }));
     const reachIds = new Set(neighbours.filter(nb => nb.node && state.base.fuel >= nb.fuelCost).map(nb => nb.node.id));
+    const adjacentIds = new Set(neighbours.filter(nb => nb.node).map(nb => nb.node.id));
     // 星图展示坐标：**直接用数据层坐标**。
     // 2026-11-28 布局改版：星图改「径向分层 + 先驱遗迹居中」，旧的 4×3 等距锚点重映射已删除
     // —— 那一层会把数据层怎么调都盖回表格状（12 域排成 4 列 × 3 行），是「太规则」的根源。
@@ -521,12 +524,13 @@
     for (const n of displayNodes) {
       const isCur = n.id === cur;
       const isReach = reachIds.has(n.id);
+      const isAdjacent = adjacentIds.has(n.id);
       const locked = n.trialOpen === false;  // MVP 试玩门禁：stage≥2 区域不可达
-      const cls = "node" + (isCur ? " cur" : "") + (n.discovered ? "" : " hid") + (isReach && !locked ? " reach" : "") + (locked ? " locked" : "");
+      const cls = "node" + (isCur ? " cur" : "") + (n.discovered ? "" : " hid") + (isReach && !locked ? " reach" : "") + (isAdjacent && !locked ? " adjacent" : "") + (locked ? " locked" : "");
       const r = isCur ? 19 : 13;
       const fill = !n.discovered ? "#23344a" : (locked ? "#39404e" : regColor(n.region));
-      // 已探明且未锁定节点可点弹查看；锁定节点不可点
-      const actAttr = (n.discovered && !locked) ? ' data-act="nodeinfo:' + n.id + '"' : "";
+      // 已探明节点可查看；相邻未知节点可打开探索菜单。试玩锁定节点不可点。
+      const actAttr = (!locked && (n.discovered || isAdjacent)) ? ' data-act="nodeinfo:' + n.id + '"' : "";
       html += '<g class="' + cls + '"' + actAttr + ' transform="translate(' + n.x + "," + n.y + ')">';
       // 海盗据点自 2026-11-01 起「每星系都有」，星图上**不再画光环与 ⚔ 角标** ——
       // 207 个环会让整张图变成满墙噪点，而且「哪能打」这个信息已经消失（处处能打）。
@@ -597,8 +601,10 @@
     // 已探明节点（丰度参考）
     html += "<h3>已探明节点（" + map.discovered.length + "/" + map.nodes.length + "）</h3><div class='grid'>";
     for (const n of map.nodes.filter(x => x.discovered)) {
-      const ab = Object.entries(n.abundance).filter(([, v]) => v > 0).map(([o, v]) =>
-        '<span class="tag ' + (v > 1 ? "good" : "") + '">' + resIcon(o) + resName(o) + " ×" + v.toFixed(1) + "</span>").join("");
+      const ab = Object.entries(n.abundance).filter(([, v]) => v > 0).map(([o, v]) => {
+        const shown = oreAbundanceOf(o, v);
+        return '<span class="tag ' + (shown > 1 ? "good" : "") + '">' + resIcon(o) + resName(o) + " " + oreAbundanceTxt(o, v) + "</span>";
+      }).join("");
       html += '<div class="node-card' + (n.id === cur ? " cur" : "") + '"><div class="row"><b>' + esc(n.name) + '</b></div>' +
         '<div class="dim">丰度（' + (n.id === cur ? "当前作业点" : "可派遣采矿") + "）</div><div>" + ab + "</div>" +
         '<div class="row"><button class="sm" data-act="sys:' + n.id + '">查看星系</button></div></div>';
@@ -624,6 +630,19 @@
   function moonAbTxt(abv) {
     const h = moonHourly(abv);
     return (h >= 100 ? Math.round(h) : h >= 10 ? h.toFixed(0) : h.toFixed(1)) + "/时";
+  }
+  // 科技加成只提高普通矿石的丰度；气云、月矿维持各自的采集数值口径。
+  function oreAbundanceOf(ore, abundance) {
+    const base = Number(abundance) || 0;
+    const R = Data.Resources || {};
+    const T = Engine && Engine.Tech;
+    return R.ORE && R.ORE[ore] && T && T.miningAbundanceBonus
+      ? base + T.miningAbundanceBonus(state)
+      : base;
+  }
+  function oreAbundanceTxt(ore, abundance) {
+    const isOre = !!(Data.Resources && Data.Resources.ORE && Data.Resources.ORE[ore]);
+    return "×" + oreAbundanceOf(ore, abundance).toFixed(isOre ? 2 : 1);
   }
   // 安等档 → 富集度文案（band 1 高安 … 5 是 0.0）
   function moonBandTxt(band) { return ["富集极低", "富集很低", "富集偏低", "富集中等", "富集很高"][Math.min(5, Math.max(1, band || 1)) - 1]; }
@@ -1111,15 +1130,15 @@
         + '<div class="dim">' + sysWorkers.map(m => esc(m.name) + "（" + jobName(m.assignment.type, m.assignment)
           + (m.assignment.bodyId ? "" : " · 未指定天体") + "）").join("、") + "</div></div>";
     }
-    // ★ 2026-12-04 星系采矿光环（与 settle 同源，只读不另算）：按当前星系显示，取最高一艘。
-    //   数据出口唯一 = Data.Ships.starMiningAuraOf，故 UI 数字与实收绝不分叉。
-    const sysAura = (Data.Ships && Data.Ships.starMiningAuraOf) ? Data.Ships.starMiningAuraOf(state, node.id) : null;
-    if (sysAura && sysAura.bonus > 0) {
-      const ap = Math.round(sysAura.bonus * 100);
-      html += '<div class="panel sys-aura"><div class="row"><b>⚡ 采矿光环</b>'
-        + '<span class="tag good">' + esc(sysAura.ship.name) + " +" + ap + "%</span></div>"
-        + '<div class="dim">本星系采矿与采气产出 ×' + (1 + sysAura.bonus).toFixed(2)
-        + "（同星系多艘只取最高一艘，光环随工业舰派遣移动）</div></div>";
+    // 采矿与采气光环分开显示；数值与结算共用同一出口。
+    const sysMiningAura = (Data.Ships && Data.Ships.starMiningAuraOf) ? Data.Ships.starMiningAuraOf(state, node.id, "mining") : null;
+    const sysGasAura = (Data.Ships && Data.Ships.starMiningAuraOf) ? Data.Ships.starMiningAuraOf(state, node.id, "gas") : null;
+    if ((sysMiningAura && sysMiningAura.bonus > 0) || (sysGasAura && sysGasAura.bonus > 0)) {
+      const auraTag = (label, aura) => aura && aura.bonus > 0
+        ? '<span class="tag good">' + label + ' · ' + esc(aura.ship.name) + ' +' + (Math.round(aura.bonus * 1000) / 10) + '%</span>' : '';
+      html += '<div class="panel sys-aura"><div class="row"><b>⚡ 工业指挥光环</b>'
+        + auraTag("采矿", sysMiningAura) + auraTag("采气", sysGasAura) + '</div>'
+        + '<div class="dim">光环只增强对应作业；同星系同类型取最高一艘，随指挥舰派遣移动。</div></div>';
     }
 
     html += viewRaid(node);
@@ -1133,8 +1152,10 @@
         ? acts.map(a => '<button class="sm" data-act="assignBody:' + node.id + ":" + b.id + ":" + a.type + '">' + a.label + "</button>").join(" ")
         : '<span class="dim">工业/势力锚点（后续接入）</span>';
       let sub = "";
-      if (b.kind === "belt" || b.kind === "gas") sub = Object.entries(b.abundance || {}).filter(([, v]) => v > 0).map(([o, v]) =>
-        '<span class="tag ' + (v > 1 ? "good" : "") + '">' + resIcon(o) + resName(o) + " ×" + v.toFixed(1) + "</span>").join("");
+      if (b.kind === "belt" || b.kind === "gas") sub = Object.entries(b.abundance || {}).filter(([, v]) => v > 0).map(([o, v]) => {
+        const shown = oreAbundanceOf(o, v);
+        return '<span class="tag ' + (shown > 1 ? "good" : "") + '">' + resIcon(o) + resName(o) + " " + oreAbundanceTxt(o, v) + "</span>";
+      }).join("");
       // 月岩区：富集度是个位数百分比级，×0.005 这种写法对玩家没意义 → 直接换算成「每小时产量」
       else if (b.kind === "moon") sub = '<span class="tag warn">' + moonBandTxt(b.band) + "</span>" + Object.entries(b.abundance || {}).map(([o, v]) =>
         '<span class="tag">' + resIcon(o) + resName(o) + " " + moonAbTxt(v) + "</span>").join("");
@@ -1160,20 +1181,12 @@
             + (act ? " · ⏳ 剩余 " + fmtLong(rem) : ' · <b class="bad">⚠ 已停产</b>')
             + "</div>";
           if (!act) {
-            const arUnlocked = !(Engine.Tech && Engine.Tech.autoRenewUnlocked) || Engine.Tech.autoRenewUnlocked(state);
             line += '<div class="row"><button class="sm" data-act="site_renew:' + b.id + '">续费 · '
-              + fmt(cost) + "⛁</button>"
-              + '<button class="sm ghost" data-act="site_auto:' + b.id + '"'
-              + (arUnlocked ? ' title="到期时自动扣费续期"' : (arOn ? ' title="已开启但未解锁科技，点击关闭"' : ' disabled title="需先研究科技「行星维护自动化」"'))
-              + '>'
-              + (arOn ? "自动续费 ✓" : "自动续费 ✕") + "</button></div>";
-            if (!arUnlocked) line += arOn
-              ? '<div class="dim bad">⚠ 未研究「行星维护自动化」，自动续费不会生效</div>'
-              : '<div class="dim">研究科技「行星维护自动化」后可开启自动续费</div>';
-            if (site.lastRenewFail) line += '<div class="dim bad">上次自动续费失败：' + esc(site.lastRenewFail) + "</div>";
-          } else if (arOn) {
-            line += '<div class="dim">自动续费 已开 · 储备 ' + fmt(site.autoRenew.minIskReserve || 0) + "⛁</div>";
+              + fmt(cost) + "⛁</button></div>";
           }
+          line += '<div class="dim">自动续费：' + (arOn ? "已开启" : "已关闭")
+            + ' · 开关与储备金在科技 → 研究协议</div>';
+          if (site.lastRenewFail) line += '<div class="dim bad">上次自动续费失败：' + esc(site.lastRenewFail) + "</div>";
           return line + (wk.length
             ? '<div class="dim wk-line">⛏ 在岗：' + wk.map(m => esc(m.name) + "（" + jobName(m.assignment.type, m.assignment) + "）").join("、") + "</div>"
             : "");
@@ -1342,6 +1355,8 @@
       ? Engine.Combat.targetUnlockedFor(state, nodeId) : false;
     const curMode = (Engine.Combat && Engine.Combat.targetModeOf)
       ? Engine.Combat.targetModeOf(state, nodeId, tUnlocked) : "formation";
+    const curFormation = (Engine.Combat && Engine.Combat.formationModeOf)
+      ? Engine.Combat.formationModeOf(state, nodeId) : "standard";
     const snap = (fleet && Engine.Combat && Engine.Combat.fleetSnapshot)
       ? Engine.Combat.fleetSnapshot(fleet, enOk ? enArr : (bt.progress || 0), curMode) : null;
     const MAXW = (Engine.Combat && Engine.Combat.MAX_WAVE) || 20;
@@ -1349,7 +1364,8 @@
     return { node: node, bt: bt, ended: ended, fighters: fighters, snap: snap, wave: wave, MAXW: MAXW,
       // ★ 12-06：撤离原因（旧快照没有该字段 ⇒ null ⇒ 面板回落到通用文案）
       endReason: (ended && past && past.endReason) || null,
-      band: band, curComp: curComp, tUnlocked: tUnlocked, curMode: curMode, faction: faction };
+      band: band, curComp: curComp, tUnlocked: tUnlocked, curMode: curMode,
+      curFormation: curFormation, faction: faction };
   }
 
   function boPct(c, m) { const mm = Number(m) || 0; return mm > 0 ? Math.max(0, Math.min(100, Math.round((Number(c) || 0) / mm * 100))) : 0; }
@@ -1403,6 +1419,7 @@
     const max = lead ? Data.Ships.maxHpOf(lead, state) : { shield: 0, armor: 0, structure: 0 };
     const AS = window.NSK && window.NSK.Core ? window.NSK.Core.AmmoStacks : null;
     const TMODES = (Engine.Combat && Engine.Combat.TARGET_MODES) || [];
+    const FMODES = (Engine.Combat && Engine.Combat.FORMATION_MODES) || [];
     const SC = (state.stats && state.stats.combat) || {};
 
     let html = '<div class="bo-modal"><div class="bo-head"><div><span class="bo-title">⚔ 战斗观测</span>'
@@ -1415,12 +1432,23 @@
       + '<span class="bo-tele">我方 <b>' + fmt(Math.round(bt.squadDps || 0)) + '/s</b> · 敌方 <b>'
       + (Math.round((bt.incomingDps || 0) * 10) / 10) + '/s</b> · 命中 ' + fmt(bt.hits || 0) + ' / 未中 ' + fmt(bt.misses || 0) + '</span></div>';
 
-    // 保留原有战斗控件：索敌 / 打捞臂 / 弹药余量（data-act 走全局分发，点击后随 renderView 刷新本弹窗）
+    // 战斗控件：索敌、阵型、打捞臂与弹药余量。
     html += '<div class="bo-ctrl"><span>索敌</span>';
-    if (!d.tUnlocked) html += '<span class="bo-tag">按编队顺序 · 战列及以上解锁</span>';
+    if (!d.tUnlocked) html += '<span class="bo-tag">顺序索敌 · 索敌理论 I 解锁更多策略</span>';
     else for (const tm of TMODES) {
-      html += '<button class="bo-tag btn" data-act="tgt:' + esc(nodeId) + ':' + tm.id + '" title="' + esc(tm.desc || "") + '">'
-        + (tm.id === d.curMode ? '● ' : '') + esc(tm.name) + '</button>';
+      const canTarget = Engine.Combat.targetModeUnlockedFor(state, nodeId, tm.id);
+      const need = tm.level > 0 ? '索敌理论 Lv' + tm.level + ' 解锁' : (tm.desc || '');
+      html += '<button class="bo-tag btn"' + (canTarget ? '' : ' disabled') + ' data-act="tgt:' + esc(nodeId) + ':' + tm.id + '" title="' + esc(need) + '">'
+        + (tm.id === d.curMode ? '● ' : '') + esc(tm.name) + (canTarget ? '' : ' · 锁定') + '</button>';
+    }
+    const formationBase = Engine.Tech && Engine.Tech.levelOf ? Engine.Tech.levelOf(state, 'combat_formation') >= 1 : false;
+    html += '<span>阵型</span>';
+    if (!formationBase) html += '<span class="bo-tag">标准阵型 · 三人编制后解锁</span>';
+    else for (const fm of FMODES) {
+      const canUse = fm.id === 'standard' || (Engine.Tech && Engine.Tech.levelOf && Engine.Tech.levelOf(state, fm.tech) > 0);
+      const tip = canUse ? (fm.desc || '') : ('研究「' + fm.name + '」后解锁');
+      html += '<button class="bo-tag btn"' + (canUse ? '' : ' disabled') + ' data-act="formation:' + esc(nodeId) + ':' + fm.id + '" title="' + esc(tip) + '">'
+        + (fm.id === d.curFormation ? '● ' : '') + esc(fm.name) + (canUse ? '' : ' · 锁定') + '</button>';
     }
     const SV = (Engine.Salvage && Engine.Salvage.infoOf) ? Engine.Salvage.infoOf(state, nodeId) : null;
     if (SV && SV.arm) {
@@ -1674,8 +1702,10 @@
     let html = '<div class="pop-body"><h3>' + esc(body.name) + ' <span class="tag">' + kindCN(body.kind) + "</span></h3>";
     if (sceneArt) html += '<div class="sys-scene-art"><img src="' + sceneArt.src + '" alt="' + sceneArt.alt + '" loading="lazy" decoding="async"><div class="sys-scene-stamp"><span>目标影像</span><b>' + sceneArt.stamp + '</b></div></div>';
     html += '<div class="dim">所属星系：' + esc(node.name) + "</div>";
-    if (body.kind === "belt") html += '<div>可采矿种：' + Object.entries(body.abundance || {}).filter(([, v]) => v > 0).map(([o, v]) =>
-      '<span class="tag ' + (v > 1 ? "good" : "") + '">' + resIcon(o) + resName(o) + " ×" + v.toFixed(1) + "</span>").join("") + "</div>";
+    if (body.kind === "belt") html += '<div>可采矿种：' + Object.entries(body.abundance || {}).filter(([, v]) => v > 0).map(([o, v]) => {
+      const shown = oreAbundanceOf(o, v);
+      return '<span class="tag ' + (shown > 1 ? "good" : "") + '">' + resIcon(o) + resName(o) + " " + oreAbundanceTxt(o, v) + "</span>";
+    }).join("") + "</div>";
     else if (body.kind === "moon") {
       const ores = Object.entries(body.abundance || {}).sort((x, y) => y[1] - x[1]);
       html += '<div><b>' + moonBandTxt(body.band) + "</b> · 采集区内 6 种月矿同采（按稀有度递减）</div>";
@@ -1700,12 +1730,13 @@
         html += '<div class="dim">采集设施模块未加载。</div>';
       } else if (!site) {
         const chk = S.canDeploy(state, nodeId, bodyId);
+        const deployCost = S.deployCostOf(state);
         const usedSlots = Object.keys(state.sites || {}).length;
         const totalSlots = S.slots(state);
         const slotsLeft = totalSlots - usedSlots;
         html += '<div class="dim">部署「采集装置」后持续产出 ' + (prod || "产物") + '，累积到行星缓冲（上限 = 产率 × ' + S.BUFFER_HOURS + "h，溢出浪费）；舰基在本星系可全额回收，不在则由舰队泊位「星际物流」岗远程提取（按物流效率折算）。</div>";
         html += '<div class="dim">装置槽 <b>已用 ' + usedSlots + " / " + totalSlots + '</b>（剩余 ' + slotsLeft + '，随舰基核心等级扩展）</div>';
-        html += '<div class="row"><button class="sm" data-act="site_deploy:' + nodeId + ":" + bodyId + '"' + (chk.ok ? "" : " disabled") + ">部署采集装置 · " + S.DEPLOY_COST.credits + "⛁ +" + S.DEPLOY_COST.fe_alloy + " " + resName("fe_alloy") + "</button>" +
+        html += '<div class="row"><button class="sm" data-act="site_deploy:' + nodeId + ":" + bodyId + '"' + (chk.ok ? "" : " disabled") + ">部署采集装置 · " + fmt(deployCost.credits) + "⛁ +" + fmt(deployCost.fe_alloy) + " " + resName("fe_alloy") + "</button>" +
           (chk.ok ? "" : '<span class="dim">' + esc(chk.reason) + "</span>") + "</div>";
       } else {
         const resKey = S.resKeyOf(state, bodyId);
@@ -1713,7 +1744,7 @@
         const cap = S.capOfSite(state, bodyId);
         const buf = site.buffer || 0;
         const atNode = state.base.nodeId === site.nodeId;
-        const up = S.upCost(site.level);
+        const up = S.upgradeCostOf(state, site.level);
         const logiWorker = (Engine.Base && Engine.Base.dockDutyOf) ? Engine.Base.dockDutyOf(state, "logistics") : null;
         const Lg = Engine.Logistics;
         const compNow = Lg ? Lg.compensationOf(state) : 0;
@@ -1721,7 +1752,7 @@
         html += '<div>采集装置 <b>Lv' + site.level + "</b>" + (site.level >= S.MAX_LEVEL ? "（满级）" : "") + "　产率 <b>" + rate.toFixed(2) + "</b>/s　产物：" + (resKey ? resIcon(resKey) + resName(resKey) : "—") + "</div>";
         html += '<div class="dim">行星缓冲 <b>' + fmt(Math.floor(buf)) + " / " + fmt(Math.round(cap)) + "</b>（" + Math.round(buf / Math.max(1, cap) * 100) + '%，满则溢出浪费）</div>';
         html += '<div class="dim">远程提取：' + (logiWorker ? "已在舰队泊位派驻「星际物流」· " + esc(logiWorker.name) + " · 瞬时补偿 +" + compNow + "pp" : "需先在舰队泊位派驻「星际物流」岗") + "</div>";
-        const upParts = up ? Object.keys(up).map(k => up[k] + (k === "credits" ? "⛁" : " " + resName(k))) : [];
+        const upParts = up ? Object.keys(up).map(k => fmt(up[k]) + (k === "credits" ? "⛁" : " " + resName(k))) : [];
         const upAfford = up ? Object.keys(up).every(k => (state.res[k] || 0) >= up[k]) : false;
         html += '<div class="row"><button class="sm primary" data-act="site_collect:' + nodeId + ":" + bodyId + '"' + (atNode && buf > 0 ? "" : " disabled") + ">回收 " + resIconTxt(resKey) + fmt(Math.floor(buf)) + "</button>" +
           (up ? '<button class="sm" data-act="site_upgrade:' + nodeId + ":" + bodyId + '"' + (upAfford ? "" : " disabled") + ">升级 Lv" + (site.level + 1) + " · " + upParts.join(" +") + "</button>" : "")
@@ -1744,22 +1775,18 @@
             + (site.lastRenewFail ? '<span class="dim bad">上次自动续费失败：' + esc(site.lastRenewFail) + "</span>" : "")
             + "</div>";
         }
-        const arUnlocked = !(Engine.Tech && Engine.Tech.autoRenewUnlocked) || Engine.Tech.autoRenewUnlocked(state);
-        html += '<div class="row"><label class="dim"><input type="checkbox" class="site-auto" data-body="' + bodyId + '"'
-          + (sAr.enabled ? " checked" : "") + (arUnlocked || sAr.enabled ? "" : " disabled") + "> 到期自动续费</label>"
-          + '<input class="site-reserve" data-body="' + bodyId + '" type="number" min="0" step="100" value="' + (sAr.minIskReserve || 0) + '"'
-          + ' title="最低储备金：自动扣费后余额不得低于此值" style="width:96px">'
-          + '<span class="dim">最低储备 ⛁</span></div>';
-        if (!arUnlocked) html += '<div class="dim">自动续费需先研究科技「行星维护自动化」（planauto）；已开启的可在此关闭。</div>';
+        html += '<div class="dim">自动续费：' + (sAr.enabled ? "已开启" : "已关闭")
+          + ' · 最低储备 ' + fmt(sAr.minIskReserve || 0) + '⛁ · 在科技 → 研究协议中管理</div>';
       }
     }
-    // ★ 2026-12-04 星系采矿光环提示（仅采矿类天体）：派遣前先让玩家看到本星系有没有光环，
-    //   数值直接读 Ships.starMiningAuraOf，与结算同源。
+    // 星系采集光环提示：按当前天体对应的采矿/采气作业读取，与结算同源。
     if (body.kind === "belt" || body.kind === "gas" || body.kind === "moon") {
-      const au = (Data.Ships && Data.Ships.starMiningAuraOf) ? Data.Ships.starMiningAuraOf(state, nodeId) : null;
+      const operation = body.kind === "gas" ? "gas" : "mining";
+      const operationName = operation === "gas" ? "采气" : "采矿";
+      const au = (Data.Ships && Data.Ships.starMiningAuraOf) ? Data.Ships.starMiningAuraOf(state, nodeId, operation) : null;
       html += (au && au.bonus > 0)
-        ? '<div class="dim aura-hint">⚡ 本星系采矿光环：' + esc(au.ship.name) + " +" + Math.round(au.bonus * 100) + "%　采矿/采气 ×" + (1 + au.bonus).toFixed(2) + "</div>"
-        : '<div class="dim aura-hint">⚡ 本星系暂无采矿光环 —— 派一艘工业舰（驮星级 / 云津级 / 山海级）来，可给全星系采矿采气 +10%~20%</div>';
+        ? '<div class="dim aura-hint">⚡ 本星系' + operationName + '光环：' + esc(au.ship.name) + " +" + (Math.round(au.bonus * 1000) / 10) + "%　" + operationName + "产出 ×" + (1 + au.bonus).toFixed(3) + "</div>"
+        : '<div class="dim aura-hint">⚡ 本星系暂无' + operationName + '光环 —— 在成员页将工业指挥舰的光环切换为' + operationName + '并派驻到本星系。</div>';
     }
     // 采矿 / 采气 / 考古增强剂（2026-12-12）：槽状态全宇宙共用一份，浮层只放本天体相关的 2 槽。
     // 瓶只在对应活动在岗时才消耗（Booster.tick 按 activeCategories 判定），所以入口贴在派工旁边最合适。
@@ -1774,11 +1801,12 @@
         let oreSel = "";
         if ((body.kind === "belt" || body.kind === "moon" || body.kind === "gas") && body.abundance) {
           const isMoon = body.kind === "moon";
-          const valTxt = v => isMoon ? moonAbTxt(v) : "×" + v.toFixed(1);
-          const ores = Object.entries(body.abundance).filter(([, v]) => v > 0).sort((x, y) => y[1] - x[1]);
+          const valTxt = (ore, v) => isMoon ? moonAbTxt(v) : oreAbundanceTxt(ore, v);
+          const ores = Object.entries(body.abundance).filter(([, v]) => v > 0).sort((x, y) =>
+            oreAbundanceOf(y[0], y[1]) - oreAbundanceOf(x[0], x[1]));
           if (ores.length) oreSel = '<div class="row"><select id="body-ore" class="mbr-sel"><option value="">自动（最丰富 ' +
             resIconTxt(ores[0][0]) + resName(ores[0][0]) + "）</option>" +
-            ores.map(([o, v]) => '<option value="' + o + '">' + resIconTxt(o) + resName(o) + " " + valTxt(v) + "</option>").join("") +
+            ores.map(([o, v]) => '<option value="' + o + '">' + resIconTxt(o) + resName(o) + " " + valTxt(o, v) + "</option>").join("") +
             "</select></div>";
         }
         // 标签按天体显示对应技能 + 专精星数：残骸场全是考古等级，气云全是采气等级。
@@ -2028,9 +2056,10 @@
     const list = baseStockModules();
     const body = list.length
       ? list.map(m => {
-          const d = Data.Ships.baseModuleByType(m.type) || {};
+          const d = Data.Ships.moduleSpecOf(m) || {};
           const sel = baseStockPick === m.id ? " sel" : "";
-          const cnt = (state.base.modules.owned || []).filter(x => x.type === m.type).length;
+          // 计数按配方键（2 级舱段的 type 仍是 1 级类型，按 type 数会把整族一起算进来）
+          const cnt = (state.base.modules.owned || []).filter(x => Data.Ships.moduleKeyOf(x) === Data.Ships.moduleKeyOf(m)).length;
           return '<button class="bs-item' + sel + '" data-act="stockPick:' + esc(m.id) + '" data-module="' + esc(m.id) + '" data-type="' + esc(m.type) + '">'
             + '<span class="bs-ic" style="color:' + esc(d.color || "#79a9ff") + '">' + (d.icon || "▣") + '</span>'
             + '<span class="bs-tx"><b>' + esc(d.name || m.type) + '</b><small>⚡' + (d.energy || 0) + ' · 同类×' + cnt + '</small></span>'
@@ -2056,7 +2085,7 @@
     if (!slot || slot.core) { toast("唯一核心不可改装"); return false; }
     const m = state.base.modules.owned.find(x => x.id === moduleId);
     if (!m) { toast("模块不在库存中"); return false; }
-    const d = Data.Ships.baseModuleByType(m.type) || {};
+    const d = Data.Ships.moduleSpecOf(m) || {};
     const occupied = !!Engine.Base.moduleAt(state, slotId);
     const r = occupied
       ? Engine.Base.replaceModule(state, slotId, moduleId)
@@ -2064,7 +2093,7 @@
     if (!r.ok) { toast(r.err || "装配失败"); return false; }
     baseFocus = slotId;
     if (occupied) {
-      const oldName = (r.replaced && (Data.Ships.baseModuleByType(r.replaced.type) || {}).name) || "原舱段";
+      const oldName = (r.replaced && (Data.Ships.moduleSpecOf(r.replaced) || {}).name) || "原舱段";
       toast("已换上「" + (d.name || m.type) + "」·「" + oldName + "」退回舱段库");
     } else toast("已装配「" + (d.name || m.type) + "」");
     if (Persistence) Persistence.save(state); else Core.save(state);
@@ -2163,8 +2192,6 @@
     if (installed) {
       const instance = state.base.modules.owned.find(m => m.id === (state.base.modules.installed.find(x => x.slotId === slot.id) || {}).moduleId);
       html += '<div class="base-module-instance">模块编号 <code>' + esc(instance ? instance.id : "—") + '</code></div>';
-      // 2026-12-05 势力进化（按实例改造；库存里改造不生效）
-      if (instance) html += evolutionPanel(state, instance.id);
       // 驻舱（2026-11-01 技能体系）：一人一岗，驻舱只提供技能倍率，不产经验。
       html += stationPanel(state, slot);
       // 增强剂（新系统）：全局 16 槽 + 反应实验室制造，统一在舰基页「增强剂」面板装载/续瓶，此处仅提示生效数。
@@ -2213,42 +2240,9 @@
   };
   let habitatSkill = "combatLaser";   // 演训舱当前选中的技能（UI 态，不入存档）
 
-  // 舱段势力进化（2026-12-05）：三条互斥路线，研究院 6 种加经验 / 商社加速 / 矿业加产出。
-  // 只读引擎的 viewOf（门禁与成本同一真源），不在 UI 另写判据。
-  function evolutionPanel(st, moduleId) {
-    const ME = Engine.ModuleEvolution;
-    if (!ME || !ME.viewOf) return "";
-    const rows = ME.viewOf(st, moduleId);
-    if (!rows.length) return "";
-    const durText = sec => {
-      const s = Math.max(0, Math.round(sec || 0));
-      if (s >= 3600) return (s / 3600).toFixed(s % 3600 ? 1 : 0) + " 小时";
-      return Math.max(1, Math.round(s / 60)) + " 分";
-    };
-    const q = ((st.base.industry || {}).moduleQueue || []).find(x => x.kind === "evolution" && x.moduleId === moduleId);
-    let h = '<div class="mevo"><div class="mevo-head">势力进化 <small>一个舱段只能走一条路线</small></div>';
-    if (q) {
-      const qb = Data.ModuleEvolution.branchOf(q.branchId);
-      const elapsed = Math.max(0, Math.round((Date.now() - q.startedAt) / 1000));
-      h += '<div class="mevo-build">⚙ ' + esc(qb ? qb.name : "改造") + ' Lv.' + (q.targetLevel || 1)
-        + ' 施工中 · 已进行 ' + durText(elapsed) + ' / 计划 ' + durText(q.dur) + '（与造舱段共用队列）</div>';
-    }
-    for (const r of rows) {
-      const b = r.branch;
-      const fac = Data.Factions.factionById(b.factionId);
-      const nextSec = (b.steps[Math.max(0, r.level)] || {}).sec;
-      h += '<div class="mevo-card' + (r.active ? " active" : "") + '" style="--mevo:' + esc(b.color) + '">'
-        + '<div class="mevo-top"><b>' + esc(b.name) + '</b><span>' + esc(fac ? fac.name : "") + '</span><i>' + esc(b.tag) + '</i></div>'
-        + '<div class="mevo-eff">' + esc(r.effect) + (r.level ? " · 当前 Lv." + r.level : "") + '</div>'
-        + '<div class="mevo-detail">' + esc(b.detail) + '</div>'
-        + (r.costText ? '<div class="mevo-cost">下一级：' + esc(r.costText) + (nextSec ? ' · 施工 ' + durText(nextSec) : "") + '</div>' : "")
-        + '<button class="sm' + (r.canUpgrade ? "" : " ghost") + '" type="button" data-act="moduleEvo:' + esc(moduleId) + ':' + esc(r.id) + '"'
-        + (r.canUpgrade ? "" : " disabled title=\"" + esc(r.why) + "\"") + '>' + esc(r.why) + '</button>'
-        + (r.active ? '<button class="sm ghost" type="button" data-act="moduleEvoBack:' + esc(moduleId) + '">回退到 Lv.0（不返还资源 · 图纸保留）</button>' : "")
-        + '</div>';
-    }
-    return h + '</div>';
-  }
+  // 2026-12-12：原「势力进化」面板（三条路线的就地三级改造 + 回退按钮）已删除。
+  // 三条加成（研习 +15% / 速炼 ×0.95 / 富矿 +8%）现为 Ships.MODULE_TIER2 的 8 种
+  // 2 级舱段，在总装船坞制造、装到格位即生效，因此在舱段详情里不再有任何专属面板。
 
   // 舰队泊位双岗位面板（2026-12-07 用户定案）：星际物流 / 维修整备各一人，互不占位。
   // 两个岗位按各自技能涨经验（补偿与燃料折减都靠等级），其余舱段仍走 stationPanel 的一人一岗。
@@ -2284,8 +2278,8 @@
     });
     const comp = L ? L.compensationOf(st) : 0;
     const save = R ? R.fuelSaveOf(st) : 0;
-    h += '<div class="dim base-station-tip">星际物流：解锁远程提取 · 瞬时补偿 +' + comp + 'pp（每级驾驶 +'
-      + (L ? L.COMP_PER_LEVEL : 1) + 'pp，软顶 ' + (L ? L.COMP_CAP : 40) + 'pp），撤员即失效。'
+    h += '<div class="dim base-station-tip">星际物流：解锁远程提取 · 瞬时补偿 +' + comp + '%（每级驾驶 +'
+      + (L ? L.COMP_PER_LEVEL : 1) + '%，软顶 ' + (L ? L.COMP_CAP : 40) + '%），撤员即失效。'
       + '<br>维修整备：修船时长 ÷(1+制造Lv×0.02) · 四类油耗（战斗/死亡空间/考古/跃迁）均 −' + (save * 100).toFixed(1)
       + '%（制造 L100 封顶 −30%）。</div>';
     return h + '</div>';
@@ -2323,6 +2317,20 @@
     }
     h += '</div>';
     if (isCmd) h += '<div class="dim base-station-tip">指挥官坐镇基地、不参战：全队命中 +指挥值×2、伤害 +(指挥值×1%)。</div>';
+    // ★ 12-13 空间站核心（宇宙奇珍）：该类型舱段吃到核心加成时明说。
+    //   唯一出口 Engine.Cores.effTextOf（内部走 stationEffMult），UI 不另算系数；
+    //   非四条产线 / 未持有时返回空串，自动不显示。
+    if (Engine.Cores && Engine.Cores.effTextOf) {
+      const coreLine = Engine.Cores.effTextOf(st, t);
+      if (coreLine) h += '<div class="dim base-station-tip">✦ ' + esc(coreLine) + '</div>';
+    }
+    // ★ 12-13 B 组排队深度奇珍：该类舱段对应产线的排队位加成，同样只在持有时显示。
+    //   ⚠️ 传的是**队列类型**（t 在这里已是队列类型：smelt/manufacture/equip/booster），
+    //   与 A 组的舱段类型同值但语义不同，勿混。
+    if (Engine.Cores && Engine.Cores.queueTextOf) {
+      const qLine = Engine.Cores.queueTextOf(st, t);
+      if (qLine) h += '<div class="dim base-station-tip">✦ ' + esc(qLine) + '</div>';
+    }
     if (isTrain) {
       h += '<div class="dim base-station-tip">全游戏唯一「不产出也涨经验」的通道，代价是占一个人力。</div>';
       h += '<div class="base-station-skills">' + SKILL_KEYS.map(k =>
@@ -2389,7 +2397,13 @@
       html += '</div>' + baseStockPanel() + '<div class="base-stage-foot"><span class="base-stage-foot-left"><b>核心在线</b><em>模块 ' + installedCount + ' / ' + state.base.modules.owned.length + '</em>' + powerChip + '</span><span>工业槽位 ' + (state.base.industry.smeltQueue.length + state.base.industry.manufactureQueue.length + state.base.industry.inventQueue.length + (state.base.industry.buildQueue || []).length + (state.base.industry.equipQueue || []).length) + ' / ' + (plan.smelt + plan.manufacture + plan.invent + plan.equip) + '</span><span>成员 ' + state.members.length + ' / 20</span></div></div>';
     }
     html += '</div>';
-    html += '<div class="base-queue-note"><span>新排产效率</span><b>精炼 ' + smelt.count + '/' + plan.smelt + ' · 耗时 -' + Math.round((1 - smeltMult) * 100) + '%</b><b>制造 ' + manufacture.count + '/' + plan.manufacture + ' · 耗时 -' + Math.round((1 - manufactureMult) * 100) + '%</b><b>发明 ' + invent.count + '/' + plan.invent + ' · 耗时 -' + Math.round((1 - inventMult) * 100) + '%</b><b>制造车间 ' + (state.base.industry.equipQueue || []).length + '/' + plan.equip + ' · 耗时 -' + Math.round((1 - Engine.Base.queueDurationMultiplier(state, "equip")) * 100) + '%</b><small>模块布局在排产时确定，本批次按已锁定耗时运行。</small></div>';
+    // ★ 2026-12-13：槽位分母改走 Base.queueCap（原来直接用 plan 值 ⇒ 装了同类舱段 / 拿到 B 组
+    //   排队奇珍之后，这里仍显示本体基础位，玩家看不到 +2 生效）。invent 维持 plan（科研不配奇珍）。
+    const capOfQ = function (t) {
+      const B2 = Engine.Base;
+      return (B2 && B2.queueCap) ? B2.queueCap(state, t) : (plan[t] || 0);
+    };
+    html += '<div class="base-queue-note"><span>新排产效率</span><b>精炼 ' + smelt.count + '/' + capOfQ("smelt") + ' · 耗时 -' + Math.round((1 - smeltMult) * 100) + '%</b><b>制造 ' + manufacture.count + '/' + capOfQ("manufacture") + ' · 耗时 -' + Math.round((1 - manufactureMult) * 100) + '%</b><b>发明 ' + invent.count + '/' + plan.invent + ' · 耗时 -' + Math.round((1 - inventMult) * 100) + '%</b><b>制造车间 ' + (state.base.industry.equipQueue || []).length + '/' + capOfQ("equip") + ' · 耗时 -' + Math.round((1 - Engine.Base.queueDurationMultiplier(state, "equip")) * 100) + '%</b><small>模块布局在排产时确定，本批次按已锁定耗时运行。</small></div>';
     // 工业三队列（精炼 / 制造 / 发明 / 造船）已迁入「舱段工作台」：点击舰基页对应舱段卡片打开。
     // 2026-12-12：原先这里还有一段「统一在舱段工作台操作」的说明条（109px）。它是一次性教学文案，
     // 入口本身就在甲板卡片上，常驻等于永久噪音 —— 按用户决策删除。
@@ -2403,7 +2417,7 @@
     const logiComp = Engine.Logistics ? Engine.Logistics.compensationOf(state) : 0;
     if (logiWorker) {
       html += '<div class="panel"><div class="row"><b>物流调度</b>' +
-        '<span class="tag">瞬时补偿 +' + logiComp.toFixed(0) + 'pp / 软顶 ' + Engine.Logistics.COMP_CAP + '</span>' +
+        '<span class="tag">瞬时补偿 +' + logiComp.toFixed(0) + '% / 软顶 ' + Engine.Logistics.COMP_CAP + '%</span>' +
         '<span class="tag good">值班 ' + esc(logiWorker.name) + '</span></div>' +
         '<div class="dim">远程提取 / 远程采矿效率 = clamp(100% − 20%×跳数 + 补偿, 0%, 100%)。' +
         '行星缓冲不再自动入仓：需舰基在该星系全额回收，或由值班物流岗远程提取（按效率折算）。</div></div>';
@@ -2948,13 +2962,19 @@
         + (goalsHtml ? '<div class="mc-section-head"><span>人生目的</span><small>PERSONAL DIRECTIVES</small></div><div class="goal-strip">' + goalsHtml + '</div>' : '')
         + (milestonesHtml ? '<div class="ms-strip">' + milestonesHtml + '</div>' : '');
       if (!m.destroyed) {
+        html += '<div class="row" style="margin-top:6px;flex-wrap:wrap;gap:4px">';
+        if (ship && ship.industrialClass && ship.industrialClass.indexOf("command_") === 0) {
+          const auraMode = m.industrialAuraMode === "gas" ? "gas" : "mining";
+          html += '<button class="sm ghost" data-act="industrialAura:' + m.id + '" title="切换这艘工业指挥舰的星系光环">'
+            + '当前' + (auraMode === "gas" ? "采气" : "采矿") + '光环 · 切换为' + (auraMode === "gas" ? "采矿" : "采气") + '</button>';
+        }
         html += m.assignment
           ? '<button class="sm ghost" data-act="recall:' + m.id + '">召回</button>'
-          : '<div class="row" style="margin-top:6px;flex-wrap:wrap;gap:4px">'
-            + '<button class="sm" data-act="dispatch:' + m.id + ':mine">采矿</button>'
+          : '<button class="sm" data-act="dispatch:' + m.id + ':mine">采矿</button>'
             + '<button class="sm" data-act="dispatch:' + m.id + ':combat">战斗</button>'
             + '<button class="sm" data-act="station:train:' + m.id + '">演训</button>'
-            + '<button class="sm" data-act="dockput:' + m.id + ':logistics">驻物流岗</button></div>';
+            + '<button class="sm" data-act="dockput:' + m.id + ':logistics">驻物流岗</button>';
+        html += '</div>';
       }
       html += "</div>";
     }
@@ -3053,6 +3073,25 @@
       const n = Number(v) || 0;
       return (Math.round(n * Math.pow(10, d)) / Math.pow(10, d)).toString();
     };
+    // 货柜尺寸（c.cargoMix 来自 Engine.Cargo.cargoMixOf，与结算同一张表）：
+    //   单元格只放尺寸字母（窄屏不能塞完整比例），完整比例放表下说明行。
+    const mixText = function (mix) {
+      if (!mix || !mix.sizes || !mix.sizes.length) return "—";
+      return mix.sizes.map(function (s) { return s.size + " " + Math.round((Number(s.weight) || 0) * 100) + "%"; }).join(" + ");
+    };
+    // ★ 12-12 掉落预览可点（照 1 代 combat-render.js:1263-1278 的 `.drop-row[data-drop-id]` → 物品卡）：
+    //   预览的每一项都是真实物资，玩家必须能点开看「这是什么、拿去干什么、货柜里有什么」。
+    //   点击走 document 级委托（见 handle 注册处），卡片走 openWhDetail —— 全仓唯一物品卡出口。
+    const itemLink = function (inner, key) {
+      if (!key) return inner;
+      return '<b class="rdp-link" data-item="' + esc(key) + '">' + inner + '</b>';
+    };
+    // 概率格可点：概率为 0 / 无该通道时保持纯文本（不给「点了没反应」的假链接）。
+    const pctLink = function (v, key) {
+      const s = pct(v);
+      if (v == null || !(Number(v) > 0)) return s;
+      return itemLink(s, key);
+    };
     if (!pv || !pv.valid) {
       body = '<div class="rdp-note warn">⚠ 本据点没有可预览的掉落表（' + esc(pv ? (pv.reason || "unknown") : "engine-missing") + '）。</div>';
       return '<details class="raid-drop-preview">' + head + body + '</details>';
@@ -3068,7 +3107,7 @@
       } else {
         const k = pv.perRound.kills;
         body += '<tr><td>星币</td><td><b>' + fmt(pv.perRound.credits) + '</b></td></tr>'
-          + '<tr><td>' + esc(resName(pv.tacticKey)) + '</td><td><b>' + num(pv.perRound.tacticQty, 1) + '</b> 件</td></tr>'
+          + '<tr><td>' + itemLink(esc(resName(pv.tacticKey)), pv.tacticKey) + '</td><td><b>' + num(pv.perRound.tacticQty, 1) + '</b> 件</td></tr>'
           + '<tr><td class="rdp-sub-cell" colspan="2">按 ' + num(k.normal, 1) + ' 艘普通 · ' + num(k.elite, 1) +
           ' 艘精英 · 1 艘首领折算</td></tr>';
       }
@@ -3081,26 +3120,71 @@
       for (const c of pv.channels) {
         body += '<tr' + (c.kind === "boss" ? ' class="rdp-boss"' : '') + '><td>' + esc(c.label) + '</td>'
           + '<td>' + fmt(c.credits) + '</td>'
-          + '<td>' + num(c.tactic, 2) + ' 件</td></tr>';
+          + '<td>' + (Number(c.tactic) > 0 ? itemLink(num(c.tactic, 2) + ' 件', pv.tacticKey) : num(c.tactic, 2) + ' 件') + '</td></tr>';
       }
       body += '</tbody></table>';
 
       body += '<div class="rdp-group-title">逐杀稀有掉落（每次击杀该类型敌舰的期望）</div>'
         + '<table class="rdp-table"><thead><tr><th>敌舰</th><th>潜能芯片</th><th>加密数据</th><th>静默蓝图</th><th>货柜</th><th>副本密钥</th></tr></thead><tbody>';
       for (const c of pv.channels) {
+        // 货柜：尺寸字母本身就是链接（每个尺寸一张卡，1 代按尺寸分行、各自可点）
+        let cargoCell = pct(c.cargo);
+        if (c.cargoMix && c.cargoMix.sizes && c.cargoMix.sizes.length) {
+          cargoCell += '<span class="rdp-mix">' + c.cargoMix.sizes.map(function (s) {
+            return itemLink(esc(s.size), "cargo_" + s.size);
+          }).join("/") + '</span>';
+        }
         body += '<tr' + (c.kind === "boss" ? ' class="rdp-boss"' : '') + '><td>' + esc(c.label) + '</td>'
-          + '<td>' + pct(c.chip) + '</td>'
-          + '<td>' + pct(c.enc) + '</td>'
+          + '<td>' + pctLink(c.chip, "chip_unknown") + '</td>'
+          + '<td>' + pctLink(c.enc, pv.enc && pv.enc.key) + '</td>'
           + '<td>' + pct(c.bp) + '</td>'
-          + '<td>' + pct(c.cargo) + '</td>'
-          + '<td>' + pct(c.ticket) + '</td></tr>';
+          + '<td>' + cargoCell + '</td>'
+          + '<td>' + pctLink(c.ticket, pv.ticket && pv.ticket.key) + '</td></tr>';
       }
       body += '</tbody></table>';
+      // ★ 12-12：货柜尺寸构成。掉率只看 kind，**尺寸看敌舰船级**（1 代 ENEMY_CARGO_CLASS 按模板 key 查），
+      //   两者正交；只显示掉率会让玩家完全看不出「本档掉多大」，故在表下一行列出。
+      const mixes = [];
+      for (const c of pv.channels) {
+        if (c.cargoMix) mixes.push(esc(c.label) + " " + mixText(c.cargoMix));
+      }
+      if (mixes.length) body += '<div class="rdp-dim">货柜尺寸：' + mixes.join(" · ") + '</div>';
       const meta = [];
-      if (pv.enc && pv.enc.key) meta.push("加密数据：<b>" + esc(resName(pv.enc.key)) + "</b>");
-      if (pv.bp) meta.push("静默蓝图：本安等装备池随机一件");
-      if (pv.ticket && pv.ticket.name) meta.push("副本密钥：<b>" + esc(pv.ticket.name) + "</b>");
+      if (pv.enc && pv.enc.key) meta.push("加密数据：" + itemLink('<b>' + esc(resName(pv.enc.key)) + '</b>', pv.enc.key));
+      // 静默蓝图是「一池多件随机」——总概率在表格里，池子在这里摊开（1 代 signatureDrop 同款）
+      if (pv.bpPool && pv.bpPool.length) {
+        body += '<div class="rdp-dim">静默蓝图池（' + pv.bpPool.length + ' 件 · 点名称看成品）：'
+          + pv.bpPool.map(function (b) { return itemLink(esc(b.name), "blueprint:" + b.id); }).join(" / ")
+          + '</div>';
+      }
+      if (pv.ticket && pv.ticket.name) meta.push("副本密钥：" + itemLink('<b>' + esc(pv.ticket.name) + '</b>', pv.ticket.key));
       if (meta.length) body += '<div class="rdp-dim">' + meta.join(" · ") + '</div>';
+      // ★ 12-12：另两条「只吃精英/首领」的通道（1 代 gearDrops 生产许可、外环 specialDrops 暗质晶核），
+      //   逐杀表那 6 列放不下，单列一组 —— 名字可点开物品卡（照 1 代 drop-row 交互）。
+      const extra = [];
+      if (pv.lic && pv.lic.key) extra.push({ key: pv.lic.key, name: resName(pv.lic.key), e: pv.lic.elite, b: pv.lic.boss });
+      if (pv.morph && pv.morph.key) extra.push({ key: pv.morph.key, name: resName(pv.morph.key), e: pv.morph.elite, b: pv.morph.boss });
+      // ★ 12-13 空间站核心（宇宙奇珍）：全游戏唯一 —— 已持有时不给概率，直接标「已持有」，
+      //   否则玩家会以为还能再刷一枚（真掉落里 cosmicCoreDropOf 已锁死）。
+      if (pv.cosmic && pv.cosmic.key) extra.push({ key: pv.cosmic.key, name: resName(pv.cosmic.key), e: pv.cosmic.elite, b: pv.cosmic.boss, owned: pv.cosmic.owned, cosmic: true });
+      // ★ 12-13 B 组排队深度奇珍（band1-3，同 band 可能多枚）：唯一性锁定同 A 组。
+      if (pv.qcore && pv.qcore.length) {
+        for (const q of pv.qcore) {
+          if (q && q.key) extra.push({ key: q.key, name: resName(q.key), e: q.elite, b: q.boss, owned: q.owned, cosmic: true });
+        }
+      }
+      if (extra.length) {
+        body += '<div class="rdp-group-title">其它掉落（每艘精英 / 首领各掷一次）</div>'
+          + '<table class="rdp-table"><thead><tr><th>物品</th><th>精英</th><th>首领</th></tr></thead><tbody>';
+        for (const x of extra) {
+          body += '<tr><td>' + itemLink(esc(x.name), x.key) + (x.cosmic ? ' <i class="rdp-no">唯一</i>' : '') + '</td>'
+            + (x.owned
+              ? '<td colspan="2"><b>已持有</b> · 不再掉落</td>'
+              : '<td>' + pct(x.e) + '</td><td>' + pct(x.b) + '</td>')
+            + '</tr>';
+        }
+        body += '</tbody></table>';
+      }
       body += '<div class="rdp-note">货柜基础掉率可被「打捞臂」放大，上限 50%。'
         + (pv.elite ? '精英难度：<b>全部掉落通道 + 星币 + 战术材料均 ×' + num(pv.dropMult, 2) + '</b>（1 代 getEliteDropMult 同口径），表内数值已含该倍率。' : '')
         + '安等 band' + pv.band + (pv.enc ? '' : '：本安等不掉加密数据') + '。</div>';
@@ -3323,8 +3407,8 @@
   // ---------- 科技树（引擎 Engine.Tech，数据 Data.Tech）----------
   // 布局 / 连线 / 状态判定整套照搬 1 代研究树（EVE-IDLE js/ui/shell-render.js:3324 RT_LAYOUT、
   // 3339 buildResearchTreeModel、3615 renderResearchNodeHtml、3635 renderResearchTree）。
-  // 只有两处不同：① 列 = 分类（1 代 = 时代 era）；② 没有科研工时货币与队列 ——
-  // 顶部只保留「进行中」一条，状态集合去掉 queued（本作单线：一个项目研究完才能开下一个）。
+  // 只有两处不同：① 列 = 分类（1 代 = 时代 era）；② 研究队列独立显示在树下方，
+  // 节点本身只标记当前研究项；研究完成后自动衔接队首。
   // ⚠️ 别把「方块里的三行」改成卡片：1 代的方块就是 name / 状态行 / 效果行 + 等级 pip 四层。
   const RT = { COL_X0: 20, COL_W: 252, BOX_W: 198, BOX_H: 80, TOP: 92, ROW_H: 112, PAD_B: 30,
                PACK_GAP: 34, PACK_HEAD_H: 34 };   // PACK_* = 分区（多棵科技树）之间的间距与区标题条高度
@@ -3343,23 +3427,25 @@
     return p(d.getHours()) + ":" + p(d.getMinutes());
   }
 
-  // 只读模型：**一条功能线** → { line, nodes(带 x/y), edges, cols, width, height }，不写 state
+  // 只读模型：一条功能线（战斗内可再按三棵子树筛选）→ { line, nodes(带 x/y), edges, cols, width, height }，不写 state
   // 2026-12-04 用户拍板：科技页由「一张画布堆两棵树」改成「功能线标签页」。
   //   · 每条线内部**按前置深度分层**（列号 = tier），与 1 代按 era 分列同构：
   //     era0 在最左、前置从左流向右，1 代 shell-render.js 的列序也是这个流向。
   //   · 跨线前置（如 作战理论 ← 系统工程）不在本线画连线 —— 画了会从画布外飞进来；
   //     详情面板照旧逐条列出前置与当前等级。
   //   · 手机端不用这套坐标（见 rtFlowHtml），这里算出来只服务 PC。
-  let techLineKey = "combat";      // 当前标签页（模块级：重绘后保留）
+  let techLineKey = "foundation";  // 初次进入先显示可研究的基础科技；切换后重绘保留
+  let techTreeKey = "attack";      // 「战斗」分类内的三棵子树
   let rtNarrowBound = false;
 
   function rtIsNarrow() { return typeof window !== "undefined" && window.innerWidth <= 720; }
 
-  function techLineModel(key) {
+  function techLineModel(key, treeKey) {
     const T = Data.Tech;
     const line = (T && T.lineDef) ? T.lineDef(key) : null;
     const views = Engine.Tech.list(state, Date.now())
-      .filter(v => ((T && T.lineOf) ? T.lineOf(v.node) : "combat") === key);
+      .filter(v => ((T && T.lineOf) ? T.lineOf(v.node) : "combat") === key)
+      .filter(v => key !== "combat" || !treeKey || !T || !T.combatTreeKeysOf || T.combatTreeKeysOf(v.node).indexOf(treeKey) >= 0);
     const memo = {};
     // 先算出每条节点的原始深度，再**压缩空层**：
     //   跨线前置会把某些节点顶到 tier 1，若本线没有 tier 0 的根，第一列就空了。
@@ -3375,7 +3461,10 @@
     rawTiers.forEach((t, i) => { tierMap[t] = i; });
     let maxTier = 0;
     for (const v of views) {
-      const tv = tierMap[v.rawTier] || 0;
+      const explicitLayer = Number(v.node && v.node.treeLayer);
+      const tv = Number.isInteger(explicitLayer) && explicitLayer > 0
+        ? explicitLayer - 1
+        : (tierMap[v.rawTier] || 0);
       v.tier = tv;
       if (tv > maxTier) maxTier = tv;
     }
@@ -3383,10 +3472,27 @@
     const nodes = [];
     const byId = {};
     const rowCursor = {};
+    const occupiedRows = {};
+    const assignedRows = {};
+    // 预占显式行号，再给其他节点分配首个空位，避免数据顺序覆盖手工避让的位置。
+    for (const v of views) {
+      const row = Number(v.node && v.node.treeRow);
+      if (!Number.isInteger(row) || row < 0) continue;
+      const ci = v.tier;
+      occupiedRows[ci] = occupiedRows[ci] || {};
+      occupiedRows[ci][row] = true;
+      assignedRows[v.id] = row;
+    }
     for (const v of views) {
       const ci = v.tier;
-      const row = rowCursor[ci] || 0;
-      rowCursor[ci] = row + 1;
+      let row = assignedRows[v.id];
+      if (row == null) {
+        const used = occupiedRows[ci] || (occupiedRows[ci] = {});
+        row = 0;
+        while (used[row]) row += 1;
+        used[row] = true;
+      }
+      rowCursor[ci] = Math.max(rowCursor[ci] || 0, row + 1);
       v.col = ci;
       v.row = row;
       v.x = RT.COL_X0 + ci * RT.COL_W + (RT.COL_W - RT.BOX_W) / 2;
@@ -3438,7 +3544,7 @@
     };
   }
 
-  // 标签页：一条线一个按钮，右侧带「已完成 / 总数」。循环研究单独一格（∞）。
+  // 标签页：一条线一个按钮，右侧带「满级节点 / 总节点数」。循环研究单独一格（∞）。
   function rtTabsHtml() {
     const T = Data.Tech;
     const lines = (T && T.LINES) ? T.LINES : [];
@@ -3456,16 +3562,44 @@
     for (const l of lines) {
       const st = all[l.key] || { n: 0, done: 0 };
       const on = l.key === techLineKey;
-      h += '<button class="rt-tab' + (on ? " on" : "") + '" type="button" role="tab" aria-selected="' + (on ? "true" : "false") +
-        '" data-act="techTab:' + esc(l.key) + '" style="--rt-tab-c:' + l.color + '">' +
+      const access = Engine.Tech.lineUnlockState ? Engine.Tech.lineUnlockState(state, l.key) : { unlocked: true, reason: "" };
+      const locked = !access.unlocked;
+      h += '<button class="rt-tab' + (on ? " on" : "") + (locked ? " rt-tab--locked" : "") + '" type="button" role="tab" aria-selected="' + (on ? "true" : "false") +
+        '" data-act="techTab:' + esc(l.key) + '" style="--rt-tab-c:' + l.color + '"' + (locked ? ' title="' + esc(access.reason) + '"' : "") + '>' +
         esc(l.label) +
-        '<span class="rt-tab-n">' + st.done + "/" + st.n + "</span></button>";
+        '<span class="rt-tab-n" title="已满级节点 / 总节点数">' + (locked ? "锁定" : "满级 " + st.done + "/" + st.n) + "</span></button>";
     }
     const cycOn = techLineKey === "cycle";
     h += '<button class="rt-tab rt-tab--cycle' + (cycOn ? " on" : "") + '" type="button" role="tab" aria-selected="' + (cycOn ? "true" : "false") +
       '" data-act="techTab:cycle">循环<span class="rt-tab-n">∞ ' + cycLv + "</span></button>";
     h += "</div>";
     return h;
+  }
+
+  // 战斗分类只占一个顶栏入口，内部三个子树独立切换；收益与掉落作为攻击树中的侧支。
+  function rtCombatTreesHtml() {
+    const T = Data.Tech;
+    const trees = (T && T.COMBAT_TREES) || [];
+    if (!trees.length) return "";
+    const counts = {};
+    for (const tr of trees) counts[tr.key] = { n: 0, done: 0 };
+    for (const v of Engine.Tech.list(state, Date.now())) {
+      if (!T.combatTreeKeysOf || T.lineOf(v.node) !== "combat") continue;
+      for (const k of T.combatTreeKeysOf(v.node)) {
+        if (!counts[k]) continue;
+        counts[k].n += 1;
+        if (v.status === "completed") counts[k].done += 1;
+      }
+    }
+    let h = '<div class="rt-tabs rt-subtabs" role="tablist" aria-label="战斗科技子树">';
+    for (const tr of trees) {
+      const st = counts[tr.key] || { n: 0, done: 0 };
+      const on = tr.key === techTreeKey;
+      h += '<button class="rt-tab' + (on ? " on" : "") + '" type="button" role="tab" aria-selected="' + (on ? "true" : "false") +
+        '" data-act="techTreeTab:' + esc(tr.key) + '" style="--rt-tab-c:' + tr.color + '" title="' + esc(tr.desc) + '">' +
+        esc(tr.label) + '<span class="rt-tab-n" title="已满级节点 / 总节点数">' + st.done + "/" + st.n + "</span></button>";
+    }
+    return h + "</div>";
   }
 
   // 手机 / 窄屏：单列纵排。不画贝塞尔（竖排画线会绕成一团），
@@ -3489,6 +3623,7 @@
   function rtNodeHtml(v, flow) {
     let cls = "rt-node rt-node--" + v.status;
     if (v.isSingle) cls += " rt-node--single";
+    if (v.maxLevel > 5) cls += " rt-node--many-levels";
     if (flow) cls += " rt-node--flow";
     const badge = v.isSingle ? '<span class="rt-badge rt-badge--single">单级</span>' : "";
     const flag = v.status === "active" ? '<span class="rt-flag rt-flag--active">研究中</span>' : "";
@@ -3565,15 +3700,17 @@
     const secText = hasKeep
       ? fmtSpan(v.needSec) + "（已保留 " + keepPct + "%，原本 " + fmtSpan(v.sec) + "）"
       : fmtSpan(v.sec);
+    const layerTimeText = "第" + (n.researchLayer || 1) + "层 ×" + (n.researchTimeMultiplier || 1);
 
     let actions;
     if (v.status === "completed") {
       actions = '<div class="rt-d-row">该科技已全部完成</div>';
     } else if (v.status === "active") {
+      const queueButton = techQueueButtonHtml(n.id, v.maxLevel);
       actions = '<div class="rt-d-row">研究中 · 剩余 ' + fmtSpan(v.remainSec) + "（" + fmtClock(state.tech.active.endsAt) + " 完成）</div>" +
         '<div class="rt-d-note">取消后<strong>不退还</strong>已花的 ' + v.cost + " 星币，但会保留当前 " +
         Math.round(v.progress * 100) + "% 的进度，下次接着研究。</div>" +
-        '<div class="rt-d-actions"><button class="btn" type="button" data-act="techCancel:' + esc(n.id) + '">取消研究</button></div>';
+        '<div class="rt-d-actions"><button class="btn" type="button" data-act="techCancel:' + esc(n.id) + '">取消研究</button>' + queueButton + '</div>';
     } else {
       actions = (hasKeep
         ? '<div class="rt-d-note">已保留 ' + keepPct + "% 进度：这次只需再花 " + fmtSpan(v.needSec) +
@@ -3581,8 +3718,7 @@
         : "") +
         '<div class="rt-d-actions"><button class="btn primary"' + (v.canStart ? "" : " disabled") +
         ' data-act="techStart:' + esc(n.id) + '">' + (v.canStart ? (hasKeep ? "继续研究" : "开始研究") : esc(v.reason)) + "</button>" +
-        '<button class="btn"' + (canQueueTech(n.id, v.targetLevel) ? "" : " disabled") +
-        ' data-act="techQAdd:' + esc(n.id) + '" title="自动补齐前置并排队">加入队列</button></div>';
+        techQueueButtonHtml(n.id, v.maxLevel, "缺少前置时会自动补齐") + '</div>';
     }
 
     // 1 代同款提示：前置没好也能排队，点下去会把这一串前置一起补上。
@@ -3605,7 +3741,7 @@
         '<div class="rt-d-lab">下一等级</div>' +
         '<div class="rt-d-row">' + esc(v.status === "completed"
           ? "—"
-          : "Lv" + v.targetLevel + " ｜ 研究时间 " + secText + " ｜ 花费 " + v.cost + " 星币") + "</div>" +
+          : "Lv" + v.targetLevel + " ｜ 研究时间 " + secText + "（" + layerTimeText + "）｜ 花费 " + v.cost + " 星币") + "</div>" +
         '<div class="rt-d-lab">前置需求</div>' + prereq +
         actions + cascadeHint +
       "</div>";
@@ -3627,10 +3763,12 @@
 
     let actions;
     if (v.status === "active") {
+      const queueButton = techQueueButtonHtml(id, v.maxLevel);
       actions = '<div class="rt-d-row">研究中 · 剩余 ' + fmtSpan(v.remainSec) + "（" + fmtClock(state.tech.active.endsAt) + " 完成）</div>" +
         '<div class="rt-d-note">取消后<strong>不退还</strong>已花的 ' + v.cost + " 星币，但会保留当前 " +
         Math.round(v.progress * 100) + "% 的进度，下次接着研究。</div>" +
-        '<div class="rt-d-actions"><button class="btn" type="button" data-act="' + techActId("techCancel", id) + '">取消研究</button></div>';
+        '<div class="rt-d-actions"><button class="btn" type="button" data-act="' + techActId("techCancel", id) + '">取消研究</button>' +
+        queueButton + '</div>';
     } else {
       actions = (hasKeep
         ? '<div class="rt-d-note">已保留 ' + keepPct + "% 进度：这次只需再花 " + fmtSpan(v.needSec) +
@@ -3638,8 +3776,7 @@
         : "") +
         '<div class="rt-d-actions"><button class="btn primary"' + (v.canStart ? "" : " disabled") +
         ' data-act="' + techActId("techStart", id) + '">' + (v.canStart ? (hasKeep ? "继续研究" : "开始研究") : esc(v.reason)) + "</button>" +
-        '<button class="btn"' + (canQueueTech(id, v.targetLevel) ? "" : " disabled") +
-        ' data-act="' + techActId("techQAdd", id) + '">加入队列</button></div>';
+        techQueueButtonHtml(id, v.maxLevel) + '</div>';
     }
 
     return '<div class="rt-modal-backdrop" data-act="techClose"></div>' +
@@ -3708,16 +3845,28 @@
     return cmd + ":" + id;
   }
 
-  // 能否入队：队列未满 + 目标等级未在队列中。用引擎投影等级判下一级，
-  // 前置是否满足交给引擎 enqueue 再判一次（这里只管按钮是否可点，不重复实现规则）。
+  // 能否入队：目标等级必须在投影等级之后，且不能重复排同一级。
+  // 队列容量和前置级联交给引擎处理；满队列时仍可点击，沿用 1 代部分入队反馈。
   function canQueueTech(id, targetLevel) {
     const T = Engine.Tech;
     if (!T || !T.queueView) return false;
-    // 不看队列容量：1 代按钮在满队列时仍可点，由级联入队先补能补的、再提示「已满未排后续」。
     const lv = T.levelOfProjected ? T.levelOfProjected(state, id) : 0;
     const want = isFinite(targetLevel) ? targetLevel : lv + 1;
     if (want <= lv) return false;
     return state.tech.queue.indexOf(T.formatStepKey(id, want)) < 0;
+  }
+
+  // 续排目标 = 已完成 / 正在研究 / 已排队等级的最高值 + 1（1 代同口径）。
+  // 同一科技可逐级连续加入队列，直到满级；跨科技前置由 enqueueCascade 自动补齐。
+  function techQueueButtonHtml(id, maxLevel, title) {
+    const T = Engine.Tech;
+    if (!T || !T.levelOfProjected) return "";
+    const targetLevel = (Number(T.levelOfProjected(state, id)) || 0) + 1;
+    if (targetLevel > maxLevel) return "";
+    const disabled = canQueueTech(id, targetLevel) ? "" : " disabled";
+    const tip = title || "当前研究和已排等级完成后自动接续";
+    return '<button class="btn"' + disabled + ' data-act="' + techActId("techQAdd", id) + ':' + targetLevel +
+      '" title="' + esc(tip) + '">将 Lv' + targetLevel + ' 加入队列</button>';
   }
 
   // 研究队列列表（2026-12-05，照 1 代 pendingQueue + 生产队列拖拽）：
@@ -3922,31 +4071,40 @@
 
     // 功能线标签页（2026-12-04）：一条线一个 tab，循环研究单独一格
     html += rtTabsHtml();
+    if (techLineKey === "combat" && (!Tech.lineUnlockState || Tech.lineUnlockState(state, "combat").unlocked))
+      html += rtCombatTreesHtml();
 
     if (techLineKey === "cycle") {
       html += cyclePanelHtml();
     } else {
-      const m = techLineModel(techLineKey);
-      if (!m.nodes.length) {
-        html += '<div class="panel dim">这条线还没有节点。</div>';
-      } else if (rtIsNarrow()) {
-        // 手机 / 窄屏：单列纵排（不画连线，前置写在卡里）
-        html += '<div class="rt-flow-wrap">' + rtFlowHtml(m) + "</div>";
-        html += '<div class="rt-legend">' +
-          '<span class="rt-lg rt-lg--available">可研究</span>' +
-          '<span class="rt-lg rt-lg--active">研究中</span>' +
-          '<span class="rt-lg rt-lg--completed">已完成</span>' +
-          '<span class="rt-lg rt-lg--locked">前置未满足</span>' +
-          "</div>";
+      const access = Tech.lineUnlockState ? Tech.lineUnlockState(state, techLineKey) : { unlocked: true, reason: "" };
+      if (!access.unlocked) {
+        const line = Data.Tech && Data.Tech.lineDef ? Data.Tech.lineDef(techLineKey) : null;
+        html += '<div class="panel" role="status"><b>' + esc(line ? line.label : "科技线") + '尚未解锁</b>' +
+          '<div class="dim" style="margin-top:4px">' + esc(access.reason) + '</div></div>';
       } else {
-        html += rtCanvasHtml(m);
-        html += '<div class="rt-legend">' +
-          '<span class="rt-lg rt-lg--available">可研究</span>' +
-          '<span class="rt-lg rt-lg--active">研究中</span>' +
-          '<span class="rt-lg rt-lg--completed">已完成</span>' +
-          '<span class="rt-lg rt-lg--locked">前置未满足</span>' +
-          '<span class="rt-lg-dim">连线亮起 = 前置已满足；暗线 = 还没修到要求等级</span>' +
-          "</div>";
+        const m = techLineModel(techLineKey, techLineKey === "combat" ? techTreeKey : "");
+        if (!m.nodes.length) {
+          html += '<div class="panel dim">这条线还没有节点。</div>';
+        } else if (rtIsNarrow()) {
+          // 手机 / 窄屏：单列纵排（不画连线，前置写在卡里）
+          html += '<div class="rt-flow-wrap">' + rtFlowHtml(m) + "</div>";
+          html += '<div class="rt-legend">' +
+            '<span class="rt-lg rt-lg--available">可研究</span>' +
+            '<span class="rt-lg rt-lg--active">研究中</span>' +
+            '<span class="rt-lg rt-lg--completed">已完成</span>' +
+            '<span class="rt-lg rt-lg--locked">前置未满足</span>' +
+            "</div>";
+        } else {
+          html += rtCanvasHtml(m);
+          html += '<div class="rt-legend">' +
+            '<span class="rt-lg rt-lg--available">可研究</span>' +
+            '<span class="rt-lg rt-lg--active">研究中</span>' +
+            '<span class="rt-lg rt-lg--completed">已完成</span>' +
+            '<span class="rt-lg rt-lg--locked">前置未满足</span>' +
+            '<span class="rt-lg-dim">连线亮起 = 前置已满足；暗线 = 还没修到要求等级</span>' +
+            "</div>";
+        }
       }
     }
 
@@ -3981,20 +4139,21 @@
     });
   }
 
-  // 植入体面板（2026-11-29，1 代 state.implants）：账号级永久被动，拥有即生效、不占装备槽。
-  // 数据来自 1 代 IMPLANT_DB（经 Data.Implants 薄包装），效果聚合由 Engine.Implants.bonuses 统一提供。
+  // 宇宙奇珍面板：账号级永久被动，收集即生效、不占装备槽。
+  // 内部仍沿用 state.implants 与原始 ID，效果聚合由 Engine.Implants.bonuses 统一提供。
   function implantPanelHtml() {
     const IM = Engine.Implants, ID = Data.Implants;
     if (!IM || !ID) return "";
     IM.ensure(state);
     const owned = state.implants || {};
     const list = ID.all();
-    const have = list.filter(i => owned[i.id]);
+    const available = list.filter(i => i.source !== "wormholeShop");
+    const have = available.filter(i => owned[i.id]);
     const bySkill = ID.skillKeys().map(k => ID.bySkill(k)).filter(Boolean);
-    // 「如何获得」：技能成就 → 哪门技能 L100；其余显示来源名
+    // 「如何获得」：技能共鸣 → 哪门技能 L100；其余显示来源名
     const SKILL_CN = { mining: "采矿", refine: "冶炼", gas: "采气", manufacture: "制造", missile: "导弹", defense: "防御" };
     function howTo(i) {
-      if (i.sourceSkill) return "任一成员【" + (SKILL_CN[i.sourceSkill] || i.sourceSkill) + "】达到 Lv.100 自动激活";
+      if (i.sourceSkill) return "任一成员【" + (SKILL_CN[i.sourceSkill] || i.sourceSkill) + "】达到 Lv.100 自动收集";
       if (i.source === "archaeology") return "考古成功时小概率获得";
       if (i.source === "mining") return "采矿过程中小概率获得";
       if (i.source === "gas") return "采气过程中小概率获得";
@@ -4007,54 +4166,103 @@
     function card(i) {
       const on = !!owned[i.id];
       return '<div class="imp-card' + (on ? " on" : "") + '">'
-        + '<div class="imp-ico">' + esc(i.icon || "🧠") + "</div>"
+        + '<div class="imp-ico">' + esc(i.icon || "💠") + "</div>"
         + '<div class="imp-body"><div class="imp-name">' + esc(i.name) + "</div>"
         + '<div class="imp-desc">' + esc(i.desc) + "</div>"
         + '<div class="imp-get">' + esc(howTo(i)) + "</div></div>"
-        + '<div class="imp-st">' + (on ? "已激活" : "未获得") + "</div></div>";
+        + '<div class="imp-st">' + (on ? "已收集" : "未收集") + "</div></div>";
     }
-    let h = '<div class="panel"><div class="row"><b>植入体</b>'
-      + '<span class="tag' + (have.length ? " good" : "") + '">' + have.length + " / " + list.length + " 已激活</span>"
-      + '<span class="dim">账号级永久被动：拥有即生效、不占装备槽、可叠加</span></div>';
-    h += '<div class="imp-sec">技能成就（' + bySkill.length + ' 枚 · 里程碑自动激活）</div>';
+    let h = '<div class="panel"><div class="row"><b>宇宙奇珍</b>'
+      + '<span class="tag' + (have.length ? " good" : "") + '">' + have.length + " / " + available.length + " 已收集</span>"
+      + '<span class="dim">收集后永久生效，不占装备槽；不同奇珍效果可叠加</span></div>';
+    h += '<div class="imp-sec">技能共鸣（' + bySkill.length + ' 件 · 任一成员技能达 Lv.100 自动收集）</div>';
     h += '<div class="imp-grid">' + bySkill.map(card).join("") + "</div>";
-    const rest = list.filter(i => !i.sourceSkill && i.source !== "wormholeShop");
-    h += '<div class="imp-sec">掉落获得（' + rest.length + ' 枚）</div>';
+    const rest = available.filter(i => !i.sourceSkill);
+    h += '<div class="imp-sec">探索与制造发现（' + rest.length + ' 件）</div>';
     h += '<div class="imp-grid">' + rest.map(card).join("") + "</div>";
+    const dormant = list.filter(i => i.source === "wormholeShop").length;
+    if (dormant) h += '<div class="imp-lock-note">虫洞系：' + dormant + ' 件尚未开放</div>';
     h += "</div>";
     return h;
   }
 
-  // 研究协议面板（2026-11-30，1 代 research.js:310-357 三协议）：
-  //   三个开关都受「研究解锁 + 开关」双门槛；未解锁显示灰字。intship 带作业进度与取消，
-  //   autoenh 带成员/次数一键强化。事件走全局 change（.rp-toggle）与 click（data-act）委托。
+  // 研究协议面板：集中管理需要玩家启停的研究自动化，并保留一体化造船/自动强化的操作入口。
   function protocolPanelHtml() {
     const RP = Engine.ResearchProtocols;
     if (!RP) return "";
     const T = Engine.Tech;
     const P = state.protocols || {};
     const unlocked = (id) => !!(T && T.levelOf && T.levelOf(state, id) >= 1);
-    function toggle(id, name, hint) {
+    function toggle(id, name, hint, enabled) {
       const ok = unlocked(id);
-      return '<label class="row" style="align-items:center;gap:8px;margin:5px 0">'
-        + '<input type="checkbox" class="rp-toggle" data-rp="' + id + '"'
-        + (P[id] ? " checked" : "") + (ok ? "" : " disabled") + ">"
-        + "<b>" + name + "</b><span class=\"dim\">" + esc(hint) + "</span>"
-        + (ok ? "" : '<span class="tag">需先研究</span>') + "</label>";
+      return '<label class="rp-toggle-row' + (ok ? "" : " is-locked") + '">'
+        + '<input type="checkbox" class="rp-toggle rp-switch-input" data-rp="' + id + '"'
+        + (enabled ? " checked" : "") + (ok ? "" : " disabled") + ">"
+        + '<span class="rp-switch-track" aria-hidden="true"></span>'
+        + '<span class="rp-toggle-copy"><b>' + name + '</b><small>' + esc(hint) + '</small></span>'
+        + '<span class="rp-toggle-state">' + (ok ? (enabled ? "已启用" : "已关闭") : "未解锁") + '</span></label>';
     }
-    let h = '<div class="panel"><div class="row"><b>研究协议</b>'
-      + '<span class="dim">研究解锁后开启；离线期间同样生效</span></div>';
-    h += toggle("intship", "一体化造船", "自动补缺件→制造→总装，在下方发起作业");
-    h += toggle("autoenh", "自动强化", "一键连续强化到材料不足");
-    h += toggle("autorepair", "野外自动维修", "考古失败未毁舰时，用舰上维修器当场修复三防");
+    let h = '<section class="panel rp-panel"><div class="rp-panel-head">'
+      + '<div><b>研究协议</b><span>集中管理研究解锁的自动化功能</span></div>'
+      + '<span class="rp-panel-mark">6 类自动化</span></div>'
+      + '<div class="rp-main-grid">'
+      + '<section class="rp-section"><div class="rp-section-head"><b>舰船、制造与维修</b><span>3 项</span></div>'
+      + '<div class="rp-toggle-list">';
+    h += toggle("intship", "一体化造船", "自动补齐部件、制造并总装目标舰", !!P.intship);
+    h += toggle("autoenh", "自动强化", "连续强化至材料不足或达到设定次数", !!P.autoenh);
+    h += toggle("autorepair", "野外自动维修", "考古失败且舰船未毁时自动修复三防", !!P.autorepair);
+    h += '</div></section>';
 
-    // intship 作业控制
-    if (unlocked("intship")) {
+    const Arch = Engine.Archaeology;
+    const archState = Arch && Arch.ensureArch ? Arch.ensureArch(state) : (state.archaeology || {});
+    h += '<section class="rp-section"><div class="rp-section-head"><b>考古与发明</b><span>2 项</span></div>'
+      + '<div class="rp-toggle-list">';
+    h += toggle("autoconv", "文物自动兑换", "考古成功后自动回收文物并折算功勋", !!(archState.protocols && archState.protocols.autoconv));
+    const Chips = Engine.Chips;
+    const decodeOn = Chips && Chips.isAutoEnabled ? Chips.isAutoEnabled(state) : !!(state.chips && state.chips.auto);
+    h += toggle("inv_dec_auto", "自动解码", "只处理新获得的未知芯片，不消耗存量", decodeOn);
+    h += '</div></section>';
+
+    h += '<section class="rp-section rp-section-sites"><div class="rp-section-head"><b>行星设施</b>';
+    const S = Engine.Sites;
+    const siteEntries = Object.entries(state.sites || {}).filter(([, site]) => site && site.nodeId);
+    const canRenew = S && S.autoRenewUnlocked ? S.autoRenewUnlocked(state) : unlocked("planauto");
+    h += '<span>' + siteEntries.length + ' 个装置</span></div>';
+    if (!siteEntries.length) {
+      h += '<div class="rp-empty">部署行星采集装置后，可在这里设置自动续费和最低储备金。</div>';
+    } else {
+      h += '<div class="rp-site-list">';
+      for (const [bodyId, site] of siteEntries) {
+        const body = S && S.findBody ? S.findBody(state, site.nodeId, bodyId) : null;
+        const node = Data.StarMap && Data.StarMap.nodeById ? Data.StarMap.nodeById(state.starMap, site.nodeId) : null;
+        const bodyName = body && body.name ? body.name : bodyId;
+        const siteName = (node && node.name ? node.name + " · " : "") + bodyName;
+        const ar = site.autoRenew || {};
+        h += '<div class="rp-site-row' + (canRenew ? "" : " is-locked") + '">'
+          + '<label class="rp-toggle-row rp-site-toggle-row' + (canRenew ? "" : " is-locked") + '">'
+          + '<input type="checkbox" class="rp-site-toggle rp-switch-input" data-body="' + esc(bodyId) + '"'
+          + (ar.enabled ? " checked" : "") + (canRenew || ar.enabled ? "" : " disabled") + ">"
+          + '<span class="rp-switch-track" aria-hidden="true"></span>'
+          + '<span class="rp-toggle-copy"><b>' + esc(siteName) + '</b><small>到期自动续费</small></span>'
+          + '<span class="rp-toggle-state">' + (canRenew ? (ar.enabled ? "已启用" : "已关闭") : "未解锁") + '</span></label>'
+          + '<label class="rp-reserve">最低储备 <span>⛁</span><input class="rp-site-reserve" data-body="' + esc(bodyId) + '" type="number" min="0" step="100" value="' + (Number(ar.minIskReserve) || 0) + '" aria-label="' + esc(siteName) + ' 自动续费最低储备星币"></label>'
+          + '</div>';
+      }
+      h += '</div>';
+      if (!canRenew) h += '<div class="rp-lock-note">研究「行星维护自动化」后可开启续费；已启用的旧设置仍可在此关闭。</div>';
+    }
+    h += '</section></div>';
+
+    // 快捷操作与自动协议开关分开呈现，避免表单和开关挤在同一列。
+    const canIntship = unlocked("intship");
+    const canAutoenh = unlocked("autoenh");
+    if (canIntship || canAutoenh) h += '<div class="rp-ops"><div class="rp-section-head"><b>快捷操作</b><span>按需手动启动</span></div><div class="rp-action-grid">';
+    if (canIntship) {
       const job = P.intshipJob;
       const owned = (state.ships || []).filter(s => s && s.shipId && !s.destroyed);
       const shipOpts = (Data.Ships ? Data.Ships.all() : []).filter(s => s && s.cost)
         .map(s => '<option value="' + esc(s.id) + '">' + esc(s.name) + "</option>").join("");
-      h += '<div class="rp-sub"><b>一体化造船作业</b>';
+      h += '<div class="rp-action-card"><b>一体化造船作业</b>';
       if (job && job.active) {
         const remain = Object.keys(job.componentPlan || {}).length;
         h += '<div class="dim">进行中：' + esc((Data.Ships.shipById(job.shipId) || {}).name || job.shipId)
@@ -4065,22 +4273,22 @@
           + '<select class="rp-ship">' + shipOpts + "</select>"
           + '<input class="rp-qty" type="number" min="1" max="' + RP.INTSHIP_MAX_QTY + '" value="1" style="width:64px">'
           + '<button class="sm" type="button" data-act="intshipStart">开始一体化造船</button></div>'
-          + '<div class="dim">按目标舰的部件缺口自动制造，齐全后自动总装。需总装船坞有空槽。</div>';
+          + '<div class="dim">按部件缺口自动制造，齐全后总装；需总装船坞有空槽。</div>';
       }
       h += "</div>";
     }
-    // autoenh 一键强化
-    if (unlocked("autoenh")) {
+    if (canAutoenh) {
       const members = (state.members || []).filter(m => !m.destroyed && m.shipId);
       const mOpts = members.map(m => '<option value="' + esc(m.id) + '">' + esc(m.name) + "</option>").join("");
-      h += '<div class="rp-sub"><b>一键自动强化</b>'
+      h += '<div class="rp-action-card"><b>一键自动强化</b>'
         + '<div class="row" style="gap:6px;flex-wrap:wrap">'
         + '<select class="rp-member">' + mOpts + "</select>"
         + '<input class="rp-attempts" type="number" min="0" value="0" style="width:80px" title="0 = 跑到材料不足">'
         + '<button class="sm" type="button" data-act="autoenhRun">连续强化</button></div>'
-        + '<div class="dim">次数填 0 表示一直强化到材料不足（受总装船坞槽位限制）。</div></div>';
+        + '<div class="dim">次数为 0 时持续到材料不足，受总装船坞槽位限制。</div></div>';
     }
-    h += "</div>";
+    if (canIntship || canAutoenh) h += '</div></div>';
+    h += '</section>';
     return h;
   }
 
@@ -4190,12 +4398,13 @@
         '<option value="' + esc(m.id) + '">' + esc(m.name) + "（" + (SKILL_CN[q.skill] || q.skill) + " Lv." + Engine.Settle.levelOf(m.skills[q.skill] || 0) + "）</option>").join("");
       const first = available[0];
       const hint = first ? Math.round(Engine.Faction.missionSuccessChance(first, q) * 100) : 0;
+      const targetLv = Engine.Faction.missionSkillTarget(q.difficulty);
       return '<article class="fac-mission-card fac-mission-dispatch">'
         + '<div class="fac-mission-top"><span class="fac-mission-type urgent">紧急派遣</span>' + diffBadge(q) + '<span class="fac-mission-code">OPS / ' + esc(q.skill || "FIELD") + '</span></div>'
         + '<h4>' + esc(q.title || "突发委托") + '</h4>'
         + '<p>' + esc(q.desc || "派遣一名成员执行势力委托。") + '</p>'
         + '<div class="fac-mission-tools"><label>执行成员<select class="mbr-sel fac-mission-select" data-qid="' + esc(q.id) + '" data-fid="' + esc(f.id) + '">' + (opts || '<option value="">无可用成员</option>') + '</select></label>'
-        + '<div class="fac-chance"><span>预估成功率</span><b id="chance_' + esc(q.id) + '">' + hint + '%</b></div>'
+        + '<div class="fac-chance"><span title="技能达到目标等级时基础成功率为100%；舰级和势力亲和可提前提高成功率">预估成功率</span><b id="chance_' + esc(q.id) + '">' + hint + '%</b><small>目标技能 Lv.' + targetLv + '</small></div>'
         + '<button class="sm primary" data-act="attempt:' + esc(f.id) + ':' + esc(q.id) + '"' + (first ? "" : " disabled") + '>派遣执行</button></div>'
         + '<div class="fac-mission-bottom">' + reward + abandonButton(f, q) + '</div></article>';
     }
@@ -4350,13 +4559,17 @@
     const cut = paid < it.price;
     const tip = it.name + "\n" + it.tag + "\n" + it.desc + "\n价格：" + paid + " " + cur.name
       + (cut ? "（原价 " + it.price + "，外交折扣 " + Math.round((1 - paid / it.price) * 100) + "%）" : "")
-      + (it.relMin ? "\n声望门槛：" + (FS.relText ? FS.relText(it.relMin) : it.relMin) : "") + "\n归属键：" + it.key;
+      + (it.relMin ? "\n声望门槛：" + (FS.relText ? FS.relText(it.relMin) : it.relMin) : "")
+      + (it.reqMat ? "\n解锁材料：" + (FS.matNameOf ? FS.matNameOf(it.reqMat.key) : it.reqMat.key) + " ×" + it.reqMat.qty : "") + "\n归属键：" + it.key;
     return '<article class="shop-card' + (owned ? " owned" : "") + (r.tone === "lock" ? " locked" : "") + '">'
       + '<div class="shop-card-head"><b>' + esc(it.name) + '</b><span class="shop-tag">' + esc(it.tag) + '</span></div>'
       + '<p class="shop-card-desc" title="' + esc(tip) + '">' + esc(it.desc) + '</p>'
       + '<div class="shop-card-foot"><span class="shop-price">' + esc(cur.icon || "") + " " + fmt(paid)
       + (cut ? ' <s class="shop-price-old">' + fmt(it.price) + "</s>" : "")
       + ' <small>' + esc(cur.name) + '</small></span>'
+      // ★ 12-12：1 代这 6 张蓝图另收加密数据，价格旁边直接写出来（只写进 title 玩家看不到要攒什么）
+      + (it.reqMat ? '<span class="shop-reqmat">+' + esc(FS.matNameOf ? FS.matNameOf(it.reqMat.key) : it.reqMat.key)
+        + ' ×' + it.reqMat.qty + '</span>' : '')
       + (owned
         ? '<span class="shop-state ok">已拥有</span>'
         : (r.ok
@@ -4406,11 +4619,11 @@
       // ★ 2026-12-01：增强剂蓝图移出商店后，6 家中型势力（矿工公会 / 打捞工会 / 孤星 / 深渊学会 /
       //   赏金联盟 / 拓殖者）的货架归零 —— 它们的职能是发布委托，本就不卖蓝图。
       html += '<div class="shop-note">该势力<b>不出售蓝图</b>，只通过任务板发布委托。'
-        + '其增强剂配方需在考古遗迹或货柜中取得。</div>';
+        + '2 级舱段蓝图集中在：深空研究院（研习 6 型）、拾荒者联合体（速炼环）、边陲矿业公会（富矿精炼环）。</div>';
     } else {
       // ★ 2026-12-01：增强剂蓝图已移出商店（1 代本就不可购买 —— 24 张在考古 boosterBlueprints，
       //   2 张在货柜掉落）。不再渲染该分组，避免恒空占位。
-      const groups = [["equip", "装备蓝图"], ["ship", "舰船蓝图"]];
+      const groups = [["equip", "装备蓝图"], ["module", "2 级舱段蓝图"], ["ship", "舰船蓝图"]];
       for (const [k, label] of groups) {
         const list = row[k];
         html += '<div class="shop-group-head"><b>' + label + '</b><span>' + list.length + ' 件</span></div>';
@@ -4429,6 +4642,7 @@
     html += '<div class="shop-tips">'
       + '<span>蓝图一次性买断，解锁后可在对应车间无限制造。</span>'
       + '<span>装备蓝图受势力关系门槛约束；舰船蓝图受舰基核心等级约束。</span>'
+      + '<span>2 级舱段蓝图：1,500 功勋 + 500,000 星币双币买断，需友善声望与舰基「星堡」，每型仅 1 座。</span>'
       + '<span>增强剂蓝图不在商店出售：24 张来自考古遗迹，2 张来自货柜掉落。</span>'
       + '</div>';
     return html;
@@ -4957,7 +5171,7 @@
       html += "</div>";
     }
     if (!shown) html += '<div class="wh-note">该分类下暂无物资。</div>';
-    html += '<div class="wh-note">装备与脑插将在制造 / 事件系统接入后显示于本页。</div>';
+    html += '<div class="wh-note">宇宙奇珍收集后立即生效，不进入普通库存；收集进度见「科技 → 宇宙奇珍」。</div>';
     return html;
   }
 
@@ -4981,7 +5195,9 @@
       const n = arts[a.id] || 0;
       const isLp = a.category === "lp";
       const calib = a.category === "calibration";
-      const rate = calib ? "材料 · 不回收" : (isLp ? ("折算 " + fmt(a.lpValue || 0) + " 🎖/件") : ("回收 " + fmt(a.iskValue || 0) + "⛁/件"));
+      const priceMult = calib || !Arch || !Arch.voucherMult ? 1 : Arch.voucherMult(state, isLp ? "rep" : "credits");
+      const displayedPrice = Math.round((isLp ? (a.lpValue || 0) : (a.iskValue || 0)) * priceMult);
+      const rate = calib ? "材料 · 不回收" : (isLp ? ("折算 " + fmt(displayedPrice) + " 🎖/件") : ("回收 " + fmt(displayedPrice) + "⛁/件"));
       html += '<div class="wh-item" data-cat="' + (calib ? "special" : "trade") + '">'
         + '<div class="wh-top"><span class="wh-ic">' + (calib ? "🧬" : isLp ? "📡" : "🏺") + "</span>"
         + '<span class="wh-nm">' + esc(a.name) + '</span><span class="wh-tier">' + esc(a.tier) + "</span></div>"
@@ -4992,20 +5208,11 @@
     html += "</div>";
 
     html += '<div class="wh-sec" data-cat="special"><span class="nm">自动协议</span>'
-      + '<span class="cnt">成功解析后自动结算</span><span class="ln"></span></div>';
+      + '<span class="cnt">开关统一在科技 → 研究协议</span><span class="ln"></span></div>';
     const protos = A.protocols || {};
-    const protoRows = [
-      { id: "autosell", name: "自动出售文物", hint: "每次成功解析后，把普通/独特文物自动换成星币（前置：数据归档 Lv4 + 行星财政 Lv4）" },
-      { id: "autoconv", name: "自动兑换功勋信标", hint: "每次成功解析后，把功勋信标自动折算成功勋（前置：数据归档 Lv5 + 行星财政 Lv4）" },
-    ];
     html += '<div class="wh-note" style="margin-top:0">';
-    for (const p of protoRows) {
-      const unlocked = !!(Arch && Arch.protocolUnlocked(state, p.id));
-      html += '<label class="row" style="align-items:center;gap:8px;margin:4px 0">'
-        + '<input type="checkbox" class="arch-proto" data-arch-proto="' + p.id + '"'
-        + (protos[p.id] ? " checked" : "") + (unlocked ? "" : " disabled") + ">"
-        + "<b>" + p.name + "</b><span class=\"dim\">" + esc(p.hint) + "</span></label>";
-    }
+    html += '<div>文物自动兑换：' + (protos.autoconv ? "已开启" : "已关闭")
+      + ' · 开关在科技 → 研究协议中管理</div>';
     const vNames = Object.keys(vouchers).map(id => {
       const v = AC && AC.VOUCHERS ? AC.VOUCHERS[id] : null;
       return v ? v.name : id;
@@ -5032,8 +5239,8 @@
   //   （该文件与 1 代 js/data/cargo.js 逐字节一致，diff 0 行）。
   // ⚠️ 禁止在这里另写一句「能出什么」的自创文案：1 代本来就是结构化展开（奖池权重 + 蓝图清单
   //    + T1~T4 每项具体名称与数量区间），一句话 desc 表达不了，也会与真实开箱对不上。
-  const CARGO_KIND_ICON = { resource: "📦", ammo: "🔫", loot: "💰", implant: "🧠", blueprint: "📜" };
-  const CARGO_TIER_LABEL = { T1: "T1 保底", T2: "T2 矿物/弹药", T3: "T3 战利品", T4: "T4 脑插", BP: "蓝图" };
+  const CARGO_KIND_ICON = { resource: "📦", ammo: "🔫", loot: "💰", implant: "💠", blueprint: "📜" };
+  const CARGO_TIER_LABEL = { T1: "T1 保底", T2: "T2 矿物/弹药", T3: "T3 战利品", T4: "T4 宇宙奇珍", BP: "蓝图" };
   // 出率面板的条目缓存（对应 1 代 shell-render.js 的 currentCargoContentItems / currentCargoBlueprintItems）：
   // 面板 HTML 里只写索引，点击时回这张表取原始条目（id 是 1 代命名空间，如 mineral:三钛合金）。
   let cargoItemsCache = [];
@@ -5119,6 +5326,12 @@
     cargo:      { tab: "starmap",     label: "星图 · 战斗",       hint: "击坠海盗按敌人档位掉落" },
   };
   const WI_SLOT_CN = { high: "高槽", mid: "中槽", low: "低槽", rig: "改装件" };
+  // 按资源键的出处覆盖（类别默认值会骗人时用）：
+  //   暗质晶核 cat=mineral，但 2026-12-12 已按 1 代删掉「极星矿精炼」，唯一来源是外环侵袭区战斗
+  //   —— 不覆盖的话物品卡会写「点舰基页的精炼环」，玩家照做也炼不出来。
+  const WI_SOURCE_OVERRIDE = {
+    morph_alloy: { tab: "starmap", label: "星图 · 外环侵袭区", hint: "清剿 band5 外环据点：精英 5%、首领 100% 掉落；货柜也可开出" },
+  };
 
   // 该资源能造什么：扫四张真值表反查（本作版 getMaterialCraftables）
   function craftUsageOf(key) {
@@ -5254,7 +5467,7 @@
       d.catName = WH_CAT_NAME[meta.cat] || "物资";
       d.cat = meta.cat;
       d.desc = meta.desc || "";
-      d.src = WI_SOURCE[meta.cat] || WI_SOURCE.special;
+      d.src = WI_SOURCE_OVERRIDE[key] || WI_SOURCE[meta.cat] || WI_SOURCE.special;
       d.usage = craftUsageOf(key);
       d.qty = (!isStr && ref.qtyText) ? ref.qtyText : ("×" + fmt(qtyOf(key)));
       d.quantity = qtyOf(key);
@@ -5278,13 +5491,13 @@
       d.src = WI_SOURCE.special;
     } else if (kind === "implant") {
       const imp = (Data.Implants && Data.Implants.byId) ? Data.Implants.byId(rawId) : null;
-      d.icon = (imp && imp.icon) || "🧠";
+      d.icon = (imp && imp.icon) || "💠";
       d.name = (imp && imp.name) || d.name;
-      d.catName = "脑插";
+      d.catName = "宇宙奇珍";
       // 1 代 IMPLANT_DB.desc 是不带句号的短语，按有无句末标点补分隔，避免粘连
-      const base = (imp && imp.desc) ? String(imp.desc).trim() : "神经植入体";
+      const base = (imp && imp.desc) ? String(imp.desc).trim() : "宇宙奇珍";
       const sep = /[。！？.!?]$/.test(base) ? "　" : "。";
-      d.desc = base + sep + "装备后提供被动增益，同款重复获得会折算为小型提取剂。";
+      d.desc = base + sep + "收集后永久生效、不占装备槽；重复获得会折算为小型脑突触加速提取剂。";
       d.src = WI_SOURCE.special;
     }
     return d;
@@ -5294,7 +5507,7 @@
   function closeItemCard() { if (itemCardEl) { itemCardEl.remove(); itemCardEl = null; } }
 
   // 开箱结果分类小标签：照 1 代 shell-render.js:2298 CARGO_TIER_LABELS 原值
-  const CARGO_TIER_LABELS = { T1: "T1 保底", T2: "T2 矿物", T3: "T3 战利品", T4: "T4 植入体", BP: "蓝图" };
+  const CARGO_TIER_LABELS = { T1: "T1 保底", T2: "T2 矿物", T3: "T3 战利品", T4: "T4 宇宙奇珍", BP: "蓝图" };
 
   // 开箱统一入口：仓库页按钮 / 卡内开箱都走这里（聚合日志 + 结果卡复用 wi-card）
   function doCargoOpen(size, count) {
@@ -5318,7 +5531,7 @@
         agg[key] = {
           name: label, qty: 0, note: g.note || "", bp: !!g.blueprint,
           icon: info.icon || "📦",
-          cat: CARGO_TIER_LABELS[g.tier] || (g.loot ? "战利品" : g.implant ? "脑插"
+          cat: CARGO_TIER_LABELS[g.tier] || (g.loot ? "战利品" : g.implant ? "宇宙奇珍"
             : g.blueprint ? "蓝图" : (g.ammo || g.weaponType) ? "弹药" : "物资"),
         };
         order.push(key);
@@ -6074,7 +6287,7 @@
 
   function renderView() {
     // 正在拖动舱段/队列项时冻结重绘（1Hz 定时器会打断拖拽）。pointerup/cancel 必定清空这两个状态。
-    if (baseDragState || techQueueDrag) return;
+    if (baseDragState || techQueueDrag || (tab === "tech" && rtTreePointerId !== null)) return;
     // 舱段工作台弹窗：每秒随主视图刷新队列进度 / 槽位 / 计数（不重建配方网格，避免丢 hover/滚动）。
     const Wb = window.NSK.UI && NSK.UI.Workbench;
     if (Wb && Wb.isOpen && Wb.isOpen()) Wb.refresh();
@@ -6086,10 +6299,20 @@
     // 内容无变化（如星图缓存命中、仅燃料数值变化）则不重设 innerHTML，
     // 避免 207 节点 SVG 每秒销毁重建导致的整图刷新 / 脉冲重播 / 视角闪烁。
     if (html === _lastViewHtml) { if (boNodeId) refreshBattleObserve(); return; }
+    const rtScroll = tab === "tech" ? (function () {
+      const box = document.getElementById("nsk-rt");
+      return box ? { left: box.scrollLeft, top: box.scrollTop } : null;
+    })() : null;
+    const pageY = tab === "tech" ? (window.scrollY || window.pageYOffset || 0) : 0;
     _lastViewHtml = html;
     captureFolds();
     $view.innerHTML = html;
     restoreFolds();
+    if (rtScroll) {
+      const box = document.getElementById("nsk-rt");
+      if (box) { box.scrollLeft = rtScroll.left; box.scrollTop = rtScroll.top; }
+      if (pageY && (window.scrollY || window.pageYOffset || 0) !== pageY) window.scrollTo(0, pageY);
+    }
     if (boNodeId) refreshBattleObserve();
     if (tab === "starmap") applyMapTransform();   // 重建后保持平移/缩放视角
   }
@@ -6392,12 +6615,17 @@
       toast(r.ok ? "已召回 " + r.recalled + " 人" : "此处无人");
       renderView();
     }
-    // ★ 2026-11-27 P1b 索敌模式：tgt:<nodeId>:<modeId>
+    // 索敌模式由索敌理论逐级解锁：tgt:<nodeId>:<modeId>
     else if (cmd === "tgt") {
       const r = Engine.Combat.setTargetMode(state, a, b);
-      if (!r.ok) toast(r.reason === "locked"
-        ? "需队内配有一艘战列舰（旗舰档）才能设置索敌"
-        : "无效的索敌模式");
+      if (!r.ok) toast(r.reason === "locked" ? "先研究对应等级的索敌理论" : "无效的索敌模式");
+      else state._dirty = true;
+      renderView();
+    }
+    else if (cmd === "formation") {
+      const r = Engine.Combat.setFormationMode(state, a, b);
+      if (!r.ok) toast(r.reason === "locked" ? "先研究该阵型科技" : "无效的阵型");
+      else state._dirty = true;
       renderView();
     }
     else if (cmd === "ammoPref") {
@@ -6458,6 +6686,14 @@
       techDetailId = null;
       renderView();
     }
+    else if (cmd === "techTreeTab") {
+      const T = Data.Tech;
+      if (techLineKey === "combat" && T && T.COMBAT_TREES && T.COMBAT_TREES.some(t => t.key === a)) {
+        techTreeKey = a;
+        techDetailId = null;
+        renderView();
+      }
+    }
     else if (cmd === "techOpen") { techDetailId = a; renderView(); }
     else if (cmd === "techClose") { techDetailId = null; renderView(); }
     else if (cmd === "techOpenCycle") { techDetailId = "cycle:" + a; renderView(); }
@@ -6484,8 +6720,9 @@
     else if (cmd === "techQAdd" || cmd === "techQAddCycle") {
       const T = Engine.Tech;
       const tid = cmd === "techQAddCycle" ? "cycle:" + a : a;
+      const targetLevel = (b && /^\d+$/.test(b)) ? parseInt(b, 10) : undefined;
       // 1 代详情区的「加入队列」走的是级联入队：前置链先排、目标最后排。
-      const r = T.enqueueCascade(state, tid);
+      const r = T.enqueueCascade(state, tid, targetLevel);
       if (!r.ok) toast(r.err || (r.queueFull ? "队列已满，后续未排入" : "无法加入队列"));
       else {
         if (!r.enqueued.length && !r.skipped.length && !r.queueFull) {
@@ -6497,8 +6734,8 @@
           msg += "）";
           toast(msg);
         }
-        techDetailId = null;
       }
+      // 保留详情弹窗；队列投影等级已更新，按钮随即指向同一科技的下一级。
       renderView();
     }
     else if (cmd === "techQDel" || cmd === "techQTop" || cmd === "techQUp" ||
@@ -6579,32 +6816,7 @@
       refreshOpenModuleModal();
       if (rd.ok && rd.freed) toast("已拆下 · 同步撤下 " + rd.freed + " 名驻舱成员（岗位已消失）");
     }
-    else if (cmd === "moduleEvo") {
-      const ME = Engine.ModuleEvolution;
-      const r = ME && ME.upgrade(state, a, b);
-      if (!r || !r.ok) toast((r && r.err) || "无法改造");
-      else {
-        toast("已开工 · " + r.branch.name + " Lv." + r.level + "（施工 " + Math.round(r.dur) + " 秒，与造舱段共用队列）");
-        renderView(); refreshOpenModuleModal();
-      }
-    }
-    else if (cmd === "moduleEvoBack") {
-      const ME = Engine.ModuleEvolution;
-      const inst = (state.base.modules.owned || []).find(x => x.id === a);
-      const ev = ME && ME.evolutionOf(state, a);
-      const b = ev && Data.ModuleEvolution.branchOf(ev.branch);
-      confirmBox({
-        kicker: "MODULE EVOLUTION / 回退",
-        titleHtml: "把「" + esc((inst && Data.Ships.baseModuleByType(inst.type) || {}).name || "舱段") + "」回退到 Lv.0？",
-        lines: ["当前「" + esc(b ? b.name : "进化") + "」Lv." + (ev ? ev.level : 0) + " 将被撤销", { html: "<b>已付资源不返还</b>；图纸分支保留，可再次改造" }],
-        okText: "确认回退",
-        onOk: function () {
-          const r = ME && ME.rollback(state, a);
-          toast(r && r.ok ? "已回退到 Lv.0（不返还资源，图纸保留）" : ((r && r.err) || "回退失败"));
-          renderView(); refreshOpenModuleModal();
-        },
-      });
-    }
+    // 2026-12-12：moduleEvo / moduleEvoBack 两个命令已删除（势力进化改为 2 级舱段制造件）。
     else if (cmd === "baseSlotReset") {
       const r = Engine.Base.resetSlotPos(state);
       if (r.ok) { baseFocus = "core"; toast("已恢复初始摆位"); }
@@ -6624,6 +6836,19 @@
         return;
       }
       Engine.Dispatch.assign(state, a, b, { nodeId: state.base.nodeId });
+    }
+    else if (cmd === "industrialAura") {
+      const member = state.members.find(x => x.id === a);
+      const ship = member && Data.Ships.shipById(member.shipId);
+      if (!member || !ship || !ship.industrialClass || ship.industrialClass.indexOf("command_") !== 0) {
+        toast("只有工业指挥舰可以切换采集光环");
+        return;
+      }
+      member.industrialAuraMode = member.industrialAuraMode === "gas" ? "mining" : "gas";
+      state._dirty = true;
+      toast("" + ship.name + "已切换为" + (member.industrialAuraMode === "gas" ? "采气" : "采矿") + "光环");
+      renderView();
+      return;
     }
     else if (cmd === "recall") {
       const mm = state.members.find(x => x.id === a);
@@ -6657,23 +6882,6 @@
         ]);
         toast("已续费 " + fmt(r.cost) + "⛁，装置恢复生产");
       } else toast(r.reason || "续费失败");
-      if ($pop.classList.contains("show") && $pop.dataset.nodeId) showBody($pop.dataset.nodeId, $pop.dataset.bodyId);
-      renderView();
-    }
-    else if (cmd === "site_auto") {
-      const S = Engine.Sites;
-      const site = S ? S.byBody(state, a) : null;
-      if (!site) toast("无装置");
-      else {
-        const on = !(site.autoRenew && site.autoRenew.enabled);
-        if (on && Engine.Tech && Engine.Tech.autoRenewUnlocked && !Engine.Tech.autoRenewUnlocked(state)) {
-          toast("需先研究科技「行星维护自动化」才能开启自动续费"); return;
-        }
-        S.setAutoRenew(state, a, on);
-        toast(on
-          ? "自动续费已开启：到期自动扣 " + fmt(S.renewCostOf(state, a)) + "⛁"
-          : "自动续费已关闭");
-      }
       if ($pop.classList.contains("show") && $pop.dataset.nodeId) showBody($pop.dataset.nodeId, $pop.dataset.bodyId);
       renderView();
     }
@@ -6725,7 +6933,7 @@
         lines: [
           "行星缓冲 " + fmt(Math.floor(amount)) + " · 产物 " + (resName(S.resKeyOf(state, b)) || "—"),
           "距离 " + hops + " 跳（从 " + (nd ? nd.name : state.base.nodeId) + "）· 每跳 −" + Math.round(pen * 100) + "%",
-          "物流补偿 +" + comp + "pp（舰队泊位值班驾驶等级，瞬时生效）",
+          "物流补偿 +" + comp + "%（舰队泊位值班驾驶等级，瞬时生效）",
           { html: "实际到达 <b>" + fmt(Math.floor(gained)) + "</b> · 途中损耗 " + fmt(Math.floor(amount - gained)) },
           "远程提取按物流效率折算；舰基在该星系时手动回收为 100% 全额。",
         ],
@@ -6734,7 +6942,7 @@
           const r = S.remoteCollect(state, b);
           if (r.ok) {
             pushReport("远程提取 · " + ((body && body.name) || b), [
-              "缓冲 " + fmt(Math.floor(r.amount)) + " × 效率 " + Math.round(r.eff * 100) + "%（" + r.hops + " 跳 / 补偿 +" + r.comp + "pp）",
+              "缓冲 " + fmt(Math.floor(r.amount)) + " × 效率 " + Math.round(r.eff * 100) + "%（" + r.hops + " 跳 / 补偿 +" + r.comp + "%）",
               "入库 " + (resName(r.resKey) || r.resKey) + " ×" + fmt(Math.floor(r.gained)) + "，途中损耗 " + fmt(Math.floor(r.lost)),
             ]);
             toast("远程提取 " + (resName(r.resKey) || "产物") + " ×" + fmt(Math.floor(r.gained)));
@@ -6878,7 +7086,9 @@
       // 派遣突发任务：从对应 select 取当前选中的团员
       const sel = document.querySelector('.mbr-sel[data-qid="' + b + '"]');
       const mid = sel ? sel.value : "";
-      Engine.Faction.attemptMission(state, a, b, mid);
+      const r = Engine.Faction.attemptMission(state, a, b, mid, Date.now());
+      if (!r.ok) toast(r.err || "派遣失败");
+      else if (!r.success) toast("派遣失败 · 委托已失效 · " + Engine.Faction.cooldownText(r.cooldownMs) + " 后补单");
     }
     else if (cmd === "goalgive") {
       const m = state.members.find(x => x.id === a);
@@ -7062,7 +7272,7 @@
       const r = Engine.Base.uninstallModule(state, d.slotId);
       if (!r.ok) { toast(r.err || "拆不下来"); renderView(); return; }
       baseFocus = d.slotId;
-      const rd = (r.module && Data.Ships.baseModuleByType(r.module.type)) || null;
+      const rd = (r.module && Data.Ships.moduleSpecOf(r.module)) || null;
       toast("已拆下「" + (rd ? rd.name : "舱段") + "」· 退回舱段库");
       if (Persistence) Persistence.save(state); else Core.save(state);
       renderView();
@@ -7079,6 +7289,20 @@
 
   function bind() {
     installTechQueueDrag();   // 研究队列拖拽（一次性安装，事件委托，重绘不影响）
+    // 科技树横向滚动条由浏览器处理；只在指针按住画布空白/滚动条时暂停 1Hz 整页刷新。
+    // 节点本身不设闸门，仍可正常点开详情；pointerup/cancel 后下次刷新会恢复进度并保留 scrollLeft。
+    document.addEventListener("pointerdown", function (e) {
+      if (tab !== "tech" || !e.target.closest) return;
+      const box = e.target.closest("#nsk-rt");
+      if (box && !e.target.closest(".rt-node")) rtTreePointerId = e.pointerId;
+    }, true);
+    document.addEventListener("pointerup", function (e) {
+      if (rtTreePointerId === e.pointerId) rtTreePointerId = null;
+    }, true);
+    document.addEventListener("pointercancel", function (e) {
+      if (rtTreePointerId === e.pointerId) rtTreePointerId = null;
+    }, true);
+    window.addEventListener("blur", function () { rtTreePointerId = null; });
     // 设置页签的「导入存档文件」：file input 的 change 需要单独委托（click 委托接不到）
     document.addEventListener("change", function (e) {
       if (e.target && e.target.id === "set-import-file") doImportFile(e);
@@ -7113,6 +7337,11 @@
       // 嵌在里面的 ⓘ 若走 closest("[data-act]") 会命中父卡片，误触发选卡而不是弹浮层。
       const info = e.target.closest(".hover-info-btn");
       if (info) { showPop(info); return; }
+      // 掉落预览的物资链接（照 1 代 .drop-row[data-drop-id] → openItemDetailModal）：
+      //   必须排在 [data-act] 之前 —— 预览在据点弹窗里，外层容器可能自带 data-act，
+      //   走 closest("[data-act]") 会把「点物资」变成「点外层按钮」。
+      const rdp = e.target.closest(".rdp-link[data-item]");
+      if (rdp) { openWhDetail(rdp.getAttribute("data-item")); return; }
       const el = e.target.closest("[data-act]");
       if (el) { onAction(el.getAttribute("data-act"), e); return; }
       if (!$pop.contains(e.target)) hidePop();
@@ -7130,40 +7359,44 @@
     $view.addEventListener("change", e => {
       const sysSel = e.target.closest(".sys-sel");
       if (sysSel) { curSystem = sysSel.value; renderView(); return; }
-      // ★ 考古自动协议：开关只写 state.archaeology.protocols，回收仍由引擎 cycle 执行
-      const ap = e.target.closest(".arch-proto");
-      if (ap) {
-        const kind = ap.getAttribute("data-arch-proto");
-        const Arch = Engine.Archaeology;
-        if (!Arch || !Arch.protocolUnlocked(state, kind)) { toast("需先研究「" + (kind === "autosell" ? "文物自动出售协议" : "文物自动兑换协议") + "」科技"); renderView(); return; }
-        Arch.ensureArch(state).protocols[kind] = !!ap.checked;
-        toast(ap.checked ? "协议已开启，成功解析后自动结算" : "协议已关闭");
-        renderView(); return;
-      }
-      // ★ 2026-11-30 研究协议开关：只写 state.protocols，引擎按解锁+开关双门槛执行
+      // 研究协议总开关：不同协议沿用各自的存档位置，由统一面板集中管理。
       const rp = e.target.closest(".rp-toggle");
       if (rp) {
         const kind = rp.getAttribute("data-rp");
         const T = Engine.Tech;
         if (!T || T.levelOf(state, kind) < 1) { toast("需先研究对应协议科技"); renderView(); return; }
-        state.protocols = state.protocols || {};
-        state.protocols[kind] = !!rp.checked;
-        toast(rp.checked ? "协议已开启（离线期间同样生效）" : "协议已关闭");
+        if (kind === "autoconv") {
+          const Arch = Engine.Archaeology;
+          if (!Arch || !Arch.protocolUnlocked(state, kind)) { toast("需先研究文物自动兑换协议科技"); renderView(); return; }
+          Arch.ensureArch(state).protocols[kind] = !!rp.checked;
+          toast(rp.checked ? "文物自动兑换已开启" : "文物自动兑换已关闭");
+        } else if (kind === "inv_dec_auto") {
+          const Chips = Engine.Chips;
+          if (!Chips || !Chips.isAutoUnlocked(state)) { toast("需先研究自动解码协议科技"); renderView(); return; }
+          Chips.setAutoEnabled(state, rp.checked);
+          toast(rp.checked ? "自动解码已开启" : "自动解码已关闭");
+        } else {
+          state.protocols = state.protocols || {};
+          state.protocols[kind] = !!rp.checked;
+          toast(rp.checked ? "协议已开启（离线期间同样生效）" : "协议已关闭");
+        }
         renderView(); return;
       }
-      // ★ S6 装置自动续费：勾选只改开关，数字框只改储备金（两者互不覆盖）
-      const sa = e.target.closest(".site-auto");
-      if (sa) {
-        if (sa.checked && Engine.Tech && Engine.Tech.autoRenewUnlocked && !Engine.Tech.autoRenewUnlocked(state)) {
+      // 行星维护协议的总面板内仍按每个装置单独保存开关。
+      const st = e.target.closest(".rp-site-toggle");
+      if (st) {
+        const S = Engine.Sites;
+        const bodyId = st.getAttribute("data-body");
+        if (st.checked && S && S.autoRenewUnlocked && !S.autoRenewUnlocked(state)) {
           toast("需先研究科技「行星维护自动化」才能开启自动续费");
           renderView(); return;
         }
-        const rr = Engine.Sites.setAutoRenew(state, sa.getAttribute("data-body"), sa.checked);
+        const rr = S.setAutoRenew(state, bodyId, st.checked);
         if (!rr.ok) toast(rr.reason || "设置失败");
-        else toast(sa.checked ? "到期自动续费已开启" : "到期自动续费已关闭");
+        else toast(st.checked ? "到期自动续费已开启" : "到期自动续费已关闭");
         renderView(); return;
       }
-      const sr = e.target.closest(".site-reserve");
+      const sr = e.target.closest(".rp-site-reserve");
       if (sr) {
         const rr = Engine.Sites.setAutoRenew(state, sr.getAttribute("data-body"), undefined, sr.value);
         if (!rr.ok) toast(rr.reason || "设置失败");
@@ -7355,7 +7588,8 @@
   function openNodeMenu(nodeId, e) {
     const map = state.starMap;
     const node = Data.StarMap.nodeById(map, nodeId);
-    if (!$nodePop || !node || !node.discovered) return;
+    if (!$nodePop || !node) return;
+    const discovered = !!node.discovered;
     const cur = state.base.nodeId;
     const isCur = nodeId === cur;
     const adj = Data.StarMap.adjacency(map);
@@ -7367,17 +7601,19 @@
     const canWarp = !!edge && state.base.fuel >= fuelCost;
     const region = (map.regions || []).find(r => r.id === node.region) || null;
     const slName = region && region.secLevel ? (Data.StarMap.SECLEVEL_TABLE[region.secLevel] || {}).name : "";
-    let html = '<div class="np-head"><b>' + esc(node.name) + "</b></div>";
-    html += '<div class="np-sub dim">' + (region ? esc(region.name) : "") + (slName ? " · " + slName : "") + (isCur ? " · 当前所在" : "") + "</div>";
+    let html = '<div class="np-head"><b>' + (discovered ? esc(node.name) : "未探明星系") + "</b></div>";
+    html += discovered
+      ? '<div class="np-sub dim">' + (region ? esc(region.name) : "") + (slName ? " · " + slName : "") + (isCur ? " · 当前所在" : "") + "</div>"
+      : '<div class="np-sub dim">跃迁抵达后解锁星系名称与详情</div>';
     // 海盗据点：这是战斗节点，点开直接进派遣面板（名字在星图上标了，这里再确认一次）
-    if (node.raid) {
+    if (discovered && node.raid) {
       html += '<div class="np-sub"><span class="tag bad">⚔ ' + esc(node.raid.name) + "</span>" +
         '<span class="tag">赏金 ×' + node.raid.iskMult + "</span></div>";
     }
     // 天体快捷作业 + 清单（2026-12-05）：不用点进星系，直接跳对应天体详情浮窗。
     // 空间站不列（无派遣内容）；行星写种类+产物、已部署基地挂 ⌂ 标记。
     // bodies 由星图展开时的完整基线带来，与系统页同源，这里只读不补、不碰存档。
-    const bodies = (node.bodies || []).filter(b => b.kind !== "station");
+    const bodies = discovered ? (node.bodies || []).filter(b => b.kind !== "station") : [];
     const quickDefs = [
       { kind: "belt", label: "⛏ 采矿" },
       { kind: "gas", label: "☁ 采气" },
@@ -7389,7 +7625,7 @@
     const quickHtml = quickDefs.map(q => {
       const t = bodies.find(b => b.kind === q.kind);
       return t ? '<button class="sm" data-act="body:' + nodeId + ':' + t.id + '">' + q.label + "</button>" : "";
-    }).join("") + (node.raid
+    }).join("") + (discovered && node.raid
       ? '<button class="sm" data-act="raidOpen:' + nodeId + '">⚔ 战斗</button>'
       : "");
     if (quickHtml) {
@@ -7416,7 +7652,7 @@
       html += "</div>";
     }
     // 手机上没有 hover：点开节点浮窗时给出与星图悬停标签等价的在岗信息。
-    const nodeWorkersHere = nodeWorkers(node);
+    const nodeWorkersHere = discovered ? nodeWorkers(node) : [];
     if (nodeWorkersHere.length) {
       html += '<div class="np-sec">在岗成员</div><div class="np-workers">'
         + nodeWorkersHere.map(m => '<span class="np-worker ' + m.assignment.type + '">'
@@ -7424,8 +7660,12 @@
         + "</div>";
     }
     html += '<div class="np-acts">';
-    html += '<button class="sm" data-act="sys:' + nodeId + '">查看星系</button>';
-    if (isCur) {
+    if (discovered) html += '<button class="sm" data-act="sys:' + nodeId + '">查看星系</button>';
+    if (!discovered) {
+      if (!edge) html += '<button class="sm" disabled>非直达 · 不可探索</button>';
+      else if (!canWarp) html += '<button class="sm" disabled>跃迁探索 ⛽' + fuelCost.toFixed(1) + '（燃料不足）</button>';
+      else html += '<button class="sm primary" data-act="move:' + nodeId + '">跃迁探索 ⛽' + fuelCost.toFixed(1) + "</button>";
+    } else if (isCur) {
       html += '<button class="sm" disabled>跃迁（当前所在）</button>';
     } else if (!edge) {
       html += '<button class="sm" disabled>非直达 · 不可跃迁</button>';
@@ -7633,23 +7873,30 @@
 
   // ---------- 主循环 ----------
   async function boot() {
+    // Bot preview uses a fresh in-memory state and must never touch local/cloud saves.
+    const botMode = new URLSearchParams(location.search || "").get("bot") === "1";
     // 存储预载：TapTap 沙盒的 getStorage 是异步的，而 Core.load() 是同步的 →
     // 启动时先把存档读进内存镜像，之后同步读才拿得到（浏览器 localStorage 下是空操作）。
     const Storage = (NSK.Core && NSK.Core.Storage) || null;
-    if (Storage && Storage.preload && Core && Core.SAVE_KEY) {
+    if (!botMode && Storage && Storage.preload && Core && Core.SAVE_KEY) {
       try { await Storage.preload(Core.SAVE_KEY); } catch (e) { /* 存储不可用则走新档 */ }
     }
     const portraits = NSK.UI && NSK.UI.Portraits;
     const portraitsReady = portraits ? portraits.loadManifest().catch(() => null) : Promise.resolve(null);
     let res = null;
-    if (Persistence) {
+    if (botMode) {
+      state = null;
+    } else if (Persistence) {
       res = await Persistence.bootstrap({ now: Date.now() });
       state = res.state;
     } else {
       state = Core.load();
     }
     await portraitsReady;
-    if (!state) { state = Engine.State.defaultState(Date.now(), Data); if (Persistence) Persistence.save(state); else Core.save(state); }
+    if (!state) {
+      state = Engine.State.defaultState(Date.now(), Data);
+      if (!botMode) { if (Persistence) Persistence.save(state); else Core.save(state); }
+    }
     if (Engine.Base && Engine.Base.normalize) Engine.Base.normalize(state);
     // 舰队名册迁移（幂等，不升 STATE_VERSION）：旧档每个成员自动获得一艘「初始配发舰」，
     // 舰种沿用其现有 m.shipId、血量不动。见 engine/fleet.js 顶部注释。
@@ -7658,7 +7905,7 @@
     // 剧情：补齐 state.story（旧档没这个字段也能直接跑）+ 找首个 trigger:"firstBoot" 且未看过的场景自动开播
     const StoryMod = storyRuntime();
     let storyAuto = null;
-    if (StoryMod) { StoryMod.ensure(state); storyAuto = StoryMod.autoStart(state); }
+    if (StoryMod) { StoryMod.ensure(state); if (!botMode) storyAuto = StoryMod.autoStart(state); }
     // 新手任务：幂等补档（不升 STATE_VERSION），注入 UI 回调；完成播报从当前进度起算，不补播老档
     const Tm = Engine.Tutorial;
     if (Tm) Tm.ensure(state);
@@ -7700,7 +7947,7 @@
         for (let i = 0; i < sres.events.length; i++) {
           const ev = sres.events[i];
           if (ev && ev.type === "implant") {
-            toast("🧠 植入体激活：" + ev.name + "（" + ev.desc + "）");
+            toast("💠 收集宇宙奇珍：" + ev.name + "（" + ev.desc + "）");
             // 若此刻正停在科技页，立刻重绘让新卡片变亮
             if (tab === "tech") renderView();
           }
@@ -7726,11 +7973,23 @@
       if ($actDrawer && $actDrawer.classList.contains("show")) renderActivityDrawer();
     }, 1000);
     setInterval(() => {
-      if (Persistence) Persistence.save(state); else Core.save(state);
-      saveHealthCheck();
+      if (!botMode) {
+        if (Persistence) Persistence.save(state); else Core.save(state);
+        saveHealthCheck();
+      }
     }, 5000);
     // 启动存档冲突（本地 vs 云端）弹窗
-    if (res && res.needsChoice) showCloudConflict(res.conflict);
+    if (!botMode && res && res.needsChoice) showCloudConflict(res.conflict);
+    if (botMode) {
+      window.dispatchEvent(new CustomEvent("nsk:bot-ready", {
+        detail: {
+          state: state,
+          refresh: () => { renderTabs(); renderHUD(); renderView(); },
+          toast: toast,
+          goto: (target) => { tab = target; renderTabs(); renderView(); },
+        },
+      }));
+    }
   }
 
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);

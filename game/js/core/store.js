@@ -131,8 +131,9 @@
       }
     } catch (e) { /* 迁移失败不阻断读档（下一轮会重试） */ }
 
-    // 舱段势力进化（2026-12-05）：旧档补 evolutionBlueprints / evolutions 字段。
-    // 与 ownedBlueprints 完全隔离（后者会被 FactionShop.migrate 清空重建）。
+    // 舱段「势力进化」旧档清账（2026-12-05 引入，2026-12-12 改为 2 级舱段后作废）：
+    // 清空 evolutionBlueprints / evolutions，并剔除队列里遗留的 kind:"evolution" 施工项。
+    // 已付的研究点/材料不返还（该机制从未正式上线，见 TODO-2级舱段方案.md §十）。
     // store 层先于 engine 层加载，故惰性取；未就绪时跳过，引擎启动后会再清洗一次。
     try {
       const ME = (typeof window !== "undefined" && window.NSK && window.NSK.Engine)
@@ -393,7 +394,7 @@
       for (const slot of ["high", "mid", "low", "rig"]) if (!Array.isArray(m.fitted[slot])) m.fitted[slot] = [];
       // 装配槽数不得超过该舰槽位布局（防御手改/旧档越界）；溢出按 1 代「越界回收」退回库存
       if (Ships && Ships.slotLayout) {
-        const layout = Ships.slotLayout(m.shipId);
+        const layout = Ships.slotLayout(m.shipId, s);
         for (const slot of ["high", "mid", "low", "rig"]) {
           const cap = layout[slot] || 0;
           if (m.fitted[slot].length > cap) {
@@ -651,16 +652,21 @@
       if (bad) delete s.combatEnemies[nid];
     }
 
-    // ★ 2026-11-27 P1b 索敌模式（幂等补字段，不升 STATE_VERSION）
-    //   · 只认白名单六个 id；非法/未知一律删 key（回落 formation = 「按编队顺序」，1 代默认）
-    //   · "formation" 是默认值，落盘的也删掉，存档里只留非默认模式
-    //   · 不在这里判「有没有解锁」：解锁状态随编制变动，读档时必须纯幂等
+    // 索敌模式（幂等补字段，不升 STATE_VERSION）
+    //   · 顺序索敌（内部 id="formation"）是默认值，不落盘；非法模式清除
+    //   · 不在这里判研究等级，解锁状态交给战斗引擎处理
     if (!s.combatTargeting || typeof s.combatTargeting !== "object") s.combatTargeting = {};
     const VALID_TARGET_MODES = {
       elite: 1, boss: 1, highest_damage: 1, lowest_hp: 1, highest_hp: 1,
     };
     for (const nid in s.combatTargeting) {
       if (!VALID_TARGET_MODES[s.combatTargeting[nid]]) delete s.combatTargeting[nid];
+    }
+    // 战斗阵型设置：标准阵型是默认值（不落盘），仅保留已知主动阵型。
+    if (!s.combatFormations || typeof s.combatFormations !== "object") s.combatFormations = {};
+    const VALID_COMBAT_FORMATIONS = { assault: 1, bastion: 1, volley: 1 };
+    for (const nid in s.combatFormations) {
+      if (!VALID_COMBAT_FORMATIONS[s.combatFormations[nid]]) delete s.combatFormations[nid];
     }
 
     // ★ 2026-11-27 死亡空间（幂等补字段，不升 STATE_VERSION）
@@ -739,8 +745,8 @@
       else A.vouchers[k] = 1;                 // 唯一凭证，只认 1
     }
     if (!A.protocols || typeof A.protocols !== "object" || Array.isArray(A.protocols)) A.protocols = {};
-    A.protocols.autosell = !!A.protocols.autosell;
     A.protocols.autoconv = !!A.protocols.autoconv;
+    delete A.protocols.autosell;
     // 手动探针选择：非法 id 删掉，交给引擎 selectedProbeOf 自动回退（不升 STATE_VERSION）
     if (typeof A.selectedProbe === "string" && (!AC || !AC.probeById || !AC.probeById(A.selectedProbe))) delete A.selectedProbe;
     else if (typeof A.selectedProbe !== "string") delete A.selectedProbe;

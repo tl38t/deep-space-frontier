@@ -429,8 +429,8 @@
     if (!site) return EMPTY;
     const dt = Math.max(0, dtSec || 0);
     const dk = "ds@" + nodeId;
-    const mode = Combat.normalizeTargetMode
-      ? Combat.normalizeTargetMode((state.combatTargeting && state.combatTargeting[nodeId]) || "formation")
+    const mode = Combat.targetModeOf
+      ? Combat.targetModeOf(state, nodeId)
       : "formation";
 
     // 用真实 nodeId prepare（成员筛选按 assignment.nodeId），注入首波 fleet 让 prepareNode 不依赖 raid 编队

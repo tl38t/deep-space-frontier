@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>总装船坞 · 部件分类 DEMO</title>
+<link rel="stylesheet" href="../css/main.css?v=176">
+<style>
+  body { margin:0; background:#0a141c; color:#dde4ea; font-family:system-ui,"Microsoft YaHei",sans-serif; padding:20px 24px 60px; }
+  .demo-h { font:700 18px/1.4 var(--font-tech); color:#9fe8d8; margin:0 0 4px; }
+  .demo-sub { color:#7f96a2; font-size:12px; margin:0 0 20px; }
+  .frame { max-width:900px; border:1px solid rgba(60,110,130,.4); border-radius:10px; padding:16px 18px 20px; background:rgba(9,20,28,.55); }
+  .note { font-size:11px; color:#7f96a2; margin:14px 0 0; }
+</style>
+</head>
+<body>
+  <div class="demo-h">总装船坞 · 部件分类 DEMO</div>
+  <p class="demo-sub">照 1 代 SHIP_COMPONENT_CLASSES 按舰级分标签；卡片沿用本作 .wb-recipe 真样式与真实 recipes.js 数据。独立页不写存档。</p>
+  <div class="frame">
+    <div id="tabs" class="wsc-tabs"></div>
+    <div style="height:10px"></div>
+    <div class="wb-sec">选择配方<span id="cnt" class="wb-catcount"></span></div>
+    <div id="grid" class="wb-recipes"></div>
+    <p class="note" id="note"></p>
+  </div>
+<script src="../js/data/recipes.js"></script>
+<script>
+(function(){
+  var R = window.NSK && window.NSK.Data && window.NSK.Data.Recipes;
+  var out = document.getElementById("tabs");
+  if (!R || !R.COMPONENT) { out.textContent = "配方数据未加载"; return; }
+  // 1 代 selectors.js:83-91 分类，本作只有 6 舰级（无泰坦部件）
+  var CLASSES = [
+    {id:"frigate", name:"护卫部件"}, {id:"destroyer", name:"驱逐部件"},
+    {id:"cruiser", name:"巡洋部件"}, {id:"battleship", name:"战列部件"},
+    {id:"capital", name:"旗舰部件"}, {id:"supercapital", name:"超级旗舰部件"},
+    {id:"titan", name:"泰坦部件"}
+  ];
+  function classOf(r) {
+    var id = r.id;
+    if (r.titan) return "titan"; // 12 件泰坦部件/总成有 titan 标志
+    for (var i=1;i<CLASSES.length-1;i++) if (id.indexOf("mk_" + CLASSES[i].id + "_")===0) return CLASSES[i].id;
+    return "frigate"; // 无前缀的 3 件基础部件 = 护卫级
+  }
+  var all = R.COMPONENT.slice();
+  var sel = "frigate";
+  function draw() {
+    out.innerHTML = "";
+    function tab(id, name, n){
+      var s=document.createElement("span");
+      s.className="wsc-tab"+(sel===id?" on":"");
+      s.setAttribute("data-act","workbench:compclass:"+id);
+      s.innerHTML=name+"<small>"+n+"</small>";
+      s.onclick=function(){sel=id;draw();};
+      out.appendChild(s);
+    }
+    tab("all","全部",all.length);
+    CLASSES.forEach(function(c){
+      var n=all.filter(function(r){return classOf(r)===c.id;}).length;
+      tab(c.id,c.name,n);
+    });
+    var list = sel==="all" ? all : all.filter(function(r){return classOf(r)===sel;});
+    document.getElementById("cnt").textContent = (sel==="all"?"全部":CLASSES.filter(function(c){return c.id===sel;})[0].name)+" · "+list.length+" 个配方";
+    var g=document.getElementById("grid");
+    g.innerHTML = list.map(function(r){
+      var short = /destroyer|cruiser|battleship|capital|supercapital/.test(r.id);
+      var can = r.id.indexOf("mk_integrated_hull")===0 || r.id.indexOf("mk_power_core")===0 || r.id.indexOf("mk_functional_system")===0 || r.id.indexOf("mk_destroyer_")===0;
+      return '<button class="wb-recipe '+(can?"can":"dis")+'">'
+        + '<div class="wb-ric"><span class="wb-ic">🔩</span>'+r.name+'</div>'
+        + '<span class="wb-badge '+(can?"can":"short")+'">'+(can?"可制造":"缺料")+'</span>'
+        + '<div class="wb-r2">'+r.dur+'s / 批 · 库存 0</div></button>';
+    }).join("");
+  }
+  draw();
+  document.getElementById("note").textContent = "共 "+all.length+" 件真实配方（6 舰级 × 3 部件）；状态色仅为示意，实装走 cardState() 真值。";
+})();
+</script>
+</body>
+</html>

@@ -13,7 +13,7 @@
 // 3 个全局强化节点（每级 1/2/3 点，最高 3 级）：
 //   · industry  工业调度：工业队列耗时 ×0.95^lv（−5%/级，乘区）
 //   · combat    战术协同：作战声望/赏金 ×(1+0.08·lv)
-//   · piloting 航线优化：每跳距离惩罚 −3pp/级（20% → 最低 5%）
+//   · piloting 航线优化：每跳距离惩罚每级 −3%（20% → 最低 5%）
 // 无 DOM 依赖，Node 探针可 require。
 // ================================================================
 (function (root, factory) {
@@ -35,7 +35,7 @@
   const NODES = [
     { id: "industry", name: "工业调度", icon: "⚙", desc: "工业队列耗时每级 −5%", effect: "time", perLevel: 0.05, cost: [1, 2, 3] },
     { id: "combat", name: "战术协同", icon: "⚔", desc: "作战声望与赏金每级 +8%", effect: "yield", perLevel: 0.08, cost: [1, 2, 3] },
-    { id: "piloting", name: "航线优化", icon: "🛰", desc: "每跳距离惩罚每级 −3pp", effect: "hop", perLevel: 0.03, cost: [1, 2, 3] },
+    { id: "piloting", name: "航线优化", icon: "🛰", desc: "每跳距离惩罚每级 −3%", effect: "hop", perLevel: 0.03, cost: [1, 2, 3] },
   ];
   const NODE_BY_ID = {};
   for (const n of NODES) NODE_BY_ID[n.id] = n;

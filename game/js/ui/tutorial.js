@@ -121,13 +121,16 @@
     const want = selected || (cur && cur.id) || (all[0] && all[0].id);
     let ch = null;
     for (let i = 0; i < all.length; i++) if (all[i].id === want) ch = all[i];
-    if (!ch || !t.chapterDone(state, ch) && !isUnlocked(state, all.indexOf(ch))) {
+    if (!ch || !isUnlocked(state, ch)) {
       ch = cur || all[all.length - 1] || null;
     }
     selected = ch ? ch.id : null;
     return ch;
   }
-  function isUnlocked(state, index) { return index <= unlockedCount(state); }
+  function isUnlocked(state, ch) {
+    const t = T();
+    return !!(t && ch && (t.chapterDone(state, ch) || t.chapterUnlocked(state, ch)));
+  }
 
   function fmtStep(st, state) {
     const t = T();
@@ -176,12 +179,13 @@
     const cur = activeId(state);
     let h = '<div class="qx-s-head">培训会话 <small>' + done + " / " + all.length + "</small></div><div class=\"qx-s-list\">";
     for (let i = 0; i < all.length; i++) {
-      const ch = all[i], ok = isUnlocked(state, i), fin = t.chapterDone(state, ch);
+      const ch = all[i], ok = isUnlocked(state, ch), fin = t.chapterDone(state, ch);
       const lines = ok ? t.chatOf(state, ch.id) : [];
       const last = lines.length ? lines[lines.length - 1].text : "";
       h += '<div class="qx-s-item' + (selected === ch.id ? " on" : "") + (ok ? "" : " lock") + '" data-act="quest:sel:' + esc(ch.id) + '">'
         + (ok ? '<div class="qx-av">' + AV + "</div>" : '<div class="qx-av">🔒</div>')
-        + '<div class="qx-s-txt"><b>' + esc(ch.title) + "</b><span>" + esc(display(state, last)) + "</span></div>"
+        + '<div class="qx-s-txt">' + (ch.branchLabel ? '<small class="qx-branch-label">' + esc(ch.branchLabel) + '</small>' : '')
+        + '<b>' + esc(ch.title) + "</b><span>" + esc(display(state, last)) + "</span></div>"
         + '<div class="qx-s-meta">'
         + (fin ? '<span class="qx-badge done">已完成</span>'
           : !ok ? '<span class="qx-badge">未解锁</span>'
@@ -193,7 +197,7 @@
 
   function renderMessages(state, ch) {
     const t = T();
-    if (!t || !ch) return '<div class="qx-act" style="margin-top:70px">完成上一章培训后解锁</div>';
+    if (!t || !ch) return '<div class="qx-act" style="margin-top:70px">完成前置培训后解锁</div>';
     const msgs = t.chatOf(state, ch.id);
     let h = "";
     for (let i = 0; i < msgs.length; i++) {
@@ -239,7 +243,7 @@
         + '<span class="qx-pv">' + fmtStep(s, state) + "</span></div>";
     }
     h += '<div class="qx-t-nav"><div class="qx-lb">目标位置</div><div class="qx-path">'
-      + esc(ch ? (ch.path || "") : "初级拓殖培训已结业") + "</div>";
+      + esc(ch ? (ch.path || "") : "新手训练已完成") + "</div>";
     // 目标位置下逐条列明要做哪些组件（仅声明了 buildShip 的章节有），已有/需要实时读仓库。
     const parts = partsOf(state, ch);
     if (parts.length) {
@@ -273,7 +277,7 @@
       + '<button class="sm ghost" data-act="quest:toggle">' + (tr.track ? "◉ 追踪中" : "○ 未追踪") + "</button></div>"
       + '<div class="qx-msgs" id="qx-msgs">' + renderMessages(state, ch) + "</div>"
       + '<div class="qx-goal"><span class="qx-lb">当前目标</span><b>'
-      + esc(display(state, tr.allDone ? "全部初级培训已完成" : (t.stepOf(ch, state) || {}).label || "已完成")) + "</b>"
+      + esc(display(state, tr.allDone ? "全部新手训练已完成" : (t.stepOf(ch, state) || {}).label || "已完成")) + "</b>"
       + '<span class="qx-sp"></span><div class="qx-mini"><i style="width:' + barPct(tr.got || 0, tr.total || 1) + '%"></i></div>'
       + '<button class="sm" data-act="quest:goto:' + esc(ch ? ch.id : "") + '">前往目标 ›</button></div></section>';
     h += '<aside class="qx-col qx-tracker">' + renderTrackerPanel(state, ch) + "</aside>";
@@ -301,8 +305,9 @@
       const all = t.chapters();
       for (let i = 0; i < all.length; i++) {
         if (all[i].id !== arg) continue;
-        if (!isUnlocked(state, i)) { ctx.toast("完成上一章培训后解锁"); return true; }
+        if (!isUnlocked(state, all[i])) { ctx.toast("完成该任务线的前置培训后解锁"); return true; }
         selected = arg;
+        if (t.setActive) t.setActive(state, arg);
         t.markBadgeRead(state);
         ctx.refresh();
         return true;
@@ -321,8 +326,9 @@
     }
     if (cmd === "goto") {
       const ch = t.byId(arg) || t.current(state);
-      if (!ch) { ctx.toast("初级拓殖培训已结业"); return true; }
-      const target = String(ch.path || "").indexOf("舰基") >= 0 ? "base" : "system";
+      if (!ch) { ctx.toast("新手训练已完成"); return true; }
+      const path = String(ch.path || "");
+      const target = path.indexOf("科技") >= 0 ? "tech" : path.indexOf("舰基") >= 0 ? "base" : "system";
       // 前往星系类目标时，同样定位到母舰所在星系（否则停在上次查看的星系）。
       if (target === "system" && ctx.openSystem) ctx.openSystem(state.base && state.base.nodeId);
       else ctx.goto(target);

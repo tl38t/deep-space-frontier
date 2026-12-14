@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>starmap-browser-probe</title></head>
+<body>
+<pre id="out">loading…</pre>
+<!-- 真实浏览器环境探针：直接按 index.html 的数据层脚本清单加载（含 archaeology*），
+     不走 iframe（file:// 下会被判跨域），也不走 Node 沙箱（siteName 的 rand 消耗在 node 分支不触发，
+     会让整张图错位）。用法：
+       chrome --headless=new --allow-file-access-from-files --dump-dom sim/_starmap_probe_browser.html -->
+<script src="../js/core/rng.js"></script>
+<script src="../js/core/codec.js"></script>
+<script src="../js/data/resources.js"></script>
+<script src="../js/data/starmap.js"></script>
+<script src="../js/data/archaeology.js"></script>
+<script src="../js/data/archaeology-content.js"></script>
+<script src="../js/data/ships.js"></script>
+<script src="../js/data/equipment.js"></script>
+<script src="../js/data/pirates.js"></script>
+<script src="../js/data/recipes.js"></script>
+<script src="../js/data/raids.js"></script>
+<script src="../js/data/planets.js"></script>
+<script src="../js/data/tech.js"></script>
+<script src="../js/data/factions.js"></script>
+<script src="../js/data/names.js"></script>
+<script src="../js/lib/eveidle/data/display-names.js"></script>
+<script>
+(function () {
+  var out = [];
+  function log(s) { out.push(s); document.getElementById("out").textContent = out.join("\n"); }
+  try {
+    var NSK = window.NSK;
+    if (!NSK || !NSK.Data || !NSK.Data.StarMap) { log("NSK.Data.StarMap 未就绪"); return; }
+    var SM = NSK.Data.StarMap;
+    var map = SM.generateStarMap(null, {});
+    var nodes = map.nodes || [];
+    var regs = {};
+    (map.regions || []).forEach(function (r) { regs[r.id] = r; });
+
+    ["node_6", "node_4", "node_0"].forEach(function (id) {
+      var n = SM.nodeById(map, id);
+      log("=== " + id + " " + (n ? n.name : "缺失") + " ===");
+      if (!n) return;
+      (n.bodies || []).forEach(function (b) {
+        log("   " + b.id + " | " + b.kind + " | " + b.name + " | planetType=" + (b.planetType || "-"));
+      });
+    });
+
+    log("");
+    log("=== 从 node_6 出发的跳数 / 物流效率（HOP_PENALTY=0.20，补偿 0 与 70pp）===");
+    function eff(hops, comp) {
+      return Math.max(0, Math.min(1, 1 - 0.2 * hops + comp / 100));
+    }
+    ["node_0", "node_4", "node_6"].forEach(function (id) {
+      var hops = SM.shortestHops(map, "node_6", id);
+      var n = SM.nodeById(map, id);
+      log("  " + id + " " + (n ? n.name : "?") + " | " + hops + " 跳 | 效率(补偿0)=" +
+        Math.round(eff(hops, 0) * 100) + "% | 效率(补偿70)=" + Math.round(eff(hops, 70) * 100) + "%");
+    });
+
+    log("");
+    log("=== 炉岩(lava)行星分布（按跳数排序，从 node_6 出发）===");
+    var rows = [];
+    nodes.forEach(function (n) {
+      (n.bodies || []).forEach(function (b) {
+        if (b.kind !== "planet" || b.planetType !== "lava") return;
+        rows.push({ hops: SM.shortestHops(map, "node_6", n.id), nodeId: n.id, name: n.name, body: b.name, region: (regs[n.region] || {}).name });
+      });
+    });
+    rows.sort(function (a, b) { return a.hops - b.hops; });
+    log("  总数 " + rows.length + " 颗");
+    rows.slice(0, 12).forEach(function (x) {
+      log("  " + x.hops + " 跳 | " + x.nodeId + " " + x.name + " | " + x.body + " | " + x.region);
+    });
+  } catch (e) {
+    log("ERROR: " + (e && e.stack ? e.stack : e));
+  }
+  log("DONE");
+})();
+</script>
+</body>
+</html>

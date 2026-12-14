@@ -147,7 +147,7 @@
   // ---- 槽位缩水：溢出装备退回库存（与 store.js 旧档越界回收同口径）----
   function reclaimOverflow(state, m) {
     if (!m.fitted) return;
-    const layout = Data.Ships.slotLayout(m.shipId);
+    const layout = Data.Ships.slotLayout(m.shipId, state);
     for (const slot of SLOTS) {
       const cap = layout[slot] || 0;
       const arr = Array.isArray(m.fitted[slot]) ? m.fitted[slot] : [];
@@ -247,7 +247,7 @@
       const def = Data.Ships.shipById(s.shipId) || null;
       const owner = s.memberId ? ((state.members || []).find(x => x.id === s.memberId) || null) : null;
       const mx = def ? maxHp(s.shipId, s.enhancementLevel) : null;
-      const layout = Data.Ships.slotLayout(s.shipId);
+      const layout = Data.Ships.slotLayout(s.shipId, state);
       const fitted = owner && owner.fitted ? owner.fitted : null;
       const used = {};
       for (const slot of SLOTS) used[slot] = fitted && Array.isArray(fitted[slot]) ? fitted[slot].length : 0;
@@ -259,7 +259,7 @@
         hp: owner ? owner.hp : (mx ? { shield: mx.shield, armor: mx.armor, structure: mx.structure } : null),
         max: mx, layout: layout, used: used,
         fittedCount: used.high + used.mid + used.low + used.rig,
-        slotTotal: Data.Ships.totalSlots(s.shipId),
+        slotTotal: Data.Ships.totalSlots(s.shipId, state),
         nodeId: s.nodeId || (state.base ? state.base.nodeId : null),
       });
     }

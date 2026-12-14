@@ -19,7 +19,16 @@
 
   const Data = (typeof window !== "undefined" ? window.NSK.Data : null);
   const Core = (typeof window !== "undefined" ? window.NSK.Core : null);
-  const Settle = (typeof window !== "undefined" && window.NSK.Engine) ? window.NSK.Engine.Settle : null;
+
+  // faction.js 在 settle.js 之前加载；不能在模块初始化时缓存 Settle，否则浏览器里
+  // 永远拿到 null，所有委托成功率都按 Lv1 算。运行时惰性读取，未加载时用同一等级曲线兜底。
+  function skillLevelOf(xp) {
+    const E = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine : null;
+    const S = E && E.Settle;
+    if (S && S.levelOf) return S.levelOf(xp || 0);
+    const x = Number(xp) || 0;
+    return x <= 0 ? 1 : 1 + Math.floor(Math.log(x / 1000 + 1) / Math.log(1.1));
+  }
 
   function findFaction(state, id) { return state.factions.find(f => f.id === id) || null; }
 
@@ -191,7 +200,7 @@
     for (const m of (state.members || [])) {
       if (m.destroyed) continue;
       for (const k in (m.skills || {})) {
-        const lv = Settle ? Settle.levelOf(m.skills[k] || 0) : 1;
+        const lv = skillLevelOf(m.skills[k] || 0);
         if (lv > best) best = lv;
       }
     }
@@ -227,17 +236,23 @@
   }
 
   // 派遣任务成功率（O(1)，§14.5 红线无关，因只在玩家派遣时算一次）：
-  // = 技能等级 + 绑定舰船舰级 + 出身/经历（该势力突发任务成功率加值）。
+  // 各难度档对应技能达到目标等级时，技能本身给出 100% 基础成功率；舰级 / 势力亲和可提前补足。
+  const MISSION_SKILL_TARGET = Object.freeze({ D: 30, C: 50, B: 70, A: 90, S: 120 });
+  function missionSkillTarget(difficulty) { return MISSION_SKILL_TARGET[difficulty] || MISSION_SKILL_TARGET.D; }
+
   function missionSuccessChance(member, quest) {
     if (!member || !quest) return 0;
-    const skillLv = Settle ? Settle.levelOf(member.skills[quest.skill] || 0) : 1;
+    const skillLv = skillLevelOf(member.skills && member.skills[quest.skill] || 0);
     const S = Data && Data.Ships ? Data.Ships : null;
     const cls = S && S.shipClassOf ? S.shipClassOf(member.shipId) : 1;
     // 零回归映射：旧 classTier 1/2/3/4/5 → 新舰级 1-2/3/4-5/6/7；加成逐值不变（最高 +0.28）。
     const legacyTier = ({ 1: 1, 2: 1, 3: 2, 4: 3, 5: 3, 6: 4, 7: 5 })[cls] || 1;
-    let chance = 0.30 + skillLv * 0.025 + (legacyTier - 1) * 0.07; // 技能 + 舰船
+    const targetLv = missionSkillTarget(quest.difficulty);
+    // Lv1 约 30% 起步，按该档目标等级线性增长；技能到目标等级时恰好 100%。
+    let chance = 0.30 + 0.70 * skillLv / targetLv;
+    chance += (legacyTier - 1) * 0.07; // 舰级加成
     if (member.factionAffinity === quest.factionId && member.affinity) chance += (member.affinity.urgentSuccess || 0); // 出身对该势力突发任务加值
-    return Math.max(0.05, Math.min(0.97, chance));
+    return Math.max(0.05, Math.min(1, chance));
   }
 
   // 冷却文案（秒级）。剩余 > 0 才调用。
@@ -502,6 +517,8 @@
     f.rep = factionRep(f) + rep;
     state.res.credits += credits;
     state.counters.delivered = (state.counters.delivered || 0) + 1;
+    const Tm = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Tutorial : null;
+    if (Tm) Tm.record(state, "diplomacyMission", 1);
     f.quests = f.quests.filter(x => x.id !== quest.id);
     // 精通点：完成一次势力任务 +2（离散发点，非 tick）
     const M = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Mastery : null;
@@ -534,7 +551,7 @@
   }
 
   // 执行「派遣类」突发任务（玩家自选团员，掷一次骰判定成败，O(1)）
-  function attemptMission(state, factionId, questId, memberId) {
+  function attemptMission(state, factionId, questId, memberId, atTime) {
     const f = findFaction(state, factionId);
     if (!f) return { ok: false, err: "势力不存在" };
     const q = f.quests.find(x => x.id === questId);
@@ -558,8 +575,17 @@
       result = { ok: true, success: true, chance: chance, reward: got, affinity: !!(m.factionAffinity === factionId) };
       pushMissionReport(state, m.name + " 完成「" + q.title + "」", ["成功率 " + Math.round(chance * 100) + "%，掷骰 " + Math.round(roll * 100) + "% 通过，获得 💠" + got.credits + " · 声望 +" + got.rep + (am.repMult > 1 ? "（出身加成）" : "")]);
     } else {
-      result = { ok: true, success: false, chance: chance };
-      pushMissionReport(state, m.name + " 折戟「" + q.title + "」", ["成功率 " + Math.round(chance * 100) + "%，掷骰 " + Math.round(roll * 100) + "% 未过，任务失败无收益。"]);
+      // 派遣失败即作废，不能通过重复点击或换人重试同一委托；与主动放弃一样，
+      // 该势力进入一轮补单冷却，避免失败后立刻刷出替代单绕过委托节奏。
+      const failedAt = now_(atTime);
+      f.quests = f.quests.filter(x => x && x.id !== q.id);
+      f.lastMissionAt = failedAt;
+      state._dirty = true;
+      const cooldownMs = missionCdMs(state);
+      result = { ok: true, success: false, chance: chance, removed: true, cooldownMs: cooldownMs };
+      pushMissionReport(state, m.name + " 折戟「" + q.title + "」", [
+        "成功率 " + Math.round(chance * 100) + "%，掷骰 " + Math.round(roll * 100) + "% 未过。委托已失效，无收益；该势力 " + cooldownText(cooldownMs) + " 后补下一单。"
+      ]);
     }
     return result;
   }
@@ -579,6 +605,24 @@
     return Core.makeRng(s);
   }
 
+  // 旧存档的击杀悬赏曾把档位随机抽取；迁移到「目标舰级决定档位」后，
+  // 同步修正尚未完成的旧委托档位与对应报酬，避免同一目标仍显示不同等级。
+  function normalizeKillQuestTier(q, meta) {
+    const F = Data && Data.Factions;
+    if (!q || q.mode !== "kill" || !F || !F.killTierOfBand || !F.killRewardCreditsOf) return false;
+    const band = Number(q.targetBand) || Number(q.band) || 1;
+    const tier = F.killTierOfBand(band);
+    const reward = q.reward || (q.reward = {});
+    const credits = F.killRewardCreditsOf(band, tier, !!(meta && meta.killOnly), q.qty);
+    const R = repApi();
+    const rep = F.killRepOf ? F.killRepOf(tier, q.qty) : (R && R.repOfTier ? R.repOfTier(tier) : 10);
+    let changed = false;
+    if (q.difficulty !== tier) { q.difficulty = tier; changed = true; }
+    if (Number(reward.credits) !== credits) { reward.credits = credits; changed = true; }
+    if (Number(reward.rep) !== rep) { reward.rep = rep; changed = true; }
+    return changed;
+  }
+
   // 到期刷新任务板（rng 内部派生，不依赖调用频率 → 在线离线一致）
   //   2026-12-01 改累积口径：每 30 分钟补 1 单，最多囤到 boardCap 单。
   //   与旧版「每 6 小时整板重掷」的区别：旧版会把你没接的单直接冲掉，且交掉即补 = 无限刷；
@@ -593,6 +637,7 @@
       const meta = Data.Factions.factionById(f.id);
       if (!meta || meta.questGiver === false) { f.quests = []; continue; }
       if (!Array.isArray(f.quests)) f.quests = [];
+      for (const q of f.quests) if (normalizeKillQuestTier(q, meta)) state._dirty = true;
       if (!cap) cap = boardCap(state);
       if (ceil === null) ceil = bestSkillLv(state);
       const gate = highestShipClass(state);
@@ -614,7 +659,7 @@
   }
 
   return {
-    deliverQuest, attemptMission, missionSuccessChance, refreshFactions,
+    deliverQuest, attemptMission, missionSuccessChance, missionSkillTarget, refreshFactions,
     findFaction, cooldownLeft, cooldownText, factionRep, boardCap, applyKillRep,
     missionCdMs,
     ensureQuestRefresh, questRefreshUsed, questRefreshRemaining, rerollFaction, rerollPreview,

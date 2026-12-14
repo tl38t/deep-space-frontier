@@ -1,7 +1,7 @@
 // ================================================================
 // 深空星疆 —— Data.Recipes：精炼 / 制造 / 发明 配方
 // 四级链：矿石(ore) →(smelt)→ 矿材(mineral) →(manufacture component)→ 部件(component)
-//         →(manufacture ship)→ 整船 ；(mineral+component)→(invent)→ 改装图纸
+//         →(manufacture ship)→ 整船 ；(mineral+component)→(invent)→ 解析矩阵
 // 精炼恒可（不受 bodyLevel 门禁），制造舰种受 bodyLevel（见 ships.js）。
 // 矿种/矿材名复用 EVE-IDLE 解耦命名（fe_ore=铁硅原矿 … fe_alloy=标准钛材 …）。
 // ================================================================
@@ -41,11 +41,14 @@
     { id: "smelt_no_alloy",    in: { no_ore: 1 }, out: "no_alloy",    qty: 1, dur: 90,  bodyLevelReq: 1, xp: 230 },
     { id: "smelt_zr_alloy",    in: { zr_ore: 1 }, out: "zr_alloy",    qty: 1, dur: 130, bodyLevelReq: 2, xp: 370 },
     { id: "smelt_px_alloy",    in: { px_ore: 1 }, out: "px_alloy",    qty: 1, dur: 190, bodyLevelReq: 3, xp: 580 },
-    { id: "smelt_morph_alloy", in: { px_ore: 1 }, out: "morph_alloy", qty: 1, dur: 190, bodyLevelReq: 3, xp: 580 },
-    // 泰坦合金冶炼（④ 泰坦子系统）：虫洞原矿 → 合金。bodyLevelReq:3 = Lv4 深空要塞（泰坦为终局内容）
-    { id: "smelt_titan_struct", in: { star_corpse_titanium: 3 }, out: "titan_struct_alloy", qty: 1, dur: 300, bodyLevelReq: 3, requiresTech: "titan_metallurgy", xp: 300 },
-    { id: "smelt_titan_phase", in: { phase_iridium_core: 3 }, out: "titan_phase_alloy", qty: 1, dur: 300, bodyLevelReq: 3, requiresTech: "titan_metallurgy", xp: 300 },
-    { id: "smelt_titan_comp", in: { star_corpse_titanium: 1, phase_iridium_core: 1 }, out: "titan_composite_plate", qty: 1, dur: 400, bodyLevelReq: 3, requiresTech: "titan_metallurgy", xp: 400 },
+    // ⚠️ 2026-12-12 删除 `smelt_morph_alloy`（极星矿 → 暗质晶核）：1 代「莫尔石」**没有**冶炼配方，
+    //   唯一来源是外环三区战斗（精英 5% / 首领 100%）+ 货柜。本作曾把它做成精炼副产物，
+    //   等于开了一条不用打的获取路 —— 已按 1 代删除，掉落改回 Combat.morphAlloyDropOf。
+    //   若要重新加回冶炼，等于改掉落口径，需单独拍板，不要顺手恢复。
+  // 泰坦合金冶炼（统一由「泰坦生产许可」开放）：虫洞原矿 → 合金。
+    { id: "smelt_titan_struct", in: { star_corpse_titanium: 3 }, out: "titan_struct_alloy", qty: 1, dur: 300, bodyLevelReq: 3, requiresTech: "titan_license", xp: 300 },
+    { id: "smelt_titan_phase", in: { phase_iridium_core: 3 }, out: "titan_phase_alloy", qty: 1, dur: 300, bodyLevelReq: 3, requiresTech: "titan_license", xp: 300 },
+    { id: "smelt_titan_comp", in: { star_corpse_titanium: 1, phase_iridium_core: 1 }, out: "titan_composite_plate", qty: 1, dur: 400, bodyLevelReq: 3, requiresTech: "titan_license", xp: 400 },
   ];
 
   // 制造部件：矿材 → 部件（dur 秒/批）
@@ -82,24 +85,22 @@
     { id: "mk_supercapital_integrated_hull",name:"超级旗舰综合舰体组件",in:{ fe_alloy: 340, zr_alloy: 17, px_alloy: 11, morph_alloy: 1, rb_moon: 3, planet_mag: 8 },        out: "supercapital_integrated_hull",qty:1, dur: 630, xp: 650 },
     { id: "mk_supercapital_power_core",    name: "超级旗舰动力控制核心",in:{ fe_alloy: 255, zr_alloy: 11, px_alloy: 9, morph_alloy: 1, rb_moon: 2, planet_plasma: 7, ultra_pure_poly_gas: 1 }, out:"supercapital_power_core",qty:1,dur:450,xp:460 },
     { id: "mk_supercapital_functional_system",name:"超级旗舰舰船功能组件",in:{ fe_alloy: 170, zr_alloy: 7, px_alloy: 6, morph_alloy: 1, rb_moon: 2, planet_mag: 6, poly_gas: 2 }, out:"supercapital_functional_system",qty:1,dur:270,xp:280 },
-    // ===== 泰坦部件（④ 泰坦子系统，2026-11-10）：9 部件 + 3 子总成。tags: titan / asm / requiresTech =====
-    // 9 部件：in=泰坦合金，requiresTech="titan_materials"（由科技树节点解锁制造许可）
-    { id: "mk_titan_hull_plate", name:"泰坦舰体装甲板", titan:true, requiresTech:"titan_materials", in:{ titan_struct_alloy:20 }, out:"titan_hull_plate", qty:1, dur:600, xp:300 },
-    { id: "mk_titan_hull_frame", name:"泰坦舰体框架", titan:true, requiresTech:"titan_materials", in:{ titan_struct_alloy:15, titan_composite_plate:5 }, out:"titan_hull_frame", qty:1, dur:700, xp:350 },
-    { id: "mk_titan_hull_reinforcement", name:"泰坦舰体加固件", titan:true, requiresTech:"titan_materials", in:{ titan_struct_alloy:10, titan_composite_plate:10 }, out:"titan_hull_reinforcement", qty:1, dur:700, xp:350 },
-    { id: "mk_titan_weapon_barrel", name:"泰坦武器炮管", titan:true, requiresTech:"titan_materials", in:{ titan_phase_alloy:20 }, out:"titan_weapon_barrel", qty:1, dur:600, xp:300 },
-    { id: "mk_titan_weapon_core", name:"泰坦武器核心", titan:true, requiresTech:"titan_materials", in:{ titan_phase_alloy:15, titan_composite_plate:5 }, out:"titan_weapon_core", qty:1, dur:700, xp:350 },
-    { id: "mk_titan_weapon_mount", name:"泰坦武器基座", titan:true, requiresTech:"titan_materials", in:{ titan_phase_alloy:10, titan_composite_plate:10 }, out:"titan_weapon_mount", qty:1, dur:700, xp:350 },
-    { id: "mk_titan_core_reactor", name:"泰坦核心反应堆", titan:true, requiresTech:"titan_materials", in:{ titan_phase_alloy:25, titan_struct_alloy:5 }, out:"titan_core_reactor", qty:1, dur:800, xp:400 },
-    { id: "mk_titan_core_computer", name:"泰坦核心智脑", titan:true, requiresTech:"titan_materials", in:{ titan_composite_plate:12 }, out:"titan_core_computer", qty:1, dur:800, xp:400 },
-    { id: "mk_titan_core_shield", name:"泰坦核心护盾", titan:true, requiresTech:"titan_materials", in:{ titan_struct_alloy:20, titan_phase_alloy:5 }, out:"titan_core_shield", qty:1, dur:800, xp:400 },
-    // 3 子总成（3×3×3 总装第二阶）：各消耗 3 类部件，requiresTech="titan_assembly"
-    { id: "mk_titan_hull_assembly", name:"泰坦舰体总成", titan:true, asm:true, requiresTech:"titan_assembly", in:{ titan_hull_plate:3, titan_hull_frame:2, titan_hull_reinforcement:2 }, out:"titan_hull_assembly", qty:1, dur:1200, xp:800 },
-    { id: "mk_titan_weapon_assembly", name:"泰坦武器总成", titan:true, asm:true, requiresTech:"titan_assembly", in:{ titan_weapon_barrel:3, titan_weapon_core:2, titan_weapon_mount:2 }, out:"titan_weapon_assembly", qty:1, dur:1200, xp:800 },
-    { id: "mk_titan_core_assembly", name:"泰坦核心总成", titan:true, asm:true, requiresTech:"titan_assembly", in:{ titan_core_reactor:3, titan_core_computer:2, titan_core_shield:2 }, out:"titan_core_assembly", qty:1, dur:1200, xp:800 },
+    // ===== 泰坦部件：全部制造配方由「泰坦生产许可」统一开放 =====
+    { id: "mk_titan_hull_plate", name:"泰坦舰体装甲板", titan:true, requiresTech:"titan_license", in:{ titan_struct_alloy:20 }, out:"titan_hull_plate", qty:1, dur:600, xp:300 },
+    { id: "mk_titan_hull_frame", name:"泰坦舰体框架", titan:true, requiresTech:"titan_license", in:{ titan_struct_alloy:15, titan_composite_plate:5 }, out:"titan_hull_frame", qty:1, dur:700, xp:350 },
+    { id: "mk_titan_hull_reinforcement", name:"泰坦舰体加固件", titan:true, requiresTech:"titan_license", in:{ titan_struct_alloy:10, titan_composite_plate:10 }, out:"titan_hull_reinforcement", qty:1, dur:700, xp:350 },
+    { id: "mk_titan_weapon_barrel", name:"泰坦武器炮管", titan:true, requiresTech:"titan_license", in:{ titan_phase_alloy:20 }, out:"titan_weapon_barrel", qty:1, dur:600, xp:300 },
+    { id: "mk_titan_weapon_core", name:"泰坦武器核心", titan:true, requiresTech:"titan_license", in:{ titan_phase_alloy:15, titan_composite_plate:5 }, out:"titan_weapon_core", qty:1, dur:700, xp:350 },
+    { id: "mk_titan_weapon_mount", name:"泰坦武器基座", titan:true, requiresTech:"titan_license", in:{ titan_phase_alloy:10, titan_composite_plate:10 }, out:"titan_weapon_mount", qty:1, dur:700, xp:350 },
+    { id: "mk_titan_core_reactor", name:"泰坦核心反应堆", titan:true, requiresTech:"titan_license", in:{ titan_phase_alloy:25, titan_struct_alloy:5 }, out:"titan_core_reactor", qty:1, dur:800, xp:400 },
+    { id: "mk_titan_core_computer", name:"泰坦核心智脑", titan:true, requiresTech:"titan_license", in:{ titan_composite_plate:12 }, out:"titan_core_computer", qty:1, dur:800, xp:400 },
+    { id: "mk_titan_core_shield", name:"泰坦核心护盾", titan:true, requiresTech:"titan_license", in:{ titan_struct_alloy:20, titan_phase_alloy:5 }, out:"titan_core_shield", qty:1, dur:800, xp:400 },
+    { id: "mk_titan_hull_assembly", name:"泰坦舰体总成", titan:true, asm:true, requiresTech:"titan_license", in:{ titan_hull_plate:3, titan_hull_frame:2, titan_hull_reinforcement:2 }, out:"titan_hull_assembly", qty:1, dur:1200, xp:800 },
+    { id: "mk_titan_weapon_assembly", name:"泰坦武器总成", titan:true, asm:true, requiresTech:"titan_license", in:{ titan_weapon_barrel:3, titan_weapon_core:2, titan_weapon_mount:2 }, out:"titan_weapon_assembly", qty:1, dur:1200, xp:800 },
+    { id: "mk_titan_core_assembly", name:"泰坦核心总成", titan:true, asm:true, requiresTech:"titan_license", in:{ titan_core_reactor:3, titan_core_computer:2, titan_core_shield:2 }, out:"titan_core_assembly", qty:1, dur:1200, xp:800 },
   ];
 
-  // 发明：部件 + 矿材 → 改装图纸（bodyLevel>=2 开放）
+  // 发明：部件 + 矿材 → 解析矩阵（bodyLevel>=2 开放）
   // xp:12 = 2026-11-08 定稿值：把 recipeBatchXp 原先的占位回退（XP_RATE.research 0.6 × 40s × 0.5）
   // 转成显式配方真值，手感不变；四路科研经验至此全部取显式 xp，回退分支命中 0 次。
   const INVENT = [

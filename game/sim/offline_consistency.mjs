@@ -315,4 +315,56 @@ console.log("[8] 弹耗与伤害同步缩放");
     "实测=" + usedA.toFixed(1) + " 期望=" + expectA.toFixed(1));
 }
 
+// ---------- 9) 击杀账本：byType（按敌舰模板 key）必须与 kind 汇总严格一致 ----------
+//   2026-12-12 货柜改成「按敌舰模板 key 记账」后（与 1 代 enemy.type 对齐），
+//   账本有两条视图：byType 是权威、normal/elite/boss 是派生。二者一旦漂，
+//   症状是「货柜按错的船级发」或「赏金少算」，面板与实收对不上却查不出原因。
+//   这条断言把那种漂移变成显式失败；顺带验证每个 key 都能反查回 kind（否则货柜整组不发）。
+console.log("[9] 击杀账本 byType ↔ kind 汇总");
+{
+  function ledgerOf(r, label) {
+    const k = r.kills || {};
+    const by = k.byType || {};
+    let sum = 0;
+    const badKeys = [];
+    for (const t in by) {
+      sum += Number(by[t]) || 0;
+      if (!Data.Pirates.kindOfType(r.faction, t)) badKeys.push(t);
+    }
+    const kindSum = (k.normal || 0) + (k.elite || 0) + (k.boss || 0);
+    ok(Math.abs(sum - kindSum) < 1e-6, label + "：Σ byType == normal+elite+boss",
+      "byType=" + sum.toFixed(6) + " kind=" + kindSum.toFixed(6));
+    ok(badKeys.length === 0, label + "：每个 byType key 都能反查回 kind",
+      "异常 key=" + JSON.stringify(badKeys));
+    return { by, kindSum };
+  }
+
+  // A) 整轮折叠（大 dt、非焦点）：kills 是浮点期望，最容易漏乘/漏并的一路
+  const stA = mk([LASER]);
+  const rA = Combat.advance(stA, nid, 3600, 0, false);
+  const ledA = ledgerOf(rA, "折叠路径");
+  ok(ledA.kindSum > 0, "折叠路径确实产生了击坠账（否则上面两条是空转）",
+    "kindSum=" + ledA.kindSum.toFixed(3));
+
+  // B) 焦点真仿真（逐只记账）：每 tick 都必须是自洽的整数账
+  const stB = mk([LASER]);
+  let wHpB = 0;
+  let accKind = 0, accBy = 0, tickBad = 0;
+  for (let i = 0; i < 20; i++) {
+    const r = Combat.advance(stB, nid, 1, wHpB, true);
+    wHpB = r.waveHp;
+    const k = r.kills || {};
+    const by = k.byType || {};
+    let s = 0;
+    for (const t in by) s += Number(by[t]) || 0;
+    const ks = (k.normal || 0) + (k.elite || 0) + (k.boss || 0);
+    if (Math.abs(s - ks) > 1e-9) tickBad++;
+    accBy += s; accKind += ks;
+  }
+  ok(tickBad === 0, "焦点路径：20 个 tick 的账本逐 tick 自洽", "不自洽 tick=" + tickBad);
+  ok(Math.abs(accBy - accKind) < 1e-9, "焦点路径：累计 Σ byType == 累计 kind 汇总",
+    "byType=" + accBy + " kind=" + accKind);
+  ok(accKind > 0, "焦点路径确实产生了击坠账", "kind=" + accKind);
+}
+
 console.log("\n======== RESULT: PASS=" + pass + " FAIL=" + fail + " ========");if (fail > 0) process.exitCode = 1;

@@ -94,13 +94,25 @@
     return 1 + Math.floor(Math.log(xp / 1000 + 1) / Math.log(1.1));
   }
 
+  function enhancementSkillInfo(state, fallbackMember) {
+    const N = NSK(), Base = N && N.Engine ? N.Engine.Base : null;
+    if (state && Base && Base.stationWorker) {
+      const w = Base.stationWorker(state, "build");
+      const member = w ? w.member : null;
+      return { member: member, name: member ? member.name : null, level: memberSkillLevel(member, "manufacture") };
+    }
+    return { member: fallbackMember || null, name: fallbackMember ? fallbackMember.name : null,
+      level: memberSkillLevel(fallbackMember, "manufacture") };
+  }
+
   function successChance(state, member, itemId, L) {
     const def = defOf(itemId);
     if (!def) return 0;
     const N = NSK();
     const Ch = (N && N.Engine) ? N.Engine.EnhancementChance : null;
     if (!Ch || !Ch.chance) return 0;
-    return Ch.chance(memberSkillLevel(member, "manufacture"), Math.max(1, Number(def.level) || 1), normalizeLevel(L));
+    const info = enhancementSkillInfo(state, member);
+    return Ch.chance(info.level, Math.max(1, Number(def.manufactureLevelReq || def.level) || 1), normalizeLevel(L));
   }
 
   // 成功给 manufacture 经验（1 代：round(baseXp×(1+0.2L)×2)；失败 0）。
@@ -114,9 +126,12 @@
     if (!def) return null;
     L = normalizeLevel(L);
     const cost = costOf(itemId, L + 1);
+    const info = enhancementSkillInfo(state, member);
     return {
       itemId: String(itemId), name: def.name || itemId, fromLevel: L, toLevel: L + 1,
       cost: cost, chance: successChance(state, member, itemId, L),
+      req: Math.max(1, Number(def.manufactureLevelReq || def.level) || 1),
+      eng: info.level, workerName: info.name,
       multiplier: effectMultiplier(L), previewMultiplier: effectMultiplier(L + 1),
       milestone: (L + 1) % 5 === 0, xp: successXp(itemId, L), category: categoryOf(def)
     };

@@ -103,11 +103,13 @@ const overflowCards=()=>cards().filter(el=>el.scrollHeight>el.clientHeight+2).le
       ok("[跨周期] 配方区节点仍未被替换", box()===gridNode);
       ok("[跨周期] 配方区滚动位置仍保持", box().scrollTop===TOP, "after="+box().scrollTop);
 
-      // ---------- 结构性变化：整块重画，但两栏与滚动位置都要回来 ----------
+      // ---------- 结构性变化：只换右栏，两栏与滚动位置都要在（2026-12-12 起不再整块重画） ----------
       box().scrollTop=TOP;
+      const L0=q(".wb-col-left");
       click('[data-act="workbench:tab:component"]'); await wait(260);
       const p2=q(".wb-panel");
-      ok("[结构·切页签] 确实整块重画", p2!==panelNode);
+      ok("[结构·切页签] 面板节点未被替换（只换右栏内容）", p2===panelNode);
+      ok("[结构·切页签] 左栏节点未被替换", !!L0 && q(".wb-col-left")===L0);
       ok("[结构·切页签] 重画后仍是左右两栏", !!q(".wb-col-left") && !!q(".wb-col-right"));
       const bx2=box(), expect=Math.min(TOP,Math.max(0,bx2.scrollHeight-bx2.clientHeight));
       ok("[结构·切页签] 配方区滚动位置已恢复", TOP>0 && Math.abs(bx2.scrollTop-expect)<=2,

@@ -30,7 +30,7 @@
 
   function clamp(x, lo, hi) { return Math.max(lo, Math.min(hi, x)); }
 
-  // 单次成功率。eng=成员 manufacture 等级；req=舰种需求刻度（护卫1…泰坦6）；L=当前强化等级。
+  // 单次成功率。eng=总装船坞驻舱成员 manufacture 等级；req=被强化物品的制造技能要求；L=当前强化等级。
   // 返回 [0,1] 比例。
   function chance(eng, req, L) {
     eng = Math.max(1, eng || 1);

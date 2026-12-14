@@ -121,7 +121,7 @@
       + '<div data-adact="close" style="cursor:pointer;color:#7e94a0;font-size:16px;">✕</div></div>';
 
     h += '<div style="font-size:12px;color:#9fb3be;line-height:1.7;margin-bottom:10px;">'
-      + '看完<b>联盟泛银河娱乐广播</b>可得大型提取剂（30 分钟）；重复获得的脑插自动转小型提取剂（5 分钟）。<br>'
+      + '看完<b>联盟泛银河娱乐广播</b>可得大型提取剂（30 分钟）；重复获得的宇宙奇珍自动转小型提取剂（5 分钟）。<br>'
       + '注入后生效：<b>采矿 / 采气 / 冶炼效率、玩家战斗伤害、战斗技能经验、发明速度 ×' + A.MULTIPLIER + '</b>。'
       + "</div>";
 

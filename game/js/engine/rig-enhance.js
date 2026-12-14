@@ -10,7 +10,7 @@
 //      取「全团最高等级」——本作已有同一先例（invention.js:235-252 researchLevel）。
 //        blueprintInvention   → research
 //        equipmentEngineering → manufacture
-//   ② 解析矩阵：1 代 matrix:analysis_matrix；本作对应物是 res.bp（「改装图纸」，
+//   ② 解析矩阵：1 代 matrix:analysis_matrix；本作对应物是 res.bp（「解析矩阵」，
 //      发明的硬通货，逐值等价，见《1代道具清理清单》§6）。
 //   ③ 校准基体：1 代是普通资源；本作是**考古文物**，存 state.archaeology.artifacts[id]，
 //      id 形如 art_i_calib ~ art_v_calib（与 RIG_TIER_META.calib 同一批键）。

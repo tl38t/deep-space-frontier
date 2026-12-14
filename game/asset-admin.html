@@ -105,7 +105,7 @@
 <body>
 <header>
   <h1>深空星疆 · 资产后台</h1>
-  <span class="sub">可视化编辑 势力 / 人物词条 / 出身 / 性格 / 生图 Prompt / NPC 事件文案</span>
+  <span class="sub">可视化编辑 势力 / 人物词条 / 出身 / 性格 / 新手任务 / 生图 Prompt / NPC 事件文案</span>
   <span class="spacer"></span>
   <button class="btn ghost" id="btnReset">重置草稿（读回代码原值）</button>
   <button class="btn" id="btnExport">导出 / 回写代码</button>
@@ -119,6 +119,7 @@
   <button data-tab="personality">性格语音</button>
   <button data-tab="art">美术生图 Prompt</button>
   <button data-tab="events">NPC 事件文案</button>
+  <button data-tab="tutorial">新手任务</button>
 </div>
 
 <div class="wrap">
@@ -129,6 +130,7 @@
   <div id="tab-personality" class="tabpane" style="display:none"></div>
   <div id="tab-art" class="tabpane" style="display:none"></div>
   <div id="tab-events" class="tabpane" style="display:none"></div>
+  <div id="tab-tutorial" class="tabpane" style="display:none"></div>
 </div>
 
 <!-- 导出弹窗 -->
@@ -152,6 +154,7 @@
      版本戳与 index.html 保持一致，主游戏 bump 时需同步这两行。 -->
 <script src="js/narrative/events.js?v=37"></script>
 <script src="js/narrative/mining-events.js?v=28"></script>
+<script src="js/data/tutorial.js?v=10"></script>
 <script src="assets/portraits/npc/manifest.js?v=3"></script>
 <script>
 (function(){
@@ -170,8 +173,10 @@
     const AR = (N.Data.AssetPrompts.NPC_ARCHETYPES||[]).map(clone);
     const AG = (N.Data.AssetPrompts.AUGMENT_PROMPTS||[]).map(clone);
     const GD = (N.Data.AssetPrompts.GUIDE_CHARACTERS||[]).map(clone);
+    const TU = N.Data.Tutorial ? clone(N.Data.Tutorial.chapters||[]) : [];
     return { factions:F, backstories:B, traits:T, personalities:P,
-             prompts:{ factionContacts:FC, npcArchetypes:AR, augments:AG, guides:GD } };
+             prompts:{ factionContacts:FC, npcArchetypes:AR, augments:AG, guides:GD },
+             tutorial:TU, tutorialVersion:(N.Data.Tutorial&&N.Data.Tutorial.version)||1 };
   }
   let model = loadCodeModel();
 
@@ -203,6 +208,39 @@
     mergeArr("出身", model.backstories, code.backstories);
     mergeArr("词条", model.traits, code.traits);
     mergeArr("性格", model.personalities, code.personalities);
+    if(!Array.isArray(model.tutorial)) model.tutorial = clone(code.tutorial);
+    else if(Number(model.tutorialVersion||0)<Number(code.tutorialVersion||0)){
+      const oldTutorialVersion=Number(model.tutorialVersion||0), reportBefore=report.length;
+      if(oldTutorialVersion<5){
+        const oldCount=model.tutorial.length;
+        model.tutorial=model.tutorial.filter(ch=>ch.id!=="combatRecall");
+        if(model.tutorial.length!==oldCount) report.push({label:"新手任务",message:"已移除旧版召回任务"});
+      }
+      if(oldTutorialVersion<7 && Array.isArray(code.tutorial)){
+        const codeIds=new Set(code.tutorial.map(ch=>ch.id));
+        const custom=model.tutorial.filter(ch=>!codeIds.has(ch.id));
+        const existingById=new Map(model.tutorial.map(ch=>[ch.id,ch]));
+        model.tutorial=code.tutorial.map(c=>{
+          const old=existingById.get(c.id);
+          if(!old) return clone(c);
+          // 该章节从战斗入门迁入进阶制造，并新增装备目标；用新结构避免旧草稿把目标覆盖掉。
+          if(c.id==="combatDestroyer") return clone(c);
+          const merged=clone(old);
+          for(const k of ["requires","branchLabel"]){
+            if(Object.prototype.hasOwnProperty.call(c,k)) merged[k]=clone(c[k]);
+            else delete merged[k];
+          }
+          if(c.id==="combatWave") merged.doneLines=clone(c.doneLines||[]);
+          return merged;
+        }).concat(custom);
+        report.push({label:"新手任务",message:"已同步进阶制造分支与前置关系，保留其余章节文案和自定义章节"});
+      } else {
+        mergeArr("新手任务", model.tutorial, code.tutorial);
+      }
+      model.tutorialVersion=code.tutorialVersion;
+      if(report.length===reportBefore) report.push({label:"新手任务",message:"已同步版本"});
+    }
+    if(!Number.isFinite(Number(model.tutorialVersion))) model.tutorialVersion = code.tutorialVersion;
     if(!model.prompts) model.prompts = clone(code.prompts);
     else {
       mergeArr("联络人 Prompt", model.prompts.factionContacts, code.prompts.factionContacts);
@@ -269,6 +307,7 @@
     ["NPC 原型", ()=>model.prompts.npcArchetypes.length, "asset-prompts.js"],
     ["义体生图需求", ()=>model.prompts.augments.length, "asset-prompts.js"],
     ["新手引导角色", ()=>(model.prompts.guides||[]).length, "asset-prompts.js"],
+    ["新手任务章节", ()=>model.tutorial.length, "tutorial.js"],
   ];
   function renderOverview(){
     const p=document.getElementById("tab-overview");
@@ -1884,6 +1923,162 @@
     return h;
   }
 
+  // ---------- 新手任务编辑 ----------
+  const TUTORIAL_KEYS = [
+    ["ore","采矿产出（可累计）"],["operator","精炼环驻员"],["smelt","冶炼产出（可累计）"],
+    ["base","部署行星基地"],["collect","收取行星资源"],["component","制造组件"],["ship","完成造船"],
+    ["fuel","完成燃料制造"],["warp","成功跃迁"],["logistics","派驻星际物流"],["research","完成科技研究"],
+    ["exploreHigh","探明高安星系（累计）"],["exploreBorder","探明边境星系（累计）"],
+    ["combatWeapon","装配战斗武器"],["combatDispatch","派遣至海盗据点"],
+    ["combatWave","击溃海盗编队"],["combatDestroyer","制造驱逐舰"],
+    ["combatDeathspace","肃清高安2/10死亡空间"],
+    ["archExplore","成功考古"],["archSell","出售文物"],["archBlueprint","考古获得蓝图"],["advancedLab","新建反应实验室"],["boosterMade","制造强化剂"],["boosterFullSlots","装满强化剂槽"],["boosterRefinedMade","制造精工强化剂"],["boosterLegendaryMade","制造传奇强化剂"],
+    ["combatDestroyerKit","装配战斗驱逐舰套件"],["combatCruiser","制造势力战斗巡洋舰"],
+    ["archDestroyer","制造考古驱逐舰"],["archDestroyerKit","装配考古设备套件"],
+    ["industryDestroyer","制造采矿驱逐舰"],["industryDestroyerKit","装配采矿设备套件"],
+    ["industrialCommandCruiser","制造工业指挥巡洋舰"],["diplomacyMission","完成势力任务"],["diplomacyBlueprint","购买势力蓝图"],["logisticsRemote","远程提取行星资源"],
+  ];
+  const TUTORIAL_BOOL_KEYS = new Set(["operator","base","collect","component","ship","fuel","warp","logistics","research","combatWeapon","combatDispatch","combatWave","combatDestroyer","combatDeathspace","archExplore","archSell","archBlueprint","advancedLab","boosterMade","boosterFullSlots","boosterRefinedMade","boosterLegendaryMade","combatDestroyerKit","combatCruiser","archDestroyer","archDestroyerKit","industryDestroyer","industryDestroyerKit","industrialCommandCruiser","diplomacyMission","diplomacyBlueprint","logisticsRemote"]);
+  function tutorialLineGroup(ch, ci, key, label){
+    const arr=Array.isArray(ch[key])?ch[key]:[];
+    let h=`<div style="margin-top:10px"><div class="row-actions"><b>${esc(label)}（${arr.length}）</b><button class="btn sm ghost" data-tut-add-line="${key}" data-ci="${ci}">＋ 添加一句</button></div>`;
+    arr.forEach((line,li)=>{
+      h+=`<div style="display:grid;grid-template-columns:90px minmax(240px,1fr) auto;gap:6px;align-items:start;margin:6px 0;padding:7px;background:#f8fafc;border:1px solid var(--line);border-radius:6px">
+        <select data-tut-line-field="type" data-tut-group="${key}" data-ci="${ci}" data-li="${li}">
+          <option value="ai" ${line.type==="ai"?"selected":""}>F.I.O.N.A</option>
+          <option value="act" ${line.type==="act"?"selected":""}>场景描写</option>
+          <option value="task" ${line.type==="task"?"selected":""}>任务提示</option>
+        </select>
+        <textarea rows="2" data-tut-line-field="text" data-tut-group="${key}" data-ci="${ci}" data-li="${li}" placeholder="输入对话或场景文案">${esc(line.text||"")}</textarea>
+        <div class="row-actions"><button class="btn sm ghost" title="上移" data-tut-line-action="up" data-tut-group="${key}" data-ci="${ci}" data-li="${li}">↑</button><button class="btn sm ghost" title="下移" data-tut-line-action="down" data-tut-group="${key}" data-ci="${ci}" data-li="${li}">↓</button><button class="btn sm danger" title="删除" data-tut-line-action="del" data-tut-group="${key}" data-ci="${ci}" data-li="${li}">×</button></div>
+      </div>`;
+    });
+    return h+"</div>";
+  }
+  function renderTutorial(){
+    const p=document.getElementById("tab-tutorial");
+    const keyOptions=(selected)=>TUTORIAL_KEYS.map(x=>`<option value="${x[0]}" ${selected===x[0]?"selected":""}>${esc(x[1])}</option>`).join("");
+    let h=`<div class="card"><h2>新手任务与中级教程</h2><div class="hint">对话、任务目标名称和章节顺序都在这里编辑。目标触发类型由游戏事件提供；新增或改用目标类型时，请选择下方已接入的事件。草稿会自动保存到本浏览器。</div>
+      <div class="row-actions"><button class="btn sm" data-tut-add-chapter>＋ 新增章节</button><button class="btn sm" id="saveTutorialToGame">保存到游戏</button><span class="hint" style="margin:0">每次打开后台后首次保存，请选择包含 game 文件夹的项目根目录。保存会写入任务数据并更新缓存版本；游戏页刷新后生效。</span></div></div>`;
+    (model.tutorial||[]).forEach((ch,ci)=>{
+      h+=`<div class="card"><div class="row-actions" style="margin-bottom:8px"><h2 style="margin:0">第 ${ci+1} 章</h2><span class="mono">${esc(ch.id)}</span><span class="spacer"></span>
+        <button class="btn sm ghost" data-tut-chapter-action="up" data-ci="${ci}">↑ 上移</button><button class="btn sm ghost" data-tut-chapter-action="down" data-ci="${ci}">↓ 下移</button><button class="btn sm danger" data-tut-chapter-action="del" data-ci="${ci}">删除章节</button></div>
+        <div style="display:grid;grid-template-columns:minmax(150px,1fr) 70px minmax(150px,1.2fr) minmax(120px,.8fr) minmax(170px,1.2fr);gap:8px"><label>章节名称<input type="text" data-tut-chapter-field="title" data-ci="${ci}" value="${esc(ch.title||"")}"></label><label>图标<input type="text" data-tut-chapter-field="icon" data-ci="${ci}" value="${esc(ch.icon||"")}"></label><label>目标位置<input type="text" data-tut-chapter-field="path" data-ci="${ci}" value="${esc(ch.path||"")}"></label><label>任务分支<input type="text" data-tut-chapter-field="branchLabel" data-ci="${ci}" value="${esc(ch.branchLabel||"")}" placeholder="如：战斗舰船"></label><label>前置章节 ID<input type="text" data-tut-chapter-field="requires" data-ci="${ci}" value="${esc(Array.isArray(ch.requires)?ch.requires.join(", "):"")}" placeholder="逗号分隔；留空按章节顺序"></label></div>
+        ${tutorialLineGroup(ch,ci,"lines","任务介绍与对话")}
+        <div style="margin-top:12px"><div class="row-actions"><b>任务目标（${(ch.steps||[]).length}）</b><button class="btn sm ghost" data-tut-add-step data-ci="${ci}">＋ 添加目标</button></div>`;
+      (ch.steps||[]).forEach((step,si)=>{
+        const fixed=TUTORIAL_BOOL_KEYS.has(step.key);
+        h+=`<div style="display:grid;grid-template-columns:minmax(190px,1fr) minmax(180px,1fr) 90px auto;gap:6px;align-items:center;margin:6px 0">
+          <select data-tut-step-field="key" data-ci="${ci}" data-si="${si}">${keyOptions(step.key)}</select>
+          <input type="text" data-tut-step-field="label" data-ci="${ci}" data-si="${si}" value="${esc(step.label||"")}" placeholder="显示给玩家的目标">
+          <input type="number" min="1" data-tut-step-field="max" data-ci="${ci}" data-si="${si}" value="${Number(step.max)||1}" ${fixed?"disabled title=\"此事件按一次完成\"":""}>
+          <div class="row-actions"><button class="btn sm ghost" data-tut-step-action="up" data-ci="${ci}" data-si="${si}">↑</button><button class="btn sm ghost" data-tut-step-action="down" data-ci="${ci}" data-si="${si}">↓</button><button class="btn sm danger" data-tut-step-action="del" data-ci="${ci}" data-si="${si}">×</button></div>
+        </div>`;
+      });
+      h+=`<div class="hint">事件类型：${TUTORIAL_KEYS.map(x=>esc(x[1])).join(" · ")}</div></div>
+        <div style="margin-top:10px"><label>完成奖励（JSON）<textarea rows="3" data-tut-reward data-ci="${ci}" placeholder='{"resources":{"destroyer_integrated_hull":10}}'>${esc(JSON.stringify(ch.reward||{},null,2))}</textarea></label><div class="hint">资源键与数量写在 resources 中；留空对象表示无奖励。</div><div class="err" data-tut-reward-err="${ci}"></div></div>
+        ${tutorialLineGroup(ch,ci,"doneLines","完成后的对话")}</div>`;
+    });
+    p.innerHTML=h;
+    p.oninput=(e)=>{
+      const el=e.target, ci=Number(el.dataset.ci);
+      if(el.dataset.tutChapterField){
+        const ch=model.tutorial[ci], field=el.dataset.tutChapterField;
+        if(field==="requires"){
+          const ids=el.value.split(/[,，]/).map(x=>x.trim()).filter(Boolean);
+          if(ids.length) ch.requires=ids; else delete ch.requires;
+        } else if(field==="branchLabel"){
+          if(el.value.trim()) ch.branchLabel=el.value; else delete ch.branchLabel;
+        } else ch[field]=el.value;
+        persist();
+      }
+      else if(el.dataset.tutLineField){ model.tutorial[ci][el.dataset.tutGroup][Number(el.dataset.li)][el.dataset.tutLineField]=el.value; persist(); }
+      else if(el.dataset.tutStepField){ const s=model.tutorial[ci].steps[Number(el.dataset.si)], k=el.dataset.tutStepField; s[k]=k==="max"?Math.max(1,Number(el.value)||1):el.value; persist(); }
+      else if(el.hasAttribute("data-tut-reward")){
+        const parsed=parseJson(el.value), err=p.querySelector(`[data-tut-reward-err="${ci}"]`);
+        if(parsed.ok&&parsed.val&&typeof parsed.val==="object"&&!Array.isArray(parsed.val)){ model.tutorial[ci].reward=parsed.val; el.classList.remove("bad"); if(err) err.textContent=""; persist(); }
+        else { el.classList.add("bad"); if(err) err.textContent="奖励格式错误："+(parsed.err||"需要 JSON 对象"); }
+      }
+    };
+    p.onchange=(e)=>{
+      const el=e.target;
+      if(el.dataset.tutStepField==="key"){
+        const ci=Number(el.dataset.ci),si=Number(el.dataset.si),step=model.tutorial[ci].steps[si];
+        step.key=el.value; if(TUTORIAL_BOOL_KEYS.has(step.key)) step.max=1;
+        if(!step.label) step.label=(TUTORIAL_KEYS.find(x=>x[0]===step.key)||[])[1]||step.key;
+        persist(); renderPane("tutorial");
+      } else if(el.dataset.tutLineField||el.dataset.tutStepField||el.dataset.tutChapterField) persist();
+    };
+    p.onclick=(e)=>{
+      const b=e.target.closest("button"); if(!b) return;
+      const ci=Number(b.dataset.ci);
+      if(b.hasAttribute("data-tut-add-chapter")){
+        model.tutorial.push({id:uniqId(model.tutorial,"lesson"),title:"中级教程：新章节",icon:"✦",path:"",lines:[{type:"act",text:"[场景描写]"},{type:"ai",text:""},{type:"task",text:"目标："}],steps:[{key:"warp",label:"完成一次星际跃迁",max:1}],doneLines:[{type:"ai",text:""}]});
+      } else if(b.hasAttribute("data-tut-add-line")){
+        const group=b.dataset.tutAddLine; model.tutorial[ci][group].push({type:group==="lines"?"ai":"ai",text:""});
+      } else if(b.hasAttribute("data-tut-add-step")){
+        const steps=model.tutorial[ci].steps||(model.tutorial[ci].steps=[]); steps.push({key:"warp",label:"完成一次星际跃迁",max:1});
+      } else if(b.dataset.tutChapterAction){
+        if(b.dataset.tutChapterAction==="del"){ if(!confirm("删除这一章任务？保存到游戏后，游戏中也会移除该章。")) return; model.tutorial.splice(ci,1); }
+        else { const to=ci+(b.dataset.tutChapterAction==="up"?-1:1); if(to>=0&&to<model.tutorial.length) [model.tutorial[ci],model.tutorial[to]]=[model.tutorial[to],model.tutorial[ci]]; }
+      } else if(b.dataset.tutLineAction){
+        const arr=model.tutorial[ci][b.dataset.tutGroup], li=Number(b.dataset.li), action=b.dataset.tutLineAction;
+        if(action==="del") arr.splice(li,1); else { const to=li+(action==="up"?-1:1); if(to>=0&&to<arr.length) [arr[li],arr[to]]=[arr[to],arr[li]]; }
+      } else if(b.dataset.tutStepAction){
+        const arr=model.tutorial[ci].steps, si=Number(b.dataset.si), action=b.dataset.tutStepAction;
+        if(action==="del") arr.splice(si,1); else { const to=si+(action==="up"?-1:1); if(to>=0&&to<arr.length) [arr[si],arr[to]]=[arr[to],arr[si]]; }
+      } else if(b.id==="saveTutorialToGame"){
+        saveTutorialToGame(); return;
+      } else return;
+      persist(); renderPane("tutorial");
+    };
+    const saveBtn=p.querySelector("#saveTutorialToGame");
+    if(saveBtn) saveBtn.onclick=(e)=>{ e.stopPropagation(); saveTutorialToGame(); };
+  }
+
+  let gameProjectDir=null;
+  function tutorialSource(){
+    const payload={version:Number(model.tutorialVersion)||1,chapters:model.tutorial||[]};
+    return `// ================================================================\n// 深空星疆 —— Data.Tutorial：新手任务 / 中级教程文案（资产后台生成）\n// ================================================================\n(function (root, factory) {\n  const mod = factory();\n  if (typeof window !== "undefined") {\n    window.NSK = window.NSK || {}; window.NSK.Data = window.NSK.Data || {}; window.NSK.Data.Tutorial = mod;\n  }\n  if (typeof module !== "undefined" && module.exports) module.exports = mod;\n})(typeof self !== "undefined" ? self : this, function () {\n  "use strict";\n  return ${JSON.stringify(payload,null,2)};\n});\n`;
+  }
+  async function writeProjectFile(root, parts, contents){
+    let dir=root;
+    for(let i=0;i<parts.length-1;i++) dir=await dir.getDirectoryHandle(parts[i]);
+    const fh=await dir.getFileHandle(parts[parts.length-1],{create:false});
+    const w=await fh.createWritable(); await w.write(contents); await w.close();
+  }
+  async function saveTutorialToGame(){
+    if(!window.showDirectoryPicker){ toast("当前浏览器不支持直接写入，请用导出片段回写"); return; }
+    try{
+      const projectDir=gameProjectDir||await window.showDirectoryPicker({id:"nsk-game-project",mode:"readwrite"});
+      const gameDir=await projectDir.getDirectoryHandle("game");
+      const htmlHandle=await gameDir.getFileHandle("index.html");
+      const htmlFile=await htmlHandle.getFile();
+      let html=await htmlFile.text();
+      const re=/(js\/data\/tutorial\.js\?v=)(\d+)/;
+      if(!re.test(html)) throw new Error("index.html 中找不到教程脚本缓存版本");
+      const match=html.match(re), nextCache=Number(match[2])+1;
+      const adminHandle=await gameDir.getFileHandle("asset-admin.html");
+      const adminFile=await adminHandle.getFile();
+      let adminHtml=await adminFile.text();
+      const adminRe=/(js\/data\/tutorial\.js\?v=)(\d+)/;
+      if(!adminRe.test(adminHtml)) throw new Error("asset-admin.html 中找不到教程数据脚本");
+      if(!gameProjectDir) gameProjectDir=projectDir;
+      model.tutorialVersion=Math.max(Number(model.tutorialVersion)||1,Number(N.Data.Tutorial.version)||1)+1;
+      await writeProjectFile(gameProjectDir,["game","js","data","tutorial.js"],tutorialSource());
+      html=html.replace(re,(_,prefix)=>prefix+nextCache);
+      await writeProjectFile(gameProjectDir,["game","index.html"],html);
+      adminHtml=adminHtml.replace(adminRe,(_,prefix)=>prefix+nextCache);
+      await writeProjectFile(gameProjectDir,["game","asset-admin.html"],adminHtml);
+      N.Data.Tutorial.version=model.tutorialVersion;
+      N.Data.Tutorial.chapters=clone(model.tutorial);
+      persist(); toast("新手任务已写入游戏；刷新游戏页即可查看");
+    }catch(err){
+      if(err&&err.name==="AbortError") return;
+      toast("保存失败："+(err&&err.message||"请确认选择了项目根目录"));
+    }
+  }
+
   // ---------- 导出 ----------
   function jsLiteral(arr){ return "const X = " + JSON.stringify(arr,null,2) + ";"; }
   function exportPanel(){
@@ -1897,6 +2092,7 @@
       ["义体生图 Prompt","// 替换 game/js/data/asset-prompts.js 中的 const AUGMENT_PROMPTS = [...]\nconst AUGMENT_PROMPTS = "+JSON.stringify(model.prompts.augments,null,2)+";"],
       ["引导角色 Prompt","// 替换 game/js/data/asset-prompts.js 中的 const GUIDE_CHARACTERS = [...]\nconst GUIDE_CHARACTERS = "+JSON.stringify(model.prompts.guides,null,2)+";"],
       ["生图文档(整合)","// 由 asset-prompts.js 单一真相源生成的整合 Markdown（可直接存为 .md 交给 Gemini 流程）\n// 运行 node game/export-prompts.cjs 也可在仓库根生成同名文件。\n"+N.Data.AssetPrompts.buildPromptDoc()],
+      ["新手任务","// 可整体替换 game/js/data/tutorial.js；保存到游戏按钮也可直接写回。\n"+tutorialSource()],
       ["全部 JSON","// 整份草稿（存档/备份用）\n"+JSON.stringify(model,null,2)],
     ];
     const expTabs=document.getElementById("expTabs"), expBody=document.getElementById("expBody");
@@ -1928,6 +2124,7 @@
     else if(name==="personality") renderPersonalities();
     else if(name==="art") renderArt();
     else if(name==="events") renderEvents();
+    else if(name==="tutorial") renderTutorial();
     paneRenderedOnce[name]=true;
   }
   document.querySelectorAll("#tabbar button").forEach(b=>b.addEventListener("click",()=>{
@@ -1939,7 +2136,7 @@
   document.getElementById("btnReset").addEventListener("click",async ()=>{
     const ok=await askDialog({
       title:"重置草稿？",
-      html:`<div style="font-size:13px">将丢弃当前浏览器里所有未导出的编辑，读回 <span class="mono">asset-prompts.js / state.js / factions.js</span> 的代码原值。</div>
+      html:`<div style="font-size:13px">将丢弃当前浏览器里所有未导出的编辑，读回 <span class="mono">asset-prompts.js / state.js / factions.js / tutorial.js</span> 的代码原值。</div>
             <div style="margin-top:8px;font-size:12px;color:var(--danger)">此操作不可撤销（若还没导出过，编辑会丢失）。</div>`,
       okText:"确认重置", cancelText:"取消", danger:true
     });
@@ -1949,15 +2146,15 @@
   const _h=(location.hash||"").replace("#","");
   let _startPane="overview", _startArt=null;
   if(_h.indexOf("art:")===0){ _startPane="art"; _startArt=_h.slice(4); }
-  else if(["overview","factions","traits","backstory","personality","art","events"].includes(_h)) _startPane=_h;
+  else if(["overview","factions","traits","backstory","personality","art","events","tutorial"].includes(_h)) _startPane=_h;
   if(_startArt && ["contact","npc","aug","guide"].includes(_startArt)) artSub=_startArt;
 
   // 同步提示条：明确告诉用户「后台条数比代码少」是被自动补回来的
   if(syncReport.length){
     const bar=document.createElement("div");
     bar.className="syncbar";
-    bar.innerHTML='<span class="x" title="关闭">✕</span>代码里有新增项，已自动并入后台草稿：<b>'
-      + syncReport.map(r=>esc(r.label)+' +'+r.n).join(' · ')
+    bar.innerHTML='<span class="x" title="关闭">✕</span>代码更新已自动同步到后台草稿：<b>'
+      + syncReport.map(r=>r.message?(esc(r.label)+' '+esc(r.message)):(esc(r.label)+' +'+r.n)).join(' · ')
       + '</b>　<span class="gn">（同 id 条目仍以你在后台的编辑为准；想完全回到代码值 → 右上角「重置草稿」）</span>';
     bar.querySelector(".x").addEventListener("click",()=>bar.remove());
     const w=document.querySelector(".wrap");

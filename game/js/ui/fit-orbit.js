@@ -143,7 +143,7 @@
     const m = (st.members || []).find(x => x.id === memberId);
     if (!m) return null;
     const def = Data.Ships.shipById(m.shipId) || null;
-    const layout = Data.Ships.slotLayout(m.shipId);
+    const layout = Data.Ships.slotLayout(m.shipId, st);
     const maxHp = Data.Ships.maxHpOf(m, st);
     const orbitSlots = [];
     let index = 0;

@@ -182,14 +182,14 @@
       g.resKey = null;
       g.qty = 1;
       g.name = "脑突触加速提取剂·小型";
-      g.note = "重复脑插已转化：5 分钟脑突触加速";
+      g.note = "重复奇珍已折算：5 分钟脑突触加速";
       return;
     }
     // 2026-12-01：重复脑插折算为功勋（1 代 LP 原样），不再折星币
     if (state && state.res) state.res.lp = (Number(state.res.lp) || 0) + IMPLANT_REP;
     g.resKey = "lp"; g.qty = IMPLANT_REP;
-    g.name = "脑插·折算功勋";
-    g.note = "已拥有该植入体，按 " + IMPLANT_REP + " 功勋折算";
+    g.name = "奇珍·折算功勋";
+    g.note = "已拥有该奇珍，按 " + IMPLANT_REP + " 功勋折算";
   }
 
   function normalizeRolls(state, res) {
@@ -214,8 +214,8 @@
         g.resKey = null;
         g.converted = true;
         if (r && r.ok) {
-          g.name = g.name || "神经植入体";
-          g.note = "植入体已激活：永久生效，不占装备槽";
+          g.name = g.name || "宇宙奇珍";
+          g.note = "宇宙奇珍已收集：永久生效，不占装备槽";
         } else {
           // grant 失败/重复：2026-11-30 起照 1 代转 1 个小型脑突触加速提取剂（5 分钟）
           markSmallExtractor(state, g);
@@ -262,17 +262,143 @@
   }
 
   // ================================================================
-  // 6. 战斗掉落：按 kind 抽「掉落次数」再抽尺寸（S2）
+  // 6. 战斗掉落：按**敌舰模板 key** 逐组抽（2026-12-12 与 1 代结构对齐）
   // ----------------------------------------------------------------
-  // 为什么不能直接循环调 rollCargoDrop：整轮折叠后一次结算可能跨上百轮，
-  //   每轮 19 波 × 3 只 ⇒ 击坠数上千，逐只调用会把 O(1) 的离线结算打回 O(击杀数)。
-  // 做法：先按「尝试次数 × 掉率」抽次数（期望取整 + 小数部分随机进位，无偏），
-  //   再逐次抽尺寸。次数通常是个位数，成本可忽略。
-  // 尺寸档对回 1 代「船越大越不出小尺寸」：normal→frigate / elite→cruiser / boss→battleship
-  //   （本作敌舰没有 1 代 type 字段，用 kind 做等价映射；frigate 只出 S、cruiser 只出 M）。
+  // 1 代是逐只掷：`resolveCombatEnemyDefeat(enemy, zone)` 里每一只敌舰各自
+  //   （a）按 `enemy.kind` 掷一次掉率（data/cargo.js:537，含精英难度 em 与打捞臂放大）
+  //   （b）按 `enemy.type` 查自己的船级（data/cargo.js:543 getEnemyCargoClass）
+  //   （c）按该船级掷尺寸（CARGO_CLASS_SIZES 权重）
+  // 本作 §14.5 折叠段没有「只」，只有按模板 key 的计数账（Combat 的 kills.byType，浮点期望）。
+  // ⇒ 等价做法：**每个模板 key 一组**，各自掷次数、各自查船级、各自掷尺寸。
+  //   为什么不能先按 kind 汇总：一个 kind 下可能有多个模板（船级不同），汇总会把大箱子摊给小船。
+  // 为什么不能直接循环调 rollCargoDrop：整轮折叠一次结算可能跨上百轮，击坠数上千，
+  //   逐只调用会把 O(1) 的离线结算打回 O(击杀数)。改为「每组抽一次次数」（drawCount）。
   // ================================================================
-  const KIND_CLASS = { normal: "frigate", elite: "cruiser", boss: "battleship" };
-  const MAX_DRAW_PER_KIND = 200;      // 防呆：单次结算单档最多发 200 个（正常远低于此）
+  const MAX_DRAW_PER_GROUP = 200;      // 防呆：单次结算单组最多发 200 个（正常远低于此）
+
+  // ================================================================
+  // 6.1 敌舰模板 key → 船级（1 代 js/data/cargo.js:72-103 的 ENEMY_CARGO_CLASS 逐值照搬）
+  // ----------------------------------------------------------------
+  // 为什么必须逐 key 查表、不能按 kind 写死：1 代同一 kind 在相邻 band 的船级是跳变的
+  //   （band1 boss 是护卫级 commander、band2 boss 也是护卫级 hunter_commander；
+  //     band5 全档旗舰、band6 全档超级旗舰），按 kind 固定映射会把「越危险越出大箱」整条曲线压平。
+  // ⚠️ 查不到一律兜底 frigate（1 代 data/cargo.js:113 同款），但先 warn（去重）——
+  //   兜底的后果是「只掉 S 货柜」，静默降级最难查。
+  // ⚠️ 本作 band7 是「1 代 10/10 先驱编队**跨势力共用**」（data/pirates.js:95/105/129/139 注释），
+  //   三家都用 `abyssal_supercapital` / `abyssal_commander` ⇒ blood / sansha 表必须同时登记这两条，
+  //   否则这两家在 band7 会被兜底成 frigate（1 代那两条只登记在 angel 表里）。
+  // ================================================================
+  const ENEMY_CARGO_CLASS = {
+    angel: {
+      scout: "frigate", raider: "frigate", commander: "frigate",
+      patrol_destroyer: "destroyer", raider_destroyer: "destroyer", hunter_commander: "frigate",
+      strike_cruiser: "cruiser", war_cruiser: "cruiser", fleet_commander: "cruiser",
+      siege_battleship: "battleship", marauder_battleship: "battleship", war_master: "battleship",
+      frontier_capital: "capital", domination_capital: "capital", outer_reach_overseer: "capital",
+      frontier_commander: "capital",
+      abyssal_supercapital: "supercapital", seraph_supercapital: "supercapital", deep_domain_overlord: "supercapital",
+      marauder_commander: "battleship", abyssal_commander: "supercapital",
+      deathspace_10_overlord: "supercapital",
+    },
+    blood: {
+      acolyte: "frigate", priest: "frigate", cardinal: "frigate",
+      ritual_destroyer: "destroyer", blood_destroyer: "destroyer", high_priest: "frigate",
+      sermon_cruiser: "cruiser", sacrament_cruiser: "cruiser", blood_archon: "cruiser",
+      iron_battleship: "battleship", apostle_battleship: "battleship", blood_sovereign: "battleship",
+      covenant_capital: "capital", apostolic_capital: "capital", outer_reliquary_overseer: "capital",
+      covenant_commander: "capital",
+      abyssal_blood_supercapital: "supercapital", crimson_supercapital: "supercapital", deep_reliquary_overlord: "supercapital",
+      apostle_commander: "battleship", abyssal_blood_commander: "supercapital",
+      // 本作 band7 跨势力共用 1 代 10/10 先驱编队（见上方 ⚠️）
+      abyssal_supercapital: "supercapital", abyssal_commander: "supercapital",
+      deathspace_10_overlord: "supercapital",
+    },
+    sansha: {
+      drone: "frigate", sentinel: "frigate", overlord: "frigate",
+      control_destroyer: "destroyer", sentinel_destroyer: "destroyer", control_overlord: "frigate",
+      assimilation_cruiser: "cruiser", dominion_cruiser: "cruiser", nexus_overlord: "cruiser",
+      command_battleship: "battleship", domination_battleship: "battleship", matrix_overlord: "battleship",
+      nexus_capital: "capital", dominion_capital: "capital", outer_array_overseer: "capital",
+      nexus_commander: "capital",
+      abyssal_nexus_supercapital: "supercapital", ascendant_supercapital: "supercapital", deep_nexus_overlord: "supercapital",
+      domination_commander: "battleship", abyssal_nexus_commander: "supercapital",
+      // 本作 band7 跨势力共用 1 代 10/10 先驱编队（见上方 ⚠️）
+      abyssal_supercapital: "supercapital", abyssal_commander: "supercapital",
+      deathspace_10_overlord: "supercapital",
+    },
+  };
+
+  // 兜底告警去重（每个「势力|band|kind|id」只告一次，避免热路径刷屏）
+  const warnSeen = Object.create(null);
+
+  function piratesApi() {
+    if (typeof window !== "undefined" && window.NSK && window.NSK.Data && window.NSK.Data.Pirates) return window.NSK.Data.Pirates;
+    return null;
+  }
+
+  // 告警去重（热路径同一 key 只刷一条）
+  function warnOnce(key, msg) {
+    if (warnSeen[key] === true) return;
+    warnSeen[key] = true;
+    if (typeof console !== "undefined" && console.warn) console.warn(msg);
+  }
+
+  // 唯一出口：**敌舰模板 key** → 1 代船级（frigate/destroyer/cruiser/battleship/capital/supercapital）
+  //   与 1 代 `getEnemyCargoClass(faction, enemyKey)`（data/cargo.js:105-114）同名同义同兜底。
+  // ⚠️ 入参就是模板 key（= 1 代 enemy.type = 本作 SHIPS 条目的 id）。账本已按 key 记账，
+  //   任何「(band, kind) → 唯一 id」的反查都是多余的中间层，已随 2026-12-12 重构删除。
+  function cargoClassOf(faction, enemyKey) {
+    if (!enemyKey) {
+      // 1 代 data/cargo.js:107-110 同款：缺 key 时明确告警再兜底
+      //   （曾因离线敌人快照漏拷 type 导致所有离线星带掉 S 货柜）
+      warnOnce("__nokey__", "[cargo] 敌舰模板 key 缺失，兜底 frigate：faction=" + faction);
+      return "frigate";
+    }
+    // 势力缺省与 Pirates.factionKey 同口径（data/pirates.js 缺省 sansha），
+    //   否则 key 走 sansha 表、船级表走 undefined ⇒ 一致地掉 S 箱，谁都看不出错。
+    const map = ENEMY_CARGO_CLASS[faction] || ENEMY_CARGO_CLASS.sansha;
+    const cls = (map && map[enemyKey]) ? map[enemyKey] : "";
+    if (cls) return cls;
+    warnOnce(String(faction) + "|" + String(enemyKey),
+      "[cargo] 船级未登记，兜底 frigate：faction=" + faction + " 模板key=" + enemyKey);
+    return "frigate";
+  }
+
+  // 尺寸构成（UI 掉落预览用）：该 (band, kind) 在本势力下的**全部模板**按船级尺寸权重合并归一。
+  //   与结算**同一出口**（cargoClassOf）与**同一张表**（CARGO_CLASS_SIZES）——
+  //   预览绝不允许自己再写一份尺寸概率，否则改表之后面板与实收立刻分叉。
+  //   今天每 (band, kind) 只有 1 个模板 ⇒ 与单模板时逐值一致；
+  //   将来某档混入两种精英时，这里自然给出两类船加权后的构成（1 代 enemyPool 同 kind 各模板等权）。
+  // 返回 { cls, classes:[船级…], sizes:[{size, weight}] }（weight 已归一化）
+  function cargoMixOf(faction, band, kind) {
+    const Pi = piratesApi();
+    const types = (Pi && Pi.templatesOf) ? Pi.templatesOf(band, kind, faction) : [];
+    const specAll = (typeof CARGO_CLASS_SIZES !== "undefined") ? CARGO_CLASS_SIZES : null;
+    const classes = [];
+    const acc = Object.create(null);
+    for (const t of types) {
+      const cls = cargoClassOf(faction, t);
+      classes.push(cls);
+      const spec = (specAll && specAll[cls]) || { sizes: ["S"], weights: [1] };
+      for (let i = 0; i < spec.sizes.length; i++) {
+        acc[spec.sizes[i]] = (acc[spec.sizes[i]] || 0) + (Number(spec.weights[i]) || 0);
+      }
+    }
+    // 拿不到模板时与结算同样兜底 frigate（结算此时也只可能发 S 箱）
+    if (!classes.length) { classes.push("frigate"); acc.S = 1; }
+    const out = [];
+    let sum = 0;
+    for (const s of sizes()) {
+      const w = acc[s] || 0;
+      if (w > 0) { out.push({ size: s, weight: w }); sum += w; }
+    }
+    if (!(sum > 0)) { out.length = 0; out.push({ size: "S", weight: 1 }); sum = 1; }
+    for (const it of out) it.weight = it.weight / sum;
+    return { cls: classes[0], classes: classes, sizes: out };
+  }
+
+  // 兼容别名：旧调用名（sizeMixOf）保留，语义已是「多模板合并后的尺寸构成」
+  const sizeMixOf = cargoMixOf;
 
   function drawCount(tries, chance, rng) {
     const exp = Math.max(0, tries) * Math.max(0, chance);
@@ -282,10 +408,21 @@
     return n;
   }
 
-  function drawKills(state, kills, faction, rng, salvageEff, dropMult) {
+  // 逐组掷货柜。入参 kills 是 Combat 的击杀账（`byType` = 按敌舰模板 key 的计数，浮点期望或整数）。
+  // 每组（= 一个模板 key）独立走 1 代的「掷掉率 → 查船级 → 掷尺寸」三步，
+  //   与「每只敌舰各自掷一次」在期望上等价；不同模板船级不同，所以**绝不能先按 kind 汇总**。
+  function drawKills(state, kills, faction, rng, salvageEff, dropMult, flatChanceBonus) {
     const fn = (typeof rng === "function") ? rng : Math.random;
     const out = { total: 0, bySize: { S: 0, M: 0, L: 0, XL: 0 }, clipped: 0 };
     if (!state || !state.res || !kills) return out;
+    const byType = (kills.byType && typeof kills.byType === "object") ? kills.byType : null;
+    if (!byType) {
+      // 只给 kind 汇总无法还原船级（1 代这一步读的是实例的 type）。
+      // 显式告警而不是猜一个船级：静默猜错的后果是「整档只掉 S 箱」，线上根本看不出来。
+      warnOnce("__notype__",
+        "[cargo] kills 缺少 byType（按模板 key 的击杀账），本次货柜不发放 —— 调用方账本不全？");
+      return out;
+    }
     const base = dropChance();
     // ★ 2026-11-27 打捞臂被动：1 代 data/cargo.js:539 同一句
     //   chance = min(baseChance × (1 + ΣsalvageEfficiency), 0.5)
@@ -295,18 +432,25 @@
     //   顺序不能调：先乘 em 再封顶，与先封顶再乘 em 的结果不同（前者更接近 1 代）。
     const se = Math.max(0, Number(salvageEff) || 0);
     const em = (Number(dropMult) > 0) ? Number(dropMult) : 1;
-    const chance = {};
-    for (const k of ["normal", "elite", "boss"]) {
-      chance[k] = Math.min((base[k] || 0) * em * (1 + se), 0.5);
-    }
+    const flat = Math.max(0, Number(flatChanceBonus) || 0);
     const specAll = (typeof CARGO_CLASS_SIZES !== "undefined") ? CARGO_CLASS_SIZES : null;
-    for (const kind of ["normal", "elite", "boss"]) {
-      const tries = Math.max(0, Number(kills[kind]) || 0);
+    const Pi = piratesApi();
+    for (const type in byType) {
+      const tries = Math.max(0, Number(byType[type]) || 0);
       if (!(tries > 0)) continue;
-      let n = drawCount(tries, chance[kind] || 0, fn);
+      // 掉率档来自模板的 kind（1 代 CARGO_DROP_CHANCE[enemy.kind]）
+      const kind = (Pi && Pi.kindOfType) ? Pi.kindOfType(faction, type) : null;
+      if (!kind) {
+        warnOnce("kind|" + String(faction) + "|" + String(type),
+          "[cargo] 模板 key 未登记 kind，本组不发：faction=" + faction + " 模板key=" + type);
+        continue;
+      }
+      const chance = Math.min(((base[kind] || 0) * (1 + se) + flat) * em, 0.5);
+      let n = drawCount(tries, chance, fn);
       if (n <= 0) continue;
-      if (n > MAX_DRAW_PER_KIND) { out.clipped += n - MAX_DRAW_PER_KIND; n = MAX_DRAW_PER_KIND; }
-      const cls = KIND_CLASS[kind] || "frigate";
+      if (n > MAX_DRAW_PER_GROUP) { out.clipped += n - MAX_DRAW_PER_GROUP; n = MAX_DRAW_PER_GROUP; }
+      // 船级来自模板 key（1 代 getEnemyCargoClass(zone.faction, enemy.type)）
+      const cls = cargoClassOf(faction, type);
       const spec = (specAll && specAll[cls]) || { sizes: ["S"], weights: [1] };
       const items = spec.sizes.map(function (s, i) { return { id: s, weight: spec.weights[i] }; });
       for (let i = 0; i < n; i++) {
@@ -318,7 +462,6 @@
         out.total += 1;
       }
     }
-    void faction;   // 预留：1 代尺寸只吃船级、不吃势力；本作保持一致
     return out;
   }
 
@@ -394,7 +537,8 @@
     // 运行时
     installResourceBridge, installHostStubs,
     containerCount, rollDrop, open, openMany, infoOf,
-    drawKills, drawCount, KIND_CLASS,
+    drawKills, drawCount,
+    cargoClassOf, ENEMY_CARGO_CLASS, cargoMixOf, sizeMixOf,
     lootCount, lootQuote, sellLoot, ISK_TO_CREDITS,
     unmappedIds: function () { return Object.keys(unmapped); },
     __unmapped: unmapped,

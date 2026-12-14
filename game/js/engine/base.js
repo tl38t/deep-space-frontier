@@ -224,7 +224,7 @@
   }
   function moduleAt(state, slotId) {
     const module = installation(state, slotId);
-    return module ? Ships.baseModuleByType(module.type) : null;
+    return module ? Ships.moduleSpecOf(module) : null;
   }
   // 队列槽位唯一出口（舱段蓝图设计稿 §⑤）：
   //   queueCap(state, q) = bodyLevelPlan[q] + max(0, 已装 q 类舱段数 − 1)
@@ -241,12 +241,22 @@
     }
     return n;
   }
+  // 队列容量 = **顺序列队的排队位**（不是并行槽）：
+  //   本体等级基础位 + (已装同类舱段数 − 1) + 奇珍加成 + 排产科技加成。
+  // ⚠️ 本作 production.js:477-489 已是 1 代 activeIndex 单活动项模型（一次只推队首，
+  //   后面的项 startedAt=cursor 等前项跑完才起表），所以加位**不提产能**，
+  //   只意味着「同一队列能预排更多种不同配方」；且入队即扣料，排得多就压得多。
+  // ⚠️ 加成唯一出口 Engine.Cores.queueBonusOf（本文件不读 state.res，避免第二份持有判定）。
   function queueCap(state, queueType) {
     const lv = (state && state.base && state.base.bodyLevel) || 0;
     const plan = Ships.bodyLevelPlan(lv);
     const base = plan[queueType] || 0;
     const extra = Math.max(0, installedTypeCount(state, queueType) - 1);
-    return base + extra;
+    const Co = _Cores();
+    const bonus = (Co && Co.queueBonusOf) ? (Number(Co.queueBonusOf(state, queueType)) || 0) : 0;
+    const Te = _TechEngine();
+    const techBonus = (Te && Te.queueOrderBonus) ? (Number(Te.queueOrderBonus(state, queueType)) || 0) : 0;
+    return base + extra + Math.max(0, bonus) + Math.max(0, techBonus);
   }
   // 可用格拓扑 = 船型可用格（静态，含核心 [3,3]）。开罗化后格子是空容器，
   // 占用状态查 installed[].slotId（= cellId）。所有「相邻 / 组合」判定必须走这里。
@@ -298,7 +308,9 @@
     if (!a && b) return moveModule(state, idB, idA);
     return { ok: false, err: "两格均为空" };
   }
-  // 恢复初始摆位：清空后按当前船layout重新落位每类首个实例（多出的实例回库存）。
+  // 恢复初始摆位：清空后按当前船layout重新落位每类首个 1 级实例（多出的 1 级实例回库存）。
+  // 2026-12-12：2 级舱段没有 layout 默认格，单独在第二轮回填到剩余空格，
+  // 否则一次「恢复初始摆位」会把已装的 2 级舱段全丢回库存。
   function resetSlotPos(state) {
     if (!state || !state.base) return { ok: false, err: "舰基不存在" };
     const hull = hullOf(state);
@@ -309,8 +321,15 @@
       const p = hull.layout[type];
       let cid = Array.isArray(p) ? p[0] + "," + p[1] : null;
       if (!cid || !cellIds.has(cid) || used.has(cid)) cid = Array.from(cellIds).find(id => !used.has(id));
-      const m = state.base.modules.owned.find(x => x.type === type);
+      const m = state.base.modules.owned.find(x => x.type === type && (x.tier || 1) === 1);
       if (cid && m && !used.has(cid)) { used.add(cid); installed.push({ slotId: cid, moduleId: m.id }); }
+    }
+    for (const m of state.base.modules.owned) {
+      if (!m || (m.tier || 1) !== 2) continue;
+      const cid = Array.from(cellIds).find(id => !used.has(id));
+      if (!cid) break;
+      used.add(cid);
+      installed.push({ slotId: cid, moduleId: m.id });
     }
     state.base.modules.installed = installed;
     clearStationAssignments(state, null);
@@ -318,11 +337,12 @@
   }
   function hasCustomLayout(state) {
     // 开罗化后只要有任何模块不在「该类型 layout 默认格」即算自定义（提示可一键复位）。
+    // 2 级舱段没有 layout 默认格，不参与该判定（否则一装 2 级就恒亮「可复位」）。
     if (!state || !state.base) return false;
     const hull = hullOf(state);
     for (const e of state.base.modules.installed) {
       const m = state.base.modules.owned.find(x => x.id === e.moduleId);
-      if (!m) continue;
+      if (!m || (m.tier || 1) !== 1) continue;
       const p = hull.layout[m.type];
       const def = Array.isArray(p) ? p[0] + "," + p[1] : null;
       if (e.slotId !== def) return true;
@@ -339,18 +359,20 @@
   }
 
   // 资源建造：花资源造同类第 N 个实例（先入库存，不自动摆放；放置时再校验电力）。
+  // key 既可以是 1 级类型名（"smelt"），也可以是 2 级配方键（"smelt2_study"）。
   function buildModule(state, type) {
-    const def = Ships.baseModuleByType(type);
+    const def = Ships.moduleSpec(type);
     if (!def) return { ok: false, err: "未知舱段类型" };
     const cost = Ships.moduleBuildCost(type);
     if (!cost) return { ok: false, err: "该舱段不可建造" };
-    const owned = state.base.modules.owned.filter(m => m.type === type);
+    const owned = state.base.modules.owned.filter(m => Ships.moduleKeyOf(m) === type);
     const cap = Ships.moduleInstanceCapOf ? Ships.moduleInstanceCapOf(type) : Ships.MODULE_INSTANCE_CAP;
     if (owned.length >= cap) return { ok: false, err: "已达同类上限 " + cap };
     for (const k in cost) if ((state.res[k] || 0) < cost[k]) return { ok: false, err: "资源不足" };
     for (const k in cost) state.res[k] = Math.max(0, (state.res[k] || 0) - cost[k]);
     const n = owned.length + 1;
-    const inst = { id: "module_" + type + "_" + String(n).padStart(2, "0"), type: type };
+    const inst = { id: "module_" + type + "_" + String(n).padStart(2, "0"), type: def.type };
+    if (def.tier === 2) { inst.tier = 2; inst.branch = def.branch; }
     state.base.modules.owned.push(inst);
     return { ok: true, module: inst, cost: cost };
   }
@@ -358,12 +380,14 @@
   // 队列完成入库（2026-11-25：舱段建造改走总装队列，与造船同管线）。
   // 与 buildModule 的区别：成本已在入队时扣除、同类上限已在入队时校验，这里只做入库，
   // 避免「排队期间材料被挪作他用 / 上限被别的队列项抢先」导致完成时才失败。
+  // type = 配方键（1 级类型名或 2 级配方键），2 级实例落 type+tier+branch 三字段。
   function finishModuleBuild(state, type) {
-    const def = Ships.baseModuleByType(type);
+    const def = Ships.moduleSpec(type);
     if (!def) return { ok: false, err: "未知舱段类型" };
-    const owned = state.base.modules.owned.filter(m => m.type === type);
+    const owned = state.base.modules.owned.filter(m => Ships.moduleKeyOf(m) === type);
     const n = owned.length + 1;
-    const inst = { id: "module_" + type + "_" + String(n).padStart(2, "0"), type: type };
+    const inst = { id: "module_" + type + "_" + String(n).padStart(2, "0"), type: def.type };
+    if (def.tier === 2) { inst.tier = 2; inst.branch = def.branch; }
     state.base.modules.owned.push(inst);
     return { ok: true, module: inst };
   }
@@ -404,7 +428,7 @@
     if (state.base.modules.installed.some(x => x.moduleId === moduleId)) return { ok: false, err: "该模块已安装" };
     // 能源门禁（§1.5）：安装后将超出电网预算则拒绝。
     // 注意：装「能源舱」会即时提升预算（+ENERGY_OUTPUT），故其可用预算须计入自身发电，否则过载时永远无法自救（死锁）。
-    const def = Ships.baseModuleByType(module.type);
+    const def = Ships.moduleSpecOf(module);
     const extra = (def && def.energy) || 0;
     const effBudget = energyBudget(state) + (module.type === "energy" ? Ships.ENERGY_OUTPUT : 0);
     if (energyUsed(state) + extra > effBudget) {
@@ -431,7 +455,7 @@
     for (const entry of state.base.modules.installed) {
       const m = state.base.modules.owned.find(x => x.id === entry.moduleId);
       if (!m) continue;
-      const def = Ships.baseModuleByType(m.type);
+      const def = Ships.moduleSpecOf(m);
       sum += (def && def.energy) || 0;
     }
     return sum;
@@ -552,8 +576,9 @@
     if (sp) multiplier *= sp.special.speedMult;
     // 成套组合（duration 类）乘区。
     multiplier *= comboEffectMult(state, "duration", queueType);
-    // 2026-12-05 孤星商社「速炼环」：与上面乘区同层，再一起夹到 0.65~1，
-    // 避免绕过总下限。只对精炼队列生效；改造了但没装上的环不生效（见 ME.refineSpeedMult）。
+    // 2 级「速炼环」（2026-12-05 引入的孤星商社加成，2026-12-12 起 = 已装的 smelt2_speed）：
+    // 与上面乘区同层，再一起夹到 0.65~1，避免绕过总下限。只对精炼队列生效；
+    // 库存里没装上的 2 级环不生效（见 ME.refineSpeedMult）。
     if (queueType === "smelt") {
       const N = (typeof window !== "undefined" && window.NSK) ? window.NSK : null;
       const ME = (N && N.Engine && N.Engine.ModuleEvolution) ? N.Engine.ModuleEvolution : null;
@@ -679,10 +704,33 @@
   // 驻舱对「队列耗时」的乘数。**运行时算、不烘进 it.dur**：
   // 人可以撤走，撤了就该立刻变慢；而布局乘区是物理结构（queueDurationMultiplier 在入队时烘死）。
   // ⚠️ 无人惩罚 1.4 必须留在 queueDurationMultiplier 的 clamp(0.65~1) 之外，否则会被钳回 1。
+  // ★ 2026-12-13 空间站核心：该类舱段持有对应晶核（或先驱晶核）时，驻舱技能系数 ×1.5
+  //   （每级 2% → 3%）。用户定案「不做产线提速，只强化同类舱段」，故作用点是**这一格的工位效率**，
+  //   而不是产线乘区；无人驻舱仍走 UNMANNED_PENALTY，核心不豁免。
+  //   唯一出口 Engine.Cores.stationEffMult；本文件不读 state.res，避免第二份持有判定。
+  const SKILL_COEF_BASE = 0.02;   // 无核心时装技能每级 2% 耗时缩短
+  function _Cores() {
+    if (typeof window !== "undefined" && window.NSK && window.NSK.Engine && window.NSK.Engine.Cores)
+      return window.NSK.Engine.Cores;
+    if (typeof globalThis !== "undefined" && globalThis.NSK && globalThis.NSK.Engine && globalThis.NSK.Engine.Cores)
+      return globalThis.NSK.Engine.Cores;
+    if (typeof require === "function") { try { return require("./cores.js"); } catch (e) { /* 探针未加载 */ } }
+    return null;
+  }
+  function _TechEngine() {
+    if (typeof window !== "undefined" && window.NSK && window.NSK.Engine && window.NSK.Engine.Tech)
+      return window.NSK.Engine.Tech;
+    if (typeof globalThis !== "undefined" && globalThis.NSK && globalThis.NSK.Engine && globalThis.NSK.Engine.Tech)
+      return globalThis.NSK.Engine.Tech;
+    return null;
+  }
   function stationSpeedMult(state, queueType) {
     const w = stationWorker(state, queueType);
     if (!w) return UNMANNED_PENALTY;
-    return 1 / (1 + memberSkillLv(w.member, w.skill, state) * 0.02);
+    const Co = _Cores();
+    const type = QUEUE_MODULE[queueType] || null;
+    const eff = (Co && Co.stationEffMult) ? Co.stationEffMult(state, type) : 1;
+    return 1 / (1 + memberSkillLv(w.member, w.skill, state) * SKILL_COEF_BASE * eff);
   }
 
   return {

@@ -49,13 +49,11 @@
   // 材料曲线：指数 N(L)=2^floor(L/5)（用户选定「最陡硬核墙」）。
   function N(L) { return Math.pow(2, Math.floor(normalizeLevel(L) / 5)); }
 
-  // 需求刻度（小刻度，避免「永远拿不到加成」死区）：护卫/驱逐1、巡洋2、战列/旗舰3、
-  //   超级旗舰4、泰坦6（泰坦更高门槛）。由 7 档舰级派生，逐值对齐拆档前的 classTier。
-  const REQ_BY_CLASS = { 1: 1, 2: 1, 3: 2, 4: 3, 5: 3, 6: 4, 7: 6 };
+  // 强化需求使用舰船数据中的实际制造技能要求，不再使用简化的舰级刻度。
   function reqOf(shipId) {
     const Ships = (typeof window !== "undefined" && window.NSK && window.NSK.Data) ? window.NSK.Data.Ships : null;
-    const cls = Ships ? Ships.shipClassOf(shipId) : 0;
-    return REQ_BY_CLASS[cls] || 1;
+    const ship = Ships && Ships.shipById ? Ships.shipById(shipId) : null;
+    return Math.max(1, Number(ship && ship.manufactureLevelReq) || 1);
   }
 
   // 成员某技能等级（经验→等级，无封顶，复用 Settle.levelOf；Settle 晚注册则惰性取用）
@@ -64,6 +62,20 @@
     const xp = (member && member.skills) ? (member.skills[key] || 0) : 0;
     if (Settle && Settle.levelOf) return Settle.levelOf(xp);
     return 1 + Math.floor(Math.log(xp / 1000 + 1) / Math.log(1.1)); // 兜底（与 Settle.levelOf 同口径）
+  }
+
+  // 强化概率使用总装船坞当前驻舱成员；无人驻舱按基础 Lv1 计算。
+  function enhancementWorker(state, fallbackMember) {
+    const Base = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Base : null;
+    if (state && Base && Base.stationWorker) {
+      const w = Base.stationWorker(state, "build");
+      return { member: w ? w.member : null, name: w && w.member ? w.member.name : null };
+    }
+    return { member: fallbackMember || null, name: fallbackMember ? fallbackMember.name : null };
+  }
+  function skillInfo(state, fallbackMember) {
+    const w = enhancementWorker(state, fallbackMember);
+    return { eng: memberSkillLevel(w.member, "manufacture"), workerName: w.name };
   }
 
   // 升到 L→L+1 的单次成本（强化「每次尝试」=升一级，失败照扣）。返回资源键→数量 的 dict。
@@ -107,12 +119,20 @@
     const ship = Ships ? Ships.shipById(shipId) : null;
     if (!ship) return null;
     const req = reqOf(shipId);
-    const eng = memberSkillLevel(member, "manufacture");
+    const info = skillInfo(state, member);
+    const eng = info.eng;
     const Ch = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.EnhancementChance : null;
     const chanceVal = Ch ? Ch.chance(eng, req, L) : 0;
     const bonusAfter = getBonuses(shipId, L + 1);
-    return { cost: cost, chance: chanceVal, req: req, eng: eng, fromLevel: L, toLevel: L + 1, bonusAfter: bonusAfter };
+    return { cost: cost, chance: chanceVal, req: req, eng: eng, workerName: info.workerName, fromLevel: L, toLevel: L + 1, bonusAfter: bonusAfter };
   }
 
-  return { normalizeLevel, getBonuses, isMilestone, N, reqOf, memberSkillLevel, getCost, getPreview };
+  // 强化队列每次结算都读取当前总装船坞驻舱成员。
+  function successChance(state, shipId, L, fallbackMember) {
+    const info = skillInfo(state, fallbackMember);
+    const Ch = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.EnhancementChance : null;
+    return Ch ? Ch.chance(info.eng, reqOf(shipId), L) : 0;
+  }
+
+  return { normalizeLevel, getBonuses, isMilestone, N, reqOf, memberSkillLevel, successChance, getCost, getPreview };
 });

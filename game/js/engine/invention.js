@@ -41,7 +41,7 @@
   const MILESTONES = Object.freeze([10, 50, 250, 1250, 5000]);
   const REDUCTIONS = Object.freeze([0.05, 0.10, 0.15, 0.20, 0.25]);
   const ISK_PER_TIER = 2000;
-  const CORE_PER_TIER = 1;      // 每循环耗材 = tier × 1（本作耗材 = bp / 改装图纸）
+  const CORE_PER_TIER = 1;      // 每循环耗材 = tier × 1（本作耗材 = bp / 解析矩阵）
   const BASE_SECONDS = 30;
   const CREDIT_KEY = "credits";
   const CORE_KEY = "bp";

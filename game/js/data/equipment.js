@@ -414,6 +414,74 @@
     }
   })();
 
+  // ================================================================
+  // 势力装备生产许可消耗（2026-12-12 回填，1 代 data/equipment.js cost 逐条原样）
+  //   1 代 31 条势力装备的 cost 里都有一项「<势力>装备生产许可 D/C/B/A/S」，
+  //   本作此前把这条线换成「声望档门槛」（requiresRel），本次按 1 代补回真材料。
+  //   ⚠️ 只在这一张表里维护：合并发生在模块初始化末尾（见 applyLicenseCost），
+  //      所以 EQUIPMENT[id].cost 读取时已含许可，UI/引擎/探针全部零改动。
+  //   ⚠️ q 是 1 代配方里的原始数量，未做任何缩放 —— 改这张表就是改数值口径。
+  // ================================================================
+  const LICENSE_COST = {
+    angel_mining_laser: { f: "angel", t: "c", q: 3 },
+    angel_gas_harvester: { f: "angel", t: "c", q: 3 },
+    blood_servant_drone_link: { f: "blood", t: "b", q: 5 },
+    blood_servant_drone_link_sacrifice: { f: "blood", t: "c", q: 3 },
+    sansha_mineral_assimilation: { f: "sansha", t: "a", q: 6 },
+    angel_mining_laser_outpost: { f: "angel", t: "d", q: 2 },
+    angel_mineral_assimilation_outpost: { f: "angel", t: "d", q: 2 },
+    angel_drone_link_war: { f: "angel", t: "a", q: 6 },
+    blood_drone_link_sacrifice: { f: "blood", t: "c", q: 5 },
+    blood_mining_laser_hunt: { f: "blood", t: "b", q: 5 },
+    blood_mineral_assimilation_nexus: { f: "blood", t: "b", q: 5 },
+    blood_gas_harvester_iron: { f: "blood", t: "a", q: 6 },
+    sansha_mineral_assimilation_node: { f: "sansha", t: "c", q: 3 },
+    sansha_gas_harvester_nexus: { f: "sansha", t: "b", q: 5 },
+    sansha_mining_laser_war: { f: "sansha", t: "a", q: 6 },
+    sansha_drone_link_outpost: { f: "sansha", t: "d", q: 2 },
+    sansha_gas_assimilation: { f: "sansha", t: "a", q: 6 },
+    angel_gas_assimilation_outpost: { f: "angel", t: "d", q: 3 },
+    blood_gas_assimilation_nexus: { f: "blood", t: "b", q: 8 },
+    sansha_gas_assimilation_node: { f: "sansha", t: "c", q: 3 },
+    sansha_salvage_injector: { f: "sansha", t: "a", q: 10 },
+    angel_salvage_injector_outpost: { f: "angel", t: "d", q: 3 },
+    blood_salvage_injector_nexus: { f: "blood", t: "b", q: 8 },
+    sansha_salvage_injector_node: { f: "sansha", t: "c", q: 5 },
+    angel_damage_control: { f: "angel", t: "b", q: 5 },
+    blood_damage_control: { f: "blood", t: "b", q: 5 },
+    angel_mining_gas_apoc: { f: "angel", t: "s", q: 10 },
+    angel_drone_link_apoc: { f: "angel", t: "s", q: 10 },
+    blood_mineral_assimilation_apoc: { f: "blood", t: "s", q: 10 },
+    blood_salvage_injector_apoc: { f: "blood", t: "s", q: 10 },
+    sansha_gas_assimilation_apoc: { f: "sansha", t: "s", q: 10 },
+  };
+  // 许可键名：与 Resources.licKey 同一构造式（lic_<势力>_<档位>）。
+  //   这里不 import Resources（data 层互不依赖），但两边键名必须一致 —— 有探针守。
+  function licKeyOf(faction, tier) {
+    const f = (faction === "angel" || faction === "blood" || faction === "sansha") ? faction : "sansha";
+    const t = String(tier || "d").toLowerCase();
+    return "lic_" + f + "_" + ((t === "c" || t === "b" || t === "a" || t === "s") ? t : "d");
+  }
+  // 合并进 cost：只加不覆盖（若某条配方已手写许可，以手写为准并保留原值）。
+  (function applyLicenseCost() {
+    for (const id in LICENSE_COST) {
+      const e = EQUIPMENT[id];
+      if (!e) continue;
+      const spec = LICENSE_COST[id];
+      const key = licKeyOf(spec.f, spec.t);
+      if (!e.cost) e.cost = {};
+      if (e.cost[key] == null) e.cost[key] = spec.q;
+      e.licenseKey = key;          // UI 用：标明这件装备吃哪一份许可
+    }
+  })();
+
+  // 装备旧版 level 字段就是制造技能需求档位；显式复制为统一字段，
+  // 供强化成功率与舰船 manufactureLevelReq 使用。舰基核心门槛仍由 Production 单独换算。
+  for (const item of Object.values(EQUIPMENT)) {
+    const level = Number(item && item.level);
+    if (Number.isFinite(level) && level >= 1) item.manufactureLevelReq = Math.floor(level);
+  }
+
   function byId(id) { return EQUIPMENT[id] || null; }
   function all() { return Object.values(EQUIPMENT); }
   function bySlot(slot) { return Object.values(EQUIPMENT).filter(e => e.slot === slot); }

@@ -96,6 +96,11 @@
         const Tm = (window.NSK && window.NSK.Engine) ? window.NSK.Engine.Tutorial : null;
         if (Tm) Tm.record(state, "operator", 1);
       }
+      // 中级教程·探索：舰队泊位的星际物流岗位成功驻员后才完成设置任务。
+      if (isDock && duty === "logistics") {
+        const Tm = (window.NSK && window.NSK.Engine) ? window.NSK.Engine.Tutorial : null;
+        if (Tm) Tm.record(state, "logistics", 1);
+      }
       return { ok: true, member: m };
     }
     // 旧「物流派遣到星系」已退役（2026-12-07 改为舰队泊位岗位），堵住旧入口，避免绕过门禁。
@@ -140,6 +145,10 @@
         mineCycleProgress: 0,  // 采集节拍（0→1，纯 UI 进度条用；见 settle.js 的 mine 分支）
       };
       m.status = "dispatched";
+      if (type === "combat") {
+        const Tm = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Tutorial : null;
+        if (Tm) Tm.record(state, "combatDispatch", 1);
+      }
       // 人生目的系统（⑤）：派遣到目标星域节点即达成 visit 目的
       const Npc = (typeof window !== "undefined" && window.NSK && window.NSK.Engine && window.NSK.Engine.Npc) || null;
       if (Npc && nodeId && state.starMap) {

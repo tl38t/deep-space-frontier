@@ -124,7 +124,7 @@
   }
   // 1 代 getArchaeologyCycleSeconds：researchMult = 1 + Σ archEff（arch 与 deeparch 同组相加）
   function archResearchMult(state) { return 1 + _techSum(state, "archEff"); }
-  function successBonus(state) { return _techSum(state, "archSuccess"); }   // pp，小数（0.006/级）
+  function successBonus(state) { return _techSum(state, "archSuccess"); }   // 概率值（0.006/级）
   function backlashReduction(state) { return Math.min(0.95, _techSum(state, "backlash")); }
   function archExpMult(state) { return 1 + _techSum(state, "archExp"); }
 
@@ -134,8 +134,8 @@
     const band = body.band || 1;
     const difficulty = Data.Archaeology.difficultyFor(band) + (profile.difficultyMod || 0);
     const ss = scanStrength(m, preFit, state);
-    const pp = state ? successBonus(state) : 0;
-    return Math.max(0.05, Math.min(0.95, 0.50 + (ss - difficulty) * 0.01 + pp));
+    const percentBonus = state ? successBonus(state) : 0;
+    return Math.max(0.05, Math.min(0.95, 0.50 + (ss - difficulty) * 0.01 + percentBonus));
   }
 
   // 对成员三防船体施加比例伤害（shield→armor→structure 顺序）。返回是否阵亡。
@@ -176,7 +176,11 @@
     if (!A.probes || typeof A.probes !== "object") A.probes = {};
     if (!A.artifacts || typeof A.artifacts !== "object") A.artifacts = {};
     if (!A.vouchers || typeof A.vouchers !== "object") A.vouchers = {};
-    if (!A.protocols || typeof A.protocols !== "object") A.protocols = { autosell: false, autoconv: false };
+    if (!A.protocols || typeof A.protocols !== "object") A.protocols = { autoconv: false };
+    else {
+      A.protocols.autoconv = !!A.protocols.autoconv;
+      delete A.protocols.autosell;
+    }
     return A;
   }
 
@@ -199,6 +203,12 @@
     if (!isFinite(remainder) || remainder < 0) remainder = 0;
     remainder -= Math.floor(remainder);
     return { charged: charged, remainder: remainder, reduction: reduction };
+  }
+
+  // 工业交叉科技：探针回收再利用（独立于探针经济学的小数累计节省）。
+  // 用 archCounter 派生独立随机流，避免影响成功率、反噬和掉落的既有随机序列。
+  function probeReuseChance(state) {
+    return Math.max(0, Math.min(0.95, _techSum(state, "probeReuseChance")));
   }
 
   // 当前选择探针：未选 / 非法 / 缺货 → 依次回退到「库存里 scanBonus 最高且够级」的探针，
@@ -231,6 +241,12 @@
     if (cost.charged < 0.5) return { ok: true, probeId: null, consumed: false, probe: null };
     const p = selectedProbeOf(state);
     if (!p) return { ok: false, probeId: null, consumed: false, probe: null };
+    const reuse = probeReuseChance(state);
+    if (reuse > 0) {
+      const nextCounter = (state.archCounter || 0) + 1;
+      const rng = Core.makeRng((state.rngSeed ^ Math.imul(0x51A7, nextCounter)) >>> 0);
+      if (rng() < reuse) return { ok: true, probeId: p.id, probe: p, consumed: false, reused: true };
+    }
     A.probes[p.id] = (A.probes[p.id] || 1) - 1;
     if (A.probes[p.id] <= 0) delete A.probes[p.id];
     return { ok: true, probeId: p.id, probe: p, consumed: true };
@@ -300,6 +316,34 @@
     return { chosen: chosen, found: found };
   }
 
+  // 三种考古焦点专精：只复制本焦点对应的常规奖励，不改变主掉落 RNG 序列。
+  function resolveFocusExtra(state, focusId, regular, dropFactor, seed) {
+    if (!regular) return null;
+    const AC = _AC();
+    if (!AC) return null;
+    const spec = {
+      salvage:  { chosen: "coin",  key: "archSalvageExtraChance", category: "common_isk" },
+      research: { chosen: "merit", key: "archResearchExtraChance", category: "lp" },
+      cache:    { chosen: "cargo", key: "archCacheExtraChance", category: "cargo" },
+    }[focusId];
+    if (!spec || regular.chosen !== spec.chosen) return null;
+    const chance = Math.max(0, Math.min(0.95, _techSum(state, spec.key) * Math.max(0, Number(dropFactor) || 0)));
+    if (!(chance > 0)) return null;
+    const rng = Core.makeRng(seed);
+    if (!(rng() < chance)) return null;
+    const reward = (regular.found || []).find(x => spec.category === "cargo"
+      ? x.kind === "cargo"
+      : x.kind === "artifact" && AC.artifactById(x.id) && AC.artifactById(x.id).category === spec.category);
+    if (!reward) return null;
+    if (spec.category === "cargo") {
+      state.res[reward.id] = (state.res[reward.id] || 0) + 1;
+      return { kind: "cargo", id: reward.id, size: reward.size, copied: true, source: "focus" };
+    }
+    const A = ensureArch(state);
+    A.artifacts[reward.id] = (A.artifacts[reward.id] || 0) + 1;
+    return { kind: "artifact", id: reward.id, name: reward.name, category: spec.category, copied: true };
+  }
+
   // ★ 打捞臂·考古被动货柜（2026-11-29，1 代 systems/archaeology.js:343,703-712 逐值照搬）：
   //   每次解析**成功**周期，若该成员装配打捞臂（Σ salvageEfficiency > 0），按
   //   min(0.06 × (1 + Σeff), 0.5) 独立掷一个货柜，尺寸按地点 cargoWeights 抽。
@@ -352,7 +396,8 @@
     // 植入体独特文物掉率乘区（1 代 archaeology.js:484 `implantUnique`，账号级）
     const IMP = _Imp();
     const impUnique = (IMP && state) ? (IMP.bonuses(state).archaeology.unique || 1) : 1;
-    const rate = Math.min(0.99, loc.rareRate * decoderMul * rareShift * impUnique)
+    const techRareMult = 1 + Math.max(0, _techSum(state, "archRareChance"));
+    const rate = Math.min(0.99, loc.rareRate * decoderMul * rareShift * impUnique * techRareMult)
       * ((typeof dropFactor === "number") ? dropFactor : 1);   // ★ 12-07 欠薪：掉率概率 ×df
     if (!(rng() < rate)) return null;
     const rw = loc.rareWeights || {};
@@ -410,7 +455,7 @@
     const AC = _AC();
     if (!AC) return 1;
     const A = ensureArch(state);
-    let m = 1;
+    let m = 1 + Math.max(0, _techSum(state, "archRecycleValue"));
     for (const id in A.vouchers) {
       const v = AC.VOUCHERS[id];
       if (v && v.effect === effect) m *= 1.10;
@@ -435,6 +480,8 @@
     if (art.category === "common_isk" || art.category === "unique") {
       const credits = Math.round((art.iskValue || 0) * n * voucherMult(state, "credits"));
       state.res.credits = (state.res.credits || 0) + credits;
+      const Tm = typeof window !== "undefined" && window.NSK && window.NSK.Engine && window.NSK.Engine.Tutorial;
+      if (Tm && credits > 0) Tm.record(state, "archSell", 1);
       return { kind: "credits", qty: credits };
     }
     return null;                         // calibration 不回收
@@ -448,7 +495,7 @@
       const art = AC.artifactById(artId);
       if (!art) continue;
       // kind="all" = 手动「一键回收」：星币类 + 功勋信标一次清；calibration 永不回收（S7 消费点）
-      const isSell = ((kind === "all" || kind === "autosell") && (art.category === "common_isk" || art.category === "unique"));
+      const isSell = (kind === "all" && (art.category === "common_isk" || art.category === "unique"));
       const isConv = ((kind === "all" || kind === "autoconv") && art.category === "lp");
       if (!isSell && !isConv) continue;
       const n = A.artifacts[artId];
@@ -488,6 +535,7 @@
     const hullDamage = { frac: 0, avoided: false };
     let destroyed = false;
     const lines = [];
+    if (charge.reused) lines.push("探针回收再利用触发，本周期未消耗考古探针。");
     if (success) {
       // 保留本作原有的星币/图纸/功勋直发（老档经济不倒退）
       // 打捞臂不放大星币：1 代 salvageEfficiency 只作用于被动货柜掉率（systems/archaeology.js:703-714），星币无此乘区。
@@ -497,7 +545,7 @@
       if (profile.bpChance > 0 && rng() < profile.bpChance * archDrop) drops.bp += profile.bp(band);
       if (profile.repChance > 0 && rng() < profile.repChance * archDrop) drops.rep += profile.rep(band);
       lines.push(m.name + " 在「" + body.name + "」完成「" + profile.name + "」遗址解析，获得 " + drops.credits + "⛁");
-      if (drops.bp) lines.push("并寻获 " + drops.bp + " 份改装图纸（📐）。");
+      if (drops.bp) lines.push("并寻获 " + drops.bp + " 份解析矩阵（📐）。");
       if (drops.rep) lines.push("因英勇探勘获 " + drops.rep + " 🎖 功勋。");
 
       // ★ S3 新增：地点稀有池（1 代五地点表，band→tier 1:1）
@@ -513,10 +561,18 @@
         // ★ 打捞臂被动货柜：最后掷，不扰动上面任何既有序列（1 代 archaeology.js:703 同位置）。
         const salvCargo = resolveSalvageCargo(state, loc, fit, rng, archDrop);
         if (salvCargo) drops.cargo.push(salvCargo);
+        const focusSeed = (state.rngSeed ^ Math.imul(0xF0C05, state.archCounter)) >>> 0;
+        const focusExtra = resolveFocusExtra(state, focusId, reg, archDrop, focusSeed);
+        if (focusExtra) {
+          if (focusExtra.kind === "artifact") drops.artifacts.push(focusExtra);
+          else if (focusExtra.kind === "cargo") drops.cargo.push(focusExtra);
+        }
 
-        const artNames = drops.artifacts.map(x => x.name).join("、");
+        const artCounts = {};
+        for (const art of drops.artifacts) artCounts[art.name] = (artCounts[art.name] || 0) + 1;
+        const artNames = Object.keys(artCounts).map(name => name + (artCounts[name] > 1 ? " ×" + artCounts[name] : "")).join("、");
         if (artNames) lines.push("寻获文物：" + artNames + "（入库，可在仓库回收）。");
-        for (const c of drops.cargo) lines.push("发现未开启的货柜 " + c.size + "（📦，去仓库开启）" + (c.source === "salvage" ? "［打捞臂］" : "") + "。");
+        for (const c of drops.cargo) lines.push("发现未开启的货柜 " + c.size + "（📦，去仓库开启）" + (c.source === "salvage" ? "［打捞臂］" : c.copied ? "［焦点专精］" : "") + "。");
         if (drops.calibration) lines.push("取得 " + drops.calibration.name + " ×" + drops.calibration.qty + "（校准基体，待改造件强化使用）。");
         if (drops.rare) {
           if (drops.rare.kind === "blueprint") lines.push("★ 稀有发现：" + (drops.rare.blueprintType === "equipment" ? "装备" : "增强剂") + "蓝图「" + drops.rare.id + "」已登记。");
@@ -526,15 +582,24 @@
         }
       }
 
-      // ★ 文物自动协议（1 代 §5.1）：每个成功周期后各调用一次
-      const A = ensureArch(state);
-      if (A.protocols.autosell) {
-        const r = recycleAll(state, "autosell");
-        if (r.count) { drops.credits += r.credits; lines.push("自动出售 " + r.count + " 件文物，+ " + r.credits + "⛁。"); }
+      const Tm = typeof window !== "undefined" && window.NSK && window.NSK.Engine && window.NSK.Engine.Tutorial;
+      if (Tm) {
+        Tm.record(state, "archExplore", 1);
+        if (drops.rare && drops.rare.kind === "blueprint") Tm.record(state, "archBlueprint", 1);
       }
+
+      // 文物自动兑换协议：成功周期后同时回收星币类文物并兑换功勋信标；校准基体不处理。
+      const A = ensureArch(state);
       if (A.protocols.autoconv) {
-        const r = recycleAll(state, "autoconv");
-        if (r.count) { drops.rep += (r.lp || 0); lines.push("自动兑换 " + r.count + " 件信标，+ " + (r.lp || 0) + " 🎖 功勋。"); }
+        const r = recycleAll(state, "all");
+        if (r.count) {
+          drops.credits += (r.credits || 0);
+          drops.rep += (r.lp || 0);
+          const gains = [];
+          if (r.credits) gains.push("+ " + r.credits + "⛁");
+          if (r.lp) gains.push("+ " + r.lp + " 🎖 功勋");
+          lines.push("自动兑换 " + r.count + " 件文物：" + gains.join("、") + "。");
+        }
       }
     } else if (!m.destroyed) {
       // 反噬：先判非致命免伤，再判稳定器减免后的船体损伤

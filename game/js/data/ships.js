@@ -70,6 +70,7 @@
       illuminator: { id:"illuminator", name:"启明级", type:"archaeology_capital", bodyLevelReq:2, cost:{"capital_integrated_hull":10,"capital_power_core":8,"capital_functional_system":10}, buildTime:320, xp:500, slots:16, dodge:6, hp:{shield:2900,armor:1100,structure:800}, archaeologyScanStrength:120, archaeologyFailureDamageReduction:0.20, fuelEfficiency:0.8 },
 
       // ===== 工业舰（1 代 INDUSTRIAL_SHIPS × 11，忠实移植）=====
+      // industrialClass 是工业定位标签，不改变建造料推导的物理舰级；用于展示工业舰级与对应专精科技。
       // bonuses 仅搬运引擎真读的键：miningLaserEfficiency（采矿）/ gasLaserEfficiency（采气）/ fleetMiningSpeed（星系采矿光环）。
       // 接轨点：settle.js 采矿产出 ×(1+舰船.miningLaserEfficiency|gasLaserEfficiency) ×(1+星系光环)。
       // ★ 2026-12-04：smeltingSpeed（冶炼提速）已删。本作无船载冶炼（冶炼 = 基地精炼环舱位 + 驻舱成员），
@@ -78,17 +79,17 @@
       // ★ 光环数值照 1 代 fleetMiningSpeed：驮星级 0.10 / 云津级 0.17 / 山海级 0.20，唯一出口 starMiningAuraOf。
       miner_frigate: { id:"miner_frigate", name:"拓岩级", bodyLevelReq:0, cost:{"integrated_hull":2,"power_core":2,"functional_system":2}, buildTime:30, xp:30, slots:6, dodge:20, hp:{shield:220,armor:75,structure:75}, archaeologyScanStrength:0, fuelEfficiency:1, bonuses:{miningLaserEfficiency:0.25} },
       gas_frigate: { id:"gas_frigate", name:"捕云级", bodyLevelReq:0, cost:{"integrated_hull":2,"power_core":2,"functional_system":2}, buildTime:30, xp:30, slots:6, dodge:20, hp:{shield:220,armor:75,structure:75}, archaeologyScanStrength:0, fuelEfficiency:1, bonuses:{gasLaserEfficiency:0.25} },
-      miner_destroyer: { id:"miner_destroyer", name:"凿岩级", bodyLevelReq:0, cost:{"destroyer_integrated_hull":3,"destroyer_power_core":3,"destroyer_functional_system":4}, buildTime:45, xp:60, slots:7, dodge:16, hp:{shield:300,armor:150,structure:110}, archaeologyScanStrength:0, fuelEfficiency:0.95, bonuses:{miningLaserEfficiency:0.5} },
-      gas_destroyer: { id:"gas_destroyer", name:"采集者级", bodyLevelReq:0, cost:{"destroyer_integrated_hull":3,"destroyer_power_core":3,"destroyer_functional_system":4}, buildTime:45, xp:60, slots:7, dodge:16, hp:{shield:300,armor:150,structure:110}, archaeologyScanStrength:0, fuelEfficiency:0.95, bonuses:{gasLaserEfficiency:0.5} },
-      miner_cruiser: { id:"miner_cruiser", name:"岩脊级", bodyLevelReq:1, cost:{"cruiser_integrated_hull":4,"cruiser_power_core":5,"cruiser_functional_system":4}, buildTime:70, xp:100, slots:9, dodge:12, hp:{shield:450,armor:300,structure:220}, archaeologyScanStrength:0, fuelEfficiency:0.9, bonuses:{miningLaserEfficiency:1.0} },
-      gas_cruiser: { id:"gas_cruiser", name:"云舶级", bodyLevelReq:1, cost:{"cruiser_integrated_hull":4,"cruiser_power_core":5,"cruiser_functional_system":4}, buildTime:70, xp:100, slots:9, dodge:12, hp:{shield:450,armor:300,structure:220}, archaeologyScanStrength:0, fuelEfficiency:0.9, bonuses:{gasLaserEfficiency:1.0} },
-      dolphin: { id:"dolphin", name:"驮星级", bodyLevelReq:1, cost:{"cruiser_integrated_hull":4,"cruiser_power_core":4,"cruiser_functional_system":6}, buildTime:80, xp:120, slots:9, dodge:11, hp:{shield:550,armor:350,structure:250}, archaeologyScanStrength:0, fuelEfficiency:0.9, bonuses:{fleetMiningSpeed:0.10} },
-      miner_battleship: { id:"miner_battleship", name:"巨像级", bodyLevelReq:2, cost:{"battleship_integrated_hull":6,"battleship_power_core":5,"battleship_functional_system":5}, buildTime:100, xp:160, slots:12, dodge:8, hp:{shield:1000,armor:500,structure:350}, archaeologyScanStrength:0, fuelEfficiency:0.85, bonuses:{miningLaserEfficiency:1.4} },
-      gas_battleship: { id:"gas_battleship", name:"云海级", bodyLevelReq:2, cost:{"battleship_integrated_hull":6,"battleship_power_core":5,"battleship_functional_system":5}, buildTime:100, xp:160, slots:12, dodge:8, hp:{shield:1000,armor:500,structure:350}, archaeologyScanStrength:0, fuelEfficiency:0.85, bonuses:{gasLaserEfficiency:1.4} },
-      yunjin: { id:"yunjin", name:"云津级", bodyLevelReq:2, cost:{"battleship_integrated_hull":7,"battleship_power_core":6,"battleship_functional_system":7}, buildTime:200, xp:280, slots:10, dodge:9, hp:{shield:1650,armor:850,structure:583}, archaeologyScanStrength:0, fuelEfficiency:0.83, bonuses:{fleetMiningSpeed:0.17} },
-      orca: { id:"orca", name:"山海级", type:"industrial_capital", bodyLevelReq:2, cost:{"capital_integrated_hull":10,"capital_power_core":8,"capital_functional_system":10}, buildTime:320, xp:500, slots:13, dodge:8, hp:{shield:2200,armor:1100,structure:750}, archaeologyScanStrength:0, fuelEfficiency:0.80, bonuses:{miningLaserEfficiency:1.8,gasLaserEfficiency:1.8,fleetMiningSpeed:0.20} },
+      miner_destroyer: { id:"miner_destroyer", name:"凿岩级", industrialClass:"cruiser", bodyLevelReq:0, cost:{"destroyer_integrated_hull":3,"destroyer_power_core":3,"destroyer_functional_system":4}, buildTime:45, xp:60, slots:7, dodge:16, hp:{shield:300,armor:150,structure:110}, archaeologyScanStrength:0, fuelEfficiency:0.95, bonuses:{miningLaserEfficiency:0.5} },
+      gas_destroyer: { id:"gas_destroyer", name:"采集者级", industrialClass:"cruiser", bodyLevelReq:0, cost:{"destroyer_integrated_hull":3,"destroyer_power_core":3,"destroyer_functional_system":4}, buildTime:45, xp:60, slots:7, dodge:16, hp:{shield:300,armor:150,structure:110}, archaeologyScanStrength:0, fuelEfficiency:0.95, bonuses:{gasLaserEfficiency:0.5} },
+      miner_cruiser: { id:"miner_cruiser", name:"岩脊级", industrialClass:"battleship", bodyLevelReq:1, cost:{"cruiser_integrated_hull":4,"cruiser_power_core":5,"cruiser_functional_system":4}, buildTime:70, xp:100, slots:9, dodge:12, hp:{shield:450,armor:300,structure:220}, archaeologyScanStrength:0, fuelEfficiency:0.9, bonuses:{miningLaserEfficiency:1.0} },
+      gas_cruiser: { id:"gas_cruiser", name:"云舶级", industrialClass:"battleship", bodyLevelReq:1, cost:{"cruiser_integrated_hull":4,"cruiser_power_core":5,"cruiser_functional_system":4}, buildTime:70, xp:100, slots:9, dodge:12, hp:{shield:450,armor:300,structure:220}, archaeologyScanStrength:0, fuelEfficiency:0.9, bonuses:{gasLaserEfficiency:1.0} },
+      dolphin: { id:"dolphin", name:"驮星级", industrialClass:"command_cruiser", bodyLevelReq:1, cost:{"cruiser_integrated_hull":4,"cruiser_power_core":4,"cruiser_functional_system":6}, buildTime:80, xp:120, slots:9, dodge:11, hp:{shield:550,armor:350,structure:250}, archaeologyScanStrength:0, fuelEfficiency:0.9, bonuses:{fleetMiningSpeed:0.10} },
+      miner_battleship: { id:"miner_battleship", name:"巨像级", industrialClass:"flagship", bodyLevelReq:2, cost:{"battleship_integrated_hull":6,"battleship_power_core":5,"battleship_functional_system":5}, buildTime:100, xp:160, slots:12, dodge:8, hp:{shield:1000,armor:500,structure:350}, archaeologyScanStrength:0, fuelEfficiency:0.85, bonuses:{miningLaserEfficiency:1.4} },
+      gas_battleship: { id:"gas_battleship", name:"云海级", industrialClass:"flagship", bodyLevelReq:2, cost:{"battleship_integrated_hull":6,"battleship_power_core":5,"battleship_functional_system":5}, buildTime:100, xp:160, slots:12, dodge:8, hp:{shield:1000,armor:500,structure:350}, archaeologyScanStrength:0, fuelEfficiency:0.85, bonuses:{gasLaserEfficiency:1.4} },
+      yunjin: { id:"yunjin", name:"云津级", industrialClass:"command_battleship", bodyLevelReq:2, cost:{"battleship_integrated_hull":7,"battleship_power_core":6,"battleship_functional_system":7}, buildTime:200, xp:280, slots:10, dodge:9, hp:{shield:1650,armor:850,structure:583}, archaeologyScanStrength:0, fuelEfficiency:0.83, bonuses:{fleetMiningSpeed:0.17} },
+      orca: { id:"orca", name:"山海级", type:"industrial_capital", industrialClass:"command_flagship", bodyLevelReq:2, cost:{"capital_integrated_hull":10,"capital_power_core":8,"capital_functional_system":10}, buildTime:320, xp:500, slots:13, dodge:8, hp:{shield:2200,armor:1100,structure:750}, archaeologyScanStrength:0, fuelEfficiency:0.80, bonuses:{miningLaserEfficiency:1.8,gasLaserEfficiency:1.8,fleetMiningSpeed:0.20} },
       // ===== 泰坦（④ 泰坦子系统，2026-11-10）：Lv4 深空要塞门禁；cost=3 子总成（3×3×3 总装第三阶）=====
-      // 门禁：requiresTech=titan_command（8 研究节点顶点）+ 需成立军团 + 需完成星图主线（buildShip 内校验）。
+      // 门禁：requiresTech=titan_license（制造线单一生产许可）+ 需成立军团 + 需完成星图主线（buildShip 内校验）。
       // 自带主武器/核心（P5，2026-11-29）：真值在 data/titans.js，由 scanFit 按 1 代期望口径
       // 折算进 dpsByType；换装只改下面两个 id，不改战斗引擎。
       titan: { id:"titan", name:"渊灭级泰坦", type:"titan", bodyLevelReq:4,
@@ -97,7 +98,7 @@
         hp:{shield:50000,armor:50000,structure:50000},
         archaeologyScanStrength:0, fuelEfficiency:0.5,
         bonuses:{ shieldCapacity:0.5, laserDamage:0.5, missileDamage:0.5, cannonDamage:0.5, hitBonus:50, structureRepair:5, armorRepair:2, structureEmergencyRepair:3 },
-        requiresTech:"titan_command", requiresAlliance:true, requiresStarMap:true,
+        requiresTech:"titan_license", requiresAlliance:true, requiresStarMap:true,
         titanWeapon:"titan_weapon_dawn_spear", titanCore:"titan_core_command_matrix",
         doomsday:{ name:"末日武器·湮灭脉冲", note:"核心打击已由 data/titans.js + scanFit 接线（每 2 轮均摊的期望 DPS）。" } },
     };
@@ -110,6 +111,10 @@
   //   与 pirates.js 的 CLASS_CN 同口径（那是敌方 band，本表是玩家舰级）。
   // ================================================================
   const SHIP_CLASS_CN = { 1: "护卫舰", 2: "驱逐舰", 3: "巡洋舰", 4: "战列舰", 5: "旗舰", 6: "超级旗舰", 7: "泰坦" };
+  const INDUSTRIAL_CLASS_CN = {
+    cruiser: "工业巡洋舰", battleship: "工业战列舰", flagship: "工业旗舰",
+    command_cruiser: "工业指挥巡洋舰", command_battleship: "工业指挥战列舰", command_flagship: "工业指挥旗舰",
+  };
   function shipClassOf(shipId) {
     const s = SHIPS[shipId];
     if (!s) return 0;
@@ -123,7 +128,25 @@
     if (keys.indexOf("integrated_hull") >= 0) return 1;
     return 0;
   }
-  function shipClassName(shipId) { return SHIP_CLASS_CN[shipClassOf(shipId)] || "舰船"; }
+  // 舰船制造所需技能等级：沿用旧版舰船工程技能档位 1/15/35/55/80/90，
+  // 按造船材料所代表的物理舰级写入每艘船。泰坦与超级旗舰同属最高技能档 Lv90；
+  // bodyLevelReq 仍是独立的舰基核心门槛，不作为成员技能等级使用。
+  const SHIP_MANUFACTURE_LEVEL_BY_CLASS = { 1: 1, 2: 15, 3: 35, 4: 55, 5: 80, 6: 90, 7: 90 };
+  function shipManufactureLevelOf(shipId) {
+    const ship = SHIPS[shipId];
+    if (!ship) return 1;
+    const explicit = Number(ship.manufactureLevelReq);
+    if (Number.isFinite(explicit) && explicit >= 1) return Math.floor(explicit);
+    return SHIP_MANUFACTURE_LEVEL_BY_CLASS[shipClassOf(shipId)] || 1;
+  }
+  // 所有舰船数据都显式带有需求字段；舰级推导只提供旧版数据的默认值，单舰可覆盖。
+  for (const shipId of Object.keys(SHIPS)) {
+    SHIPS[shipId].manufactureLevelReq = shipManufactureLevelOf(shipId);
+  }
+  function shipClassName(shipId) {
+    const ship = SHIPS[shipId];
+    return (ship && INDUSTRIAL_CLASS_CN[ship.industrialClass]) || SHIP_CLASS_CN[shipClassOf(shipId)] || "舰船";
+  }
 
   // 舰船装配槽位布局（2026-10-31 舰船装配系统）：把原有扁平 slots 拆成 high/mid/low/rig 四槽，总数与 slots 对齐。
   // 深空星疆成员以单舰执行全部活动，故每艘舰都给到考古/战斗/工业可共用的槽位；装配加成由 Engine.Archaeology / Combat / Production 读取。
@@ -174,13 +197,20 @@
       orca: { high:4, mid:4, low:2, rig:3 },
       titan: { high:20, mid:20, low:10, rig:10 },
     };
-  function slotLayout(shipId) {
+  function slotLayout(shipId, state) {
     const base = SLOT_LAYOUT[shipId] || { high: 1, mid: 1, low: 0, rig: 0 };
-    return { high: base.high, mid: base.mid, low: base.low, rig: base.rig };
+    const layout = { high: base.high, mid: base.mid, low: base.low, rig: base.rig };
+    if (shipId === "titan" && state && typeof window !== "undefined" && window.NSK && window.NSK.Engine) {
+      const Tech = window.NSK.Engine.Tech;
+      if (Tech && Tech.titanSlotBonus) {
+        for (const slot of ["high", "mid", "low", "rig"]) layout[slot] += Tech.titanSlotBonus(state, slot);
+      }
+    }
+    return layout;
   }
   // 槽位总数（= 原 slots）
-  function totalSlots(shipId) {
-    const l = slotLayout(shipId);
+  function totalSlots(shipId, state) {
+    const l = slotLayout(shipId, state);
     return l.high + l.mid + l.low + l.rig;
   }
 
@@ -262,7 +292,7 @@
   //     三钛合金→fe_alloy、类银超金属→ni_alloy、镓→ga_moon、
   //     稳定富勒烯→stable_fullerene、同位素→planet_ice。
   //   ⚠️ 只换材料；星币仍走本作自建四档（resources.js:37-38 自建价不走 ISK÷46），
-  //      建造时间仍走下方 45/60/75/90s，均保持不变。
+  //      建造时间见下方 MODULE_BUILD_TIME（2026-12-12 已改为 5/8/12/15 分钟）。
   const STATION_LV1_MODULE_MATERIALS = Object.freeze({
     fe_alloy: 250, ni_alloy: 94, ga_moon: 40, stable_fullerene: 150, planet_ice: 38,
   });
@@ -283,7 +313,125 @@
   // 2026-12-08：按舱段类型的实例上限。指挥塔 / 科研舱开局各送 1 座且不允许再多制造 → 锁 1。
   // 唯一出口；引擎（base.buildModule / production.enqueueModule）与 UI 门禁必须统一走这里。
   const MODULE_CAP_OVERRIDE = Object.freeze({ command: 1, invent: 1 });
+
+  // ============================================================
+  // 2 级舱段（2026-12-12 用户决策：势力舱段「不要做成升级，也改成制造」）
+  //
+  // 原「势力进化」是挂在**已装实例**上的三级改造（研究点 + 蓝图 + 声望门槛 + 回退按钮），
+  // 现改为独立的可制造件：在总装船坞造出来，拖到对应格位替换 1 级版本即生效。
+  // 三条分支的效果值取原设计第 1 档（用户明确「这些加 +15% 的直接作为 2 级舱段」，
+  // 不因为叫「2 级」就把数值翻倍）：研习 +15% / 速炼 ×0.95 / 富矿 +8%。
+  //
+  // ★ 实例结构 { id, type:<1 级类型>, tier:2, branch:"study"|"speed"|"yield" }
+  //   type **刻意保持 1 级类型不变**：全引擎大量判定是「m.type === "smelt"」
+  //   （Base.installedTypeCount / queueCap / 驻舱者找工位 / energyUsed / 特化格 / 组合成套）。
+  //   若把 type 改成 "smelt2_study"，装上一座 2 级精炼环会同时导致：精炼队列掉一个槽位、
+  //   精炼工位变成「无人驻舱 ×1.4」、电网负载漏算、成套组合断掉。故 2 级只加 tier/branch。
+  //   配方键（制造页选中 / 成本查表 / 上限计数）由 moduleKeyOf() 合成，不写进实例。
+  //
+  // ★ 成本照搬 1 代空间站附属建筑 Lv2（station.js:441-460）：材料 6 项统一一套（8 座共享），
+  //   时间 1800s，星币走「1 级 ×5」（1 代 Lv1 50,000 → Lv2 250,000 正是同一倍率）。
+  //   ⚠️ 不照搬 1 代 ISK 绝对值 250,000 ÷46 = 5,435 —— 那会低于本作 1 级重型舱段的 12,000，倒挂。
+  // ============================================================
+  const TIER2_MATERIALS = Object.freeze({
+    fe_alloy: 5000, mx_alloy: 410, bo_alloy: 63, pt_moon: 350, stable_fullerene: 150, planet_plasma: 25,
+  });
+  const TIER2_CREDITS_MULT = 5;
+  const TIER2_BUILD_SEC = 1800;          // 30 分钟（1 代 Lv2 durationMs 1800000）
+  const TIER2_BODY_LEVEL_REQ = 1;        // 本体升到「星堡」（1 代「建筑等级 ≤ 本体等级」）
+  const TIER2_CAP_PER_KEY = 1;           // 每个 2 级配方各 1 座
+  // 显示名 / 效果文案沿用原进化面板措辞，让老玩家一眼认出这是同一个东西。
+  const MODULE_TIER2 = {
+    smelt2_study:       { type:"smelt",       branch:"study", name:"研习精炼环",     effect:"精炼技能经验 +15%",     desc:"精炼环的 2 级版本，驻舱者精炼经验 +15%。" },
+    smelt2_speed:       { type:"smelt",       branch:"speed", name:"速炼环",         effect:"精炼耗时 ×0.95",        desc:"精炼环的 2 级版本，精炼耗时 ×0.95（与特化格同层，最终夹在 0.65~1）。" },
+    smelt2_yield:       { type:"smelt",       branch:"yield", name:"富矿精炼环",     effect:"矿材产出 +8%",          desc:"精炼环的 2 级版本，所有精炼配方的矿材产出 +8%。" },
+    manufacture2_study: { type:"manufacture", branch:"study", name:"研习总装船坞",   effect:"制造技能经验 +15%",     desc:"总装船坞的 2 级版本，驻舱者制造经验 +15%。" },
+    invent2_study:      { type:"invent",      branch:"study", name:"研习科研舱",     effect:"科研技能经验 +15%",     desc:"科研舱的 2 级版本，驻舱者科研经验 +15%。" },
+    equip2_study:       { type:"equip",       branch:"study", name:"研习制造车间",   effect:"装备制造技能经验 +15%", desc:"制造车间的 2 级版本，驻舱者制造经验 +15%。" },
+    booster2_study:     { type:"booster",     branch:"study", name:"研习反应实验室", effect:"增强剂技能经验 +15%",   desc:"反应实验室的 2 级版本，驻舱者科研经验 +15%。" },
+    habitat2_study:     { type:"habitat",     branch:"study", name:"研习演训舱",     effect:"演训技能经验 +15%",     desc:"演训舱的 2 级版本，演训涨经验 +15%。" },
+  };
+  const MODULE_TIER2_COST = {};
+  for (const k in MODULE_TIER2) {
+    const t1 = MODULE_BUILD_COST[MODULE_TIER2[k].type];
+    MODULE_TIER2_COST[k] = Object.assign({ credits: (t1 ? t1.credits : 8000) * TIER2_CREDITS_MULT }, TIER2_MATERIALS);
+  }
+
+  // ============================================================
+  // 2 级舱段蓝图（2026-12-14 用户决策：把 8 型放进「对应势力」的势力商店）
+  //
+  // 设计口径（用户原话：「研习系列全部给深空研究院，2 级舱全部要求友善门禁，
+  // 价格按照 1500lp 500k 星币」+ 追问确认「双币同时扣」）：
+  //   · 归属：6 型研习（study）全归「深空研究院」；速炼环归「拾荒者联合体」；
+  //           富矿精炼环归「边陲矿业公会」。其余势力货架不受影响。
+  //   · 门槛：Bon 全部「友善」（Reputation.THRESHOLD.friendly = 600），不再按本体档分档。
+  //   · 价格：1,500 功勋 + 500,000 星币**同时扣**（一次买断，无限制造，每型仍 1 座）。
+  //           星币这一半走商店条目的 reqMat 通道（与 6 张装备蓝图「功勋 + 加密数据」同型）。
+  //   · 另需舰基「星堡」：与建造门禁同层，避免「买了蓝图造不出来」。
+  //
+  // 键格式：`module:<配方键>`（第 4 个前缀，避让 equipment: / booster: / 裸 shipId 三套）。
+  //   ⚠️ 键只写在 state.ownedBlueprints，**不进** FREE_BLUEPRINT_KEYS（老档迁移不会白送）。
+  // ============================================================
+  const TIER2_BP_PRICE_LP = 1500;
+  const TIER2_BP_PRICE_CREDITS = 500000;
+  const TIER2_BP_REL_MIN = 600;                 // 友善（Reputation.THRESHOLD.friendly）
+  const TIER2_BP_PREFIX = "module:";
+  const MODULE_TIER2_BLUEPRINT_DEFS = {
+    // —— 深空研究院：研习 6 型 ——
+    smelt2_study:       { recipeKey:"smelt2_study",       factionId:"abyssal_inst" },
+    manufacture2_study: { recipeKey:"manufacture2_study", factionId:"abyssal_inst" },
+    invent2_study:      { recipeKey:"invent2_study",      factionId:"abyssal_inst" },
+    equip2_study:       { recipeKey:"equip2_study",       factionId:"abyssal_inst" },
+    booster2_study:     { recipeKey:"booster2_study",     factionId:"abyssal_inst" },
+    habitat2_study:     { recipeKey:"habitat2_study",     factionId:"abyssal_inst" },
+    // —— 非研习 2 型 ——
+    smelt2_speed:       { recipeKey:"smelt2_speed",       factionId:"salvage_union" },
+    smelt2_yield:       { recipeKey:"smelt2_yield",       factionId:"mining_guild" },
+  };
+  for (const rk in MODULE_TIER2_BLUEPRINT_DEFS) {
+    const d = MODULE_TIER2_BLUEPRINT_DEFS[rk];
+    d.price = TIER2_BP_PRICE_LP;
+    d.currency = "lp";
+    d.relMin = TIER2_BP_REL_MIN;
+    d.bodyLevelReq = TIER2_BODY_LEVEL_REQ;
+    d.credits = TIER2_BP_PRICE_CREDITS;
+  }
+  function tier2BlueprintKey(recipeKey) { return recipeKey ? (TIER2_BP_PREFIX + recipeKey) : null; }
+  function tier2BlueprintDef(recipeKey) { return MODULE_TIER2_BLUEPRINT_DEFS[recipeKey] || null; }
+  // 是否已买断该型 2 级舱段蓝图（唯一判据；引擎与 UI 必须同走这里）
+  function hasTier2Blueprint(state, recipeKey) {
+    const k = tier2BlueprintKey(recipeKey);
+    return !!(k && state && Array.isArray(state.ownedBlueprints) && state.ownedBlueprints.indexOf(k) >= 0);
+  }
+
+  // 配方键判定：tier1 的键就是类型名（"smelt"），tier2 的键是 "<type>2_<branch>"（"smelt2_study"）。
+  function isTier2Key(key) { return !!MODULE_TIER2[key]; }
+  function tier2KeysOf(type) { return Object.keys(MODULE_TIER2).filter(k => MODULE_TIER2[k].type === type); }
+  // 实例 → 配方键。2 级实例存的是 type+branch（不存键），此处合成，保证与查表同一口径。
+  function moduleKeyOf(inst) {
+    if (!inst) return null;
+    return inst.tier === 2 ? (inst.type + "2_" + inst.branch) : inst.type;
+  }
+  // 统一规格：1 级读 BASE_MODULES，2 级由 BASE_MODULES 的 icon/color/energy 叠加 MODULE_TIER2 的名称。
+  function moduleSpec(key) {
+    if (!key) return null;
+    if (BASE_MODULES[key]) {
+      const d = BASE_MODULES[key];
+      return { key: key, type: key, tier: 1, branch: null, name: d.name, icon: d.icon, color: d.color, desc: d.desc, energy: d.energy, effect: "" };
+    }
+    const t2 = MODULE_TIER2[key];
+    if (!t2) return null;
+    const b = BASE_MODULES[t2.type] || {};
+    return {
+      key: key, type: t2.type, tier: 2, branch: t2.branch,
+      name: t2.name, icon: b.icon || "▣", color: b.color || "", desc: t2.desc,
+      energy: b.energy || 0, effect: t2.effect,
+    };
+  }
+  function moduleSpecOf(inst) { return moduleSpec(moduleKeyOf(inst)); }
+  // 2 级的电网占用与 1 级一致（用户决策「升级不增载」）：energy 直接继承 base type。
   function moduleInstanceCapOf(type) {
+    if (MODULE_TIER2[type]) return TIER2_CAP_PER_KEY;
     return MODULE_CAP_OVERRIDE[type] || MODULE_INSTANCE_CAP;
   }
   const BUILD_TIER_LABEL = { 4000: "轻型", 8000: "中型", 12000: "重型", 16000: "特种" };
@@ -298,12 +446,18 @@
   //   「研究 build 组 ÷ getResearchMultiplier」等价。
   const MODULE_BUILD_TIME = { 4000: 300, 8000: 480, 12000: 720, 16000: 900 };
   const MODULE_BUILD_TIME_FALLBACK = 300;   // 未登记造价档 → 按最轻档，避免出现 0 秒白嫖
-  function moduleBuildCost(type) { return MODULE_BUILD_COST[type] || null; }
+  // 成本 / 耗时 / 档名三处都接受「1 级类型名」或「2 级配方键」，调用方不必自己分支。
+  function moduleBuildCost(type) { return MODULE_BUILD_COST[type] || MODULE_TIER2_COST[type] || null; }
   function moduleBuildTime(type) {
+    if (MODULE_TIER2[type]) return TIER2_BUILD_SEC;
     const c = MODULE_BUILD_COST[type];
     return c ? (MODULE_BUILD_TIME[c.credits] || MODULE_BUILD_TIME_FALLBACK) : 0;
   }
   function buildCostLabel(type) {
+    if (MODULE_TIER2[type]) {
+      const base = MODULE_BUILD_COST[MODULE_TIER2[type].type];
+      return "2 级 · " + ((base && BUILD_TIER_LABEL[base.credits]) || "");
+    }
     const c = MODULE_BUILD_COST[type];
     if (!c) return "";
     return BUILD_TIER_LABEL[c.credits] || "";
@@ -506,25 +660,31 @@
     return s ? Math.max(0, Math.floor(Number(s.enhancementLevel) || 0)) : 0;
   }
 
-  // ---- 星系采矿光环（2026-12-04，用户拍板：按当前星系，不按全星图）----
-  // 语义：被派遣到哪个 nodeId，就只给该星系的采矿/采气加成；换星系光环跟着走，在船坞待命不生效。
+  // ---- 星系采矿/采气光环（按当前星系，不按全星图）----
+  // 语义：指挥舰可选采矿或采气光环；被派遣到哪个 nodeId，就只给该星系对应作业加成。
   // 与 1 代 fleetMiningSpeed 的两点差异（均经用户确认）：
   //   ① 范围：1 代是 state.inventory.ships 全库存（1 代单星系，等价于当前场景）；本作多维星系 → 按 nodeId 取在役。
   //   ② 排除自己：1 代 fleetMiningExcludesSelf:true（简化取舍）；EVE 真实机制是脉冲始终作用于发射者自己
   //      （官方论坛："Your burst will always apply to yourself. For it to apply to others, they do have to be in your fleet."），
   //      故本作不排除自己。
-  // 叠加：照 1 代与 EVE 同类脉冲规则——取最高一艘，不叠加（"only the strongest effect will be active"）。
-  // 采气：1 代光环只作用于采矿（selectors.js:431 isMining 才取），本作按用户要求矿/气共用同一数值。
-  // 返回 { bonus:number, ship:{id,name}|null }，供 settle.js 主循环与 miningEfficiencyOf 预览同读（在线离线同源）。
-  function starMiningAuraOf(state, nodeId) {
-    const best = { bonus: 0, ship: null };
+  // 叠加：取当前作业对应的最高一艘，不叠加；光环强度科技按基础光环相对放大。
+  // 返回 { bonus:number, mode:string, ship:{id,name}|null }，供结算和预览共用。
+  function starMiningAuraOf(state, nodeId, operation) {
+    const mode = operation === "gas" ? "gas" : "mining";
+    const best = { bonus: 0, mode: mode, ship: null };
     if (!state || nodeId == null) return best;
     const members = Array.isArray(state.members) ? state.members : [];
+    const E = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine : null;
+    const T = E ? E.Tech : null;
     for (const m of members) {
       if (!m || m.destroyed || !m.assignment) continue;
       if (m.assignment.nodeId !== nodeId) continue;       // 只认被派遣到该星系的船
       const cfg = SHIPS[m.shipId];
-      const bonus = (cfg && cfg.bonuses) ? (Number(cfg.bonuses.fleetMiningSpeed) || 0) : 0;
+      if (!cfg || !cfg.industrialClass || cfg.industrialClass.indexOf("command_") !== 0) continue;
+      if ((m.industrialAuraMode || "mining") !== mode) continue;
+      const baseBonus = (cfg && cfg.bonuses) ? (Number(cfg.bonuses.fleetMiningSpeed) || 0) : 0;
+      const auraBonus = T && T.industrialShipAuraBonus ? T.industrialShipAuraBonus(state, cfg.industrialClass) : 0;
+      const bonus = baseBonus * (1 + auraBonus);
       if (bonus <= best.bonus) continue;                  // 取最高，不叠加
       best.bonus = bonus;
       best.ship = { id: cfg.id, name: cfg.name };
@@ -551,10 +711,11 @@
     }
     // 科研三围乘区（1 代 priority 60 组）：tierHp + 该层专精 + tactical 同组相加。
     const T = (state && eng && eng.Tech) ? eng.Tech : null;
+    const researchClass = shipClassOf(m.shipId);
     const researchCap = T ? {
-      shield: T.researchHpMult(state, "shield"),
-      armor: T.researchHpMult(state, "armor"),
-      structure: T.researchHpMult(state, "structure"),
+      shield: T.researchHpMult(state, "shield", researchClass),
+      armor: T.researchHpMult(state, "armor", researchClass),
+      structure: T.researchHpMult(state, "structure", researchClass),
     } : null;
     return maxHp(m.shipId, enhLevelOf(state, m), bonus, rigCap, (function () {
       // 植入体三围乘区（1 代 getImplantBonuses().hpCap，账号级全船生效）
@@ -632,6 +793,7 @@
     const line = shipLineOf(s), b = s.bonuses || {};
     if (line === "archaeology") return "考古";
     if (line === "industrial") {
+      if ((b.fleetMiningSpeed || 0) > 0) return "采集指挥";
       if ((b.gasLaserEfficiency || 0) > 0 && !(b.miningLaserEfficiency > 0)) return "采气";
       return "采矿";
     }
@@ -648,7 +810,7 @@
     shieldCapacity:"护盾容量", laserDamage:"激光伤害", armorCapacity:"装甲容量", missileDamage:"导弹伤害",
     targetingSpeed:"锁定速度", structureCapacity:"结构容量", cannonDamage:"炮台伤害", speed:"速度",
     armorRepair:"装甲维修", structureRepair:"结构维修", hitBonus:"命中",
-    miningLaserEfficiency:"采矿器效能", gasLaserEfficiency:"采气器效能", fleetMiningSpeed:"舰队采矿速度"
+    miningLaserEfficiency:"采矿器效能", gasLaserEfficiency:"采气器效能", fleetMiningSpeed:"基础采集光环强度"
   };
   function shipBonusLinesOf(shipId) {
     const s = (typeof shipId === "string") ? SHIPS[shipId] : shipId;
@@ -673,7 +835,7 @@
     return out;
   }
 
-  return { SHIPS, SHIP_CLASS_CN, shipClassOf, shipClassName, BODY_LEVELS, bodyLevelPlan, canBuildAt, shipsAtLevel, shipById, maxHp, maxHpOf,
+  return { SHIPS, SHIP_CLASS_CN, shipClassOf, shipManufactureLevelOf, SHIP_MANUFACTURE_LEVEL_BY_CLASS, shipClassName, BODY_LEVELS, bodyLevelPlan, canBuildAt, shipsAtLevel, shipById, maxHp, maxHpOf,
     SHIP_LINES, shipLineOf, shipLineName, shipRoleOf, SHIP_BONUS_LABELS, shipBonusLinesOf,
     shipInstanceOf, enhLevelOf, starMiningAuraOf, upgradeCost, ENERGY_OUTPUT,
     SHIP_MATERIAL_COST, shipMaterialCost, shipBuildCost,
@@ -682,5 +844,9 @@
     BASE_MODULES, BASE_HULLS, baseHullById, baseModuleByType, baseHullSlots, createInitialBase,
     EXTRA_CELLS, SPECIAL_CELL, hullCells, hullCellAt, hullSpecialCell,
     MODULE_INSTANCE_CAP, moduleInstanceCapOf, MODULE_BUILD_COST, moduleBuildCost, buildCostLabel, moduleBuildTime,
+    MODULE_TIER2, MODULE_TIER2_COST, TIER2_BUILD_SEC, TIER2_BODY_LEVEL_REQ, TIER2_CAP_PER_KEY, TIER2_MATERIALS,
+    MODULE_TIER2_BLUEPRINT_DEFS, TIER2_BP_PRICE_LP, TIER2_BP_PRICE_CREDITS, TIER2_BP_REL_MIN,
+    tier2BlueprintKey, tier2BlueprintDef, hasTier2Blueprint,
+    isTier2Key, tier2KeysOf, moduleKeyOf, moduleSpec, moduleSpecOf,
   };
 });

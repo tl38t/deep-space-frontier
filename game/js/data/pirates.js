@@ -582,18 +582,86 @@
   const CLASS_CN = { 1: "护卫舰", 2: "驱逐舰", 3: "巡洋舰", 4: "战列舰", 5: "旗舰", 6: "超级旗舰", 7: "泰坦" };
   function repPerKill(band) { return REP_BY_CLASS[clampBand(band)] || 0; }
 
+  // ================================================================
+  // 敌舰模板 key（= 1 代 enemy.type）的两个方向索引
+  // ----------------------------------------------------------------
+  // 为什么需要「按模板 key 反查」：1 代的掉落、赏金、船级**全部是敌舰实例字段**——
+  //   `createCombatEnemy` 每只抽一个 key、写进 `enemy.type`、`enemy.kind`；之后
+  //     · 赏金 `rawIsk = round(enemy.iskDrop × …)`       （systems/combat.js:1015）
+  //     · 货柜 `getEnemyCargoClass(zone.faction, enemy.type)`（data/cargo.js:543）
+  //     · 掉率 `CARGO_DROP_CHANCE[enemy.kind]`           （data/cargo.js:537）
+  //   本作 §14.5 折叠段没有实例，只有「按模板 key 的计数账本」（Combat 的 kills.byType），
+  //   所以要还原 1 代口径，就必须能把一个 key 反查回 kind 与 iskDrop —— 这就是本段。
+  // ✅ 已核对：三势力 × 3 kind × 7 band 全表 0 处跨 kind 重复 id，
+  //   即同一个 key 不会既是 normal 又是 elite，反查无歧义。
+  // ⚠️ SHIPS 是只读常量表，索引懒建一次；热改 SHIPS 必须重置 __byType。
+  // ================================================================
+  let __byType = null;
+  function typeIndex(faction) {
+    const fac = factionKey(faction);
+    if (!__byType) __byType = Object.create(null);
+    if (__byType[fac]) return __byType[fac];
+    const db = SHIPS[fac];
+    const idx = Object.create(null);
+    for (const kind of ["normal", "elite", "boss"]) {
+      const slot = db[kind];
+      if (!slot) continue;
+      for (const b in slot) {
+        const e = slot[b];
+        if (!e || !e.id) continue;
+        if (idx[e.id] && idx[e.id].kind !== kind) {
+          if (typeof console !== "undefined" && console.warn) {
+            console.warn("[pirates] 同一模板 key 跨 kind：" + e.id
+              + "（" + idx[e.id].kind + " / " + kind + "），取先登记者");
+          }
+          continue;
+        }
+        idx[e.id] = { kind: kind, iskDrop: Number(e.iskDrop) || 0, name: e.name };
+      }
+    }
+    __byType[fac] = idx;
+    return idx;
+  }
+
+  // 模板 key → kind（货柜掉率档：1 代 CARGO_DROP_CHANCE[enemy.kind] 的输入）
+  function kindOfType(faction, type) {
+    if (!type) return null;
+    const idx = typeIndex(faction);
+    return (idx[type] && idx[type].kind) || null;
+  }
+
+  // 模板 key → 单艘赏金（1 代 `enemy.iskDrop` 唯一出口）
+  function iskDropOfType(faction, type) {
+    if (!type) return 0;
+    const idx = typeIndex(faction);
+    const v = (idx[type] && idx[type].iskDrop) || 0;
+    return (v > 0) ? v : 0;
+  }
+
+  // (band, kind) → 该档该类型的模板对象（唯一的「取表」入口，其余访问器都走它）
+  function templateOf(band, kind, faction) {
+    const f = SHIPS[factionKey(faction)];
+    const b = clampBand(band);
+    const slot = (kind === "boss") ? f.boss : (kind === "elite") ? f.elite : f.normal;
+    return (slot && slot[b]) ? slot[b] : null;
+  }
+
   // ★ 2026-12-04：单艘敌舰的赏金（星币）取值出口 —— 1 代逐杀口径的唯一数据源。
   //   1 代 js/systems/combat.js:1015：`rawIsk = round(enemy.iskDrop × zone.iskMulti × mtu × getEliteDropMult)`
   //   ⇒ 星币是**逐杀**掉落的，每艘敌舰发它自己表里的 iskDrop，与「波数」「参战人数」无关。
-  //   ⚠️ 此前本作用「每波 6 星币」的自创基数（DROP_CREDIT_BASE），已随 12-04 口径回归删除；
-  //      任何需要「这艘敌舰值多少钱」的地方都必须走这里，不要另抄一张表。
+  //   ⚠️ 本值是 band+kind 唯一定位到的那一个模板的值；结算账本走 iskDropOfType（按 key 取），
+  //      二者今天完全同值，只是入参不同 —— 本函数供「按 kind 展示/预估」的调用方使用。
   function iskDropOf(band, kind, faction) {
-    const f = SHIPS[factionKey(faction)] || SHIPS.angel;
-    const b = clampBand(band);
-    const slot = (kind === "boss") ? f.boss : (kind === "elite") ? f.elite : f.normal;
-    const e = slot ? slot[b] : null;
-    const v = e ? Number(e.iskDrop) : 0;
-    return (v > 0) ? v : 0;
+    const t = templateOf(band, kind, faction);
+    return t ? iskDropOfType(faction, t.id) : 0;
+  }
+
+  // 该 (band, kind) 在本势力下的**全部**模板 key（1 代 `zone.enemyPool[kind]` 的同构）。
+  // ⚠️ 今天恒为 1 条（SHIPS[f][kind][band] 是单对象，1 代 60 个 enemyPool 条目也全是长度 1）。
+  //   返回数组是为了让「将来某档混入两种精英」时，展示层天然按模板加权、不必再改结构。
+  function templatesOf(band, kind, faction) {
+    const t = templateOf(band, kind, faction);
+    return t ? [t.id] : [];
   }
 
   // 兼容接口：某档编队总血 / 每轮总伤害（供探针与 UI 快速取用）
@@ -619,7 +687,11 @@
     REP_BY_CLASS: REP_BY_CLASS,       // ★ 2026-12-01 击坠声望：舰级 → 单艘声望
     CLASS_CN: CLASS_CN,
     repPerKill: repPerKill,           // band → 单艘声望（band 即舰级）
-    iskDropOf: iskDropOf,             // ★ 12-04：band+kind → 单艘赏金（1 代 enemy.iskDrop 唯一出口）
+    iskDropOf: iskDropOf,             // ★ 12-04：band+kind → 单艘赏金（按 kind 展示/预估用）
+    // ★ 12-12：按敌舰模板 key（= 1 代 enemy.type）取值 —— 逐杀结算账本的唯一取值口径
+    templateOf: templateOf,           // (band, kind) → 模板对象
+    templatesOf: templatesOf,         // (band, kind) → 模板 key 数组（今天恒 1 条）
+    kindOfType, iskDropOfType,        // key → kind（定掉率档）/ key → 单艘赏金（1 代 enemy.iskDrop）
     rollFormation: rollFormation,     // ★ P0：每波抽签
     formationPoolFor: formationPoolFor,   // ★ 12-04：负声望精英率重分配唯一出口
     eliteChanceBonus: eliteChanceBonus,   // ★ 12-04：声望档 → 精英率加成（档位走本作 signOf）

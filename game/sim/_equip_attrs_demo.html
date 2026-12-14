@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>装备属性展示 · demo（不碰正式页面）</title>
+<style>
+body { margin:0; padding:24px; font-family:system-ui,"Microsoft YaHei",sans-serif; background:#0d1117; color:#e6edf3; }
+.note { max-width:1100px; margin:0 auto 20px; padding:12px 16px; border:1px solid #3fb950; border-radius:8px; color:#8b949e; font-size:13px; }
+.note b { color:#3fb950; }
+.bar { max-width:1100px; margin:0 auto 20px; display:flex; gap:12px; align-items:center; flex-wrap:wrap; }
+select { background:#161b22; color:#e6edf3; border:1px solid #30363d; border-radius:6px; padding:6px 10px; font-size:13px; }
+.wrap { max-width:1100px; margin:0 auto; display:grid; grid-template-columns:1fr 1fr; gap:20px; }
+.card { background:#161b22; border:1px solid #30363d; border-radius:12px; padding:18px 20px; }
+.hd { font-size:12px; color:#8b949e; margin-bottom:6px; }
+.tt { font-size:15px; font-weight:600; margin-bottom:14px; }
+.sec { font-size:13px; color:#8b949e; margin:14px 0 6px; border-top:1px solid #30363d; padding-top:10px; }
+.row { display:flex; justify-content:space-between; font-size:13px; padding:3px 0; gap:12px; }
+.row span:first-child { color:#8b949e; }
+.row span:last-child { text-align:right; }
+.new { border:1px solid #58a6ff; border-radius:8px; padding:12px; margin:12px 0; }
+.new .sec { border:0; padding:0; margin:0 0 8px; color:#58a6ff; }
+.desc { font-size:12px; color:#8b949e; line-height:1.6; }
+@media (max-width:820px) { .wrap { grid-template-columns:1fr; } }
+</style>
+</head>
+<body>
+<div class="note"><b>DEMO · 独立预览页</b> —— 不加载 app.js / workbench.js，不写存档。属性数据直接调用已落地的 <code>Data.Equipment.statLinesOf</code>（与配方明细、物品卡、装配页、势力商店同一份口径）。</div>
+<div class="bar"><label for="pick">选择装备</label><select id="pick"></select><span class="desc">两处展示同一份 <code>statLinesOf(eq)</code> 输出，各自套自己的行样式。</span></div>
+<div class="wrap">
+  <div class="card">
+    <div class="hd">RECIPE DETAIL · 配方明细</div><div class="tt" id="t1"></div>
+    <div class="new"><div class="sec">装备属性 · 新增区</div><div id="a1"></div></div>
+    <div class="sec">制造材料</div><div class="desc" id="m1"></div>
+    <div class="sec">45s / 批 · 最多制造 0 批</div>
+  </div>
+  <div class="card">
+    <div class="hd">仓库 · 物品详情卡</div><div class="tt" id="t2"></div>
+    <div class="sec">物品介绍</div><div class="desc" id="d2"></div>
+    <div class="new"><div class="sec">装备属性 · 新增区</div><div id="a2"></div></div>
+    <div class="sec">出产位置</div><div class="desc">舰基 · 总装船坞制造</div>
+    <div class="sec">拆解</div><div class="desc">按冶炼回收率归还制造该组件所消耗的材料。</div>
+  </div>
+</div>
+<script src="../js/data/equipment.js"></script>
+<script>
+(function () {
+  "use strict";
+  var Eq = window.NSK && window.NSK.Data && window.NSK.Data.Equipment;
+  if (!Eq) { document.body.insertAdjacentHTML("afterbegin", "<div class='note'>装备数据未加载</div>"); return; }
+  // 2026-12-07：候选实现已收编进 Data.Equipment，这里直接调正式函数，不再留第二份口径。
+  function statLinesOf(eq) { return Eq.statLinesOf ? Eq.statLinesOf(eq) : []; }
+  var ids = ["t1_medium_laser", "t1_armor_repairer", "t1_damage_control", "analyzer_t5", "stabilizer_t5", "fe_rig_t5", "rig_archaeology_speed_v", "t1_capital_laser"];
+  var pick = document.getElementById("pick");
+  ids.forEach(function (id) { if (Eq.byId(id)) { var o = document.createElement("option"); o.value = id; o.textContent = Eq.byId(id).name + "（" + id + "）"; pick.appendChild(o); } });
+  function rowsHtml(lines) { return lines.map(function (l) { return "<div class='row'><span>" + l.label + "</span><span>" + l.value + "</span></div>"; }).join(""); }
+  function draw() {
+    var eq = Eq.byId(pick.value); if (!eq) return;
+    var lines = statLinesOf(eq);
+    document.getElementById("t1").textContent = eq.name + " ×1";
+    document.getElementById("t2").textContent = eq.name;
+    document.getElementById("a1").innerHTML = rowsHtml(lines);
+    document.getElementById("a2").innerHTML = rowsHtml(lines);
+    document.getElementById("d2").textContent = "舰基总装船坞制造的成品，可装配到舰船；不再需要时可按冶炼回收率拆解返还材料。";
+    document.getElementById("m1").textContent = Object.keys(eq.cost || {}).map(function (k) { return k + " ×" + eq.cost[k]; }).join("、");
+  }
+  pick.addEventListener("change", draw);
+  var q = new URLSearchParams(location.search).get("id");
+  if (q && Eq.byId(q)) pick.value = q;
+  draw();
+})();
+</script>
+</body>
+</html>

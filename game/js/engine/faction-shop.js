@@ -6,6 +6,9 @@
 //     · 装备：equipment.js 现有 faction 字段（federation 6 / angel 10 / blood 11）
 //             faction 为空的 7 件是考古稀有池专属（RARE_BLUEPRINT_ONLY），**不进商店**
 //     · 舰船：ships.js SHIP_BLUEPRINT_DEFS 14 艘（1 代 18 艘扣掉 sansha 4 艘）
+//   ★ 2026-12-14：+2 级舱段 8 张（Ships.MODULE_TIER2_BLUEPRINT_DEFS）⇒ 合计 49 张。
+//     研习 6 型归深空研究院、速炼环归拾荒者联合体、富矿精炼环归边陲矿业公会；
+//     统一「友善」门槛、1,500 功勋 + 500,000 星币双币买断（见下方 tier2ModuleItems）。
 //   sansha 静默集群 14 张（10 装备 + 4 舰船）**挂起**：商店不展示、不加门禁，走战斗掉落。
 //
 // ★ 2026-12-01 变更：26 张增强剂蓝图**移出商店**（对回 1 代）。
@@ -96,8 +99,31 @@
   }
 
   // 目录：一次性构建（纯派生，无状态依赖），UI 每次渲染重取以跟随数据热改
-  //   → [{ kind:"equip"|"booster"|"ship", id, key, name, factionId, price, currency,
-  //        relFaction, relMin, bodyLevel, tag, desc, neutral }]
+  //   → [{ kind:"equip"|"booster"|"ship"|"module", id, key, name, factionId, price, currency,
+  //        relFaction, relMin, bodyLevel, tag, desc, neutral, reqMat }]
+  // ================================================================
+  // 加密数据作为蓝图「解锁材料」（2026-12-12 回填，1 代 LP_STORE_BLUEPRINTS 原值）
+  //   1 代买这 6 张蓝图，除功勋外还要付对应档位的势力加密数据：
+  //     天使低级 ×5 / 天使低级 ×5 / 血袭者中级 ×8 / 萨沙高级 ×10 ×3
+  //   本作此前只收功勋 —— 加密数据只剩「造船稀有材料」一个出口（SHIP_MATERIAL_COST），
+  //   这里按 1 代补回第二个出口，两张出口表都改了才算「消费方补齐」。
+  //   ⚠️ 键必须是 Resources.encKey 的产物（enc_<势力>_<档位>）；改表前先核对 Resources.ENC。
+  // ================================================================
+  const BP_DATA_COST = {
+    raider_mining_laser:           { key: "enc_angel_low",   qty: 5 },
+    raider_gas_harvester:          { key: "enc_angel_low",   qty: 5 },
+    alliance_drone_link:           { key: "enc_blood_mid",   qty: 8 },
+    alliance_mineral_assimilation: { key: "enc_sansha_high", qty: 10 },
+    alliance_gas_assimilation:     { key: "enc_sansha_high", qty: 10 },
+    alliance_salvage_injector:     { key: "enc_sansha_high", qty: 10 },
+  };
+  function matNameOf(key) {
+    const N = G();
+    const R = (N && N.Data) ? N.Data.Resources : null;
+    const m = (R && R.meta) ? R.meta(key) : null;
+    return m ? m.name : key;
+  }
+
   function items() {
     const out = [];
     const Eq = EqData(), Ship = ShipData(), Fac = FacData();
@@ -121,6 +147,8 @@
           bodyLevel: 0,
           tag: "装备 · Lv" + (eq.level || 1) + " · " + (EQ_CAT_NAME[eq.cat] || "通用"),
           desc: eqDesc(eq),
+          // ★ 12-12：1 代这 6 张蓝图另收加密数据（见 BP_DATA_COST）
+          reqMat: BP_DATA_COST[eq.id] || null,
         });
       }
     }
@@ -144,7 +172,40 @@
         desc: "解锁后可在总装船坞建造「" + sh.name + "」（一次性买断，无限建造）",
       });
     }
+
+    // ③ 2 级舱段蓝图（2026-12-14，见下方 tier2ModuleItems）
+    tier2ModuleItems(Ship, known, out);
     return out;
+  }
+
+  // ③ 2 级舱段蓝图（2026-12-14）：8 型随「对应势力」上架 —— 唯一真值 Ships.MODULE_TIER2_BLUEPRINT_DEFS。
+  //   · 研习 6 型 → 深空研究院；速炼环 → 拾荒者联合体；富矿精炼环 → 边陲矿业公会。
+  //   · 价格 1,500 功勋 + 500,000 星币**同时扣**：星币这一半复用 reqMat 通道（与 6 张装备蓝图
+  //     的「功勋 + 加密数据」同型），故 check / buy / 卡片渲染三处无需新增分支。
+  //   · 声望门槛统一「友善 600」；另需舰基「星堡」（bodyLevel 判定与舰船蓝图同一条）。
+  //   ⚠️ 与建设门禁（Production.enqueueModule）必须同判据：缺键 = 造不出来，两处都读
+  //      Ships.hasTier2Blueprint，禁 UI 另抄 one-off 判断。
+  function tier2ModuleItems(Ship, known, out) {
+    const defs = (Ship && Ship.MODULE_TIER2_BLUEPRINT_DEFS) || {};
+    for (const rk in defs) {
+      const d = defs[rk];
+      if (!d || SUSPENDED[d.factionId]) continue;
+      if (!known[d.factionId]) continue;
+      const sp = (Ship.moduleSpec ? Ship.moduleSpec(rk) : null);
+      if (!sp) continue;
+      out.push({
+        kind: "module", id: rk,
+        key: (Ship.tier2BlueprintKey ? Ship.tier2BlueprintKey(rk) : ("module:" + rk)),
+        name: sp.name,
+        factionId: d.factionId,
+        price: d.price, currency: (d.currency === "rep" ? "lp" : (d.currency || "lp")),
+        relFaction: d.factionId, relMin: d.relMin || 0,
+        bodyLevel: d.bodyLevelReq || 0,
+        tag: "2 级舱段 · " + (sp.effect || "永久产能"),
+        desc: "解锁后可在总装船坞制造「" + sp.name + "」（一次性买断，每型 1 座）：" + (sp.effect || ""),
+        reqMat: (d.credits ? { key: "credits", qty: d.credits } : null),
+      });
+    }
   }
 
   // 按势力分组（含 sansha 空页，供 UI 展示「已挂起」说明）
@@ -156,14 +217,15 @@
     const byId = {};
     ((Fac && Fac.FACTIONS) || []).forEach(f => {
       const row = { id: f.id, name: f.name, color: f.color, tier: f.tier, questGiver: f.questGiver !== false,
-        suspended: !!SUSPENDED[f.id], items: [], equip: [], booster: [], ship: [], hull: [] };
+        suspended: !!SUSPENDED[f.id], items: [], equip: [], booster: [], ship: [], module: [], hull: [] };
       list.push(row); byId[f.id] = row;
     });
     for (const it of all) {
       const row = byId[it.factionId];
       if (!row) continue;
       row.items.push(it);
-      (it.kind === "equip" ? row.equip : it.kind === "booster" ? row.booster : row.ship).push(it);
+      (it.kind === "equip" ? row.equip : it.kind === "booster" ? row.booster
+        : it.kind === "module" ? row.module : row.ship).push(it);
     }
     // 母舰信息卡（只读，购买入口仍在舰基页 Base.buyBlueprint）
     ((Ship && Ship.BASE_HULLS) || []).forEach(h => {
@@ -219,8 +281,16 @@
       const cur = relationOf(state, item.relFaction);
       if (cur < item.relMin) return { ok: false, why: "需「" + relText(item.relMin) + "」（当前 " + relText(cur) + "）", tone: "lock" };
     }
-    if (item.kind === "ship" && item.bodyLevel > ((state && state.base && state.base.bodyLevel) || 0))
+    // 舰船蓝图 / 2 级舱段蓝图受舰基核心等级约束（2026-12-14 起 kind=module 同判）
+    if ((item.kind === "ship" || item.kind === "module") && item.bodyLevel > ((state && state.base && state.base.bodyLevel) || 0))
       return { ok: false, why: "需舰基 Lv." + (item.bodyLevel + 1), tone: "lock" };
+    // ★ 12-12：蓝图解锁材料（加密数据）—— 与 buy 同判据，避免「按钮亮着但买不动」
+    if (item.reqMat) {
+      const haveM = Number((state && state.res && state.res[item.reqMat.key]) || 0);
+      if (haveM < item.reqMat.qty) {
+        return { ok: false, why: "另需 " + matNameOf(item.reqMat.key) + " ×" + item.reqMat.qty + "（持有 " + haveM + "）", tone: "lock" };
+      }
+    }
     const have = balanceOf(state, item);
     if (have < priceOf(state, item)) return { ok: false, why: curMeta(item.currency).name + "不足", tone: "lock" };
     return { ok: true, why: "购买", tone: "ok" };
@@ -240,7 +310,7 @@
         return { ok: false, item: it, err: "声望不足（" + (f ? f.name : it.relFaction) + " 需「" + relText(it.relMin) + "」，当前「" + relText(cur) + "」）" };
       }
     }
-    if (it.kind === "ship") {
+    if (it.kind === "ship" || it.kind === "module") {
       const body = (state.base && state.base.bodyLevel) || 0;
       if (body < it.bodyLevel) return { ok: false, item: it, err: "舰基核心等级不足（需 Lv." + (it.bodyLevel + 1) + "）" };
     }
@@ -250,7 +320,18 @@
       return { ok: false, item: it, err: curMeta(it.currency).name + "不足（需 " + paid + "，当前 " + Math.floor(have) + "）" };
     }
     if (!spend(state, it, paid)) return { ok: false, item: it, err: "账目异常，扣款失败" };
+    // ★ 12-12：蓝图解锁材料最后扣（功勋先过账再扣材料，避免「材料扣了但功勋不足」的半截状态）
+    if (it.reqMat) {
+      const haveM = Number((state.res && state.res[it.reqMat.key]) || 0);
+      if (haveM < it.reqMat.qty) {
+        state.res[it.currency] = (Number(state.res[it.currency]) || 0) + paid;   // 回滚
+        return { ok: false, item: it, err: "另需 " + matNameOf(it.reqMat.key) + " ×" + it.reqMat.qty + "（持有 " + haveM + "）" };
+      }
+      state.res[it.reqMat.key] = haveM - it.reqMat.qty;
+    }
     state.ownedBlueprints.push(it.key);
+    const Tm = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Tutorial : null;
+    if (Tm) Tm.record(state, "diplomacyBlueprint", 1);
     return { ok: true, item: it, paid: paid, currency: it.currency };
   }
 
@@ -269,7 +350,7 @@
   }
 
   return {
-    SUSPENDED, NEUTRAL_HOME,
-    items, catalog, check, buy, migrate, relationOf, curMeta, relText, balanceOf, priceOf,
+    SUSPENDED, NEUTRAL_HOME, BP_DATA_COST,
+    items, catalog, check, buy, migrate, relationOf, curMeta, relText, balanceOf, priceOf, matNameOf,
   };
 });
