@@ -563,12 +563,15 @@
         payload.debuff.durationSec || 1800);
     }
     // 「舰船需维修」：按当前最大三防的给定比例扣血，交给已有 Repair 回路（不新建机制）。
+    // 事件伤害不致命：只要结构值原本大于 0，就至少保留 1 点，避免事件击杀团员。
     if (payload.damageFrac && member && member.hp) {
       const Ships = _Ships();
       const max = (Ships && Ships.maxHpOf) ? Ships.maxHpOf(member, state) : null;
       for (const layer of ["shield", "armor", "structure"]) {
         const full = max ? (max[layer] || 0) : (Number(member.hp[layer]) || 0);
-        member.hp[layer] = Math.max(0, (Number(member.hp[layer]) || 0) - full * payload.damageFrac);
+        const current = Math.max(0, Number(member.hp[layer]) || 0);
+        const floor = layer === "structure" && current > 0 ? 1 : 0;
+        member.hp[layer] = Math.max(floor, current - full * Math.max(0, Number(payload.damageFrac) || 0));
       }
     }
     // 派系声望（老矿工遗物）：state.factions[].rep，走加法并与 reputation 档位表同源。

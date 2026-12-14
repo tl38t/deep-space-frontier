@@ -138,26 +138,26 @@
     return Math.max(0.05, Math.min(0.95, 0.50 + (ss - difficulty) * 0.01 + percentBonus));
   }
 
-  // 对成员三防船体施加比例伤害（shield→armor→structure 顺序）。返回是否阵亡。
+  // 对成员三防船体施加比例伤害（shield→armor→structure 顺序）。考古反噬不致死。
   function applyHullDamage(m, frac, state) {
     // 用含防御技能容量的上限算总血池：frac 是「满血的比例」，取错上限会让实际扣血比例失真。
     const maxHp = Data.Ships.maxHpOf(m, state);
     const total = maxHp.shield + maxHp.armor + maxHp.structure;
-    let dmg = Math.max(0, frac) * total;
+    const structureNow = Math.max(0, Number(m.hp.structure) || 0);
+    const safeStructure = structureNow > 0 ? 1 : 0;
+    const available = Math.max(0,
+      (Number(m.hp.shield) || 0) + (Number(m.hp.armor) || 0) + structureNow - safeStructure);
+    let dmg = Math.min(Math.max(0, frac) * total, available);
     const order = ["shield", "armor", "structure"];
     for (const key of order) {
       if (dmg <= 0) break;
-      const take = Math.min(m.hp[key], dmg);
-      m.hp[key] -= take;
+      const current = Math.max(0, Number(m.hp[key]) || 0);
+      const floor = key === "structure" ? safeStructure : 0;
+      const take = Math.min(Math.max(0, current - floor), dmg);
+      m.hp[key] = current - take;
       dmg -= take;
     }
-    if (m.hp.structure <= 0) {
-      m.hp.structure = 0;
-      m.destroyed = true;
-      m.assignment = null;
-      m.status = "idle";
-      return true;
-    }
+    if (safeStructure) m.hp.structure = Math.max(1, Number(m.hp.structure) || 0);
     return false;
   }
 
@@ -602,7 +602,7 @@
         }
       }
     } else if (!m.destroyed) {
-      // 反噬：先判非致命免伤，再判稳定器减免后的船体损伤
+      // 反噬：先判非致命免伤，再判稳定器减免后的非致命船体损伤
       const fit = preFit || fittedBonuses(m, state);
       const avoidChance = Math.min(0.90, fit.archaeologyNonFatalAvoid || 0);
       if (avoidChance > 0 && rng() < avoidChance) {
@@ -617,20 +617,16 @@
         // ★ S4 backlash 科技（1 代 research.js:172）：与稳定器/舰船减免平行乘区，只乘一次
         const frac = profile.hullDamageFrac(band) * (1 - stabRed) * (1 - shipFdr) * (1 - backlashReduction(state));
         hullDamage.frac = frac;
-        destroyed = applyHullDamage(m, frac, state);
-        if (destroyed) {
-          lines.push(m.name + " 在「" + body.name + "」的「" + profile.name + "」遇险，舰体结构崩解，成员阵亡。");
-        } else {
-          lines.push(m.name + " 在「" + body.name + "」的「" + profile.name + "」遇险，舰体受损（" + Math.round(frac * 100) + "%）。");
-          // ★ 2026-11-30 野外自动维修协议（1 代 systems/archaeology.js:232-287）：
-          //   仅非致命反噬后触发，用舰上维修器按层回血；燃料已在考古每周期按装载维修器预付，此处不重复扣。
-          const RP = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.ResearchProtocols : null;
-          if (RP && RP.applyFieldRepair) {
-            const fr = RP.applyFieldRepair(state, m);
-            if (fr.changed) {
-              const parts = fr.repaired.map(x => x.target + " +" + Math.round(x.amount));
-              lines.push("野外自动维修启动：" + parts.join("、") + "。");
-            }
+        applyHullDamage(m, frac, state);
+        lines.push(m.name + " 在「" + body.name + "」的「" + profile.name + "」遇险，舰体受损（" + Math.round(frac * 100) + "%），生命信号稳定。");
+        // ★ 2026-11-30 野外自动维修协议（1 代 systems/archaeology.js:232-287）：
+        //   反噬后触发，用舰上维修器按层回血；燃料已在考古每周期按装载维修器预付，此处不重复扣。
+        const RP = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.ResearchProtocols : null;
+        if (RP && RP.applyFieldRepair) {
+          const fr = RP.applyFieldRepair(state, m);
+          if (fr.changed) {
+            const parts = fr.repaired.map(x => x.target + " +" + Math.round(x.amount));
+            lines.push("野外自动维修启动：" + parts.join("、") + "。");
           }
         }
       }
