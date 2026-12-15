@@ -111,10 +111,14 @@
   // 本作前几项不存在，2026-11-30 补上「广告 · 脑突触加速」，研究加速节点在此）。
   function labSpeedMult(state) {
     const base = 1 + LAB_SPEED_PER_LV * techLv(state, "inv_lab_speed");
-    const A = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.AdBuff : null;
+    const E = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine : null;
+    const A = E ? E.AdBuff : null;
     // 广告乘区取真实时间判断：离线补算发生在「现在」，与结算时刻一致（1 代同口径）。
     const m = A ? A.multiplier(state) : 1;
-    return base * (m > 1 ? m : 1);
+    // 2026-12-14 v6：迅捷科研舱（÷0.95）+ 2 级通用效果（×1.2），速度倍率连乘；只作用发明循环
+    const ME = E ? E.ModuleEvolution : null;
+    const meF = (ME && ME.inventionSpeedFactor) ? ME.inventionSpeedFactor(state) : 1;
+    return base * (m > 1 ? m : 1) * meF;
   }
   function matrixFreeChance(state) { return LAB_FREE_PER_LV * techLv(state, "inv_lab_matrix"); }
   function creditCutPerCycle(state) { return LAB_CREDIT_PER_LV * techLv(state, "inv_lab_reduce"); }

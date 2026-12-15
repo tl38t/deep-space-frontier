@@ -605,8 +605,20 @@
       return null;
     };
     const doubleChanceFor = (it) => {
-      if (queueType === "smelt") return Math.min(1, (eff ? eff.doubleSmeltChance : 0) + impDbl);
+      if (queueType === "smelt") {
+        // 2026-12-14 v6：循环精炼环（smelt2_double）+8pp，与增强剂/植入体同池相加后统一封 1.0
+        const meDouble = (_ME && _ME.refineDoubleChance) ? _ME.refineDoubleChance(state) : 0;
+        return Math.min(1, (eff ? eff.doubleSmeltChance : 0) + impDbl + meDouble);
+      }
       if (queueType === "booster") return Math.min(1, (eff ? eff.doubleBoosterChance : 0) + impDbl + techBoosterDbl);
+      // 2026-12-14 v6：鸿运总装船坞 —— 制造舰船组件（18 个组件键）时 3% 概率本批 ×2
+      if (queueType === "manufacture") {
+        const meLucky = (_ME && _ME.luckyComponentDoubleChance) ? _ME.luckyComponentDoubleChance(state) : 0;
+        if (!(meLucky > 0) || !it) return 0;
+        const comps = (Data.Recipes && Data.Recipes.COMPONENT) || [];
+        const isComp = comps.some(c => c && c.out === it.out);
+        return isComp ? Math.min(1, meLucky) : 0;
+      }
       const category = queueType === "equip" ? equipDoubleCategoryOf(it) : null;
       return category && Tech && Tech.manufacturingDoubleChance
         ? Tech.manufacturingDoubleChance(state, category) : 0;
@@ -646,6 +658,7 @@
         const dblChance = doubleChanceFor(it);
         if (dblChance > 0) {
           const salt = queueType === "smelt" ? 0x5001 : queueType === "booster" ? 0x5002
+            : queueType === "manufacture" ? 0x5007
             : doubleCategory === "fuel" ? 0x5003 : doubleCategory === "ammo" ? 0x5004
               : doubleCategory === "probe" ? 0x5005 : 0x5006;
           const seed = ((state.rngSeed || 0) ^ Math.imul(it.startedAt >>> 0, 0x9E3779B1) ^ salt) >>> 0;
@@ -656,6 +669,11 @@
         // 植入体·增强剂增效（1 代 boosterEff ×1.06，独立乘区，作用于增强剂产出量）。
         // 舰船那枚（shipMfgEff）走耗时侧见 effDur —— 舰船是单件产出，乘数量无意义。
         if (impB && queueType === "booster" && impB.boosterEff !== 1) outQty = outQty * impB.boosterEff;
+        // 2026-12-14 v6：丰产反应实验室 —— 增强剂瓶数 +8%（独立乘区，与植入体同层相乘）
+        if (queueType === "booster" && _ME && _ME.boosterYieldMult) {
+          const by = _ME.boosterYieldMult(state);
+          if (by !== 1) outQty = outQty * by;
+        }
         const isStudy = it.outType === "study";
         if (isStudy) {
           // 研究循环：不产出资源、不进产出日志（1 代研究不计工业产出，故也不给精通点）。
@@ -831,26 +849,30 @@
   // 同类上限校验要把「已拥有 + 队列中同类型未完成」一起算，否则连续入队会绕开 MODULE_INSTANCE_CAP。
   // ★ 2026-12-12：type 既可以是 1 级类型名，也可以是 2 级配方键（"smelt2_study"）。
   //   2 级实例的 type 字段仍是 1 级类型，故计数必须走 Ships.moduleKeyOf 合成同一个键再比。
+  // 🔒 2026-12-14 用户改口径：2 级舱段**不再是可制造件**，改为势力商店购买即得成品
+  //   （「买蓝图就是造舱段，不要出现在舱段里」）。本函数只接受 1 级类型名；
+  //   2 级配方键在函数最前面直接拒绝，成本表 / 1800s 构建时长已随之下线。
   function enqueueModule(state, type, repeat) {
     const Ship = Data.Ships;
     const def = Ship.moduleSpec ? Ship.moduleSpec(type) : Ship.baseModuleByType(type);
     if (!def) return { ok: false, err: "未知舱段类型" };
+    if (def.tier === 2) {
+      const ii = Ship.tier2IIDef ? Ship.tier2IIDef(type) : null;
+      if (!ii) {
+        const bd = Ship.tier2ShopDef ? Ship.tier2ShopDef(type) : null;
+        const FacD = (Data && Data.Factions) ? Data.Factions : null;
+        const f = (bd && FacD && FacD.factionById) ? (FacD.factionById(bd.factionId) || null) : null;
+        return { ok: false, err: "2 级舱段不在船坞制造：请到" + (f ? "「" + f.name + "」势力商店" : "对应势力商店") + "直接购买成品" };
+      }
+      // 2026-12-14 v6：拓殖议会 II 型是唯一「蓝图 → 船坞制造」的 2 级舱段
+      if (!Ship.hasTier2IIBlueprint || !Ship.hasTier2IIBlueprint(state, type)) {
+        const FacD2 = (Data && Data.Factions) ? Data.Factions : null;
+        const f2 = (FacD2 && FacD2.factionById) ? (FacD2.factionById(ii.factionId) || null) : null;
+        return { ok: false, err: "缺少 II 型蓝图：需在" + (f2 ? "「" + f2.name + "」" : "对应势力") + "势力商店购买「" + def.name + "」蓝图" };
+      }
+    }
     const cost = Ship.moduleBuildCost(type);
     if (!cost) return { ok: false, err: "该舱段不可建造" };
-    // 2 级舱段蓝图门禁（2026-12-14）：8 型需先在**对应势力**的势力商店买断蓝图
-    //   （1,500 功勋 + 500,000 星币，友善 600；真值 Ships.MODULE_TIER2_BLUEPRINT_DEFS）。
-    //   顺序照 1 代 buyBlueprint / buildShip：「蓝图 → 等级 → 船坞 → 材料」，蓝图排最前。
-    if (def.tier === 2 && Ship.hasTier2Blueprint && !Ship.hasTier2Blueprint(state, type)) {
-      const bd = Ship.tier2BlueprintDef ? Ship.tier2BlueprintDef(type) : null;
-      const FacD = (Data && Data.Factions) ? Data.Factions : null;
-      const f = (bd && FacD && FacD.factionById) ? (FacD.factionById(bd.factionId) || null) : null;
-      return { ok: false, err: "缺少舱段蓝图：需在「" + (f ? f.name : "对应势力") + "」势力商店购买「" + def.name + "」的 2 级蓝图" };
-    }
-    // 2 级舱段门禁：本体升到「星堡」（对应 1 代「建筑等级 ≤ 本体等级」）。
-    if (def.tier === 2 && (state.base.bodyLevel || 0) < Ship.TIER2_BODY_LEVEL_REQ) {
-      const lvName = (Ship.BODY_LEVELS[Ship.TIER2_BODY_LEVEL_REQ] || {}).name || "星堡";
-      return { ok: false, err: "需舰基本体升到「" + lvName + "」" };
-    }
     const owned = (state.base.modules.owned || []).filter(m => (Ship.moduleKeyOf ? Ship.moduleKeyOf(m) : m.type) === type).length;
     const ind = state.base.industry;
     const queued = (ind.moduleQueue || []).reduce((n, it) => n + (it.moduleType === type ? Math.max(0, (it.repeat || 1) - (it.done || 0)) : 0), 0);
@@ -1278,16 +1300,24 @@
         const rng = Core.makeRng(seed);
         const ok = rng() < pc;
         if (ok) {
+          // 2026-12-14 v6：鸿运总装船坞 —— 强化成功后 3% 概率额外再升 1 级（+1 变 +2），只扣一次成本
+          let targetL = curL + 1;
+          const MEJ = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.ModuleEvolution : null;
+          const jumpChance = (MEJ && MEJ.luckyEnhanceJumpChance) ? MEJ.luckyEnhanceJumpChance(state) : 0;
+          if (jumpChance > 0) {
+            const seed2 = ((state.rngSeed || 0) ^ Math.imul(it.startedAt >>> 0, 0x27D4EB2F) ^ Math.imul(it.done + 1, 0x9E3779B1) ^ 0x5008) >>> 0;
+            if (Core.makeRng(seed2)() < jumpChance) targetL = curL + 2;
+          }
           const oldMult = ES.getBonuses(shipId, curL).hpMultiplier;
-          const newMult = ES.getBonuses(shipId, curL + 1).hpMultiplier;
+          const newMult = ES.getBonuses(shipId, targetL).hpMultiplier;
           const ratio = oldMult > 0 ? newMult / oldMult : 1;
-          shipInst.enhancementLevel = curL + 1;
+          shipInst.enhancementLevel = targetL;
           // HP 上限随「船」的强化放大：只放大这艘船当前驾驶员的 hp（库存船无人可放大）。
           // 执行强化的成员未必是驾驶员（将来允许给库存船强化时），故按 shipInst.memberId 反查。
           const pilot = shipInst.memberId
             ? (state.members || []).find(x => x.id === shipInst.memberId) || null : null;
           if (pilot && pilot.hp) { pilot.hp.shield *= ratio; pilot.hp.armor *= ratio; pilot.hp.structure *= ratio; }
-          it.level = curL + 1;
+          it.level = targetL;
           // 总装坞制造经验（与 buildShip 同口径）：发给驻舱者，走 manufacture 技能
           const Sx = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Settle : null;
           if (Sx && Sx.grantBatchXp && Base && Base.stationWorker) {
@@ -1299,7 +1329,7 @@
               Sx.grantBatchXp(state, w.member, w.skill, xpAmt);
             }
           }
-          log.push({ memberId: m.id, shipUid: shipInst.id, shipId: shipId, level: curL + 1, ok: true });
+          log.push({ memberId: m.id, shipUid: shipInst.id, shipId: shipId, level: targetL, ok: true });
         } else {
           log.push({ memberId: m.id, shipUid: shipInst.id, shipId: shipId, level: curL, ok: false }); // 失败：等级不变、料已扣
         }

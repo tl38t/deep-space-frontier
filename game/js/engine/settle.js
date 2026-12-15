@@ -199,6 +199,9 @@
     //   只乘一次、不与精通/增强剂复利）。作用于四门战斗技能 + 电容管理。
     const Tech = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Tech : null;
     const xpTech = Tech ? Tech.combatExpMult(state) : 1;
+    // 2026-12-14 v6：指挥塔通用效果 —— 全队战斗经验 ×1.2（装了任意 2 级指挥塔即生效）
+    const _MEc = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.ModuleEvolution : null;
+    const xpME = (_MEc && _MEc.teamCombatXpMult) ? _MEc.teamCombatXpMult(state) : 1;
     const inten = combatIntensity(band);
     const volleys = ledger.fightSec / Combat.ROUND_SEC;   // 1 代 1 齐射 = ROUND_SEC 秒
     // 电容管理经验锚（1 代 combat.js:1771 `volleyFuel × 0.3`）：volleyFuel 已含电容折扣 capMult。
@@ -218,19 +221,19 @@
     for (const c of ledger.combatants) {
       const m = memberById[c.id];
       if (!m || m.destroyed) continue;
-      for (const key of c.keys) giveXp(m, key, COMBAT_VOLLEY_XP * volleys * inten * xpAd * xpTech * eliteXp);
+      for (const key of c.keys) giveXp(m, key, COMBAT_VOLLEY_XP * volleys * inten * xpAd * xpTech * eliteXp * xpME);
       // 受创才发的两项（1 代同源：受创事件触发）
       if (ledger.damage > 0) {
         const nl = hitLayers ? (hitLayers[m.id] || 0) : 1;
-        if (nl > 0) giveXp(m, "defense", COMBAT_DEF_XP * volleys * inten * nl * xpAd * xpTech * eliteXp);
-        giveXp(m, "piloting", COMBAT_DEF_XP * volleys * inten * xpAd * xpTech * eliteXp);
+        if (nl > 0) giveXp(m, "defense", COMBAT_DEF_XP * volleys * inten * nl * xpAd * xpTech * eliteXp * xpME);
+        giveXp(m, "piloting", COMBAT_DEF_XP * volleys * inten * xpAd * xpTech * eliteXp * xpME);
       }
       // ★ 12-06 修理经验（1 代 combat.js:2098）：修过才发，与上面「受创」项可叠加
       //   （1 代也是双计：掉层涨三防技能、修理动作涨 defense）。
       //   口径沿用本函数既有的「聚合量 → 全员」惯例（电容管理经验同样按全队 volleyFuel 发全员）；
       //   1 代 defense 是账号级单技能，没有「谁的维修器」这一层，故不按成员拆。
-      if (repairRounds > 0) giveXp(m, "defense", COMBAT_DEF_XP * repairRounds * inten * xpAd * xpTech * eliteXp);
-      giveXp(m, "capacitor", volleyFuel * volleys * COMBAT_CAP_XP_RATIO * inten * xpAd * xpTech * eliteXp);
+      if (repairRounds > 0) giveXp(m, "defense", COMBAT_DEF_XP * repairRounds * inten * xpAd * xpTech * eliteXp * xpME);
+      giveXp(m, "capacitor", volleyFuel * volleys * COMBAT_CAP_XP_RATIO * inten * xpAd * xpTech * eliteXp * xpME);
     }
   }
   function miningXpRate(node, isGas) {
@@ -1397,8 +1400,11 @@
         //   燃料折减由制造决定；若驻泊位不长技能，新人会永远停在 L1，机制死锁。
         if (a.slotType === "dock") {
           const sk = (a.duty === "logistics") ? "piloting" : "manufacture";
+          // 2026-12-14 v6：舰队泊位通用效果 —— 双岗经验 ×1.2（修复/燃料/补偿数值不动）
+          const MEd = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.ModuleEvolution : null;
+          const meDockXp = (MEd && MEd.dockJobXpMult) ? MEd.dockJobXpMult(state) : 1;
           if (m.skills && m.skills[sk] !== undefined) {
-            m.skills[sk] = (m.skills[sk] || 0) + XP_RATE[sk] * dt * passionMult(m, sk) * xpMultOf(state, m, sk);
+            m.skills[sk] = (m.skills[sk] || 0) + XP_RATE[sk] * dt * passionMult(m, sk) * xpMultOf(state, m, sk) * meDockXp;
           }
         } else if (a.slotType === "habitat" && a.trainSkill && a.trainSkill !== "train" && m.skills && m.skills[a.trainSkill] !== undefined) {
           const sk = a.trainSkill;
@@ -1408,7 +1414,9 @@
           // 2026-12-05 深空研究院「研习型演训舱」：按时间训练的经验也吃 +15%/级。
           const EX = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.ModuleEvolution : null;
           const meXp = (EX && EX.xpMultOfMember) ? EX.xpMultOfMember(state, m, sk) : 1;
-          m.skills[sk] = (m.skills[sk] || 0) + XP_RATE.train * dt * passionMult(m, sk) * xpMultOf(state, m, sk) * comboXp * meXp;
+          // 2026-12-14 v6：演训舱通用效果 —— 演训经验 +20%（与研习型 +15% 相乘）
+          const meHabXp = (EX && EX.habitatXpMult) ? EX.habitatXpMult(state) : 1;
+          m.skills[sk] = (m.skills[sk] || 0) + XP_RATE.train * dt * passionMult(m, sk) * xpMultOf(state, m, sk) * comboXp * meXp * meHabXp;
         }
       }
 

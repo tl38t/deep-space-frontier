@@ -315,12 +315,18 @@
   const MODULE_CAP_OVERRIDE = Object.freeze({ command: 1, invent: 1 });
 
   // ============================================================
-  // 2 级舱段（2026-12-12 用户决策：势力舱段「不要做成升级，也改成制造」）
+  // 2 级舱段（2026-12-12 立项；★ 2026-12-14 用户改口径：**改为势力商店成品，不再可制造**）
   //
-  // 原「势力进化」是挂在**已装实例**上的三级改造（研究点 + 蓝图 + 声望门槛 + 回退按钮），
-  // 现改为独立的可制造件：在总装船坞造出来，拖到对应格位替换 1 级版本即生效。
-  // 三条分支的效果值取原设计第 1 档（用户明确「这些加 +15% 的直接作为 2 级舱段」，
-  // 不因为叫「2 级」就把数值翻倍）：研习 +15% / 速炼 ×0.95 / 富矿 +8%。
+  // 演变：
+  //   ① 12-12 原「势力进化」是挂在已装实例上的三级改造（研究点 + 蓝图 + 声望门槛 + 回退），
+  //      曾被改成「总装船坞可制造件」（材料 6 项 + 1800s + 星币 ×5）。
+  //   ② 12-14 用户决策：8 型进对应势力的势力商店，「买蓝图就是造舱段」
+  //      —— 购买即得**成品**，直接进 `state.base.modules.owned` 待装配；
+  //      制造页（总装船坞 → 舱段）**整组移除**，2 级舱段的建造成本 / 1800s 全部作废。
+  //      用户原话：「买蓝图就是造舱段，不要出现在舱段里」。
+  //   ③ 因此 2 级舱段只有一个来源：势力商店（FactionShop），不存在第二条授予通道。
+  //
+  // 效果值仍取原设计第 1 档（不因为叫「2 级」就翻倍）：研习 +15% / 速炼 ×0.95 / 富矿 +8%。
   //
   // ★ 实例结构 { id, type:<1 级类型>, tier:2, branch:"study"|"speed"|"yield" }
   //   type **刻意保持 1 级类型不变**：全引擎大量判定是「m.type === "smelt"」
@@ -329,17 +335,11 @@
   //   精炼工位变成「无人驻舱 ×1.4」、电网负载漏算、成套组合断掉。故 2 级只加 tier/branch。
   //   配方键（制造页选中 / 成本查表 / 上限计数）由 moduleKeyOf() 合成，不写进实例。
   //
-  // ★ 成本照搬 1 代空间站附属建筑 Lv2（station.js:441-460）：材料 6 项统一一套（8 座共享），
-  //   时间 1800s，星币走「1 级 ×5」（1 代 Lv1 50,000 → Lv2 250,000 正是同一倍率）。
-  //   ⚠️ 不照搬 1 代 ISK 绝对值 250,000 ÷46 = 5,435 —— 那会低于本作 1 级重型舱段的 12,000，倒挂。
-  // ============================================================
-  const TIER2_MATERIALS = Object.freeze({
-    fe_alloy: 5000, mx_alloy: 410, bo_alloy: 63, pt_moon: 350, stable_fullerene: 150, planet_plasma: 25,
-  });
-  const TIER2_CREDITS_MULT = 5;
-  const TIER2_BUILD_SEC = 1800;          // 30 分钟（1 代 Lv2 durationMs 1800000）
-  const TIER2_BODY_LEVEL_REQ = 1;        // 本体升到「星堡」（1 代「建筑等级 ≤ 本体等级」）
-  const TIER2_CAP_PER_KEY = 1;           // 每个 2 级配方各 1 座
+  // ★ 12-14 起**没有建造成本**：原「材料 6 项共享一套 + 1800s + 星币 ×1 级 5 倍」
+  //   （TIER2_MATERIALS / MODULE_TIER2_COST / TIER2_BUILD_SEC）随「改为商店成品」一起删除。
+  //   改由商店售价承担全部代价：1,500 功勋 + 500,000 星币（见下方 MODULE_TIER2_SHOP_DEFS）。
+  const TIER2_BODY_LEVEL_REQ = 1;        // 本体升到「星堡」才能买（1 代「建筑等级 ≤ 本体等级」同层）
+  const TIER2_CAP_PER_KEY = 1;           // 每型 1 座（商店也按此封顶，买不动第二座）
   // 显示名 / 效果文案沿用原进化面板措辞，让老玩家一眼认出这是同一个东西。
   const MODULE_TIER2 = {
     smelt2_study:       { type:"smelt",       branch:"study", name:"研习精炼环",     effect:"精炼技能经验 +15%",     desc:"精炼环的 2 级版本，驻舱者精炼经验 +15%。" },
@@ -350,33 +350,112 @@
     equip2_study:       { type:"equip",       branch:"study", name:"研习制造车间",   effect:"装备制造技能经验 +15%", desc:"制造车间的 2 级版本，驻舱者制造经验 +15%。" },
     booster2_study:     { type:"booster",     branch:"study", name:"研习反应实验室", effect:"增强剂技能经验 +15%",   desc:"反应实验室的 2 级版本，驻舱者科研经验 +15%。" },
     habitat2_study:     { type:"habitat",     branch:"study", name:"研习演训舱",     effect:"演训技能经验 +15%",     desc:"演训舱的 2 级版本，演训涨经验 +15%。" },
+    // —— 2026-12-14 v6 扩充（用户确认，省料制造车间已删）——
+    smelt2_double:       { type:"smelt",       branch:"double", name:"循环精炼环",     effect:"精炼双倍产出几率 +8%",   desc:"精炼环的 2 级版本，精炼双倍产出几率 +8%（与增强剂/植入体同池相加）。" },
+    manufacture2_speed:  { type:"manufacture", branch:"speed",  name:"迅捷总装船坞",   effect:"制造耗时 ×0.95（含舰船强化）", desc:"总装船坞的 2 级版本，制造与舰船强化耗时 ×0.95。" },
+    manufacture2_lucky:  { type:"manufacture", branch:"lucky",  name:"鸿运总装船坞",   effect:"组件 3% 概率 ×2 · 强化 3% 概率 +2", desc:"总装船坞的 2 级版本：制造舰船组件时 3% 概率产出翻倍；舰船强化成功时 3% 概率额外升 1 级（+1→+2）。" },
+    equip2_speed:        { type:"equip",       branch:"speed",  name:"迅捷制造车间",   effect:"装备制造耗时 ×0.95",     desc:"制造车间的 2 级版本，装备队列耗时 ×0.95。" },
+    booster2_speed:      { type:"booster",     branch:"speed",  name:"迅捷反应实验室", effect:"增强剂耗时 ×0.95",       desc:"反应实验室的 2 级版本，增强剂队列耗时 ×0.95。" },
+    booster2_yield:      { type:"booster",     branch:"yield",  name:"丰产反应实验室", effect:"增强剂瓶数 +8%",         desc:"反应实验室的 2 级版本，增强剂瓶数产出 +8%。" },
+    invent2_speed:       { type:"invent",      branch:"speed",  name:"迅捷科研舱",     effect:"科技与发明耗时 ×0.95",   desc:"科研舱的 2 级版本，科技研究与发明循环耗时 ×0.95。" },
+    energy2_fusion:      { type:"energy",      branch:"fusion", name:"聚变能源舱",     effect:"发电输出 +150",          desc:"能源舱的 2 级版本，发电输出 150（1 级为 100）。", energyOut: 150 },
+    dock2_repair:        { type:"dock",        branch:"repair", name:"快修泊位",       effect:"舰船修复耗时 ×0.85",     desc:"舰队泊位的 2 级版本，舰船修复耗时 ×0.85。" },
+    dock2_logistics:     { type:"dock",        branch:"logistics", name:"物流泊位",    effect:"物流补偿上限 40% → 50%", desc:"舰队泊位的 2 级版本，星际物流岗补偿软顶 40% → 50%。" },
+    command2_fire:       { type:"command",     branch:"fire",   name:"指挥塔海军型",   effect:"武器伤害 +10%",          desc:"指挥塔的 2 级版本，全队武器伤害 +10%。" },
   };
-  const MODULE_TIER2_COST = {};
-  for (const k in MODULE_TIER2) {
-    const t1 = MODULE_BUILD_COST[MODULE_TIER2[k].type];
-    MODULE_TIER2_COST[k] = Object.assign({ credits: (t1 ? t1.credits : 8000) * TIER2_CREDITS_MULT }, TIER2_MATERIALS);
-  }
-
   // ============================================================
-  // 2 级舱段蓝图（2026-12-14 用户决策：把 8 型放进「对应势力」的势力商店）
+  // 2 级通用效果（2026-12-14 用户决策：**全部 2 级舱段都带**）
+  //   · 生产 5 类：对应产线排队位 +2（不叠加）、耗时 ÷1.2（不叠加）
+  //   · habitat：演训经验 +20%；energy：发电输出 ×1.2
+  //   · dock：泊位双岗经验 ×1.2；command：全队战斗经验 ×1.2
+  //   判定按 baseType（产线）聚合，见 Engine.ModuleEvolution.hasTier2Base。
+  // ============================================================
+  const TIER2_GENERIC = Object.freeze({
+    smelt:       Object.freeze({ queue: 2, speedDiv: 1.2, text: "排队位 +2 · 耗时 ÷1.2" }),
+    manufacture: Object.freeze({ queue: 2, speedDiv: 1.2, text: "排队位 +2 · 耗时 ÷1.2" }),
+    equip:       Object.freeze({ queue: 2, speedDiv: 1.2, text: "排队位 +2 · 耗时 ÷1.2" }),
+    booster:     Object.freeze({ queue: 2, speedDiv: 1.2, text: "排队位 +2 · 耗时 ÷1.2" }),
+    invent:      Object.freeze({ queue: 2, speedDiv: 1.2, text: "排队位 +2 · 耗时 ÷1.2" }),
+    habitat:     Object.freeze({ queue: 0, speedDiv: 1, text: "演训经验 +20%" }),
+    energy:      Object.freeze({ queue: 0, speedDiv: 1, text: "发电输出 ×1.2" }),
+    dock:        Object.freeze({ queue: 0, speedDiv: 1, text: "泊位双岗经验 ×1.2" }),
+    command:     Object.freeze({ queue: 0, speedDiv: 1, text: "全队战斗经验 ×1.2" }),
+  });
+  function tier2GenericTextOf(type) {
+    const g = TIER2_GENERIC[type];
+    return "通用：" + (g ? g.text : "");
+  }
+  // 给全部 2 级舱段的 effect 拼上通用效果后缀（II 型在下方建表时直接只写通用效果，不重复拼）
+  for (const k in MODULE_TIER2) {
+    const t = MODULE_TIER2[k];
+    if (!t || t.ii) continue;
+    t.effect = t.effect + " · " + tier2GenericTextOf(t.type);
+  }
+  // ============================================================
+  // 拓殖议会「II 型」整套（2026-12-14 用户决策）：1 级 9 类各一张
+  //   · 无专属效果，**只有**上面的 2 级通用效果
+  //   · 蓝图 700 功勋 + 10,000 星币（友善 600 + 星堡），键 `module:<配方键>` 写 ownedBlueprints
+  //   · 买断后回总装船坞制造（全游戏唯一「两段式」的 2 级舱段）：
+  //     造价 = 旧 2 级建造表 ×0.7（星币 = 1 级 ×5 ×0.7；材料统一一套 ×0.7 四舍五入；1260s）
+  // ============================================================
+  const TIER2_II_BUILD_SEC = 1260;
+  const TIER2_II_PRICE_LP = 700;
+  const TIER2_II_PRICE_CREDITS = 10000;
+  const TIER2_II_REL_MIN = 600;
+  const TIER2_II_BLUEPRINT_PREFIX = "module:";
+  const TIER2_II_MATERIALS = Object.freeze({
+    fe_alloy: 3500, mx_alloy: 287, bo_alloy: 44, pt_moon: 245, stable_fullerene: 105, planet_plasma: 18,
+  });
+  const TIER2_II_NAMES = {
+    smelt: "精炼环 II", manufacture: "总装船坞 II", equip: "制造车间 II", booster: "反应实验室 II",
+    invent: "科研舱 II", habitat: "演训舱 II", energy: "能源舱 II", dock: "舰队泊位 II", command: "指挥塔 II",
+  };
+  const MODULE_TIER2_II_DEFS = {};
+  for (const t in TIER2_II_NAMES) {
+    const rk = t + "2_ii";
+    const base = MODULE_BUILD_COST[t] || { credits: 4000 };
+    MODULE_TIER2[rk] = {
+      type: t, branch: "ii", ii: true,
+      name: TIER2_II_NAMES[t],
+      effect: tier2GenericTextOf(t),
+      desc: TIER2_II_NAMES[t] + "（拓殖议会蓝图）：无专属效果，只有 2 级通用效果——" + (TIER2_GENERIC[t] ? TIER2_GENERIC[t].text : "") + "。需在总装船坞制造。",
+    };
+    MODULE_TIER2_II_DEFS[rk] = {
+      recipeKey: rk, factionId: "settlers",
+      price: TIER2_II_PRICE_LP, currency: "lp", relMin: TIER2_II_REL_MIN,
+      bodyLevelReq: TIER2_BODY_LEVEL_REQ, credits: TIER2_II_PRICE_CREDITS, cap: TIER2_CAP_PER_KEY,
+      buildSec: TIER2_II_BUILD_SEC,
+      buildCost: Object.assign({ credits: Math.round(base.credits * 5 * 0.7) }, TIER2_II_MATERIALS),
+    };
+  }
+  function tier2IIDef(recipeKey) { return MODULE_TIER2_II_DEFS[recipeKey] || null; }
+  function tier2IIBlueprintKey(recipeKey) { return recipeKey ? (TIER2_II_BLUEPRINT_PREFIX + recipeKey) : null; }
+  // 是否已买断 II 型蓝图（唯一判据；购买门禁 / 船坞建造 / 制造页三处同源）
+  function hasTier2IIBlueprint(state, recipeKey) {
+    const k = tier2IIBlueprintKey(recipeKey);
+    return !!(k && state && Array.isArray(state.ownedBlueprints) && state.ownedBlueprints.indexOf(k) >= 0);
+  }
+  // ============================================================
+  // 2 级舱段商品（2026-12-14 用户决策：8 型放进「对应势力」的势力商店，**购买即得成品**）
   //
   // 设计口径（用户原话：「研习系列全部给深空研究院，2 级舱全部要求友善门禁，
-  // 价格按照 1500lp 500k 星币」+ 追问确认「双币同时扣」）：
+  // 价格按照 1500lp 500k 星币」+ 追问确认「双币同时扣」；
+  // 随后修正：「什么叫缺2级蓝图，买蓝图就是造舱段，不要出现在舱段里」）：
   //   · 归属：6 型研习（study）全归「深空研究院」；速炼环归「拾荒者联合体」；
   //           富矿精炼环归「边陲矿业公会」。其余势力货架不受影响。
-  //   · 门槛：Bon 全部「友善」（Reputation.THRESHOLD.friendly = 600），不再按本体档分档。
-  //   · 价格：1,500 功勋 + 500,000 星币**同时扣**（一次买断，无限制造，每型仍 1 座）。
-  //           星币这一半走商店条目的 reqMat 通道（与 6 张装备蓝图「功勋 + 加密数据」同型）。
-  //   · 另需舰基「星堡」：与建造门禁同层，避免「买了蓝图造不出来」。
+  //   · 门槛：全部「友善」（Reputation.THRESHOLD.friendly = 600）+ 舰基「星堡」。
+  //   · 价格：1,500 功勋 + 500,000 星币**同时扣**（星币这一半走商店条目 reqMat 通道，
+  //           与 6 张装备蓝图「功勋 + 加密数据」同一段代码）。
+  //   · 产出：购买即调 Base.grantModule → 直接生成舱段实例进 `base.modules.owned`，
+  //           玩家到「舰基 → 舱段库」拖到格位即可。**没有**"先买蓝图再制造"两道工序。
   //
-  // 键格式：`module:<配方键>`（第 4 个前缀，避让 equipment: / booster: / 裸 shipId 三套）。
-  //   ⚠️ 键只写在 state.ownedBlueprints，**不进** FREE_BLUEPRINT_KEYS（老档迁移不会白送）。
+  // ⚠️ 12-14 二次修正后，键 `module:<配方键>` 与 ownedBlueprints 一律不再使用：
+  //    归属判据 = 该型实例是否已在 base.modules.owned（每型 cap 1，见 TIER2_CAP_PER_KEY）。
   // ============================================================
-  const TIER2_BP_PRICE_LP = 1500;
-  const TIER2_BP_PRICE_CREDITS = 500000;
-  const TIER2_BP_REL_MIN = 600;                 // 友善（Reputation.THRESHOLD.friendly）
-  const TIER2_BP_PREFIX = "module:";
-  const MODULE_TIER2_BLUEPRINT_DEFS = {
+  const TIER2_SHOP_PRICE_LP = 1500;
+  const TIER2_SHOP_PRICE_CREDITS = 500000;
+  const TIER2_SHOP_REL_MIN = 600;                 // 友善（Reputation.THRESHOLD.friendly）
+  const MODULE_TIER2_SHOP_DEFS = {
     // —— 深空研究院：研习 6 型 ——
     smelt2_study:       { recipeKey:"smelt2_study",       factionId:"abyssal_inst" },
     manufacture2_study: { recipeKey:"manufacture2_study", factionId:"abyssal_inst" },
@@ -387,21 +466,33 @@
     // —— 非研习 2 型 ——
     smelt2_speed:       { recipeKey:"smelt2_speed",       factionId:"salvage_union" },
     smelt2_yield:       { recipeKey:"smelt2_yield",       factionId:"mining_guild" },
+    // —— 2026-12-14 v6 扩充 11 型（省料制造车间已按用户指令删除）——
+    smelt2_double:      { recipeKey:"smelt2_double",      factionId:"lone_star" },
+    manufacture2_speed: { recipeKey:"manufacture2_speed", factionId:"federation" },
+    manufacture2_lucky: { recipeKey:"manufacture2_lucky", factionId:"angel" },
+    equip2_speed:       { recipeKey:"equip2_speed",       factionId:"blood" },
+    booster2_speed:     { recipeKey:"booster2_speed",     factionId:"federation" },
+    booster2_yield:     { recipeKey:"booster2_yield",     factionId:"lone_star" },
+    invent2_speed:      { recipeKey:"invent2_speed",      factionId:"abyssal_inst" },
+    energy2_fusion:     { recipeKey:"energy2_fusion",     factionId:"settlers" },
+    dock2_repair:       { recipeKey:"dock2_repair",       factionId:"bounty_league" },
+    dock2_logistics:    { recipeKey:"dock2_logistics",    factionId:"lone_star" },
+    command2_fire:      { recipeKey:"command2_fire",      factionId:"fed_navy" },
   };
-  for (const rk in MODULE_TIER2_BLUEPRINT_DEFS) {
-    const d = MODULE_TIER2_BLUEPRINT_DEFS[rk];
-    d.price = TIER2_BP_PRICE_LP;
+  for (const rk in MODULE_TIER2_SHOP_DEFS) {
+    const d = MODULE_TIER2_SHOP_DEFS[rk];
+    d.price = TIER2_SHOP_PRICE_LP;
     d.currency = "lp";
-    d.relMin = TIER2_BP_REL_MIN;
+    d.relMin = TIER2_SHOP_REL_MIN;
     d.bodyLevelReq = TIER2_BODY_LEVEL_REQ;
-    d.credits = TIER2_BP_PRICE_CREDITS;
+    d.credits = TIER2_SHOP_PRICE_CREDITS;
+    d.cap = TIER2_CAP_PER_KEY;
   }
-  function tier2BlueprintKey(recipeKey) { return recipeKey ? (TIER2_BP_PREFIX + recipeKey) : null; }
-  function tier2BlueprintDef(recipeKey) { return MODULE_TIER2_BLUEPRINT_DEFS[recipeKey] || null; }
-  // 是否已买断该型 2 级舱段蓝图（唯一判据；引擎与 UI 必须同走这里）
-  function hasTier2Blueprint(state, recipeKey) {
-    const k = tier2BlueprintKey(recipeKey);
-    return !!(k && state && Array.isArray(state.ownedBlueprints) && state.ownedBlueprints.indexOf(k) >= 0);
+  function tier2ShopDef(recipeKey) { return MODULE_TIER2_SHOP_DEFS[recipeKey] || null; }
+  // 已拥有的该型 2 级舱段座数（唯一计数口径：商店门禁 / 上限 / 装配前预览必须同走这里）
+  function tier2OwnedCount(state, recipeKey) {
+    const list = (state && state.base && state.base.modules && state.base.modules.owned) || [];
+    return list.filter(m => moduleKeyOf(m) === recipeKey).length;
   }
 
   // 配方键判定：tier1 的键就是类型名（"smelt"），tier2 的键是 "<type>2_<branch>"（"smelt2_study"）。
@@ -417,7 +508,8 @@
     if (!key) return null;
     if (BASE_MODULES[key]) {
       const d = BASE_MODULES[key];
-      return { key: key, type: key, tier: 1, branch: null, name: d.name, icon: d.icon, color: d.color, desc: d.desc, energy: d.energy, effect: "" };
+      return { key: key, type: key, tier: 1, branch: null, name: d.name, icon: d.icon, color: d.color, desc: d.desc, energy: d.energy, effect: "",
+        energyOut: (d.energyOut != null ? d.energyOut : (key === "energy" ? ENERGY_OUTPUT : 0)) };
     }
     const t2 = MODULE_TIER2[key];
     if (!t2) return null;
@@ -426,7 +518,17 @@
       key: key, type: t2.type, tier: 2, branch: t2.branch,
       name: t2.name, icon: b.icon || "▣", color: b.color || "", desc: t2.desc,
       energy: b.energy || 0, effect: t2.effect,
+      energyOut: (t2.energyOut != null ? t2.energyOut
+        : (t2.type === "energy" ? ((b.energyOut != null) ? b.energyOut : ENERGY_OUTPUT) : 0)),
     };
+  }
+  // 单座舱段的发电输出（1 级能源舱 = ENERGY_OUTPUT，聚变能源舱 = 150；其余 0）。
+  // 供 Base.energyBudget / 装机预算 / 焦点卡文案统一读取，禁各自查常量。
+  function energyOutputOf(x) {
+    if (!x) return 0;
+    if (typeof x === "string") { const d = moduleSpec(x); return (d && d.energyOut) || 0; }
+    if (x.id) { const d = moduleSpecOf(x); return (d && d.energyOut) || 0; }
+    return Number(x.energyOut) || 0;
   }
   function moduleSpecOf(inst) { return moduleSpec(moduleKeyOf(inst)); }
   // 2 级的电网占用与 1 级一致（用户决策「升级不增载」）：energy 直接继承 base type。
@@ -446,25 +548,27 @@
   //   「研究 build 组 ÷ getResearchMultiplier」等价。
   const MODULE_BUILD_TIME = { 4000: 300, 8000: 480, 12000: 720, 16000: 900 };
   const MODULE_BUILD_TIME_FALLBACK = 300;   // 未登记造价档 → 按最轻档，避免出现 0 秒白嫖
-  // 成本 / 耗时 / 档名三处都接受「1 级类型名」或「2 级配方键」，调用方不必自己分支。
-  function moduleBuildCost(type) { return MODULE_BUILD_COST[type] || MODULE_TIER2_COST[type] || null; }
+  // 成本 / 耗时 / 档名：1 级走 MODULE_BUILD_COST，II 型走 MODULE_TIER2_II_DEFS.buildCost（1260s）。
+  //   ⚠️ 商店成品型 2 级（其余 19 型）没有建造成本：传进来返回 null / 0，由 enqueueModule 拒绝并指路商店。
+  function moduleBuildCost(type) {
+    if (MODULE_BUILD_COST[type]) return MODULE_BUILD_COST[type];
+    const ii = MODULE_TIER2_II_DEFS[type];
+    return ii ? ii.buildCost : null;
+  }
   function moduleBuildTime(type) {
-    if (MODULE_TIER2[type]) return TIER2_BUILD_SEC;
+    if (MODULE_TIER2_II_DEFS[type]) return TIER2_II_BUILD_SEC;
     const c = MODULE_BUILD_COST[type];
     return c ? (MODULE_BUILD_TIME[c.credits] || MODULE_BUILD_TIME_FALLBACK) : 0;
   }
   function buildCostLabel(type) {
-    if (MODULE_TIER2[type]) {
-      const base = MODULE_BUILD_COST[MODULE_TIER2[type].type];
-      return "2 级 · " + ((base && BUILD_TIER_LABEL[base.credits]) || "");
-    }
+    if (MODULE_TIER2_II_DEFS[type]) return "2 级 · II 型";
     const c = MODULE_BUILD_COST[type];
     if (!c) return "";
     return BUILD_TIER_LABEL[c.credits] || "";
   }
 
   const BASE_MODULES = {
-    energy:      { type: "energy",      name: "能源舱",   icon: "⚡", color: "#e7b45d", desc: "发电并稳定工业电网。", energy: 0 },
+    energy:      { type: "energy",      name: "能源舱",   icon: "⚡", color: "#e7b45d", desc: "发电并稳定工业电网。", energy: 0, energyOut: ENERGY_OUTPUT },
     smelt:       { type: "smelt",       name: "精炼环",   icon: "⚗",  color: "#67d4a1", desc: "将采集矿石转化为矿材。", energy: 20 },
     manufacture: { type: "manufacture", name: "总装船坞", icon: "⌬",  color: "#42d6e8", desc: "制造舰船组件与整舰。", energy: 30 },
     // 2026-11-03 新增：装备制造独立成舱（此前内联在舰基页，与总装坞共用槽位）。
@@ -844,9 +948,12 @@
     BASE_MODULES, BASE_HULLS, baseHullById, baseModuleByType, baseHullSlots, createInitialBase,
     EXTRA_CELLS, SPECIAL_CELL, hullCells, hullCellAt, hullSpecialCell,
     MODULE_INSTANCE_CAP, moduleInstanceCapOf, MODULE_BUILD_COST, moduleBuildCost, buildCostLabel, moduleBuildTime,
-    MODULE_TIER2, MODULE_TIER2_COST, TIER2_BUILD_SEC, TIER2_BODY_LEVEL_REQ, TIER2_CAP_PER_KEY, TIER2_MATERIALS,
-    MODULE_TIER2_BLUEPRINT_DEFS, TIER2_BP_PRICE_LP, TIER2_BP_PRICE_CREDITS, TIER2_BP_REL_MIN,
-    tier2BlueprintKey, tier2BlueprintDef, hasTier2Blueprint,
+    MODULE_TIER2, TIER2_BODY_LEVEL_REQ, TIER2_CAP_PER_KEY,
+    TIER2_GENERIC, tier2GenericTextOf,
+    MODULE_TIER2_II_DEFS, TIER2_II_BUILD_SEC, TIER2_II_PRICE_LP, TIER2_II_PRICE_CREDITS, TIER2_II_REL_MIN,
+    tier2IIDef, tier2IIBlueprintKey, hasTier2IIBlueprint,
+    MODULE_TIER2_SHOP_DEFS, TIER2_SHOP_PRICE_LP, TIER2_SHOP_PRICE_CREDITS, TIER2_SHOP_REL_MIN,
+    tier2ShopDef, tier2OwnedCount, energyOutputOf,
     isTier2Key, tier2KeysOf, moduleKeyOf, moduleSpec, moduleSpecOf,
   };
 });

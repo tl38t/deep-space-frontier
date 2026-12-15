@@ -6,9 +6,11 @@
 //     · 装备：equipment.js 现有 faction 字段（federation 6 / angel 10 / blood 11）
 //             faction 为空的 7 件是考古稀有池专属（RARE_BLUEPRINT_ONLY），**不进商店**
 //     · 舰船：ships.js SHIP_BLUEPRINT_DEFS 14 艘（1 代 18 艘扣掉 sansha 4 艘）
-//   ★ 2026-12-14：+2 级舱段 8 张（Ships.MODULE_TIER2_BLUEPRINT_DEFS）⇒ 合计 49 张。
+//   ★ 2026-12-14：+2 级舱段 8 件（Ships.MODULE_TIER2_SHOP_DEFS）⇒ 合计 49 件在售。
 //     研习 6 型归深空研究院、速炼环归拾荒者联合体、富矿精炼环归边陲矿业公会；
-//     统一「友善」门槛、1,500 功勋 + 500,000 星币双币买断（见下方 tier2ModuleItems）。
+//     统一「友善」门槛、1,500 功勋 + 500,000 星币双币付清（见下方 tier2ModuleItems）。
+//     ⚠️ 这 8 件**不是蓝图**：用户口径「买蓝图就是造舱段」——付清即由 Base.grantModule
+//        直接生成舱段实例进 base.modules.owned（成品，每型 1 座），没有第二道制造工序。
 //   sansha 静默集群 14 张（10 装备 + 4 舰船）**挂起**：商店不展示、不加门禁，走战斗掉落。
 //
 // ★ 2026-12-01 变更：26 张增强剂蓝图**移出商店**（对回 1 代）。
@@ -20,6 +22,7 @@
 // 键格式铁律（与 1 代 actions.js:196/339 同口径，三套互不冲突）：
 //   装备   "equipment:<equipId>"
 //   舰船   裸 shipId
+//   2 级舱段 无键（成品，归属判据 = base.modules.owned 里同型座数，见 Ships.tier2OwnedCount）
 //
 // 校验顺序严格照 1 代 Base.buyBlueprint：
 //   已拥有 → 归属合法 → 关系门槛（仅装备）→ 舰基等级（仅舰船）→ 余额 → 扣款 → 写键
@@ -173,20 +176,22 @@
       });
     }
 
-    // ③ 2 级舱段蓝图（2026-12-14，见下方 tier2ModuleItems）
+    // ③ 2 级舱段成品（2026-12-14，见下方 tier2ModuleItems）
     tier2ModuleItems(Ship, known, out);
+    // ④ 拓殖议会 II 型蓝图（2026-12-14 v6，见下方 tier2IIBlueprintItems）
+    tier2IIBlueprintItems(Ship, known, out);
     return out;
   }
 
-  // ③ 2 级舱段蓝图（2026-12-14）：8 型随「对应势力」上架 —— 唯一真值 Ships.MODULE_TIER2_BLUEPRINT_DEFS。
+  // ③ 2 级舱段（2026-12-14）：8 型随「对应势力」上架 —— 唯一真值 Ships.MODULE_TIER2_SHOP_DEFS。
   //   · 研习 6 型 → 深空研究院；速炼环 → 拾荒者联合体；富矿精炼环 → 边陲矿业公会。
-  //   · 价格 1,500 功勋 + 500,000 星币**同时扣**：星币这一半复用 reqMat 通道（与 6 张装备蓝图
-  //     的「功勋 + 加密数据」同型），故 check / buy / 卡片渲染三处无需新增分支。
-  //   · 声望门槛统一「友善 600」；另需舰基「星堡」（bodyLevel 判定与舰船蓝图同一条）。
-  //   ⚠️ 与建设门禁（Production.enqueueModule）必须同判据：缺键 = 造不出来，两处都读
-  //      Ships.hasTier2Blueprint，禁 UI 另抄 one-off 判断。
+  //   · 门槛：声望「友善 600」+ 舰基「星堡」（bodyLevel ≥ 1），与 1 级舱段建造时代的门禁同层。
+  //   · 付款：1,500 功勋（price/currency）+ 500,000 星币（reqMat 通道，与 6 张装备蓝图的
+  //     「功勋 + 加密数据」同一段代码）**同时扣**。
+  //   · 产出：**成品**。buy() 付清后调 Base.grantModule 直接生成实例进 owned（每型 cap 1）。
+  //     ⚠️ 不写 ownedBlueprints、不存在 "module:*" 键；已拥有判定走 Ships.tier2OwnedCount。
   function tier2ModuleItems(Ship, known, out) {
-    const defs = (Ship && Ship.MODULE_TIER2_BLUEPRINT_DEFS) || {};
+    const defs = (Ship && Ship.MODULE_TIER2_SHOP_DEFS) || {};
     for (const rk in defs) {
       const d = defs[rk];
       if (!d || SUSPENDED[d.factionId]) continue;
@@ -195,13 +200,42 @@
       if (!sp) continue;
       out.push({
         kind: "module", id: rk,
-        key: (Ship.tier2BlueprintKey ? Ship.tier2BlueprintKey(rk) : ("module:" + rk)),
+        key: null,                       // 无蓝图键：这是成品，不是图纸
         name: sp.name,
         factionId: d.factionId,
         price: d.price, currency: (d.currency === "rep" ? "lp" : (d.currency || "lp")),
         relFaction: d.factionId, relMin: d.relMin || 0,
         bodyLevel: d.bodyLevelReq || 0,
+        cap: d.cap || 1,
         tag: "2 级舱段 · " + (sp.effect || "永久产能"),
+        desc: "购买即得成品「" + sp.name + "」：直接进舱段库，拖到格位即可装配（每型 1 座）。",
+        reqMat: (d.credits ? { key: "credits", qty: d.credits } : null),
+      });
+    }
+  }
+
+  // ④ 拓殖议会「II 型」蓝图（2026-12-14 v6）：9 张，1 级 9 类各一张。
+  //   · 唯一真值 Ships.MODULE_TIER2_II_DEFS；价 700 功勋 + 10,000 星币（reqMat 通道）。
+  //   · 这是**蓝图**：买断写 ownedBlueprints（键 `module:<配方键>`），之后回总装船坞制造成品。
+  //   · 与其他 2 级（商店直接给成品 kind="module"）是两条独立通道。
+  function tier2IIBlueprintItems(Ship, known, out) {
+    const defs = (Ship && Ship.MODULE_TIER2_II_DEFS) || {};
+    for (const rk in defs) {
+      const d = defs[rk];
+      if (!d || SUSPENDED[d.factionId]) continue;
+      if (!known[d.factionId]) continue;
+      const sp = (Ship.moduleSpec ? Ship.moduleSpec(rk) : null);
+      if (!sp) continue;
+      out.push({
+        kind: "modulebp", id: rk,
+        key: (Ship.tier2IIBlueprintKey ? Ship.tier2IIBlueprintKey(rk) : ("module:" + rk)),
+        name: sp.name,
+        factionId: d.factionId,
+        price: d.price, currency: (d.currency === "rep" ? "lp" : (d.currency || "lp")),
+        relFaction: d.factionId, relMin: d.relMin || 0,
+        bodyLevel: d.bodyLevelReq || 0,
+        cap: d.cap || 1,
+        tag: "2 级舱段蓝图 · " + (sp.effect || "通用效果"),
         desc: "解锁后可在总装船坞制造「" + sp.name + "」（一次性买断，每型 1 座）：" + (sp.effect || ""),
         reqMat: (d.credits ? { key: "credits", qty: d.credits } : null),
       });
@@ -217,7 +251,7 @@
     const byId = {};
     ((Fac && Fac.FACTIONS) || []).forEach(f => {
       const row = { id: f.id, name: f.name, color: f.color, tier: f.tier, questGiver: f.questGiver !== false,
-        suspended: !!SUSPENDED[f.id], items: [], equip: [], booster: [], ship: [], module: [], hull: [] };
+        suspended: !!SUSPENDED[f.id], items: [], equip: [], booster: [], ship: [], module: [], modulebp: [], hull: [] };
       list.push(row); byId[f.id] = row;
     });
     for (const it of all) {
@@ -225,7 +259,7 @@
       if (!row) continue;
       row.items.push(it);
       (it.kind === "equip" ? row.equip : it.kind === "booster" ? row.booster
-        : it.kind === "module" ? row.module : row.ship).push(it);
+        : it.kind === "module" ? row.module : it.kind === "modulebp" ? row.modulebp : row.ship).push(it);
     }
     // 母舰信息卡（只读，购买入口仍在舰基页 Base.buyBlueprint）
     ((Ship && Ship.BASE_HULLS) || []).forEach(h => {
@@ -276,13 +310,18 @@
   //   → { ok, why, tone } tone: "ok" | "owned" | "lock"
   function check(state, item) {
     if (!item) return { ok: false, why: "商品不存在", tone: "lock" };
-    if (hasKey(state, item.key)) return { ok: false, why: "已拥有", tone: "owned" };
+    // 归属判定：蓝图看键；2 级舱段（成品）看库存里同型座数是否已到上限
+    if (item.kind === "module") {
+      const Sd = ShipData();
+      const have = (Sd && Sd.tier2OwnedCount) ? Sd.tier2OwnedCount(state, item.id) : 0;
+      if (have >= (item.cap || 1)) return { ok: false, why: "已拥有", tone: "owned" };
+    } else if (hasKey(state, item.key)) return { ok: false, why: "已拥有", tone: "owned" };
     if (item.relMin > 0) {
       const cur = relationOf(state, item.relFaction);
       if (cur < item.relMin) return { ok: false, why: "需「" + relText(item.relMin) + "」（当前 " + relText(cur) + "）", tone: "lock" };
     }
-    // 舰船蓝图 / 2 级舱段蓝图受舰基核心等级约束（2026-12-14 起 kind=module 同判）
-    if ((item.kind === "ship" || item.kind === "module") && item.bodyLevel > ((state && state.base && state.base.bodyLevel) || 0))
+    // 舰船蓝图 / 2 级舱段成品 / II 型蓝图受舰基核心等级约束（2026-12-14 起 kind=module/modulebp 同判）
+    if ((item.kind === "ship" || item.kind === "module" || item.kind === "modulebp") && item.bodyLevel > ((state && state.base && state.base.bodyLevel) || 0))
       return { ok: false, why: "需舰基 Lv." + (item.bodyLevel + 1), tone: "lock" };
     // ★ 12-12：蓝图解锁材料（加密数据）—— 与 buy 同判据，避免「按钮亮着但买不动」
     if (item.reqMat) {
@@ -296,13 +335,18 @@
     return { ok: true, why: "购买", tone: "ok" };
   }
 
-  // 购买：校验顺序照 1 代 Base.buyBlueprint（已拥有 → 归属 → 关系 → 舰基等级 → 余额 → 扣款 → 写键）
+  // 购买：校验顺序照 1 代 Base.buyBlueprint（已拥有 → 归属 → 关系 → 舰基等级 → 余额 → 扣款 → 授予）
+  //   2 级舱段（kind=module）：付清后由 Base.grantModule 生成**成品实例**，授予失败全额回滚双币。
   function buy(state, kind, id) {
     if (!state || typeof state !== "object") return { ok: false, err: "存档未就绪" };
     const it = items().find(x => x.kind === kind && x.id === id);
     if (!it) return { ok: false, err: "商品不存在（或已挂起）" };
     if (!Array.isArray(state.ownedBlueprints)) state.ownedBlueprints = [];
-    if (hasKey(state, it.key)) return { ok: false, item: it, err: "已拥有该蓝图" };
+    if (it.kind === "module") {
+      const Sd = ShipData();
+      const have = (Sd && Sd.tier2OwnedCount) ? Sd.tier2OwnedCount(state, it.id) : 0;
+      if (have >= (it.cap || 1)) return { ok: false, item: it, err: "已拥有该舱段（每型 " + (it.cap || 1) + " 座）" };
+    } else if (hasKey(state, it.key)) return { ok: false, item: it, err: "已拥有该蓝图" };
     if (it.relMin > 0) {
       const cur = relationOf(state, it.relFaction);
       if (cur < it.relMin) {
@@ -310,7 +354,7 @@
         return { ok: false, item: it, err: "声望不足（" + (f ? f.name : it.relFaction) + " 需「" + relText(it.relMin) + "」，当前「" + relText(cur) + "」）" };
       }
     }
-    if (it.kind === "ship" || it.kind === "module") {
+    if (it.kind === "ship" || it.kind === "module" || it.kind === "modulebp") {
       const body = (state.base && state.base.bodyLevel) || 0;
       if (body < it.bodyLevel) return { ok: false, item: it, err: "舰基核心等级不足（需 Lv." + (it.bodyLevel + 1) + "）" };
     }
@@ -328,6 +372,21 @@
         return { ok: false, item: it, err: "另需 " + matNameOf(it.reqMat.key) + " ×" + it.reqMat.qty + "（持有 " + haveM + "）" };
       }
       state.res[it.reqMat.key] = haveM - it.reqMat.qty;
+    }
+    // 授予：2 级舱段 = 成品实例（走 Base.grantModule，唯一构造路径）；其余 = 写蓝图键
+    const N = (typeof window !== "undefined") ? window.NSK : null;
+    if (it.kind === "module") {
+      const B = (N && N.Engine) ? N.Engine.Base : null;
+      const g = (B && B.grantModule) ? B.grantModule(state, it.id) : { ok: false, err: "舰基引擎未就绪，无法入库" };
+      if (!g.ok) {
+        // 全额回滚（功勋 + 星币），不留半截状态
+        state.res[it.currency] = (Number(state.res[it.currency]) || 0) + paid;
+        if (it.reqMat) state.res[it.reqMat.key] = (Number(state.res[it.reqMat.key]) || 0) + it.reqMat.qty;
+        return { ok: false, item: it, err: g.err || "舱段入库失败" };
+      }
+      const Tm2 = (N && N.Engine) ? N.Engine.Tutorial : null;
+      if (Tm2) Tm2.record(state, "diplomacyBlueprint", 1);
+      return { ok: true, item: it, paid: paid, currency: it.currency, module: g.module };
     }
     state.ownedBlueprints.push(it.key);
     const Tm = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Tutorial : null;

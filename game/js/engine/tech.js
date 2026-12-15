@@ -933,9 +933,13 @@
     const E = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine : null;
     const B = E ? E.Base : null;
     if (!state || !B || !B.stationedOfType) return 1;
+    // 2026-12-14 v6：迅捷科研舱（×0.95）+ 2 级通用效果（÷1.2），两者相乘；只作用科技研究耗时
+    const ME = E.ModuleEvolution || null;
+    const meFactor = (ME && ME.researchSpeedFactor) ? ME.researchSpeedFactor(state) : 1;
     const w = B.stationedOfType(state, "invent");
-    if (!w) return B.UNMANNED_PENALTY || 1.4;
-    return 1 / (1 + (B.memberSkillLv ? B.memberSkillLv(w, "research", state) : 1) * RESEARCH_SPEED_PER_LV);
+    const base = !w ? (B.UNMANNED_PENALTY || 1.4)
+      : 1 / (1 + (B.memberSkillLv ? B.memberSkillLv(w, "research", state) : 1) * RESEARCH_SPEED_PER_LV);
+    return base * meFactor;
   }
 
   function start(state, id, now) {

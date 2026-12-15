@@ -256,7 +256,10 @@
     const bonus = (Co && Co.queueBonusOf) ? (Number(Co.queueBonusOf(state, queueType)) || 0) : 0;
     const Te = _TechEngine();
     const techBonus = (Te && Te.queueOrderBonus) ? (Number(Te.queueOrderBonus(state, queueType)) || 0) : 0;
-    return base + extra + Math.max(0, bonus) + Math.max(0, techBonus);
+    // 2026-12-14 v6：2 级舱段通用效果「对应产线排队位 +2」（按 baseType 聚合、只取一次）
+    const MEq = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.ModuleEvolution : null;
+    const genBonus = (MEq && MEq.genericQueueBonus) ? (Number(MEq.genericQueueBonus(state, queueType)) || 0) : 0;
+    return base + extra + Math.max(0, bonus) + Math.max(0, techBonus) + Math.max(0, genBonus);
   }
   // 可用格拓扑 = 船型可用格（静态，含核心 [3,3]）。开罗化后格子是空容器，
   // 占用状态查 installed[].slotId（= cellId）。所有「相邻 / 组合」判定必须走这里。
@@ -392,6 +395,24 @@
     return { ok: true, module: inst };
   }
 
+  // 直接授予一座舱段（2026-12-14）：2 级舱段改为势力商店**成品**，购买即入库待装配。
+  //   · 与 finishModuleBuild 同一实例构造（唯一路径），这里只补「每型上限」这一层门禁；
+  //   · 上限口径 = Ships.moduleInstanceCapOf（2 级 = TIER2_CAP_PER_KEY = 1），禁 UI 另抄；
+  //   · 成品进 `owned`（库存），不进 `installed` —— 装配仍由玩家在「舰基 → 舱段库」拖到格位，
+  //     电网 / 类型 / 唯一核心三道门禁全部留在 installModule，商店不预判。
+  function grantModule(state, type) {
+    if (!state || !state.base || !state.base.modules) return { ok: false, err: "舰基未就绪" };
+    if (!state.base.modules.owned) state.base.modules.owned = [];
+    const def = Ships.moduleSpec(type);
+    if (!def) return { ok: false, err: "未知舱段类型" };
+    // II 型走「蓝图 → 船坞制造」两段式，不能从商店直接授予成品
+    if (Ships.tier2IIDef && Ships.tier2IIDef(type)) return { ok: false, err: "II 型舱段需在总装船坞制造，不能直接授予" };
+    const cap = Ships.moduleInstanceCapOf(type);
+    const have = state.base.modules.owned.filter(m => Ships.moduleKeyOf(m) === type).length;
+    if (have >= cap) return { ok: false, err: "已达上限（最多 " + cap + " 座）" };
+    return finishModuleBuild(state, type);
+  }
+
   function buyBlueprint(state, hullId) {
     const hull = Ships.baseHullById(hullId);
     if (!hull) return { ok: false, err: "母舰蓝图不存在" };
@@ -430,7 +451,16 @@
     // 注意：装「能源舱」会即时提升预算（+ENERGY_OUTPUT），故其可用预算须计入自身发电，否则过载时永远无法自救（死锁）。
     const def = Ships.moduleSpecOf(module);
     const extra = (def && def.energy) || 0;
-    const effBudget = energyBudget(state) + (module.type === "energy" ? Ships.ENERGY_OUTPUT : 0);
+    // 装「能源舱」会即时提升预算：按该座真实发电输出（聚变 150）+ 通用 ×1.2 预估，避免过载死锁。
+    let effBudget = energyBudget(state);
+    if (module.type === "energy") {
+      const out = Ships.energyOutputOf ? Ships.energyOutputOf(module) : Ships.ENERGY_OUTPUT;
+      const ME = _MEq();
+      const hasGen = !!(ME && ME.hasTier2Base && ME.hasTier2Base(state, "energy"));
+      const genMult = (ME && ME.genericEnergyMult) ? ME.genericEnergyMult(state) : 1;
+      if (!hasGen && module.tier === 2) effBudget = (effBudget + out) * (genMult > 1 ? genMult : 1.2);
+      else effBudget = effBudget + out * (hasGen ? genMult : 1);
+    }
     if (energyUsed(state) + extra > effBudget) {
       const need = Math.ceil((energyUsed(state) + extra) - effBudget);
       return { ok: false, err: "电网超载：需额外供能 " + need + "（装能源舱或升级核心）" };
@@ -440,15 +470,22 @@
   }
 
   // ===== 能源电网（§1.5，2026-10-27 落地）=====
-  // 总预算 = 本体外壳电网基础容量(BODY_LEVELS[lv].energy) + 已装能源舱数 × ENERGY_OUTPUT。
-  // 负载 = 各已装模块 energy 占用之和（能源舱自身 0）。
+  // 总预算 = 本体外壳电网基础容量(BODY_LEVELS[lv].energy) + 已装能源舱发电输出之和。
+  // 2026-12-14 v6：发电输出改**逐座读 Ships.energyOutputOf**（1 级 100 / 聚变能源舱 150），
+  //   再乘 2 级通用效果「发电输出 ×1.2」（装了任意 2 级能源舱即生效一次，不叠加）。
+  function _MEq() {
+    return (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.ModuleEvolution : null;
+  }
   function energyBudget(state) {
     const lvl = Ships.bodyLevelPlan(state.base.bodyLevel).energy || 0;
-    const gens = state.base.modules.installed.filter(e => {
+    let gens = 0;
+    for (const e of state.base.modules.installed) {
       const m = state.base.modules.owned.find(x => x.id === e.moduleId);
-      return m && m.type === "energy";
-    }).length;
-    return lvl + gens * Ships.ENERGY_OUTPUT;
+      if (m && m.type === "energy") gens += Ships.energyOutputOf ? Ships.energyOutputOf(m) : Ships.ENERGY_OUTPUT;
+    }
+    const ME = _MEq();
+    const mult = (ME && ME.genericEnergyMult) ? ME.genericEnergyMult(state) : 1;
+    return lvl + gens * mult;
   }
   function energyUsed(state) {
     let sum = 0;
@@ -576,14 +613,16 @@
     if (sp) multiplier *= sp.special.speedMult;
     // 成套组合（duration 类）乘区。
     multiplier *= comboEffectMult(state, "duration", queueType);
-    // 2 级「速炼环」（2026-12-05 引入的孤星商社加成，2026-12-12 起 = 已装的 smelt2_speed）：
-    // 与上面乘区同层，再一起夹到 0.65~1，避免绕过总下限。只对精炼队列生效；
-    // 库存里没装上的 2 级环不生效（见 ME.refineSpeedMult）。
-    if (queueType === "smelt") {
-      const N = (typeof window !== "undefined" && window.NSK) ? window.NSK : null;
-      const ME = (N && N.Engine && N.Engine.ModuleEvolution) ? N.Engine.ModuleEvolution : null;
-      if (ME && ME.refineSpeedMult) multiplier *= ME.refineSpeedMult(state);
-    }
+    // 2 级舱段专属效果 + 通用效果（2026-12-14 v6）：
+    //   · 精炼：速炼环 ×0.95 / 循环精炼环走双倍产出（不改耗时）
+    //   · 制造 / 装备 / 增强剂：迅捷型 ×0.95
+    //   · 通用：装了任意 2 级舱段 → 对应产线耗时 ÷1.2（按 baseType 聚合、只取一次）
+    //   与上面乘区同层，再一起夹到 0.65~1，避免绕过总下限。
+    //   库存里没装上的 2 级不生效（见 ME.moduleSpeedMult / hasTier2Base）。
+    //   ⚠️ 科研舱（invent）不在此处：科技研究走 Tech.researchSpeedMult、发明循环走 Invention.labSpeedMult。
+    const N = (typeof window !== "undefined" && window.NSK) ? window.NSK : null;
+    const ME = (N && N.Engine && N.Engine.ModuleEvolution) ? N.Engine.ModuleEvolution : null;
+    if (ME && ME.moduleSpeedMult) multiplier *= ME.moduleSpeedMult(state, queueType);
     return Math.max(0.65, Math.min(1, multiplier));
   }
 
@@ -735,7 +774,7 @@
 
   return {
     normalize, hullOf, stateSlots, slotById, adjacentSlots, moduleAt, availableModules,
-    swapSlots, moveModule, resetSlotPos, hasCustomLayout, installModule, buildModule, finishModuleBuild,
+    swapSlots, moveModule, resetSlotPos, hasCustomLayout, installModule, buildModule, finishModuleBuild, grantModule,
     buyBlueprint, switchHull, uninstallModule, replaceModule, slotEffects,
     queueDurationMultiplier, comboXpMult, comboLogisticsMult, activeCombos, COMBOS, hullStatus,
     energyBudget, energyUsed, powerReport, powerMult, setFuel, grantFuel, upgradeCore,

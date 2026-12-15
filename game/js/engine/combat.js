@@ -252,7 +252,10 @@
     //   （1 代 selectors.js:2461-2464 COMBAT_RESEARCH_GROUPS：allWeapon+weaponDmg+
     //   该型专精+tactical 同组相加）。在这里统一乘一次会让分武器专精失效，
     //   且与循环内相乘形成双重加成，故此处只留指挥塔 × 脑突触。
-    const dmgMult = ((cmd && cmd.dmgMult) || 1) * (_adDmg > 1 ? _adDmg : 1);
+    // 2026-12-14 v6：指挥塔海军型 —— 全队武器伤害 +10%（独立乘区，与指挥塔/脑突触同层相乘）
+    const _MEw = (state && typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.ModuleEvolution : null;
+    const _meWpnDmg = (_MEw && _MEw.weaponDamageMult) ? _MEw.weaponDamageMult(state) : 1;
+    const dmgMult = ((cmd && cmd.dmgMult) || 1) * (_adDmg > 1 ? _adDmg : 1) * _meWpnDmg;
     // ⚡ 性能（2026-11-30 全量回归抓到）：researchWeaponMult 内部 4 次 bonusSum，
     //   每次 O(全树 49 节点)。若在每门武器循环里直接调用，单段 scanFit 会从 1 次涨到
     //   「武器数×4」次 → 闭式 advance 实测 0.166ms→0.859ms（arch_probe 阈值 0.5ms）。

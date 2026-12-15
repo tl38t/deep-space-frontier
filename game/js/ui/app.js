@@ -2074,7 +2074,8 @@
       + '</div>'
       + '<div class="bs-list">' + body + '</div>'
       + '<div class="bs-foot">拖到甲板<b>空位</b>=装配<br>拖到已占格 = <em>替换</em><br>拖回此处 = 拆下</div>'
-      + '<div class="bs-build-hint">新建舱段请到 <b>总装船坞 → 舱段</b> 排队制造（与造船共用船坞槽位）。</div>'
+      + '<div class="bs-build-hint">新建 1 级舱段与 II 型舱段请到 <b>总装船坞 → 舱段</b> 排队制造（与造船共用船坞槽位）。'
+      + '<br>其余 2 级舱段在<b>势力商店</b>直接购买成品。</div>'
       + '</aside>';
   }
 
@@ -2180,7 +2181,12 @@
     const def = inst || { name: "空位", color: "#3a4a52", icon: "＋", energy: 0, desc: "空格可装配任意舱段。" };
     const effects = Engine.Base.slotEffects(state, slot.id);
     const energyLine = !inst ? "未装配"
-      : (t === "energy" ? '发电输出 +' + Data.Ships.ENERGY_OUTPUT
+      : (t === "energy" ? '发电输出 +' + (function () {
+        const out = (Data.Ships.energyOutputOf ? Data.Ships.energyOutputOf(inst) : Data.Ships.ENERGY_OUTPUT);
+        const MEe = Engine.ModuleEvolution;
+        const gm = (MEe && MEe.genericEnergyMult) ? MEe.genericEnergyMult(state) : 1;
+        return Math.round(out * gm) + (gm > 1 ? '（2 级通用 ×1.2）' : '');
+      })()
         : '电力占用 ' + (def.energy || 0));
     let html = '<span class="eyebrow">' + (slot.special ? "✦ SPECIAL CELL" : "CELL") + ' / ' + esc(slot.x + "·" + slot.y) + '</span><h3>' + esc(installed ? def.name : "空位") + '</h3>';
     html += '<div class="base-focus-title">' + (installed ? "已装配" : "空位") + ' · ' + esc(hull.name) + '</div>';
@@ -2242,7 +2248,9 @@
 
   // 2026-12-12：原「势力进化」面板（三条路线的就地三级改造 + 回退按钮）已删除。
   // 三条加成（研习 +15% / 速炼 ×0.95 / 富矿 +8%）现为 Ships.MODULE_TIER2 的 8 种
-  // 2 级舱段，在总装船坞制造、装到格位即生效，因此在舱段详情里不再有任何专属面板。
+  // 2 级舱段，来源是**势力商店购买成品**（2026-12-14 改口径；原先由总装船坞制造），
+  // 买下即进舱段库、拖到格位即生效，因此舱段详情里没有任何专属面板。
+  // ⚠️ 舱段库的「＋新建」只通向 1 级舱段，2 级要自己到势力商店买。
 
   // 舰队泊位双岗位面板（2026-12-07 用户定案）：星际物流 / 维修整备各一人，互不占位。
   // 两个岗位按各自技能涨经验（补偿与燃料折减都靠等级），其余舱段仍走 stationPanel 的一人一岗。
@@ -2278,8 +2286,9 @@
     });
     const comp = L ? L.compensationOf(st) : 0;
     const save = R ? R.fuelSaveOf(st) : 0;
+    const capTxt = (L && L.compCapOf) ? L.compCapOf(st) : (L ? L.COMP_CAP : 40);
     h += '<div class="dim base-station-tip">星际物流：解锁远程提取 · 瞬时补偿 +' + comp + '%（每级驾驶 +'
-      + (L ? L.COMP_PER_LEVEL : 1) + '%，软顶 ' + (L ? L.COMP_CAP : 40) + '%），撤员即失效。'
+      + (L ? L.COMP_PER_LEVEL : 1) + '%，软顶 ' + capTxt + '%），撤员即失效。'
       + '<br>维修整备：修船时长 ÷(1+制造Lv×0.02) · 四类油耗（战斗/死亡空间/考古/跃迁）均 −' + (save * 100).toFixed(1)
       + '%（制造 L100 封顶 −30%）。</div>';
     return h + '</div>';
@@ -2417,7 +2426,7 @@
     const logiComp = Engine.Logistics ? Engine.Logistics.compensationOf(state) : 0;
     if (logiWorker) {
       html += '<div class="panel"><div class="row"><b>物流调度</b>' +
-        '<span class="tag">瞬时补偿 +' + logiComp.toFixed(0) + '% / 软顶 ' + Engine.Logistics.COMP_CAP + '%</span>' +
+        '<span class="tag">瞬时补偿 +' + logiComp.toFixed(0) + '% / 软顶 ' + ((Engine.Logistics.compCapOf ? Engine.Logistics.compCapOf(state) : Engine.Logistics.COMP_CAP)) + '%</span>' +
         '<span class="tag good">值班 ' + esc(logiWorker.name) + '</span></div>' +
         '<div class="dim">远程提取 / 远程采矿效率 = clamp(100% − 20%×跳数 + 补偿, 0%, 100%)。' +
         '行星缓冲不再自动入仓：需舰基在该星系全额回收，或由值班物流岗远程提取（按效率折算）。</div></div>';
@@ -2722,6 +2731,7 @@
       + '<span class="fleet-kicker">FLEET REGISTRY / 军团舰船名册</span>'
       + '<h2>舰队 <span class="fleet-count">' + sum.total + ' 艘在册</span></h2>'
       + '<small>按舰级排序 · 在役优先 · 点卡片可更换驾驶者</small></div>'
+      + '<button class="sm ghost fc-preview-btn" data-act="fleetPreview" aria-label="预览驱逐舰 V5 深空漂浮效果">舰船漂浮预览</button>'
       + '<div class="fleet-tally">'
       + '<div class="ft"><b>' + sum.crewed + '</b><span>在役</span></div>'
       + '<div class="ft"><b>' + sum.stock + '</b><span>库存</span></div>'
@@ -2781,7 +2791,6 @@
 
       // 底部只放操作。状态已在上面「状态」列说过一次，别重复占地方。
       html += '<div class="fc-foot">';
-      if (r.tier === 1) html += '<button class="sm ghost fc-preview-btn" data-act="fleetPreview" aria-label="预览护卫舰 3D 模型">3D 预览</button>';
       if (lost) html += '<span class="fc-note">残骸已登记，不可再配属</span>';
       else if (r.owner) {
         html += '<button class="sm ghost" data-act="fleetPick:' + r.id + '">更换驾驶者</button>';
@@ -4560,7 +4569,8 @@
     const tip = it.name + "\n" + it.tag + "\n" + it.desc + "\n价格：" + paid + " " + cur.name
       + (cut ? "（原价 " + it.price + "，外交折扣 " + Math.round((1 - paid / it.price) * 100) + "%）" : "")
       + (it.relMin ? "\n声望门槛：" + (FS.relText ? FS.relText(it.relMin) : it.relMin) : "")
-      + (it.reqMat ? "\n解锁材料：" + (FS.matNameOf ? FS.matNameOf(it.reqMat.key) : it.reqMat.key) + " ×" + it.reqMat.qty : "") + "\n归属键：" + it.key;
+      + (it.reqMat ? "\n另付：" + (FS.matNameOf ? FS.matNameOf(it.reqMat.key) : it.reqMat.key) + " ×" + it.reqMat.qty : "")
+      + "\n编号：" + (it.key || it.id);
     return '<article class="shop-card' + (owned ? " owned" : "") + (r.tone === "lock" ? " locked" : "") + '">'
       + '<div class="shop-card-head"><b>' + esc(it.name) + '</b><span class="shop-tag">' + esc(it.tag) + '</span></div>'
       + '<p class="shop-card-desc" title="' + esc(tip) + '">' + esc(it.desc) + '</p>'
@@ -4586,6 +4596,10 @@
     if (!row) return '<div class="fac-empty">当前没有可交易的势力节点。</div>';
 
     const ownedN = (state.ownedBlueprints || []).length;
+    // 2026-12-14：2 级舱段是**成品**不是蓝图 → 概览里的分母只算蓝图（total 减去 module 件数），
+    //   否则买下舱段不会让「已解锁蓝图」加 1，玩家会以为计数坏了。
+    const modN = (FS.items ? FS.items().filter(x => x.kind === "module").length : 0);
+    const bpTotal = Math.max(0, cat.total - modN);
     // 声望只做门槛（1 代「装备生产许可」等价物）；付账用功勋/星币，两本账互不干涉。
     const curFac = (state.factions || []).find(f => f.id === shopFaction) || null;
     const curRep = curFac ? (Number(curFac.rep) || 0) : 0;
@@ -4594,7 +4608,7 @@
       + '<div><small>本势力声望</small><b>' + esc(curTier ? curTier.name : "中立") + ' · ' + fmt(curRep) + '</b></div>'
       + '<div><small>功勋</small><b>' + fmt(Number(state.res.lp) || 0) + '</b></div>'
       + '<div><small>星币</small><b>' + fmt(Number(state.res.credits) || 0) + '</b></div>'
-      + '<div><small>已解锁蓝图</small><b>' + ownedN + ' / ' + cat.total + '</b></div>'
+      + '<div><small>已解锁蓝图</small><b>' + ownedN + ' / ' + bpTotal + '</b></div>'
       + '</div>';
 
     // 势力切换条（每页显示该势力货架条目数）
@@ -4619,11 +4633,15 @@
       // ★ 2026-12-01：增强剂蓝图移出商店后，6 家中型势力（矿工公会 / 打捞工会 / 孤星 / 深渊学会 /
       //   赏金联盟 / 拓殖者）的货架归零 —— 它们的职能是发布委托，本就不卖蓝图。
       html += '<div class="shop-note">该势力<b>不出售蓝图</b>，只通过任务板发布委托。'
-        + '2 级舱段蓝图集中在：深空研究院（研习 6 型）、拾荒者联合体（速炼环）、边陲矿业公会（富矿精炼环）。</div>';
+        + '2 级舱段成品与 II 型蓝图分布在：深空研究院（研习 6 型 + 迅捷科研舱）、拾荒者联合体（速炼环）、'
+        + '边陲矿业公会（富矿精炼环）、孤星商社（循环精炼环 / 丰产反应实验室 / 物流泊位）、'
+        + '联邦拓殖公社（迅捷总装船坞 / 迅捷反应实验室）、苍穹劫团（鸿运总装船坞）、赤誓教团（迅捷制造车间）、'
+        + '拓殖议会（聚变能源舱 + II 型 9 张蓝图）、联邦海军（指挥塔海军型）、悬赏者同盟（快修泊位）。</div>';
     } else {
       // ★ 2026-12-01：增强剂蓝图已移出商店（1 代本就不可购买 —— 24 张在考古 boosterBlueprints，
       //   2 张在货柜掉落）。不再渲染该分组，避免恒空占位。
-      const groups = [["equip", "装备蓝图"], ["module", "2 级舱段蓝图"], ["ship", "舰船蓝图"]];
+      // ★ 2026-12-14：分组名改「2 级舱段」—— 这 8 件是**成品舱段**，不是蓝图（买下即入库）。
+      const groups = [["equip", "装备蓝图"], ["module", "2 级舱段（成品）"], ["modulebp", "2 级舱段蓝图"], ["ship", "舰船蓝图"]];
       for (const [k, label] of groups) {
         const list = row[k];
         html += '<div class="shop-group-head"><b>' + label + '</b><span>' + list.length + ' 件</span></div>';
@@ -4642,7 +4660,8 @@
     html += '<div class="shop-tips">'
       + '<span>蓝图一次性买断，解锁后可在对应车间无限制造。</span>'
       + '<span>装备蓝图受势力关系门槛约束；舰船蓝图受舰基核心等级约束。</span>'
-      + '<span>2 级舱段蓝图：1,500 功勋 + 500,000 星币双币买断，需友善声望与舰基「星堡」，每型仅 1 座。</span>'
+      + '<span>2 级舱段（成品）：1,500 功勋 + 500,000 星币，需友善声望与舰基「星堡」；买下即进舱段库，每型 1 座。</span>'
+      + '<span>2 级舱段蓝图（拓殖议会 II 型 9 张）：700 功勋 + 10,000 星币，买断后到总装船坞制造（只有通用效果）。</span>'
       + '<span>增强剂蓝图不在商店出售：24 张来自考古遗迹，2 张来自货柜掉落。</span>'
       + '</div>';
     return html;
@@ -6382,7 +6401,17 @@
       const r = FS.buy(state, a, b);
       if (!r.ok) { toast(r.err || "购买失败"); return; }
       const cur = FS.curMeta(r.currency);
-      toast("已解锁蓝图：" + r.item.name + "（-" + r.paid + " " + cur.name + "）");
+      // 2026-12-14：2 级舱段是**成品**（买下即进 base.modules.owned），且双币扣除（功勋 + 星币）
+      //   → 播报必须写清「已入库舱段」与两笔钱；照旧写「已解锁蓝图」会让玩家以为买了张图纸。
+      if (a === "module") {
+        const cr = (r.item.reqMat && r.item.reqMat.key === "credits") ? r.item.reqMat.qty : 0;
+        toast("已入库舱段：" + r.item.name + "（-" + r.paid + " " + cur.name + (cr ? " / -" + fmt(cr) + " 星币" : "") + "）· 到「舰基 → 舱段库」装配");
+      } else if (a === "modulebp") {
+        const cr = (r.item.reqMat && r.item.reqMat.key === "credits") ? r.item.reqMat.qty : 0;
+        toast("已解锁蓝图：" + r.item.name + "（-" + r.paid + " " + cur.name + (cr ? " / -" + fmt(cr) + " 星币" : "") + "）· 可到「总装船坞 → 舱段」制造");
+      } else {
+        toast("已解锁蓝图：" + r.item.name + "（-" + r.paid + " " + cur.name + "）");
+      }
       renderView();
       return;
     }
@@ -6417,7 +6446,7 @@
     if (cmd === "fleetTab") { fleetFilter = a || "all"; renderView(); return; }
     if (cmd === "fleetPreview") {
       const preview = window.NSK && window.NSK.UI && window.NSK.UI.ShipPreview;
-      if (preview) preview.open(); else toast("3D 模型预览模块未加载");
+      if (preview) preview.open(); else toast("舰影样机模块未加载");
       return;
     }
     if (cmd === "fleetPick") { openFleetPicker(a); return; }

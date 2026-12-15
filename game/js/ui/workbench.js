@@ -468,13 +468,13 @@
       const owned = (st.base.modules.owned || []).filter(m => S.moduleKeyOf(m) === id).length;
       const queued = ((st.base.industry && st.base.industry.moduleQueue) || []).reduce((n, it) => n + (it.moduleType === id ? Math.max(0, (it.repeat || 1) - (it.done || 0)) : 0), 0);
       const modCap = S.moduleInstanceCapOf ? S.moduleInstanceCapOf(id) : S.MODULE_INSTANCE_CAP;
-      // 2 级舱段本体门禁与 production.enqueueModule 同口径
-      const lvOk = !(def && def.tier === 2) || (st.base.bodyLevel || 0) >= S.TIER2_BODY_LEVEL_REQ;
-      // 2026-12-14：2 级舱段蓝图门禁（对应势力商店买断）；与 enqueueModule 同判据，真值只在 Ships
-      const bpOk = !(def && def.tier === 2) || !S.hasTier2Blueprint || S.hasTier2Blueprint(st, id);
+      // 2026-12-14 v6：1 级舱段无蓝图门禁；II 型需先在拓殖议会商店买断蓝图（且舰基星堡）
+      const iiDef = S.tier2IIDef ? S.tier2IIDef(id) : null;
+      const bpOk = !iiDef || !S.hasTier2IIBlueprint || S.hasTier2IIBlueprint(st, id);
+      const lvOk = !iiDef || (st.base.bodyLevel || 0) >= (iiDef.bodyLevelReq || 0);
       gateOk = !!(def && cost && bpOk && lvOk && owned + queued < modCap);
-      gateText = !bpOk ? '缺 2 级蓝图（势力商店）'
-        : !lvOk ? '需舰基本体「星堡」'
+      gateText = !bpOk ? "需 II 型蓝图（拓殖议会）"
+        : !lvOk ? "需舰基本体「星堡」"
           : gateOk ? "" : (modCap <= 1 ? "不可再制造" : "同类已满 " + modCap);
       can = gateOk && Prod().canAfford(st.res, cost);
     } else if (cur.type === "equip") {
@@ -1415,10 +1415,8 @@
   }
 
   // 舱段子页签（2026-11-25：建造从右栏挪入总装船坞，走 buildQueue 同款队列）。
-  // 2026-12-12：分「1 级舱段 / 2 级舱段」两组。
-  //   2 级舱段 = 原「势力进化」（研习 +15% / 速炼 ×0.95 / 富矿 +8%）改成可制造件，
-  //   配方键 "<1级类型>2_<branch>"，成本照 1 代空间站附属建筑 Lv2、星币 = 1 级 ×5、
-  //   每型上限 1 座、门禁 = 舰基本体升到「星堡」。
+  // ★ 2026-12-14 v6：本页只列「1 级舱段 + 已买断蓝图的 II 型（拓殖议会）」。
+  //   其余 2 级舱段（19 型）是势力商店**成品**（购买即入库），本页不列出、也不出现「缺蓝图」字样。
   function moduleCard(key) {
     const st = state();
     const durMult = Base().queueDurationMultiplier(st, "manufacture");
@@ -1432,19 +1430,13 @@
       .reduce((n, it) => n + (it.moduleType === key ? Math.max(0, (it.repeat || 1) - (it.done || 0)) : 0), 0);
     const modCap = S.moduleInstanceCapOf(key);
     const full = have + queued >= modCap;
-    const lvLocked = def.tier === 2 && (st.base.bodyLevel || 0) < S.TIER2_BODY_LEVEL_REQ;
-    // 2026-12-14：2 级舱段蓝图门禁（对应势力商店买断 1,500 功勋 + 500,000 星币）
-    const bpLocked = def.tier === 2 && !!S.hasTier2Blueprint && !S.hasTier2Blueprint(st, key);
     const dur = Math.round(S.moduleBuildTime(key) * durMult);
-    const badge = bpLocked ? '缺 2 级蓝图'
-      : lvLocked ? '需本体「星堡」'
-        : full ? (modCap <= 1 ? '不可再制造' : '同类已满 ' + modCap) : '可制造';
-    const badgeCls = (full || lvLocked || bpLocked) ? 'lock' : 'can';
+    const badge = full ? (modCap <= 1 ? '不可再制造' : '同类已满 ' + modCap) : '可制造';
+    const badgeCls = full ? 'lock' : 'can';
     const costTxt = Object.keys(cost).map(k => CTX.resName(k) + ' ' + cost[k]).join(' · ');
-    const tierTag = def.tier === 2 ? '<span class="wb-t2">2 级</span>' : '';
-    return '<button class="wb-recipe' + (cur.recipeId === key ? ' sel' : '') + (full || lvLocked || bpLocked ? ' dis' : '') + '" data-act="workbench:sel:' + key + '">'
+    return '<button class="wb-recipe' + (cur.recipeId === key ? ' sel' : '') + (full ? ' dis' : '') + '" data-act="workbench:sel:' + key + '">'
       + '<div class="wb-ric"><span class="wb-ic" style="color:' + CTX.esc(def.color || '') + '">' + CTX.esc(def.icon || '▣') + '</span> '
-      + CTX.esc(def.name) + tierTag + ' <span class="wb-qty">已有 ' + have + '/' + modCap + (queued ? ' · 排队 ' + queued : '') + '</span></div>'
+      + CTX.esc(def.name) + ' <span class="wb-qty">已有 ' + have + '/' + modCap + (queued ? ' · 排队 ' + queued : '') + '</span></div>'
       + '<span class="wb-badge ' + badgeCls + '">' + badge + '</span>'
       + (def.effect ? '<div class="wb-r2 wb-r2-eff">' + CTX.esc(def.effect) + '</div>' : '')
       + '<div class="wb-r2">' + durFmt(dur) + ' / 个 · ' + CTX.esc(costTxt) + '</div>'
@@ -1453,13 +1445,17 @@
   function moduleCards() {
     const S = Data().Ships;
     const t1 = Object.keys(S.BASE_MODULES);
-    const t2 = Object.keys(S.MODULE_TIER2 || {});
     const head = (title, sub) => '<div class="wb-mgroup"><b>' + title + '</b><span>' + sub + '</span></div>';
     let h = head("1 级舱段", t1.length + " 种 · 基础产能");
     h += t1.map(moduleCard).join("");
-    if (t2.length) {
-      h += head("2 级舱段", t2.length + " 种 · 需星堡 + 对应势力蓝图 · 每型 1 座");
-      h += t2.map(moduleCard).join("");
+    // 2026-12-14 v6：II 型（拓殖议会蓝图）只在买断蓝图后出现在舱段页，回船坞排队制造。
+    //   其余 2 级是势力商店成品，本页不列出。
+    const st = state();
+    const t2ii = Object.keys(S.MODULE_TIER2 || {}).filter(k => (S.MODULE_TIER2[k] || {}).branch === "ii"
+      && (!S.hasTier2IIBlueprint || S.hasTier2IIBlueprint(st, k)));
+    if (t2ii.length) {
+      h += head("2 级舱段 · II 型", t2ii.length + " 种 · 需星堡 + 拓殖议会蓝图 · 每型 1 座");
+      h += t2ii.map(moduleCard).join("");
     }
     return h;
   }
@@ -2173,12 +2169,13 @@
       } else if (isModule()) {
         const S = Data().Ships;
         const cost = S.moduleBuildCost(id);
-        const spec = S.moduleSpec(id);
         const owned = (st.base.modules.owned || []).filter(m => S.moduleKeyOf(m) === id).length;
         const queued = ((st.base.industry && st.base.industry.moduleQueue) || []).reduce((n, it) => n + (it.moduleType === id ? Math.max(0, (it.repeat || 1) - (it.done || 0)) : 0), 0);
         const modCap = S.moduleInstanceCapOf ? S.moduleInstanceCapOf(id) : S.MODULE_INSTANCE_CAP;
-        const lvOk = !(spec && spec.tier === 2) || (st.base.bodyLevel || 0) >= S.TIER2_BODY_LEVEL_REQ;
-        can = !!(cost && lvOk && owned + queued < modCap && Prod().canAfford(st.res, cost));
+        const iiDef = S.tier2IIDef ? S.tier2IIDef(id) : null;
+        const bpOk = !iiDef || !S.hasTier2IIBlueprint || S.hasTier2IIBlueprint(st, id);
+        const lvOk = !iiDef || (st.base.bodyLevel || 0) >= (iiDef.bodyLevelReq || 0);
+        can = !!(cost && bpOk && lvOk && owned + queued < modCap && Prod().canAfford(st.res, cost));
       } else if (cur.type === "equip") {
         // ★ 2026-12-06：弹药也走制造车间，必须与 cardState / enqueueAmmo 同口径。
         //   旧实现只认 probeDef / EData().byId(id)，弹药 id（mk_ammo_*）两者都取不到

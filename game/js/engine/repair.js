@@ -41,11 +41,14 @@
     const base = REPAIR_TIME_BASE * m;
     const E = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine : null;
     const B = E ? E.Base : null;
+    // 2026-12-14 v6：快修泊位 —— 修复耗时 ×0.85（独立相乘，与泊位维修整备岗技能加速同层）
+    const ME = E ? E.ModuleEvolution : null;
+    const meFix = (ME && ME.dockRepairMult) ? ME.dockRepairMult(state) : 1;
     // ★ 2026-12-07：泊位改为双岗位，修船加速只认「维修整备」岗（而不是泊位上随便哪个人）。
     const w = (state && B && B.dockDutyOf) ? B.dockDutyOf(state, "maintain") : null;
-    if (!w) return base;
+    if (!w) return base * meFix;
     const lv = B.memberSkillLv ? B.memberSkillLv(w, "manufacture", state) : 1;
-    return base / (1 + lv * 0.02);
+    return (base / (1 + lv * 0.02)) * meFix;
   }
 
   // 维修整备岗的燃料折减（2026-12-07 用户定案）：制造每级 −0.3%，L100 封顶 −30%。

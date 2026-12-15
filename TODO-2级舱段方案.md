@@ -305,3 +305,41 @@
 | `sim/module_queue_selftest.html` | E18 改为 `bodyLevel:0` 夹具（原夹具 bodyLevel=1 与断言自相矛盾）+ 新增 E18a 缺蓝图被拒、E30–E35（8 张上架 / 双币价 / 友善 600 / 归属 / 购买扣双币写键 / 声望 599 锁死） |
 
 ⚠️ 未跑套件（跑测试需你当次明确指令）；未 commit / 未 push。
+
+---
+
+## 十三、口径修正：买蓝图的下一步就是「拿到舱段」（2026-12-14 二次定稿，已实装）
+
+用户原话：「什么叫缺2级蓝图，买蓝图就是造舱段，不要出现在舱段里」。
+§十二 的「先买蓝图 → 再回船坞排队造 30 分钟」两道工序**作废**，改为**一道工序**：
+
+| 项 | 十二（作废） | 十三（现行） |
+|---|---|---|
+| 工序 | 商店买蓝图 → 船坞排队 1800s → 造出舱段 | **商店付清即得成品**，直接进 `base.modules.owned` |
+| 制造页 | 列出 8 型 + 「缺 2 级蓝图」徽章 | **整组移除**，舱段页只剩 9 种 1 级 |
+| 建造代价 | 星币 2 万–8 万 + 6 项材料 + 1800s | **全部删除**（`MODULE_TIER2_COST` / `TIER2_MATERIALS` / `TIER2_BUILD_SEC` 下线） |
+| 键 | `module:<配方键>` 写 `ownedBlueprints` | **无键**（成品不是图纸）；归属判据 = `owned` 里同型座数，`Ships.tier2OwnedCount` |
+| 价格 / 声望 / 舰基 | 1,500 lp + 500,000 星币 / 友善 600 / 星堡 | **不变** |
+| 授予路径 | `enqueueModule` → 队列结算 → `finishModuleBuild` | `Base.grantModule`（与 `finishModuleBuild` 同一实例构造，只多一道每型上限） |
+| 回滚 | 无（先扣款再入队，材料不退） | 授予失败**全额回滚双币**（功勋 + 星币 + reqMat） |
+| 建造门禁 | `enqueueModule` 最前查蓝图 | `enqueueModule` 见 `tier=2` **直接拒绝**并指路到对应势力商店 |
+
+实例结构不变：`{ id, type:<1 级类型>, tier:2, branch }`（`type` 保持 1 级，电网 / 槽位 / 组合 / `installedTypeCount` 全靠它）。
+上限不变：每型 1 座（`TIER2_CAP_PER_KEY`），商店第二座买不动。
+
+实装落点（在 §十二 基础上二次改动）：
+
+| 文件 | 改动 |
+|---|---|
+| `js/data/ships.js` | 删 `MODULE_TIER2_COST` / `TIER2_MATERIALS` / `TIER2_BUILD_SEC` / `MODULE_TIER2_BLUEPRINT_DEFS` / `tier2BlueprintKey()` / `hasTier2Blueprint()`；新增 `MODULE_TIER2_SHOP_DEFS`（8 条，含 `price/currency/relMin/bodyLevelReq/credits/cap`）+ `tier2ShopDef` + `tier2OwnedCount`；`moduleBuildCost/moduleBuildTime` 回到「只认 1 级」 |
+| `js/engine/base.js` | 新增并导出 `grantModule(state, type)`：上限判定 + `finishModuleBuild` |
+| `js/engine/faction-shop.js` | `tier2ModuleItems` 的 `key` 改 `null`；`check/buy` 的「已拥有」改走 `tier2OwnedCount`；`buy` 的 kind=module 分支改调 `Base.grantModule` + 失败全额回滚 |
+| `js/engine/production.js` | `enqueueModule` 顶部 `tier=2` 直接拒绝（文案点明势力名）；成本表引用随之下线 |
+| `js/ui/workbench.js` | `moduleCards()` 只留 1 级；`moduleCard` / `cardState` 删 `bpLocked` 与 `wb-t2` 标签 |
+| `js/ui/app.js` | 商店分组名「2 级舱段（成品）」；概览分母扣掉 module 件数；购买播报改「已入库舱段」并写清双币；舱段库提示「新建 1 级 → 船坞 / 2 级 → 势力商店」 |
+| `css/main.css` | 删 `.wb-t2`（无引用者） |
+| `index.html` | ships 79 / base 27 / production 79 / faction-shop 9 / workbench 65 / app 313 / main.css 219 |
+| `sim/module_queue_selftest.html` | E14/E16/E18/E18a/E19–E22/E30–E35 全部改写为成品模型；U5 改「只列 9 种 1 级」；`installT2` 改走商店购买 |
+
+⚠️ 已推送的 `64aa6c9` 是十二版（可制造）。若有玩家在那一天里买过 `module:*` 蓝图，
+该键会作为**孤儿串**留在 `ownedBlueprints`（不再有任何判据读取它，无副作用，不阻塞）。

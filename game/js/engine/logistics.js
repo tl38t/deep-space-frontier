@@ -47,6 +47,13 @@
     return Data.StarMap.shortestHops(state.starMap, state.base.nodeId, nodeId);
   }
 
+  // 物流补偿软顶：基准 COMP_CAP（40%）；装了「物流泊位」2 级舱段 +10pp → 50%（2026-12-14 v6）
+  function compCapOf(state) {
+    const E = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine : null;
+    const ME = E ? E.ModuleEvolution : null;
+    const bonus = (ME && ME.logisticsCompCapBonus) ? (Number(ME.logisticsCompCapBonus(state)) || 0) : 0;
+    return COMP_CAP + Math.max(0, bonus);
+  }
   // 物流补偿（瞬时）：只认「舰队泊位 · 星际物流」驻员，按驾驶等级即时给出，不累积、不存盘。
   // 旧存档残留的 logistics.compensation 在这里清掉，避免 UI 读过期值。
   function compensationOf(state) {
@@ -58,7 +65,7 @@
     if (!w) return 0;
     const S = E && E.Settle;
     const lv = (S && S.skillLvOf) ? S.skillLvOf(state, w, "piloting") : skillLvOf(w, "piloting");
-    return Math.min(COMP_CAP, COMP_PER_LEVEL * lv);
+    return Math.min(compCapOf(state), COMP_PER_LEVEL * lv);
   }
 
   // 兼容旧调用点：补偿已不需要按 dt 累积，这里只清残留值。
@@ -103,5 +110,5 @@
     return 0.8 + r * 0.6;
   }
 
-  return { ensure, accumulate, efficiency, hopsTo, jobEfficiency, hopPenaltyOf, compensationOf, resourceForPlanetType, planetRichness, HOP_PENALTY, COMP_CAP, COMP_PER_LEVEL };
+  return { ensure, accumulate, efficiency, hopsTo, jobEfficiency, hopPenaltyOf, compensationOf, compCapOf, resourceForPlanetType, planetRichness, HOP_PENALTY, COMP_CAP, COMP_PER_LEVEL };
 });

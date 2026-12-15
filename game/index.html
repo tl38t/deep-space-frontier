@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>深空星疆 · 商业与战争</title>
-<link rel="stylesheet" href="css/main.css?v=218">
+<link rel="stylesheet" href="css/main.css?v=228">
 <script type="importmap">{"imports":{"three":"js/vendor/three/three.module.js","three/addons/":"js/vendor/three/addons/"}}</script>
 </head>
 <body>
@@ -130,7 +130,7 @@
 <script src="js/data/starmap.js?v=32"></script>
 <script src="js/data/archaeology.js?v=2"></script>
 <script src="js/data/archaeology-content.js?v=4"></script>
-<script src="js/data/ships.js?v=78"></script>
+<script src="js/data/ships.js?v=80"></script>
 <script src="js/data/equipment.js?v=18"></script>
 <script src="js/data/icon-map.js?v=2"></script>
 <script src="js/data/titans.js?v=1"></script>
@@ -174,25 +174,25 @@
 <!-- 空间站核心（宇宙奇珍）效果出口（2026-12-13）：base.js 的 stationSpeedMult 惰性取，
      必须排在 base.js 之前，保证首帧/读档后第一次算耗时就能读到 -->
 <script src="js/engine/cores.js?v=2"></script>
-<script src="js/engine/base.js?v=26"></script>
+<script src="js/engine/base.js?v=28"></script>
 <!-- 2 级舱段效果出口（经验 +15% / 精炼 ×0.95 / 产出 +8%）：惰性取 Base，
      放这里保证读档清洗时 Base 已就绪 -->
-<script src="js/engine/module-evolution.js?v=2"></script>
+<script src="js/engine/module-evolution.js?v=3"></script>
 <script src="js/engine/dispatch.js?v=29"></script>
 <script src="js/engine/npc.js?v=4"></script>
 <script src="js/engine/booster.js?v=10"></script>
-<script src="js/engine/invention.js?v=6"></script>
+<script src="js/engine/invention.js?v=7"></script>
 <script src="js/engine/mastery.js?v=2"></script>
-<script src="js/engine/tech.js?v=32"></script>
+<script src="js/engine/tech.js?v=33"></script>
 <!-- 脑突触加速（2026-11-30 广告系统）：纯乘区模块，settle/combat/production/invention 惰性取 -->
 <script src="js/engine/ad-buff.js?v=1"></script>
 <script src="js/engine/research-ad.js?v=1"></script>
-<script src="js/engine/production.js?v=78"></script>
-<script src="js/engine/faction-shop.js?v=8"></script>
+<script src="js/engine/production.js?v=80"></script>
+<script src="js/engine/faction-shop.js?v=10"></script>
 <script src="js/engine/faction.js?v=34"></script>
-  <script src="js/engine/combat.js?v=96"></script>
+  <script src="js/engine/combat.js?v=97"></script>
 <script src="js/engine/deathspace.js?v=15"></script>
-  <script src="js/engine/logistics.js?v=8"></script>
+  <script src="js/engine/logistics.js?v=9"></script>
   <script src="js/engine/sites.js?v=9"></script>
 <!-- Narrative 层（零 API，静态事件库，须先于 settle 加载） -->
 <script src="js/narrative/events.js?v=39"></script>
@@ -200,7 +200,7 @@
 <!-- 剧情：数据（story.js 由 story-editor.html 生成）+ 运行时（播放状态机/头像解析/分支） -->
 <script src="js/narrative/story.js?v=3"></script>
 <script src="js/narrative/story-runtime.js?v=2"></script>
-<script src="js/engine/settle.js?v=129"></script>
+<script src="js/engine/settle.js?v=130"></script>
 <script src="js/engine/ship-enhancement.js?v=6"></script>
 <script src="js/engine/enhancement-chance.js?v=1"></script>
 <!-- 装备等级强化：实例级 level + 成本/成功率/预览（1 代生效版口径） -->
@@ -213,19 +213,19 @@
 <script src="js/engine/archaeology.js?v=18"></script>
 <!-- 研究协议（2026-11-30）：intship / autoenh / autorepair，1 代 research.js:310-357 -->
 <script src="js/engine/research-protocols.js?v=2"></script>
-<script src="js/engine/repair.js?v=9"></script>
+<script src="js/engine/repair.js?v=10"></script>
 <script src="js/engine/fleet.js?v=8"></script>
 <!-- UI 层 -->
 <script src="js/ui/planet-svg.js?v=1"></script>
 <script src="js/ui/portraits.js?v=2"></script>
 <script src="js/ui/fit-orbit.js?v=10"></script>
 <script src="js/ui/baseinfo.js?v=4"></script>
-<script src="js/ui/workbench.js?v=64"></script>
+<script src="js/ui/workbench.js?v=66"></script>
 <script src="js/ui/ad-buff-widget.js?v=2"></script>
-<script src="js/ui/ship-preview.js?v=3"></script>
+<script src="js/ui/ship-preview.js?v=10"></script>
 <!-- 新手任务 UI（2026-12-08）：须先于 app.js 初始化上下文 -->
 <script src="js/ui/tutorial.js?v=8"></script>
-<script src="js/ui/app.js?v=311"></script>
+<script src="js/ui/app.js?v=317"></script>
 <script src="js/ui/ai-bot-browser.js?v=2"></script>
 </body>
 </html>
