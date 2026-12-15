@@ -1,0 +1,1115 @@
+{
+  "blueprints": [
+    {
+      "id": "raider_mining_laser",
+      "key": "equipment:raider_mining_laser",
+      "kind": "equip",
+      "name": "联邦拓殖公社采矿激光器",
+      "factionId": "federation",
+      "priorRep": 0,
+      "rep": 600,
+      "price": 60,
+      "currency": "lp",
+      "extra": {
+        "key": "enc_angel_low",
+        "qty": 5
+      },
+      "bodyLevel": 0
+    },
+    {
+      "id": "raider_gas_harvester",
+      "key": "equipment:raider_gas_harvester",
+      "kind": "equip",
+      "name": "联邦拓殖公社气云采集器",
+      "factionId": "federation",
+      "priorRep": 0,
+      "rep": 600,
+      "price": 60,
+      "currency": "lp",
+      "extra": {
+        "key": "enc_angel_low",
+        "qty": 5
+      },
+      "bodyLevel": 0
+    },
+    {
+      "id": "angel_mining_laser",
+      "key": "equipment:angel_mining_laser",
+      "kind": "equip",
+      "name": "苍穹劫团联合采矿激光器",
+      "factionId": "angel",
+      "priorRep": 3800,
+      "rep": 3800,
+      "price": 60,
+      "currency": "lp",
+      "extra": null,
+      "bodyLevel": 0
+    },
+    {
+      "id": "angel_gas_harvester",
+      "key": "equipment:angel_gas_harvester",
+      "kind": "equip",
+      "name": "苍穹劫团联合气云采集器",
+      "factionId": "angel",
+      "priorRep": 3800,
+      "rep": 3800,
+      "price": 60,
+      "currency": "lp",
+      "extra": null,
+      "bodyLevel": 0
+    },
+    {
+      "id": "angel_mining_laser_outpost",
+      "key": "equipment:angel_mining_laser_outpost",
+      "kind": "equip",
+      "name": "苍穹劫团采矿激光器·前哨型",
+      "factionId": "angel",
+      "priorRep": 600,
+      "rep": 600,
+      "price": 60,
+      "currency": "lp",
+      "extra": null,
+      "bodyLevel": 0
+    },
+    {
+      "id": "blood_mining_laser_hunt",
+      "key": "equipment:blood_mining_laser_hunt",
+      "kind": "equip",
+      "name": "赤誓采矿激光器·猎杀型",
+      "factionId": "blood",
+      "priorRep": 25200,
+      "rep": 25200,
+      "price": 100,
+      "currency": "lp",
+      "extra": null,
+      "bodyLevel": 0
+    },
+    {
+      "id": "blood_gas_harvester_iron",
+      "key": "equipment:blood_gas_harvester_iron",
+      "kind": "equip",
+      "name": "赤誓气云采集器·铁血型",
+      "factionId": "blood",
+      "priorRep": 25200,
+      "rep": 25200,
+      "price": 150,
+      "currency": "lp",
+      "extra": null,
+      "bodyLevel": 0
+    },
+    {
+      "id": "angel_mining_gas_apoc",
+      "key": "equipment:angel_mining_gas_apoc",
+      "kind": "equip",
+      "name": "苍穹劫团采矿·气云采集器·终焉型",
+      "factionId": "angel",
+      "priorRep": 25200,
+      "rep": 25200,
+      "price": 250,
+      "currency": "lp",
+      "extra": null,
+      "bodyLevel": 0
+    },
+    {
+      "id": "blood_servant_drone_link",
+      "key": "equipment:blood_servant_drone_link",
+      "kind": "equip",
+      "name": "赤誓仆从无人机指挥链路",
+      "factionId": "blood",
+      "priorRep": 25200,
+      "rep": 25200,
+      "price": 100,
+      "currency": "lp",
+      "extra": null,
+      "bodyLevel": 0
+    },
+    {
+      "id": "blood_servant_drone_link_sacrifice",
+      "key": "equipment:blood_servant_drone_link_sacrifice",
+      "kind": "equip",
+      "name": "赤誓仆从无人机指挥链路·献祭型",
+      "factionId": "blood",
+      "priorRep": 3800,
+      "rep": 3800,
+      "price": 60,
+      "currency": "lp",
+      "extra": null,
+      "bodyLevel": 0
+    },
+    {
+      "id": "alliance_drone_link",
+      "key": "equipment:alliance_drone_link",
+      "kind": "equip",
+      "name": "联邦拓殖公社无人机指挥链路",
+      "factionId": "federation",
+      "priorRep": 0,
+      "rep": 3800,
+      "price": 100,
+      "currency": "lp",
+      "extra": {
+        "key": "enc_blood_mid",
+        "qty": 8
+      },
+      "bodyLevel": 0
+    },
+    {
+      "id": "angel_drone_link_war",
+      "key": "equipment:angel_drone_link_war",
+      "kind": "equip",
+      "name": "苍穹劫团无人机指挥链路·破阵型",
+      "factionId": "angel",
+      "priorRep": 25200,
+      "rep": 25200,
+      "price": 150,
+      "currency": "lp",
+      "extra": null,
+      "bodyLevel": 0
+    },
+    {
+      "id": "blood_drone_link_sacrifice",
+      "key": "equipment:blood_drone_link_sacrifice",
+      "kind": "equip",
+      "name": "赤誓仆从无人机指挥链路·献祭型",
+      "factionId": "blood",
+      "priorRep": 12600,
+      "rep": 12600,
+      "price": 60,
+      "currency": "lp",
+      "extra": null,
+      "bodyLevel": 0
+    },
+    {
+      "id": "angel_damage_control",
+      "key": "equipment:angel_damage_control",
+      "kind": "equip",
+      "name": "苍穹劫团损伤控制单元",
+      "factionId": "angel",
+      "priorRep": 25200,
+      "rep": 25200,
+      "price": 100,
+      "currency": "lp",
+      "extra": null,
+      "bodyLevel": 0
+    },
+    {
+      "id": "blood_damage_control",
+      "key": "equipment:blood_damage_control",
+      "kind": "equip",
+      "name": "赤誓教团损伤控制单元",
+      "factionId": "blood",
+      "priorRep": 25200,
+      "rep": 25200,
+      "price": 60,
+      "currency": "lp",
+      "extra": null,
+      "bodyLevel": 0
+    },
+    {
+      "id": "angel_drone_link_apoc",
+      "key": "equipment:angel_drone_link_apoc",
+      "kind": "equip",
+      "name": "苍穹劫团无人机指挥链路·终焉型",
+      "factionId": "angel",
+      "priorRep": 25200,
+      "rep": 25200,
+      "price": 250,
+      "currency": "lp",
+      "extra": null,
+      "bodyLevel": 0
+    },
+    {
+      "id": "angel_mineral_assimilation_outpost",
+      "key": "equipment:angel_mineral_assimilation_outpost",
+      "kind": "equip",
+      "name": "苍穹劫团矿物同化注入器·前哨型",
+      "factionId": "angel",
+      "priorRep": 600,
+      "rep": 600,
+      "price": 60,
+      "currency": "lp",
+      "extra": null,
+      "bodyLevel": 0
+    },
+    {
+      "id": "blood_mineral_assimilation_nexus",
+      "key": "equipment:blood_mineral_assimilation_nexus",
+      "kind": "equip",
+      "name": "赤誓矿物同化注入器·枢纽型",
+      "factionId": "blood",
+      "priorRep": 25200,
+      "rep": 25200,
+      "price": 100,
+      "currency": "lp",
+      "extra": null,
+      "bodyLevel": 0
+    },
+    {
+      "id": "alliance_mineral_assimilation",
+      "key": "equipment:alliance_mineral_assimilation",
+      "kind": "equip",
+      "name": "联邦拓殖公社矿物同化注入器",
+      "factionId": "federation",
+      "priorRep": 0,
+      "rep": 3800,
+      "price": 150,
+      "currency": "lp",
+      "extra": {
+        "key": "enc_sansha_high",
+        "qty": 10
+      },
+      "bodyLevel": 0
+    },
+    {
+      "id": "angel_gas_assimilation_outpost",
+      "key": "equipment:angel_gas_assimilation_outpost",
+      "kind": "equip",
+      "name": "苍穹劫团气体同化注入器·前哨型",
+      "factionId": "angel",
+      "priorRep": 600,
+      "rep": 600,
+      "price": 60,
+      "currency": "lp",
+      "extra": null,
+      "bodyLevel": 0
+    },
+    {
+      "id": "blood_gas_assimilation_nexus",
+      "key": "equipment:blood_gas_assimilation_nexus",
+      "kind": "equip",
+      "name": "赤誓气体同化注入器·枢纽型",
+      "factionId": "blood",
+      "priorRep": 25200,
+      "rep": 25200,
+      "price": 100,
+      "currency": "lp",
+      "extra": null,
+      "bodyLevel": 0
+    },
+    {
+      "id": "alliance_gas_assimilation",
+      "key": "equipment:alliance_gas_assimilation",
+      "kind": "equip",
+      "name": "联邦拓殖公社气体同化注入器",
+      "factionId": "federation",
+      "priorRep": 0,
+      "rep": 3800,
+      "price": 150,
+      "currency": "lp",
+      "extra": {
+        "key": "enc_sansha_high",
+        "qty": 10
+      },
+      "bodyLevel": 0
+    },
+    {
+      "id": "angel_salvage_injector_outpost",
+      "key": "equipment:angel_salvage_injector_outpost",
+      "kind": "equip",
+      "name": "苍穹劫团残骸打捞注入器·前哨型",
+      "factionId": "angel",
+      "priorRep": 600,
+      "rep": 600,
+      "price": 60,
+      "currency": "lp",
+      "extra": null,
+      "bodyLevel": 0
+    },
+    {
+      "id": "blood_salvage_injector_nexus",
+      "key": "equipment:blood_salvage_injector_nexus",
+      "kind": "equip",
+      "name": "赤誓残骸打捞注入器·枢纽型",
+      "factionId": "blood",
+      "priorRep": 25200,
+      "rep": 25200,
+      "price": 100,
+      "currency": "lp",
+      "extra": null,
+      "bodyLevel": 0
+    },
+    {
+      "id": "alliance_salvage_injector",
+      "key": "equipment:alliance_salvage_injector",
+      "kind": "equip",
+      "name": "联邦拓殖公社残骸打捞注入器",
+      "factionId": "federation",
+      "priorRep": 0,
+      "rep": 3800,
+      "price": 150,
+      "currency": "lp",
+      "extra": {
+        "key": "enc_sansha_high",
+        "qty": 10
+      },
+      "bodyLevel": 0
+    },
+    {
+      "id": "blood_mineral_assimilation_apoc",
+      "key": "equipment:blood_mineral_assimilation_apoc",
+      "kind": "equip",
+      "name": "赤誓矿物同化注入器·终焉型",
+      "factionId": "blood",
+      "priorRep": 25200,
+      "rep": 25200,
+      "price": 250,
+      "currency": "lp",
+      "extra": null,
+      "bodyLevel": 0
+    },
+    {
+      "id": "blood_salvage_injector_apoc",
+      "key": "equipment:blood_salvage_injector_apoc",
+      "kind": "equip",
+      "name": "赤誓残骸打捞注入器·终焉型",
+      "factionId": "blood",
+      "priorRep": 25200,
+      "rep": 25200,
+      "price": 250,
+      "currency": "lp",
+      "extra": null,
+      "bodyLevel": 0
+    },
+    {
+      "id": "gale",
+      "key": "gale",
+      "kind": "ship",
+      "name": "疾风级",
+      "factionId": "angel",
+      "priorRep": 0,
+      "rep": 600,
+      "price": 60,
+      "currency": "lp",
+      "extra": null,
+      "bodyLevel": 0
+    },
+    {
+      "id": "thunder",
+      "key": "thunder",
+      "kind": "ship",
+      "name": "雷霆级",
+      "factionId": "angel",
+      "priorRep": 0,
+      "rep": 3800,
+      "price": 100,
+      "currency": "lp",
+      "extra": null,
+      "bodyLevel": 1
+    },
+    {
+      "id": "dawnbreaker",
+      "key": "dawnbreaker",
+      "kind": "ship",
+      "name": "破晓级",
+      "factionId": "angel",
+      "priorRep": 0,
+      "rep": 12600,
+      "price": 150,
+      "currency": "lp",
+      "extra": null,
+      "bodyLevel": 2
+    },
+    {
+      "id": "starcrown",
+      "key": "starcrown",
+      "kind": "ship",
+      "name": "星冕级",
+      "factionId": "angel",
+      "priorRep": 0,
+      "rep": 25200,
+      "price": 1000,
+      "currency": "lp",
+      "extra": null,
+      "bodyLevel": 3
+    },
+    {
+      "id": "bloodthorn",
+      "key": "bloodthorn",
+      "kind": "ship",
+      "name": "血刺级",
+      "factionId": "blood",
+      "priorRep": 0,
+      "rep": 600,
+      "price": 60,
+      "currency": "lp",
+      "extra": null,
+      "bodyLevel": 0
+    },
+    {
+      "id": "crimson",
+      "key": "crimson",
+      "kind": "ship",
+      "name": "猩红级",
+      "factionId": "blood",
+      "priorRep": 0,
+      "rep": 3800,
+      "price": 100,
+      "currency": "lp",
+      "extra": null,
+      "bodyLevel": 1
+    },
+    {
+      "id": "crimson_bastion",
+      "key": "crimson_bastion",
+      "kind": "ship",
+      "name": "赤垒级",
+      "factionId": "blood",
+      "priorRep": 0,
+      "rep": 12600,
+      "price": 150,
+      "currency": "lp",
+      "extra": null,
+      "bodyLevel": 2
+    },
+    {
+      "id": "eternal_fortress",
+      "key": "eternal_fortress",
+      "kind": "ship",
+      "name": "恒城级",
+      "factionId": "blood",
+      "priorRep": 0,
+      "rep": 25200,
+      "price": 1000,
+      "currency": "lp",
+      "extra": null,
+      "bodyLevel": 3
+    },
+    {
+      "id": "rifter",
+      "key": "rifter",
+      "kind": "ship",
+      "name": "星矛级",
+      "factionId": "federation",
+      "priorRep": 0,
+      "rep": 0,
+      "price": 50000,
+      "currency": "credits",
+      "extra": null,
+      "bodyLevel": 0
+    },
+    {
+      "id": "kestrel",
+      "key": "kestrel",
+      "kind": "ship",
+      "name": "铁卫级",
+      "factionId": "federation",
+      "priorRep": 0,
+      "rep": 0,
+      "price": 50000,
+      "currency": "credits",
+      "extra": null,
+      "bodyLevel": 0
+    },
+    {
+      "id": "atron",
+      "key": "atron",
+      "kind": "ship",
+      "name": "闪刃级",
+      "factionId": "federation",
+      "priorRep": 0,
+      "rep": 0,
+      "price": 50000,
+      "currency": "credits",
+      "extra": null,
+      "bodyLevel": 0
+    },
+    {
+      "id": "miner_frigate",
+      "key": "miner_frigate",
+      "kind": "ship",
+      "name": "拓岩级",
+      "factionId": "federation",
+      "priorRep": 0,
+      "rep": 0,
+      "price": 50000,
+      "currency": "credits",
+      "extra": null,
+      "bodyLevel": 0
+    },
+    {
+      "id": "gas_frigate",
+      "key": "gas_frigate",
+      "kind": "ship",
+      "name": "捕云级",
+      "factionId": "federation",
+      "priorRep": 0,
+      "rep": 0,
+      "price": 50000,
+      "currency": "credits",
+      "extra": null,
+      "bodyLevel": 0
+    },
+    {
+      "id": "heron",
+      "key": "heron",
+      "kind": "ship",
+      "name": "觅迹级",
+      "factionId": "federation",
+      "priorRep": 0,
+      "rep": 0,
+      "price": 50000,
+      "currency": "credits",
+      "extra": null,
+      "bodyLevel": 0
+    },
+    {
+      "id": "smelt2_study",
+      "key": "module:smelt2_study",
+      "kind": "modulebp",
+      "name": "研习精炼环",
+      "factionId": "abyssal_inst",
+      "priorRep": 600,
+      "rep": 600,
+      "price": 1500,
+      "currency": "lp",
+      "extra": {
+        "key": "credits",
+        "qty": 500000
+      },
+      "bodyLevel": 1
+    },
+    {
+      "id": "manufacture2_study",
+      "key": "module:manufacture2_study",
+      "kind": "modulebp",
+      "name": "研习总装船坞",
+      "factionId": "abyssal_inst",
+      "priorRep": 600,
+      "rep": 600,
+      "price": 1500,
+      "currency": "lp",
+      "extra": {
+        "key": "credits",
+        "qty": 500000
+      },
+      "bodyLevel": 1
+    },
+    {
+      "id": "invent2_study",
+      "key": "module:invent2_study",
+      "kind": "modulebp",
+      "name": "研习科研舱",
+      "factionId": "abyssal_inst",
+      "priorRep": 600,
+      "rep": 600,
+      "price": 1500,
+      "currency": "lp",
+      "extra": {
+        "key": "credits",
+        "qty": 500000
+      },
+      "bodyLevel": 1
+    },
+    {
+      "id": "equip2_study",
+      "key": "module:equip2_study",
+      "kind": "modulebp",
+      "name": "研习制造车间",
+      "factionId": "abyssal_inst",
+      "priorRep": 600,
+      "rep": 600,
+      "price": 1500,
+      "currency": "lp",
+      "extra": {
+        "key": "credits",
+        "qty": 500000
+      },
+      "bodyLevel": 1
+    },
+    {
+      "id": "booster2_study",
+      "key": "module:booster2_study",
+      "kind": "modulebp",
+      "name": "研习反应实验室",
+      "factionId": "abyssal_inst",
+      "priorRep": 600,
+      "rep": 600,
+      "price": 1500,
+      "currency": "lp",
+      "extra": {
+        "key": "credits",
+        "qty": 500000
+      },
+      "bodyLevel": 1
+    },
+    {
+      "id": "habitat2_study",
+      "key": "module:habitat2_study",
+      "kind": "modulebp",
+      "name": "研习演训舱",
+      "factionId": "abyssal_inst",
+      "priorRep": 600,
+      "rep": 600,
+      "price": 1500,
+      "currency": "lp",
+      "extra": {
+        "key": "credits",
+        "qty": 500000
+      },
+      "bodyLevel": 1
+    },
+    {
+      "id": "smelt2_speed",
+      "key": "module:smelt2_speed",
+      "kind": "modulebp",
+      "name": "速炼环",
+      "factionId": "salvage_union",
+      "priorRep": 600,
+      "rep": 600,
+      "price": 1500,
+      "currency": "lp",
+      "extra": {
+        "key": "credits",
+        "qty": 500000
+      },
+      "bodyLevel": 1
+    },
+    {
+      "id": "smelt2_yield",
+      "key": "module:smelt2_yield",
+      "kind": "modulebp",
+      "name": "富矿精炼环",
+      "factionId": "mining_guild",
+      "priorRep": 600,
+      "rep": 600,
+      "price": 1500,
+      "currency": "lp",
+      "extra": {
+        "key": "credits",
+        "qty": 500000
+      },
+      "bodyLevel": 1
+    },
+    {
+      "id": "smelt2_double",
+      "key": "module:smelt2_double",
+      "kind": "modulebp",
+      "name": "循环精炼环",
+      "factionId": "lone_star",
+      "priorRep": 600,
+      "rep": 600,
+      "price": 1500,
+      "currency": "lp",
+      "extra": {
+        "key": "credits",
+        "qty": 500000
+      },
+      "bodyLevel": 1
+    },
+    {
+      "id": "manufacture2_speed",
+      "key": "module:manufacture2_speed",
+      "kind": "modulebp",
+      "name": "迅捷总装船坞",
+      "factionId": "federation",
+      "priorRep": 600,
+      "rep": 600,
+      "price": 1500,
+      "currency": "lp",
+      "extra": {
+        "key": "credits",
+        "qty": 500000
+      },
+      "bodyLevel": 1
+    },
+    {
+      "id": "manufacture2_lucky",
+      "key": "module:manufacture2_lucky",
+      "kind": "modulebp",
+      "name": "鸿运总装船坞",
+      "factionId": "angel",
+      "priorRep": 600,
+      "rep": 600,
+      "price": 1500,
+      "currency": "lp",
+      "extra": {
+        "key": "credits",
+        "qty": 500000
+      },
+      "bodyLevel": 1
+    },
+    {
+      "id": "equip2_speed",
+      "key": "module:equip2_speed",
+      "kind": "modulebp",
+      "name": "迅捷制造车间",
+      "factionId": "blood",
+      "priorRep": 600,
+      "rep": 600,
+      "price": 1500,
+      "currency": "lp",
+      "extra": {
+        "key": "credits",
+        "qty": 500000
+      },
+      "bodyLevel": 1
+    },
+    {
+      "id": "booster2_speed",
+      "key": "module:booster2_speed",
+      "kind": "modulebp",
+      "name": "迅捷反应实验室",
+      "factionId": "federation",
+      "priorRep": 600,
+      "rep": 600,
+      "price": 1500,
+      "currency": "lp",
+      "extra": {
+        "key": "credits",
+        "qty": 500000
+      },
+      "bodyLevel": 1
+    },
+    {
+      "id": "booster2_yield",
+      "key": "module:booster2_yield",
+      "kind": "modulebp",
+      "name": "丰产反应实验室",
+      "factionId": "lone_star",
+      "priorRep": 600,
+      "rep": 600,
+      "price": 1500,
+      "currency": "lp",
+      "extra": {
+        "key": "credits",
+        "qty": 500000
+      },
+      "bodyLevel": 1
+    },
+    {
+      "id": "invent2_speed",
+      "key": "module:invent2_speed",
+      "kind": "modulebp",
+      "name": "迅捷科研舱",
+      "factionId": "abyssal_inst",
+      "priorRep": 600,
+      "rep": 600,
+      "price": 1500,
+      "currency": "lp",
+      "extra": {
+        "key": "credits",
+        "qty": 500000
+      },
+      "bodyLevel": 1
+    },
+    {
+      "id": "energy2_fusion",
+      "key": "module:energy2_fusion",
+      "kind": "modulebp",
+      "name": "聚变能源舱",
+      "factionId": "settlers",
+      "priorRep": 600,
+      "rep": 600,
+      "price": 1500,
+      "currency": "lp",
+      "extra": {
+        "key": "credits",
+        "qty": 500000
+      },
+      "bodyLevel": 1
+    },
+    {
+      "id": "dock2_repair",
+      "key": "module:dock2_repair",
+      "kind": "modulebp",
+      "name": "快修泊位",
+      "factionId": "bounty_league",
+      "priorRep": 600,
+      "rep": 600,
+      "price": 1500,
+      "currency": "lp",
+      "extra": {
+        "key": "credits",
+        "qty": 500000
+      },
+      "bodyLevel": 1
+    },
+    {
+      "id": "dock2_logistics",
+      "key": "module:dock2_logistics",
+      "kind": "modulebp",
+      "name": "物流泊位",
+      "factionId": "lone_star",
+      "priorRep": 600,
+      "rep": 600,
+      "price": 1500,
+      "currency": "lp",
+      "extra": {
+        "key": "credits",
+        "qty": 500000
+      },
+      "bodyLevel": 1
+    },
+    {
+      "id": "command2_fire",
+      "key": "module:command2_fire",
+      "kind": "modulebp",
+      "name": "指挥塔海军型",
+      "factionId": "fed_navy",
+      "priorRep": 600,
+      "rep": 600,
+      "price": 1500,
+      "currency": "lp",
+      "extra": {
+        "key": "credits",
+        "qty": 500000
+      },
+      "bodyLevel": 1
+    },
+    {
+      "id": "smelt2_ii",
+      "key": "module:smelt2_ii",
+      "kind": "modulebp",
+      "name": "精炼环 II",
+      "factionId": "settlers",
+      "priorRep": 600,
+      "rep": 600,
+      "price": 700,
+      "currency": "lp",
+      "extra": {
+        "key": "credits",
+        "qty": 10000
+      },
+      "bodyLevel": 1
+    },
+    {
+      "id": "manufacture2_ii",
+      "key": "module:manufacture2_ii",
+      "kind": "modulebp",
+      "name": "总装船坞 II",
+      "factionId": "settlers",
+      "priorRep": 600,
+      "rep": 600,
+      "price": 700,
+      "currency": "lp",
+      "extra": {
+        "key": "credits",
+        "qty": 10000
+      },
+      "bodyLevel": 1
+    },
+    {
+      "id": "equip2_ii",
+      "key": "module:equip2_ii",
+      "kind": "modulebp",
+      "name": "制造车间 II",
+      "factionId": "settlers",
+      "priorRep": 600,
+      "rep": 600,
+      "price": 700,
+      "currency": "lp",
+      "extra": {
+        "key": "credits",
+        "qty": 10000
+      },
+      "bodyLevel": 1
+    },
+    {
+      "id": "booster2_ii",
+      "key": "module:booster2_ii",
+      "kind": "modulebp",
+      "name": "反应实验室 II",
+      "factionId": "settlers",
+      "priorRep": 600,
+      "rep": 600,
+      "price": 700,
+      "currency": "lp",
+      "extra": {
+        "key": "credits",
+        "qty": 10000
+      },
+      "bodyLevel": 1
+    },
+    {
+      "id": "invent2_ii",
+      "key": "module:invent2_ii",
+      "kind": "modulebp",
+      "name": "科研舱 II",
+      "factionId": "settlers",
+      "priorRep": 600,
+      "rep": 600,
+      "price": 700,
+      "currency": "lp",
+      "extra": {
+        "key": "credits",
+        "qty": 10000
+      },
+      "bodyLevel": 1
+    },
+    {
+      "id": "habitat2_ii",
+      "key": "module:habitat2_ii",
+      "kind": "modulebp",
+      "name": "演训舱 II",
+      "factionId": "settlers",
+      "priorRep": 600,
+      "rep": 600,
+      "price": 700,
+      "currency": "lp",
+      "extra": {
+        "key": "credits",
+        "qty": 10000
+      },
+      "bodyLevel": 1
+    },
+    {
+      "id": "energy2_ii",
+      "key": "module:energy2_ii",
+      "kind": "modulebp",
+      "name": "能源舱 II",
+      "factionId": "settlers",
+      "priorRep": 600,
+      "rep": 600,
+      "price": 700,
+      "currency": "lp",
+      "extra": {
+        "key": "credits",
+        "qty": 10000
+      },
+      "bodyLevel": 1
+    },
+    {
+      "id": "dock2_ii",
+      "key": "module:dock2_ii",
+      "kind": "modulebp",
+      "name": "舰队泊位 II",
+      "factionId": "settlers",
+      "priorRep": 600,
+      "rep": 600,
+      "price": 700,
+      "currency": "lp",
+      "extra": {
+        "key": "credits",
+        "qty": 10000
+      },
+      "bodyLevel": 1
+    },
+    {
+      "id": "command2_ii",
+      "key": "module:command2_ii",
+      "kind": "modulebp",
+      "name": "指挥塔 II",
+      "factionId": "settlers",
+      "priorRep": 600,
+      "rep": 600,
+      "price": 700,
+      "currency": "lp",
+      "extra": {
+        "key": "credits",
+        "qty": 10000
+      },
+      "bodyLevel": 1
+    }
+  ],
+  "hulls": [
+    {
+      "id": "hull_mining_ark",
+      "name": "矿脉级",
+      "factionId": "mining_guild",
+      "rep": 600,
+      "price": {
+        "credits": 500000,
+        "lp": 500
+      },
+      "bodyLevel": 1
+    },
+    {
+      "id": "hull_salvage_union",
+      "name": "拾荒者级",
+      "factionId": "salvage_union",
+      "rep": 600,
+      "price": {
+        "credits": 500000,
+        "lp": 500
+      },
+      "bodyLevel": 1
+    },
+    {
+      "id": "hull_colony",
+      "name": "新大陆级",
+      "factionId": "settlers",
+      "rep": 600,
+      "price": {
+        "credits": 500000,
+        "lp": 500
+      },
+      "bodyLevel": 1
+    },
+    {
+      "id": "hull_lone_star",
+      "name": "天路级",
+      "factionId": "lone_star",
+      "rep": 3800,
+      "price": {
+        "credits": 3000000,
+        "lp": 3000
+      },
+      "bodyLevel": 2
+    },
+    {
+      "id": "hull_bounty",
+      "name": "猎首级",
+      "factionId": "bounty_league",
+      "rep": 3800,
+      "price": {
+        "credits": 3000000,
+        "lp": 3000
+      },
+      "bodyLevel": 2
+    },
+    {
+      "id": "hull_angel_raider",
+      "name": "掠星级",
+      "factionId": "angel",
+      "rep": 3800,
+      "price": {
+        "credits": 3000000,
+        "lp": 3000
+      },
+      "bodyLevel": 2
+    },
+    {
+      "id": "hull_blood_oath",
+      "name": "永誓级",
+      "factionId": "blood",
+      "rep": 12600,
+      "price": {
+        "credits": 15000000,
+        "lp": 12000
+      },
+      "bodyLevel": 3
+    },
+    {
+      "id": "hull_abyssal",
+      "name": "先知级",
+      "factionId": "abyssal_inst",
+      "rep": 12600,
+      "price": {
+        "credits": 15000000,
+        "lp": 12000
+      },
+      "bodyLevel": 3
+    },
+    {
+      "id": "hull_expedition",
+      "name": "远疆级",
+      "factionId": "federation",
+      "rep": 25200,
+      "price": {
+        "credits": 50000000,
+        "lp": 50000
+      },
+      "bodyLevel": 3
+    },
+    {
+      "id": "hull_navy",
+      "name": "统御级",
+      "factionId": "fed_navy",
+      "rep": 25200,
+      "price": {
+        "credits": 50000000,
+        "lp": 50000
+      },
+      "bodyLevel": 3
+    }
+  ]
+}

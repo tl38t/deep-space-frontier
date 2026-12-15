@@ -92,9 +92,15 @@
     const out = [];
     // 名册 + 本批已生成候选 一起参与去重（makeMember 会把新名字就地推进这个数组）
     const used = (state.members || []).map(m => m.name);
+    // 台词去重（2026-12-15）：名册与当前候选已用台词一并带入，同批 3 人之间也互不重复
+    const usedLines = [];
+    for (const m of state.members || []) if (m && m.lineId) usedLines.push(m.lineId);
+    if (state.recruit && Array.isArray(state.recruit.candidates)) {
+      for (const c of state.recruit.candidates) if (c && c.lineId) usedLines.push(c.lineId);
+    }
     for (let i = 0; i < n; i++) {
-      // makeMember 生成完整成员对象（id/技能/出身/词条/舰船/人生目的），仅暂存候选，不进名册
-      out.push(St.makeMember(Data, genRng(state), state.base.nodeId, used, state));
+      // makeMember 生成完整成员对象（id/技能/出身/词条/舰船/人生志向/潜能/台词），仅暂存候选，不进名册
+      out.push(St.makeMember(Data, genRng(state), state.base.nodeId, used, state, null, usedLines));
     }
     return out;
   }

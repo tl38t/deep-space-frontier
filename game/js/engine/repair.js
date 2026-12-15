@@ -100,7 +100,7 @@
   }
 
   // 每 tick 推进修复（settle 调用）。O(members)，幂等。
-  function tick(state, dt) {
+  function tick(state, dt, onWork) {
     const bays = repairBays(state);
     // 1) 正在修复的成员继续回血（按 shield→armor→structure 顺序）
     let active = 0;
@@ -109,6 +109,10 @@
       active++;
       const max = Data.Ships.maxHpOf(m, state);
       const rate = totalMaxHp(m, state) / repairDuration(m.shipId, state); // 每秒回血量（按总三防均摊）
+      if (onWork && rate > 0) {
+        const missing = ["shield","armor","structure"].reduce((sum,k)=>sum+Math.max(0,max[k]-m.hp[k]),0);
+        onWork(Math.min(dt, missing / rate));
+      }
       let heal = rate * dt;
       for (const key of ["shield", "armor", "structure"]) {
         if (heal <= 0) break;
@@ -121,6 +125,11 @@
         m.hp.shield = max.shield; m.hp.armor = max.armor; m.hp.structure = max.structure;
         if (m.achievementRecovery === "damaged") m.achievementRecovery = "ready";
         m.status = (m.assignment && m.assignment.type === "station") ? "stationed" : "idle"; // 驻舱的人修好回 stationed，不能变 idle
+        // 人生志向（2026-12-15）：整次维修完成归属舰队泊位「维修整备」岗成员，不是被维修者本人
+        const NpcR = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Npc : null;
+        const Bm = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Base : null;
+        const worker = (Bm && Bm.dockDutyOf) ? Bm.dockDutyOf(state, "maintain") : null;
+        if (NpcR && NpcR.recordRepair && worker) NpcR.recordRepair(state, worker);
       }
     }
     // 2) 空出格位后，从排队/待命的受损成员中按残损度优先补位

@@ -194,22 +194,115 @@
     return n;
   }
 
-  // 12 性格（仅文案，不参与数值，自研文案）
+  // 12 种谈吐（仅文案，不参与数值）：每类 8 句（首句 = 旧版固定台词，保留原 ID/原句），共 96 句。
+  // 2026-12-15：成员级固定台词 —— 台词 id 存 member.lineId（"<pid>:<i>"），见 lineOf / assignLineFor / ensureLines。
   const PERSONALITIES = [
-    { id: "stoic",   name: "沉静", line: "任务结束前，我不会多说一句话。" },
-    { id: "eager",   name: "热忱", line: "又有活干了？太好了。" },
-    { id: "grumpy",  name: "冷面", line: "别在我校准火控的时候说话。" },
-    { id: "witty",   name: "机敏", line: "这星系的风景，抵得上三倍佣金。" },
-    { id: "loyal",   name: "笃忠", line: "军团在哪，我就在哪。" },
-    { id: "reckless",name: "莽撞", line: "冲就完了，分析留给别人。" },
-    { id: "calm",    name: "持重", line: "先观望，再决策。" },
-    { id: "ambitious",name: "野心", line: "我要的不是星币，是名号。" },
-    { id: "kind",    name: "温厚", line: "新兵犯错，我替他扛。" },
-    { id: "cynical", name: "讥诮", line: "又一个会画饼的老板。" },
-    { id: "brave",   name: "无畏", line: "炮口对准哪里，我就去哪里。" },
-    { id: "quiet",   name: "缄默", line: "……（点头）" },
+    { id: "stoic",   name: "沉静", line: "任务结束前，我不会多说一句话。", lines: [
+      "任务结束前，我不会多说一句话。", "我听着。", "信号干净，可以走了。", "给我留一盏舷灯。", "坐标收到了。", "这趟我值夜班。", "等回港再说。", "我把返程的航线也标好了。" ] },
+    { id: "eager",   name: "热忱", line: "又有活干了？太好了。", lines: [
+      "又有活干了？太好了。", "下一班还缺人吗？", "给我也接一路舷窗画面！", "我想第一个看见那颗星。", "这次能让我试试吗？", "我连明天的行李都打好了。", "快看，星图上多了个点！", "回来记得叫我听故事。" ] },
+    { id: "grumpy",  name: "冷面", line: "别在我校准火控的时候说话。", lines: [
+      "别在我校准火控的时候说话。", "谁又动了我的座椅？", "交班就交班，别唱歌。", "咖啡凉了，简报还没完。", "舱门关好，漏光。", "有事说事，我这儿正忙。", "这频道就不能清静一会儿？", "我的工具，用完放回原位。" ] },
+    { id: "witty",   name: "机敏", line: "这星系的风景，抵得上三倍佣金。", lines: [
+      "这星系的风景，抵得上三倍佣金。", "迷路？我在给星图挑错。", "返航那段路，我闭着眼都能背。", "星星免费，靠窗得加钱。", "听这动静，食堂又在试菜。", "我赌一杯咖啡，左边更近。", "别眨眼，省得错过我的高光。", "好消息，绕的路也有风景。" ] },
+    { id: "loyal",   name: "笃忠", line: "军团在哪，我就在哪。", lines: [
+      "军团在哪，我就在哪。", "你们先跃迁，我数完信号再走。", "认得这个呼号，我就找得到家。", "名单再念一遍，还差一个。", "我的返航点一直设在母舰。", "给晚归的人留个泊位。", "换多少艘船，咱们也在一个频道。", "只要你们还在喊，我就会应。" ] },
+    { id: "reckless",name: "莽撞", line: "冲就完了，分析留给别人。", lines: [
+      "冲就完了，分析留给别人。", "我已经按下去了。", "那条近路看着挺宽。", "先替我留个维修位！", "倒数到三？我以为你说一！", "警报声还挺带劲。", "让我去看看那团光。", "安全带？哦，在这儿。" ] },
+    { id: "calm",    name: "持重", line: "先观望，再决策。", lines: [
+      "先观望，再决策。", "先把回程的燃料留出来。", "等信号再稳一点。", "把两份读数放一起看看。", "慢半拍，总比返工快。", "别急，窗口还有六分钟。", "听完最后一个人的意见再走。", "备用方案也演一遍吧。" ] },
+    { id: "ambitious",name: "野心", line: "我要的不是星币，是名号。", lines: [
+      "我要的不是星币，是名号。", "那张星图，迟早会有我的署名。", "下次简报，我坐前排。", "纪录留着，我回来就改。", "把最难的那份给我。", "总有一天，他们会用我的名字命名航线。", "我想让故乡也收得到这道广播。", "现在记住我的呼号，还来得及。" ] },
+    { id: "kind",    name: "温厚", line: "新兵犯错，我替他扛。", lines: [
+      "新兵犯错，我替他扛。", "先吃点热的，我来接班。", "晕船的话就看远处那颗星。", "别怕，头一趟都这样。", "你歇一会儿，我替你听着。", "我多带了一副手套。", "到港记得报声平安。", "慢慢说，频道里还有人听着呢。" ] },
+    { id: "cynical", name: "讥诮", line: "又一个会画饼的老板。", lines: [
+      "又一个会画饼的老板。", "上回说的临时安排，现在还在。", "这次的奖金也要下个星系领？", "简报越短，我越担心。", "免费的东西，通常最占货舱。", "又是一次绝对安全的例外。", "好极了，连休息都排上队了。", "我猜预算又花在欢迎横幅上了。" ] },
+    { id: "brave",   name: "无畏", line: "炮口对准哪里，我就去哪里。", lines: [
+      "炮口对准哪里，我就去哪里。", "我先过去，保持联络。", "要是信号断了，就跟着我的灯。", "总得有人先穿过那片影子。", "别回头，我守着这边。", "我也会怕，照样能上。", "前面那段交给我。", "给我一个坐标就够了。" ] },
+    { id: "quiet",   name: "缄默", line: "……（点头）", lines: [
+      "……（点头）", "嗯。", "收到。", "……走吧。", "（轻敲两下耳机）", "（把耳机分给你一只）", "（指了指舷窗外）", "（默默让出靠窗的位置）" ] },
   ];
   function personalityById(id) { return PERSONALITIES.find(p => p.id === id) || PERSONALITIES[0]; }
 
-  return { makeName, PERSONALITIES, personalityById, NAME_CULTURES, CHILDHOOD_CULTURE, VOID_TAGS };
+  // ---- 成员级台词（2026-12-15）----
+  // 固定个人签名：台词 id 存 member.lineId（"<pid>:<i>"），不随名册重排、不轮播。
+  function lineHash(s) { let h = 2166136261 >>> 0; const t = String(s || ""); for (let i = 0; i < t.length; i++) { h ^= t.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; }
+  function lineList(personalityId) {
+    const p = personalityById(personalityId);
+    const arr = Array.isArray(p.lines) && p.lines.length ? p.lines : [p.line];
+    return arr.map((text, i) => ({ id: p.id + ":" + i, text: text }));
+  }
+  function lineValid(id) {
+    const s = String(id || ""); const k = s.lastIndexOf(":");
+    if (k <= 0) return false;
+    const pid = s.slice(0, k), idx = Number(s.slice(k + 1));
+    const found = PERSONALITIES.find(p => p.id === pid);
+    if (!found) return false;
+    const arr = Array.isArray(found.lines) && found.lines.length ? found.lines : [found.line];
+    return Number.isInteger(idx) && idx >= 0 && idx < arr.length;
+  }
+  function lineById(id, fallbackPid) {
+    const s = String(id || ""); const k = s.lastIndexOf(":");
+    if (k > 0 && lineValid(s)) return lineByIdText(s);
+    const p = personalityById(fallbackPid);
+    return (Array.isArray(p.lines) && p.lines[0]) || p.line || "";
+  }
+  function lineByIdText(id) {
+    const s = String(id || ""); const k = s.lastIndexOf(":");
+    const p = personalityById(s.slice(0, k));
+    return p.lines[Number(s.slice(k + 1))];
+  }
+  // 成员台词读取：lineId 缺失/非法/谈吐未知 → 安全回退到该谈吐第 1 句（旧 line 字段）。
+  function lineOf(member) {
+    if (!member) return personalityById(null).line;
+    const p = personalityById(member.personalityId);
+    const id = member.lineId;
+    if (id) {
+      const s = String(id); const k = s.lastIndexOf(":");
+      if (k > 0 && s.slice(0, k) === p.id && lineValid(s)) return lineByIdText(s);
+    }
+    return (Array.isArray(p.lines) && p.lines[0]) || p.line || "";
+  }
+  // 新成员/候选分配：优先避开 usedIds（同批候选 + 在役）；8 句用尽后选使用次数最少，平局按种子。
+  function assignLineFor(member, usedIds) {
+    if (!member) return null;
+    const p = personalityById(member.personalityId);
+    const arr = Array.isArray(p.lines) && p.lines.length ? p.lines : [p.line];
+    const all = arr.map((_, i) => p.id + ":" + i);
+    const used = Array.isArray(usedIds) ? usedIds : [];
+    const avail = all.filter(id => used.indexOf(id) < 0);
+    let id;
+    if (avail.length) {
+      const h = lineHash(String(member.id || "anon") + "|" + p.id + "|line");
+      id = avail[h % avail.length];
+    } else {
+      const counts = all.map(x => used.filter(u => u === x).length);
+      const min = Math.min.apply(null, counts);
+      const cand = all.filter((x, i) => counts[i] === min);
+      const h = lineHash(String(member.id || "anon") + "|" + p.id + "|line2");
+      id = cand[h % cand.length];
+    }
+    member.lineId = id;
+    return id;
+  }
+  // 老成员/旧候选补分配：按谈吐分组、稳定 ID 顺序分配一次；同类第一人保留原句（:0）。
+  function ensureLines(list) {
+    const arr = Array.isArray(list) ? list.filter(Boolean) : [];
+    const byPid = {};
+    for (const m of arr) { const p = personalityById(m.personalityId); (byPid[p.id] = byPid[p.id] || []).push(m); }
+    for (const pid in byPid) {
+      const g = byPid[pid];
+      const used = [], missing = [];
+      for (const m of g) { if (m.lineId && lineValid(m.lineId) && String(m.lineId).slice(0, String(m.lineId).lastIndexOf(":")) === pid) used.push(m.lineId); else missing.push(m); }
+      missing.sort((a, b) => String(a.id || "").localeCompare(String(b.id || "")));
+      for (const m of missing) {
+        if (!used.length) { m.lineId = pid + ":0"; used.push(m.lineId); }
+        else { const id = assignLineFor(m, used); used.push(id); }
+      }
+    }
+    return arr;
+  }
+
+  return { makeName, PERSONALITIES, personalityById, NAME_CULTURES, CHILDHOOD_CULTURE, VOID_TAGS,
+    lineList, lineById, lineOf, assignLineFor, ensureLines, lineValid };
 });

@@ -1953,7 +1953,8 @@ ok("词条修正O(1):多倍率词条不增加结算耗时", traitRatio < 3, "无
   const m = sb.members[0];
   m.skills.archaeology = 1e9;          // 扫描强度远超难度 → 成功率封顶 0.95
   Engine.Dispatch.assign(sb, m.id, "explore", { nodeId: node.id, bodyId: ebody.id, focus: "salvage" });
-  // 中性化放 assign 之后：assign→noteVisit 完成「访问目的」会重算 goalXp，须在之后清零；
+  // 中性化放 assign 之后：2026-12-15 人生志向重构后，到访/工作改由 Settle 结算记账（下单不算抵达），
+  // 仍在此清零乘区以隔离「档位 xp 真值」测量。
   // 并清掉默认出身 trait（deep_diver 考古 ×1.3、fast_learner 全局学习 ×1.25 等），隔离「档位 xp 真值」测量。
   m.trait = null;
   m.passion.archaeology = "minor";     // 倍率 1.0（minor）
@@ -1983,7 +1984,7 @@ ok("词条修正O(1):多倍率词条不增加结算耗时", traitRatio < 3, "无
     mm.skills.archaeology = 1e9;
     Engine.Dispatch.assign(st, mm.id, "explore", { nodeId: node.id, bodyId: ebody.id, focus: "salvage" });
     mm.trait = null; mm.passion.archaeology = "minor";
-    mm.mods.xpMult = {}; mm.mods.learnMult = 1; mm.mods.goalXp = 1; // 中性化放 assign 后（noteVisit 重算 goalXp 已发生），隔离档位 xp 真值测量
+    mm.mods.xpMult = {}; mm.mods.learnMult = 1; mm.mods.goalXp = 1; // 中性化放 assign 后（2026-12-15 志向重构后到访由 Settle 结算记账），隔离档位 xp 真值测量
   }
   prepArch(sOnA); prepArch(sOffA);
   let __cOn = 0, __cOff = 0;

@@ -118,6 +118,9 @@
         for (const m of payroll(state)) m.salaryState = "overdue";
       }
       syncFreeSlots(state);
+      // 人生志向（2026-12-15）：「安稳生活」连续按时结算次数（paid/免薪 +1，欠薪清零）
+      const NpcW = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Npc : null;
+      if (NpcW && NpcW.recordWageTick) NpcW.recordWageTick(state);
     }
     return {
       settled: periods > 0,

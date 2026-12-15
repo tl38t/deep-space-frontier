@@ -3043,7 +3043,6 @@
         + hpBar("armor", m.hp.armor, hpMax.armor, "装甲")
         + hpBar("struct", m.hp.structure, hpMax.structure, "结构");
       const bs = m.backstory || {};
-      const goalsHtml = goalChips(m);
       const milestonesHtml = milestoneChips(m);
       html += '<div class="member-card click" data-act="npc:' + m.id + '">'
         + '<div class="mc-top"><aside class="mc-id-column"><div class="mc-photo-frame">'
@@ -3052,9 +3051,9 @@
         + '<div class="mc-id-code"><span>PERSONNEL ID</span><b>' + esc(memberCode) + '</b></div>'
 
         + '</aside><div class="mc-record"><div class="mc-filehead"><span>CREW PERSONNEL FILE</span><b>NO. ' + esc(memberCode.slice(-8)) + '</b></div>'
-        + '<div class="mc-head"><span class="name">' + esc(m.name) + '</span><span class="mc-goals-toggle" title="打开完整档案与人生目的">档案 ↗</span></div>'
+        + '<div class="mc-head"><span class="name">' + esc(m.name) + '</span><span class="mc-goals-toggle" title="打开完整档案与人生志向">档案 ↗</span></div>'
         + statusTxt
-        + '<div class="mc-quote">“' + esc(pers.line || "档案记录待补充。") + '”</div>'
+        + '<div class="mc-quote">' + lineSayHtml(m, "档案记录待补充。") + '</div>'
         + '<div class="mc-facts"><div><span>谈吐风格</span><b>' + esc(pers.name) + '</b></div>'
         + '<div><span>籍贯</span><b>' + esc(m.origin || "未登记") + '</b></div>'
         + '<div class="wide"><span>绑定舰船</span><b>' + esc(shipName) + '</b></div></div></div></div>'
@@ -3067,7 +3066,7 @@
         + '<div class="sk-grid">' + skCells + '</div>'
         + '<div class="mc-section-head mc-vitals-head"><span>舰船状态</span><small>HULL INTEGRITY</small></div>'
         + '<div class="hp-block">' + hpRow + '</div>'
-        + (goalsHtml ? '<div class="mc-section-head"><span>人生目的</span><small>PERSONAL DIRECTIVES</small></div><div class="goal-strip">' + goalsHtml + '</div>' : '')
+        + '<div class="mc-goal-line">' + goalToggleHtml(m, "m:" + m.id) + '</div>'
         + (milestonesHtml ? '<div class="ms-strip">' + milestonesHtml + '</div>' : '');
       if (!m.destroyed) {
         html += '<div class="row" style="margin-top:6px;flex-wrap:wrap;gap:4px">';
@@ -4461,10 +4460,10 @@
         if (typeof o.onOk === "function") o.onOk();
         return;
       }
-      if (ev.target.closest("[data-cfmclose]")) { closeConfirm(); return; }
-      if (!ev.target.closest(".wh-detail")) closeConfirm();
+      if (ev.target.closest("[data-cfmclose]")) { closeConfirm(); if (typeof o.onCancel === "function") o.onCancel(); return; }
+      if (!ev.target.closest(".wh-detail")) { closeConfirm(); if (typeof o.onCancel === "function") o.onCancel(); }
     });
-    el.addEventListener("keydown", function (ev) { if (ev.key === "Escape") closeConfirm(); });
+    el.addEventListener("keydown", function (ev) { if (ev.key === "Escape") { closeConfirm(); if (typeof o.onCancel === "function") o.onCancel(); } });
     document.body.appendChild(el);
     confirmEl = el;
     const okBtn = el.querySelector("[data-cfmok]");
@@ -5914,54 +5913,345 @@
     itemCardEl = el;
   }
 
-  // ---------- NPC 人生目的系统（⑤）：卡片目的条 + 详情弹层 ----------
-  function npcGoals(m) { return (m && m.goals) || []; }
-  function goalAffordable(state, m, g) {
-    const Npc = (typeof window !== "undefined" && window.NSK.Engine.Npc) || null;
-    if (!Npc) return true;
-    if (g.type === "giveItem") {
-      if (g.target === "credits") return (state.res.credits || 0) >= 500;
-      return (state.res[g.target] || 0) >= 1;
-    }
-    if (g.type === "bindShip") {
-      const S = (typeof window !== "undefined" && window.NSK.Data.Ships.SHIPS) || {};
-      const id = Npc.shipIdAtTier(g.targetTier);
-      const cost = (S[id] || {}).cost || {};
-      for (const k in cost) if ((state.res[k] || 0) < cost[k]) return false;
-      return true;
-    }
-    return true; // visit 自动达成
+  // ---------- NPC 人生志向系统（2026-12-15 重做）：卡片一行按钮 + 共用详情浮层 ----------
+  // 三处台词统一走成员级读取（Data.Names.lineOf 读 m.lineId；缺字段/非法 ID 回退谈吐首句）。
+  function lineText(m) {
+    const N = Data.Names;
+    if (!N) return "";
+    if (N.lineOf) return N.lineOf(m) || "";
+    const p = N.personalityById && N.personalityById(m && m.personalityId);
+    return (p && p.line) || "";
   }
-  // 卡片内紧凑目的条
-  function goalChips(m) {
-    const Npc = (typeof window !== "undefined" && window.NSK.Engine.Npc) || null;
-    if (!Npc) return "";
-    return npcGoals(m).map(g => {
-      return '<span class="goal-chip' + (g.done ? " done" : "") + '" title="' + esc(Npc.goalHint(g)) + '">'
-        + '<span class="g-ic">' + Npc.goalIcon(g) + '</span>'
-        + '<span class="g-lb">' + esc(Npc.goalLabel(g)) + '</span>'
-        + (g.done ? '<span class="g-ck">✓</span>' : '') + '</span>';
-    }).join("");
+  // 三处引号统一：说话加「“”」，纯动作（整句括在括号内，如缄默的「（轻敲两下耳机）」）不加说话引号。
+  function lineSayHtml(m, fallback) {
+    const s = lineText(m) || fallback || "";
+    const t = esc(s);
+    return /^(?:……)?[（(].*[）)]$/.test(s) ? t : '“' + t + '”';
   }
-  // 详情内完整目的行（含操作按钮）
-  function goalDetailRows(m) {
-    const Npc = (typeof window !== "undefined" && window.NSK.Engine.Npc) || null;
+  function goalDoneCount(m) {
+    let n = 0;
+    for (const g of (m && m.goals) || []) if (g && g.done) n++;
+    return n;
+  }
+  function goalDots(n) {
+    let s = "";
+    for (let i = 0; i < 3; i++) s += i < n ? "●" : "○";
+    return s;
+  }
+  function goalXpMult(n) { return n <= 0 ? 1 : (n >= 3 ? 1.3 : (n === 1 ? 1.1 : 1.2)); }
+  // 卡片 / 档案 / 招募卡共用的一行按钮：「人生志向 N/3　●○○」
+  function goalToggleHtml(m, ref, cls) {
+    const n = goalDoneCount(m);
+    return '<button type="button" class="goal-toggle' + (cls ? ' ' + cls : '') + '" data-goal-open="' + esc(ref) + '"'
+      + ' aria-haspopup="dialog" aria-label="人生志向 ' + n + '/3，点击查看详情">'
+      + '<span class="gt-label">人生志向 ' + n + '/3</span>'
+      + '<span class="gt-dots" aria-hidden="true">' + goalDots(n) + '</span></button>';
+  }
+  function goalMemberByRef(ref) {
+    ref = String(ref || "");
+    if (ref.indexOf("m:") === 0) return { m: state.members.find(x => x.id === ref.slice(2)) || null, candidate: false, ref: ref };
+    if (ref.indexOf("c:") === 0) {
+      const R = Engine.Recruit;
+      const rs = R && R.getState ? R.getState(state) : null;
+      const i = parseInt(ref.slice(2), 10);
+      return { m: (rs && rs.candidates && rs.candidates[i]) || null, candidate: true, ref: ref };
+    }
+    return { m: null, candidate: false, ref: ref };
+  }
+  function goalJobNow(m) {
+    if (!m) return "未登记";
+    if (m.destroyed) return "生命信号中断";
+    if (!m.assignment) return "舰基待命";
+    return jobName(m.assignment.type, m.assignment);
+  }
+  function goalPlaceNow(m) {
+    if (!m || !m.assignment || !m.assignment.nodeId) return "舰基待命";
+    const nd = Data.StarMap.nodeById(state.starMap, m.assignment.nodeId);
+    if (!nd) return "未知星系";
+    let out = nd.name || nd.id;
+    if (m.assignment.bodyId && nd.bodies) {
+      const b = nd.bodies.find(x => x.id === m.assignment.bodyId);
+      if (b) out += " · " + b.name;
+    }
+    return out;
+  }
+  // 当前星图是否存在已开放（trialOpen !== false）且 band ≥ need 的星域（区域许可提示用）
+  function openRegionBandAtLeast(need) {
+    const map = state && state.starMap;
+    const T = Data.StarMap && Data.StarMap.SECLEVEL_TABLE;
+    if (!need || !map || !map.regions || !T) return true;
+    for (const r of map.regions) {
+      if (!r || r.trialOpen === false) continue;
+      const t = T[r.secLevel];
+      if (t && t.band >= need) return true;
+    }
+    return false;
+  }
+  // 有效行为 / 岗位 / 地点要求（按 npc.js 目标定义的 behavior 键对齐；键覆盖全部 47 项）
+  const GOAL_BEHAVIOR_META = {
+    gift_credits: { post: "任意（舰基或岗位均可）", place: "任意星系", act: "经赠礼确认，向本人赠予 20,000 星币；确认时重查库存并一次性扣除" },
+    gift_artifact: { post: "任意（舰基或岗位均可）", place: "任意星系", act: "经赠礼确认，赠予 1 件指定普通考古产物（高安可再获取白名单，排除奇珍 / 蓝图 / 任务物品）" },
+    wage_streak: { post: "任意在册状态", place: "任意星系", act: "每个 24 小时薪资周期按时支付或处于免费名额记 1 次；任一期欠薪即清零重计" },
+    visit_distinct: { post: "任意外派岗位", place: "不同星系（需实际抵达，派遣下单不算）", act: "随实际结算抵达未到访过的星系时记入，同一星系只计 1 个" },
+    visit_regions: { post: "任意外派岗位", place: "不同星域（需实际抵达，派遣下单不算）", act: "随实际结算抵达未到访过的星域时记入，同一星域只计 1 个" },
+    skills_lv10: { post: "任意岗位", place: "任意星系", act: "按技能真实成长等级统计（不含临时加成），累计达到 10 级的技能项数" },
+    skills_four30: { post: "任意岗位", place: "任意星系", act: "按技能真实成长等级统计（不含临时加成），累计达到 30 级的技能项数" },
+    skills_six50: { post: "任意岗位", place: "任意星系", act: "按技能真实成长等级统计（不含临时加成），累计达到 50 级的技能项数" },
+    skill_max20: { post: "任意岗位", place: "任意星系", act: "本人最高一项技能的真实成长等级（不含临时加成）" },
+    sortie_destroyer: { post: "外派岗位（采矿 / 考古 / 战斗 / 演训 / 物流）", place: "任意星系（需实际出航）", act: "本人实际驾驶驱逐舰（舰级 ≥2）及以上离港出航；驻舱与派遣下单不算" },
+    arch_success: { post: "考古岗（外派探索）", place: "任意星系", act: "本人考古成功并结算的次数；失败与取消不计" },
+    arch_band3_success: { post: "考古岗（外派探索）", place: "Band 3 及以上星域", regionBand: 3, act: "本人在 Band 3 及以上星域考古成功并结算的次数" },
+    work_hours: { post: "任意在岗岗位", place: "任意星系", act: "本人在岗实际结算的有效工作秒数（同一时段只计一次，派遣下单不算）" },
+    work_00_hours: { post: "任意在岗岗位", place: "00 / 深空星系（band 4）", regionBand: 4, act: "本人在 band 4 星系在岗实际结算的有效工作秒数" },
+    skill_mining: { post: "任意岗位", place: "任意星系", act: "技能「采矿」的真实成长等级（不含临时加成）" },
+    skill_gas: { post: "任意岗位", place: "任意星系", act: "技能「采气」的真实成长等级（不含临时加成）" },
+    skills_mining_gas30: { post: "任意岗位", place: "任意星系", act: "采矿与采气两项技能的真实成长等级均需达到 30 级（按较低一项计）" },
+    mine_lowsec_hours: { post: "采集岗（采矿 / 采气）", place: "低安星系（band 3）", regionBand: 3, act: "本人在低安星系采集岗实际结算的在岗时长" },
+    mine_00_hours: { post: "采集岗（采矿 / 采气）", place: "00 / 深空星系（band 4）", regionBand: 4, act: "本人在 band 4 星系采集岗实际结算的在岗时长" },
+    skill_manufacture: { post: "任意岗位", place: "任意星系", act: "技能「制造」的真实成长等级（不含临时加成）" },
+    skill_refine: { post: "任意岗位", place: "任意星系", act: "技能「精炼」的真实成长等级（不含临时加成）" },
+    ships_built: { post: "船坞（制造 / 总装完成入库）", place: "舰基船坞", act: "本人参与并实际完成入库的造舰艘数；取消、失败与未完工不计" },
+    industry_hours: { post: "工业舱（精炼 / 制造 / 装备 / 增强剂生产工位）", place: "舰基工业舱", act: "本人驻守工业舱生产工位实际结算的工作时长" },
+    skill_archaeology: { post: "任意岗位", place: "任意星系", act: "技能「考古」的真实成长等级（不含临时加成）" },
+    skill_research: { post: "任意岗位", place: "任意星系", act: "技能「科研」的真实成长等级（不含临时加成）" },
+    combat_two40: { post: "任意岗位", place: "任意星系", act: "六项战斗技能中真实成长等级达到 40 级的项数（不含临时加成）" },
+    kills_total: { post: "战斗岗（参战）或指挥塔（指挥官单列）", place: "任意作战星系", act: "本人参与（或作为指挥官指挥）实际结算击毁的海盗舰船艘数" },
+    ds_clear_band2: { post: "战斗岗（死亡空间小队）", place: "Band 2 及以上星域", regionBand: 2, act: "本人参与通关 Band 2 及以上死亡空间的次数；失败 / 撤退不计" },
+    ds_clear_band4: { post: "战斗岗（死亡空间小队）", place: "Band 4 及以上星域", regionBand: 4, act: "本人参与通关 Band 4 及以上死亡空间的次数；失败 / 撤退不计" },
+    battleship_combat: { post: "战斗岗（参战）", place: "任意作战星系", act: "本人驾驶战列舰（舰级 ≥4）及以上参与实际战斗结算" },
+    supercapital_combat: { post: "战斗岗（参战）", place: "任意作战星系", act: "本人驾驶超级旗舰（舰级 ≥6）及以上参与实际战斗结算" },
+    combat_avg_level: { post: "任意岗位", place: "任意星系", act: "六项战斗技能真实成长等级的平均值（不含临时加成）" },
+    cmd_kills: { post: "指挥塔（驻守指挥岗）", place: "任意作战星系", act: "本人驻守指挥塔期间舰队实际结算击毁的海盗艘数（仅指挥官计入，不混入参战者）" },
+    cmd_quests: { post: "指挥塔（驻守指挥岗）", place: "任意星系", act: "本人驻守指挥塔期间势力委托实际结算完成的次数" },
+    cmd_combat_hours: { post: "指挥塔（驻守指挥岗）", place: "任意星系（舰队作战中）", act: "本人驻守指挥塔且舰队在作战时的实际结算时长" },
+    logistics_hours: { post: "泊位物流岗（星际物流）", place: "舰基泊位", act: "本人在星际物流岗实际结算的工作时长" },
+    repairs_done: { post: "泊位维修整备岗", place: "舰基泊位", act: "本人整次完成舰船维修并结算的次数；取消与未修满不计" },
+    train_hours: { post: "演训岗 / 居住舱演训", place: "任意星系", act: "本人演训实际结算的时长" },
+    career_skill80: { post: "任意岗位", place: "任意星系", act: "与本职业相关的技能中，真实成长等级最高的一项达到 80 级（不含临时加成）" },
+  };
+  function goalMetaHtml(m, pr) {
+    if (!pr.def) {
+      return '<div class="gd-meta"><span class="wide"><i>说明</i>旧档已完成目标，原名保留为已完成记录并占据一个完成槽</span></div>';
+    }
+    const meta = GOAL_BEHAVIOR_META[pr.def.behavior] || { post: "任意岗位", place: "任意星系", act: "按实际结算记录累计" };
+    const P = Data.Names.personalityById(m.personalityId) || {};
+    const Tr = Engine.State.Traits;
+    const career = (m.profile && m.profile.role && Tr && Tr.careers && Tr.careers[m.profile.role]) ? Tr.careers[m.profile.role][0] : "";
+    return '<div class="gd-meta">'
+      + '<span class="wide"><i>本人</i>' + esc(m.name) + (career ? ' · ' + esc(career) : '') + (P.name ? ' · 谈吐 ' + esc(P.name) : '') + '</span>'
+      + '<span><i>岗位</i>' + esc(meta.post) + '</span>'
+      + '<span><i>地点</i>' + esc(meta.place) + '</span>'
+      + '<span class="wide"><i>有效行为</i>' + esc(meta.act) + '</span>'
+      + '</div>';
+  }
+  function goalBlockHtml(m, g, isCand) {
+    const Npc = (typeof window !== "undefined" && window.NSK && window.NSK.Engine && window.NSK.Engine.Npc) || null;
     if (!Npc) return "";
-    return npcGoals(m).map((g, i) => {
-      let act;
-      if (g.done) act = '<span class="tag good">已达成</span>';
-      else if (g.type === "visit") act = '<span class="tag">派遣至 ' + esc(g.targetName) + ' 自动达成</span>';
-      else {
-        const can = goalAffordable(state, m, g);
-        const label = g.type === "bindShip" ? "满足舰船目的" : "赠予";
-        act = '<button class="sm' + (can ? "" : " disabled") + '"' + (can ? ' data-act="' + (g.type === "bindShip" ? "goalship" : "goalgive") + ":" + m.id + ":" + i + '"' : " disabled") + '>' + label + '</button>';
+    const pr = Npc.progressOf(m, g);
+    const done = !!(g && g.done);
+    let h = '<div class="gd-goal' + (done ? ' done' : '') + '">'
+      + '<div class="gd-goal-head"><span class="gd-mark">' + (done ? '✓' : '○') + '</span>'
+      + '<span class="gd-cat">' + esc(Npc.catName(pr.cat || (pr.def && pr.def.cat) || '')) + '</span>'
+      + '<b class="gd-title">' + esc(Npc.goalTitle(g)) + '</b></div>';
+    if (pr.parts && pr.parts.length) {
+      h += '<div class="gd-progs">' + pr.parts.map((p, i) => {
+        const pd = p.cur >= p.target;
+        return '<div class="gd-prog' + (pd ? ' ok' : '') + '">' + esc(p.text || p.label || '') + (pd ? ' ✓' : '') + '</div>'
+          + (i < pr.parts.length - 1 ? '<div class="gd-or">或</div>' : '');
+      }).join("") + '</div>';
+    } else {
+      h += '<div class="gd-prog' + (done ? ' ok' : '') + '">' + esc(pr.text || '') + '</div>';
+    }
+    h += goalMetaHtml(m, pr);
+    if (pr.def && pr.def.desc) h += '<div class="gd-desc">' + esc(pr.def.desc) + '</div>';
+    const meta = pr.def ? (GOAL_BEHAVIOR_META[pr.def.behavior] || null) : null;
+    if (meta && meta.regionBand && !openRegionBandAtLeast(meta.regionBand)) {
+      const nm = meta.regionBand >= 4 ? '00 / 深空星系（band 4）' : (meta.regionBand === 3 ? '低安星系（band 3）' : 'Band ' + meta.regionBand + ' 及以上星域');
+      h += '<div class="gd-lock">🔒 许可提示：当前未开放「' + esc(nm) + '」区域，需先在星图解锁对应区域 / 拓荒许可后才能推进。</div>';
+    }
+    if (pr.def && pr.def.gift && !done) {
+      const gi = Npc.giftInfo(state, m, g);
+      const qtyTxt = gi.kind === 'credits' ? '◆ ' + fmt(gi.qty || 0) : esc(gi.name || '') + ' ×' + (gi.qty || 0);
+      const invTxt = gi.kind === 'credits' ? '◆ ' + fmt(gi.inventory || 0) : '×' + (gi.inventory || 0);
+      h += '<div class="gd-gift"><div class="gd-gift-info"><span>赠礼 ' + qtyTxt + ' · 库存 ' + invTxt + '</span>'
+        + (gi.ok ? '' : '<em>' + esc(gi.reason || '库存不足') + '</em>') + '</div>';
+      if (isCand) h += '<span class="gd-note">候选预览 · 签约后可赠予</span>';
+      else if (gi.ok) h += '<button type="button" class="sm primary gd-give" data-gift-goal="' + esc(g.id) + '">赠予</button>';
+      else h += '<button type="button" class="sm gd-give" disabled>赠予</button>';
+      h += '</div>';
+    }
+    h += '</div>';
+    return h;
+  }
+  function goalPopHtml(m, isCand) {
+    const Npc = (typeof window !== "undefined" && window.NSK && window.NSK.Engine && window.NSK.Engine.Npc) || null;
+    if (!Npc) return "";
+    const goals = (m && m.goals) || [];
+    const doneN = goalDoneCount(m);
+    const xp = goalXpMult(doneN);
+    const P = Data.Names.personalityById(m.personalityId) || {};
+    let h = '<header><b id="goal-title">人生志向 ' + doneN + '/3</b>'
+      + '<span class="gd-xp">自身技能经验 ×' + xp.toFixed(2) + '</span>'
+      + '<button type="button" class="gd-close" aria-label="关闭志向详情">×</button></header>'
+      + '<div class="gd-sub"><span>' + esc(m.name) + (P.name ? ' · 谈吐 ' + esc(P.name) : '') + '</span>'
+      + '<small>当前岗位：' + esc(goalJobNow(m)) + ' · 当前地点：' + esc(goalPlaceNow(m)) + '</small>'
+      + (isCand ? '<small class="gd-preview">候选预览 · 不扣费 / 不发奖 / 不推进</small>' : '') + '</div>'
+      + '<div class="gd-goals">' + goals.map(g => goalBlockHtml(m, g, isCand)).join("") + '</div>';
+    const pdef = Npc.potentialDef ? Npc.potentialDef(m) : null;
+    if (pdef) {
+      const unlocked = !!(m.potential && m.potential.unlocked);
+      const active = unlocked && Npc.potentialActive ? Npc.potentialActive(m, state) : false;
+      h += '<div class="gd-pot' + (unlocked ? ' awake' : ' locked') + '">'
+        + '<div class="gd-pot-head"><span class="gd-pot-ic">' + (unlocked ? '✦' : '🔒') + '</span><b>' + esc(pdef.name) + '</b>'
+        + (unlocked
+          ? '<span class="tag good">已觉醒</span>' + (isCand ? '' : '<span class="tag ' + (active ? 'good' : '') + '">' + (active ? '已生效' : '未生效') + '</span>')
+          : '<span class="tag">全部完成后觉醒</span>')
+        + '</div>'
+        + '<div class="gd-pot-desc">' + esc(pdef.desc) + (unlocked ? '' : '（全部完成后永久觉醒，不占普通词条槽）') + '</div>'
+        + (unlocked && !isCand && !active ? '<div class="gd-pot-note">按当前岗位判定为未生效；换到对应岗位后自动生效</div>' : '')
+        + '</div>';
+    }
+    return h;
+  }
+  let goalPopRef = null, goalPopAnchor = null, goalPopPosRaf = 0;
+  function hideGoalDetail() {
+    const pop = document.getElementById("goal-detail");
+    if (pop && pop.matches(":popover-open")) pop.hidePopover();
+  }
+  function positionGoalPop(pop, anchor) {
+    pop.style.left = "8px";
+    pop.style.top = "8px";
+    if (!anchor || !anchor.isConnected || !anchor.getBoundingClientRect) return;
+    const r = anchor.getBoundingClientRect();
+    const w = pop.offsetWidth, h = pop.offsetHeight;
+    const vw = (window.visualViewport && window.visualViewport.width) ? window.visualViewport.width : innerWidth;
+    const vh = (window.visualViewport && window.visualViewport.height) ? window.visualViewport.height : innerHeight;
+    let top = r.bottom + 6;
+    if (top + h > vh - 8) top = r.top - h - 6;
+    top = Math.max(8, Math.min(vh - h - 8, top));
+    const left = Math.max(8, Math.min(vw - w - 8, r.left));
+    pop.style.left = left + "px";
+    pop.style.top = top + "px";
+  }
+  // 手机端地址栏收缩 / 软键盘 / 惯性滚动会频繁触发 resize & scroll：
+  //   旧实现直接 hideGoalDetail()，导致浮窗被浏览器自身的视口抖动误关（2026-12-15 修）。
+  //   现改为仅跟随锚点重定位；关闭只认 × / Esc / 点外部 / 锚点按钮切换。
+  function scheduleGoalPopPosition() {
+    if (goalPopPosRaf) return;
+    const raf = (typeof requestAnimationFrame === "function")
+      ? requestAnimationFrame
+      : function (fn) { return setTimeout(fn, 16); };
+    goalPopPosRaf = raf(function () {
+      goalPopPosRaf = 0;
+      const p = document.getElementById("goal-detail");
+      if (p && p.matches(":popover-open")) positionGoalPop(p, goalPopAnchor);
+    });
+  }
+  function showGoalDetail(ref, anchor) {
+    const Npc = (typeof window !== "undefined" && window.NSK && window.NSK.Engine && window.NSK.Engine.Npc) || null;
+    if (!Npc) return;
+    const got = goalMemberByRef(ref);
+    if (!got.m) return;
+    goalPopRef = got.ref;
+    if (anchor) goalPopAnchor = anchor;
+    let pop = document.getElementById("goal-detail");
+    if (!pop) {
+      pop = document.createElement("div");
+      pop.id = "goal-detail";
+      pop.setAttribute("popover", "manual");
+      pop.setAttribute("role", "dialog");
+      pop.setAttribute("aria-labelledby", "goal-title");
+      document.body.appendChild(pop);
+      // 内层点击：关闭键 / 赠礼按钮（阻止冒泡到外层弹层，避免误触外层动作）
+      pop.addEventListener("click", function (ev) {
+        ev.stopPropagation();
+        if (ev.target.closest(".gd-close")) { hideGoalDetail(); return; }
+        const gb = ev.target.closest("[data-gift-goal]");
+        if (gb) startGiftFlow(gb.getAttribute("data-gift-goal"));
+      });
+      // Esc 先关内层，不连带关闭外层档案 / 招募弹层
+      document.addEventListener("keydown", function (ev) {
+        if (ev.key === "Escape" && pop.matches(":popover-open")) {
+          ev.preventDefault(); ev.stopPropagation(); hideGoalDetail();
+        }
+      }, true);
+      // 点外部：只关内层并吞掉这次点击，不连带关闭外层弹层或丢列表滚动位置
+      document.addEventListener("click", function (ev) {
+        if (!pop.matches(":popover-open")) return;
+        if (pop.contains(ev.target)) return;
+        if (ev.target && ev.target.closest && ev.target.closest(".goal-toggle")) return;
+        ev.preventDefault(); ev.stopPropagation();
+        hideGoalDetail();
+      }, true);
+      window.addEventListener("resize", function () { if (pop.matches(":popover-open")) scheduleGoalPopPosition(); }, { passive: true });
+      if (window.visualViewport && window.visualViewport.addEventListener) {
+        window.visualViewport.addEventListener("resize", function () { if (pop.matches(":popover-open")) scheduleGoalPopPosition(); }, { passive: true });
       }
-      return '<div class="goal-row' + (g.done ? " done" : "") + '">'
-        + '<span class="g-ic">' + Npc.goalIcon(g) + '</span>'
-        + '<div class="g-body"><div class="g-lb">' + esc(Npc.goalLabel(g)) + '</div>'
-        + '<div class="g-hint">' + esc(Npc.goalHint(g)) + '</div></div>'
-        + act + '</div>';
-    }).join("");
+      document.addEventListener("scroll", function (ev) {
+        if (!pop.matches(":popover-open")) return;
+        if (ev.target && ev.target.nodeType && pop.contains(ev.target)) return;
+        scheduleGoalPopPosition();               // scroll 不再关闭浮窗（仅重定位），避免手机误关
+      }, true);
+    }
+    pop.innerHTML = goalPopHtml(got.m, got.candidate);
+    if (!pop.matches(":popover-open")) pop.showPopover();
+    positionGoalPop(pop, anchor || goalPopAnchor);
+  }
+  function goalArchiveInner(m) {
+    const n = goalDoneCount(m);
+    const xp = (m && m.mods && typeof m.mods.goalXp === "number") ? m.mods.goalXp : goalXpMult(n);
+    return '<div class="npc-section-head"><span>人生志向</span><small>PERSONAL DIRECTIVES 已达成 ' + n + '/3 · <b>技能经验 ×' + Number(xp).toFixed(2) + '</b></small></div>'
+      + '<div class="gd-archive-row">' + goalToggleHtml(m, "m:" + m.id, "lg") + '</div>';
+  }
+  function syncGoalViews(m) {
+    if (!m) return;
+    if (npcDetailEl) {
+      const sec = npcDetailEl.querySelector(".npc-goals-section");
+      if (sec) {
+        sec.innerHTML = goalArchiveInner(m);
+        const btn = sec.querySelector(".goal-toggle");
+        if (btn && goalPopRef === "m:" + m.id) goalPopAnchor = btn;
+      }
+    }
+  }
+  function startGiftFlow(goalId) {
+    const Npc = (typeof window !== "undefined" && window.NSK && window.NSK.Engine && window.NSK.Engine.Npc) || null;
+    if (!Npc || !goalPopRef) return;
+    const got = goalMemberByRef(goalPopRef);
+    const m = got.m;
+    if (!m || got.candidate) return;
+    const g = (m.goals || []).find(x => x && x.id === goalId);
+    if (!g) return;
+    if (g.done) { toast("该志向已达成"); showGoalDetail(goalPopRef, goalPopAnchor); return; }
+    const gi = Npc.giftInfo(state, m, g);
+    if (!gi.ok) { toast(gi.reason || "库存不足"); showGoalDetail(goalPopRef, goalPopAnchor); return; }
+    const qtyTxt = gi.kind === "credits" ? "◆ " + fmt(gi.qty || 0) : gi.name + " ×" + (gi.qty || 0);
+    const invTxt = gi.kind === "credits" ? "◆ " + fmt(gi.inventory || 0) : gi.name + " ×" + (gi.inventory || 0);
+    // 确认框是普通遮罩（z-index 9999），原生 popover 位于 top layer 会盖住它 ⇒ 先收起内层，关闭后恢复。
+    hideGoalDetail();
+    const refNow = goalPopRef, anchorNow = goalPopAnchor;
+    confirmBox({
+      kicker: "CONFIRM GIFT / 赠礼确认",
+      title: "向 " + m.name + " 赠予「" + gi.name + "」？",
+      lines: [
+        "志向目标：" + Npc.goalTitle(g) + "（" + Npc.catName(g.cat || "") + "）",
+        "赠予内容：" + qtyTxt,
+        "当前库存：" + invTxt,
+        "确认时重查库存并一次性扣除；取消、重复点击或库存不足均不会扣除。",
+      ],
+      okText: "确认赠予",
+      onOk: function () {
+        const r = Npc.completeGift(state, m, goalId);
+        if (!r.ok) { toast(r.err || "赠予失败"); }
+        else {
+          toast("已赠予 " + gi.name + " · 人生志向达成");
+          try { if (Persistence) Persistence.save(state); else Core.save(state); } catch (e) { /* 落档失败不影响已完成的赠礼 */ }
+          syncGoalViews(m);
+        }
+        showGoalDetail(refNow, goalPopAnchor);
+      },
+      onCancel: function () { showGoalDetail(refNow, anchorNow); },
+    });
   }
   let npcDetailEl = null;
   let pendingFireId = null;   // 解雇二次确认：待确认解雇的成员 id（null=无）
@@ -6114,8 +6404,6 @@
     const statusClass = m.destroyed ? "bad" : m.assignment ? "good" : "idle";
     const hpMax = Data.Ships.maxHpOf(m, state);
     const bs = m.backstory || {};
-    const goalXp = (m.mods && m.mods.goalXp) || 1;
-    const doneN = (m.goals || []).filter(g => g.done).length;
     // 里程碑（称号/勋章）：已得 + 未达成一览
     const NpcMod = (typeof window !== "undefined" && window.NSK.Engine.Npc) || null;
     const allMs = (NpcMod && NpcMod.MILESTONES) || [];
@@ -6164,7 +6452,7 @@
       + '<section class="npc-record">'
       + '<div class="npc-record-kicker">军团成员 · 个人履历 <span>FILE NO. ' + esc(memberCode.slice(-8)) + '</span></div>'
       + '<div class="npc-name-line"><div><h2>' + esc(m.name) + '</h2><p>' + esc(bs.childhood ? bs.childhood.title : "身份来源未登记") + ' <span>/</span> ' + esc(shipName) + '</p></div><span class="npc-status ' + statusClass + '">' + esc(statusLabel) + '</span></div>'
-      + '<blockquote class="npc-quote">“' + esc(pers.line) + '”</blockquote>'
+      + '<blockquote class="npc-quote">' + lineSayHtml(m) + '</blockquote>'
       + traitPanel(m)
       + '<div class="npc-facts">'
       + '<div class="npc-fact"><span>谈吐风格</span><b>' + esc(pers.name) + '</b></div>'
@@ -6190,8 +6478,7 @@
       + memberRepairStatusLine(m)
       + '</section>'
       + '</div>'
-      + '<section class="npc-panel-section npc-goals-section"><div class="npc-section-head"><span>人生目的</span><small>PERSONAL DIRECTIVES 已达成 ' + doneN + '/3 · <b>全经验 ×' + goalXp.toFixed(3) + '</b></small></div>'
-      + '<div class="goal-list">' + goalDetailRows(m) + '</div></section>'
+      + '<section class="npc-panel-section npc-goals-section">' + goalArchiveInner(m) + '</section>'
       + '<section class="npc-panel-section npc-ms-section"><div class="npc-section-head"><span>里程碑</span><small>MILESTONES <b>' + earnedIds.length + " / " + allMs.length + '</b></small></div>'
       + '<div class="ms-list">' + (msRows || '<div class="dim">暂无里程碑定义。</div>') + '</div></section>'
       + '<div class="npc-acts">'
@@ -6282,12 +6569,13 @@
       + '<div class="rc-record">'
       + '<div class="rc-filehead"><span>PERSONNEL FILE</span><b>NO. ' + String(index + 1).padStart(2, "0") + '</b></div>'
       + '<div class="rc-name-line"><b class="rc-name">' + esc(m.name) + '</b><span class="rc-origin">' + esc(m.origin || "未登记") + '</span></div>'
-      + '<div class="rc-quote">“' + esc(pers.line) + '”</div>'
+      + '<div class="rc-quote">' + lineSayHtml(m) + '</div>'
       + '<div class="rc-facts">'
       + '<div class="rc-fact"><span>谈吐风格</span><b>' + esc(pers.name) + '</b></div>'
       + '<div class="rc-fact"><span>绑定舰船</span><b>' + esc(shipName) + (shipClass ? ' · ' + esc(shipClass) : '') + '</b></div>'
       + '<div class="rc-fact wide"><span>势力倾向</span><b>' + esc(affinityText) + '</b></div>'
       + '</div>'
+      + '<div class="rc-goal-line">' + goalToggleHtml(m, "c:" + index) + '</div>'
       + '</div></div>'
       + traitPanel(m,true)
       + '<div class="rc-story">'
@@ -7319,18 +7607,6 @@
       if (!r.ok) toast(r.err || "派遣失败");
       else if (!r.success) toast("派遣失败 · 委托已失效 · " + Engine.Faction.cooldownText(r.cooldownMs) + " 后补单");
     }
-    else if (cmd === "goalgive") {
-      const m = state.members.find(x => x.id === a);
-      const gi = parseInt(b, 10);
-      if (m && m.goals && m.goals[gi]) window.NSK.Engine.Npc.completeGiveItem(state, m, m.goals[gi]);
-      openNpcDetail(a); // 刷新弹层（反映已达成）
-    }
-    else if (cmd === "goalship") {
-      const m = state.members.find(x => x.id === a);
-      const gi = parseInt(b, 10);
-      if (m && m.goals && m.goals[gi]) window.NSK.Engine.Npc.completeBindShip(state, m, m.goals[gi]);
-      openNpcDetail(a);
-    }
     else if (cmd === "evopt") {
       // 待决事件选项：uid + 选项下标
       const N = (typeof window !== "undefined" && window.NSK.Narrative) || null;
@@ -7533,6 +7809,16 @@
       // 嵌在里面的 ⓘ 若走 closest("[data-act]") 会命中父卡片，误触发选卡而不是弹浮层。
       const trait=e.target.closest(".trait-name");
       if(trait){showTraitDetail(trait);return;}
+      // 人生志向按钮：先于 [data-act] 判定，避免误触成员卡档案 / 招募卡动作
+      const goalBtn=e.target.closest(".goal-toggle");
+      if(goalBtn){
+        e.preventDefault();
+        const ref=goalBtn.getAttribute("data-goal-open");
+        const gpop=document.getElementById("goal-detail");
+        if(gpop && gpop.matches(":popover-open") && goalPopRef===ref) hideGoalDetail();
+        else showGoalDetail(ref, goalBtn);
+        return;
+      }
       const info = e.target.closest(".hover-info-btn");
       if (info) { showPop(info); return; }
       // 掉落预览的物资链接（照 1 代 .drop-row[data-drop-id] → openItemDetailModal）：

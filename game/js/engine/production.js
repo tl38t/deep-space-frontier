@@ -280,7 +280,7 @@
     return true;
   }
   function cancelSmelt(state,index,now) { return cancelJob(state,"smelt",index,now); }
-  function runLines(state,key,now,run) {
+  function runLines(state,key,now,run,onWork) {
     const q=state.base.industry[key+"Queue"];
     if (!q?.length) return [];
     const list=lines(state,key), log=[], removed=new Set();
@@ -290,6 +290,11 @@
       const before=local.slice();
       for (const it of local) {
         if (it.pausedAt != null) { it.startedAt+=Math.max(0,now-it.pausedAt); delete it.pausedAt; }
+      }
+      // local 是本次结算临时队列。只向实际驻舱人报告作业区间，不写入存档。
+      const worker = onWork && Base.stationedAt(state,e.slotId);
+      if (worker && worker.assignment.slotType === family(key)) {
+        local.reportWork = (start,end) => onWork(worker,start,end);
       }
       log.push(...run(local,e.slotId));
       for (const it of before) if (!local.includes(it)) removed.add(it);
@@ -610,9 +615,9 @@
 
   // 结算某队列（推进批次）。powerMult：电网棕化系数（§1.5 运行时降速，正常为 1）；
   //   boosterMult：增强剂整舱加速倍率（>=1，production 已在等效耗时中除以它）。返回产出日志 [{out, qty}]
-  function processQueue(state, queueType, now, powerMult, previewItem, local, slotId) {
+  function processQueue(state, queueType, now, powerMult, previewItem, local, slotId, onWork) {
     if (previewItem) slotId = units(state,queueType).find(e=>e.moduleId===previewItem.unitId)?.slotId;
-    if (!local && !previewItem) return runLines(state,queueType,now,(q,id)=>processQueue(state,queueType,now,powerMult,null,q,id));
+    if (!local && !previewItem) return runLines(state,queueType,now,(q,id)=>processQueue(state,queueType,now,powerMult,null,q,id),onWork);
     const pm = (powerMult && powerMult > 0) ? powerMult : 1;
     const M = _Mastery();
     const mm = (M && M.industryTimeMult) ? M.industryTimeMult(state) : 1;     // 精通点·工业调度（耗时乘区）
@@ -744,6 +749,7 @@
       if (it.done >= it.repeat) { cursor = now; continue; }
       // 停摆结算：先把「本项作业区间内被停摆覆盖的时间」剪进 startedAt（幂等，剪完再判进度）。
       applyStallOf(state, queueType, it, now);
+      const workStart = it.startedAt;
       while (guard < MAX_BATCHES) {
         const d = effDur(it);                        // 等效单批耗时（同一项在同一帧内恒定）
         const elapsed = (now - it.startedAt) / 1000; // 真实流逝（秒）；停摆已剪进 startedAt，这里不再二次扣
@@ -902,6 +908,7 @@
         it.in = nextIn;   // 快照跟着走：取消/展示读到的都是真实扣过的那一份
         guard += 1;
       }
+      q.reportWork?.(workStart, keep ? now : finishedAt);
       if (keep) {
         // 队首本帧没跑完 → 后续项都还排队，保持原样（不结算、不改 startedAt）。
         alive.push(it);
@@ -1007,8 +1014,8 @@
   }
 
   // 结算舱段队列：并行槽位、逐项复利式推进，与造船共享制造乘区（电网 / 增强剂 / 精通 / 特化格已烘入 dur）。
-  function processModuleQueue(state, now, q, slotId) {
-    if (!q) return runLines(state,"module",now,(items,id)=>processModuleQueue(state,now,items,id));
+  function processModuleQueue(state, now, q, slotId, onWork) {
+    if (!q) return runLines(state,"module",now,(items,id)=>processModuleQueue(state,now,items,id),onWork);
     const pm = (Base && Base.powerMult) ? Base.powerMult(state) : 1;
     const M = _Mastery();
     const mm = (M && M.industryTimeMult) ? M.industryTimeMult(state) : 1;
@@ -1027,6 +1034,7 @@
       // 1 代主树补完·工程统筹：build 科研乘子缩短舰基模块建设耗时。
     const buildFm = (Tech && Tech.buildSpeedFactor) ? Tech.buildSpeedFactor(state) : 1;
     const effDur = it.dur / pm * mm * buildFm * techManu;
+      const workStart = it.startedAt;
       let finishedAt = it.startedAt;
       let bad = false;   // 异形项（模块类型已删）→ 本帧丢弃，避免永远卡在队首重试
       while (guard < MAX_BATCHES) {
@@ -1065,7 +1073,9 @@
         }
         guard += 1;
       }
-      if (it.done < (it.repeat || 1) && !bad) {
+      const pending = it.done < (it.repeat || 1) && !bad;
+      q.reportWork?.(workStart, pending ? now : finishedAt);
+      if (pending) {
         alive.push(it);
         for (let j = qi + 1; j < q.length; j++) alive.push(q[j]);
         break;   // 顺序队列：队首未完工，后面排队项本帧不推进
@@ -1261,8 +1271,8 @@
   }
 
   // 结算造船队列：完成一艘 → 推入 state.ships（{id, shipId, name, status, nodeId}），并记 counters.builtShips。
-  function processBuildQueue(state, now, q, slotId) {
-    if (!q) return runLines(state,"build",now,(items,id)=>processBuildQueue(state,now,items,id));
+  function processBuildQueue(state, now, q, slotId, onWork) {
+    if (!q) return runLines(state,"build",now,(items,id)=>processBuildQueue(state,now,items,id),onWork);
     const pm = (Base && Base.powerMult) ? Base.powerMult(state) : 1;
     const B = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Booster : null;
     const bm = (B && B.getEffectState) ? B.getEffectState(state).shipSpeedMultiplier : 1; // 造船复用舰船工程增强剂
@@ -1291,6 +1301,7 @@
       const it = q[0];
       it.startedAt = cursor;   // 队首起表 = 上一艘完工时刻（首艘保持其原 startedAt）
       const elapsed = (now - it.startedAt) / 1000;
+      q.reportWork?.(cursor, Math.min(now, cursor + effDur(it) * 1000));
       if (elapsed < effDur(it)) break;
       const ship = Data.Ships.shipById(it.shipId);
       if (ship) {
@@ -1329,6 +1340,9 @@
             const xpAmt = (Sx.recipeBatchXp ? Sx.recipeBatchXp(state, "build", it) : (ship.buildTime || it.dur || 0) * 0.35)
               * (EM && EM.xpMultOfMember ? EM.xpMultOfMember(state, w.member, w.skill) : 1);
             Sx.grantBatchXp(state, w.member, w.skill, xpAmt);
+            // 人生志向（2026-12-15）：参与造舰按实际完成入库的艘数归属驻坞者
+            const NpcB = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Npc : null;
+            if (NpcB && NpcB.recordShipBuilt) NpcB.recordShipBuilt(state, w.member);
           }
         }
       }
@@ -1387,8 +1401,8 @@
   }
 
   // 结算强化队列：到点掷骰（确定性 rng，在线/离线一致），成功升级并放大 HP、给 manufacture 经验；失败等级不变（料已扣）。
-  function processEnhanceQueue(state, now, q, slotId) {
-    if (!q) return runLines(state,"enhance",now,(items,id)=>processEnhanceQueue(state,now,items,id));
+  function processEnhanceQueue(state, now, q, slotId, onWork) {
+    if (!q) return runLines(state,"enhance",now,(items,id)=>processEnhanceQueue(state,now,items,id),onWork);
     const pm = (Base && Base.powerMult) ? Base.powerMult(state) : 1;
     const B = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Booster : null;
     const bm = (B && B.getEffectState) ? B.getEffectState(state).shipSpeedMultiplier : 1;
@@ -1407,6 +1421,7 @@
       const it = q[qi];
       if (qi > 0) it.startedAt = cursor;   // 排队项此刻才起表
       let keep = true;
+      const workStart = it.startedAt;
       let finishedAt = it.startedAt;
       // 旧档幽灵项兼容：已完成 → 丢弃（见 processQueue 同名守卫）
       if (it.done >= it.repeat) { cursor = Math.max(cursor, now); continue; }
@@ -1474,6 +1489,7 @@
         if (!canAfford(state.res, nextCost)) { keep = false; break; }
         spend(state.res, nextCost);
       }
+      q.reportWork?.(workStart, keep ? now : finishedAt);
       if (keep) {
         alive.push(it);
         for (let j = qi + 1; j < q.length; j++) alive.push(q[j]);
@@ -1545,8 +1561,8 @@
   }
 
   // 结算：种子由 rngSeed + startedAt + done 派生，在线/离线同源；成功才升级，失败料已扣。
-  function processEquipEnhanceQueue(state, now, q, slotId) {
-    if (!q) return runLines(state,"equipEnhance",now,(items,id)=>processEquipEnhanceQueue(state,now,items,id));
+  function processEquipEnhanceQueue(state, now, q, slotId, onWork) {
+    if (!q) return runLines(state,"equipEnhance",now,(items,id)=>processEquipEnhanceQueue(state,now,items,id),onWork);
     const pm = (Base && Base.powerMult) ? Base.powerMult(state) : 1;
     const B = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Booster : null;
     const bm = (B && B.getEffectState) ? B.getEffectState(state).shipSpeedMultiplier : 1;
@@ -1565,6 +1581,7 @@
       const it = q[qi];
       if (qi > 0) it.startedAt = cursor;   // 排队项此刻才起表
       let keep = true;
+      const workStart = it.startedAt;
       let finishedAt = it.startedAt;
       // 旧档幽灵项兼容：已完成 → 丢弃（见 processQueue 同名守卫）
       if (it.done >= it.repeat) { cursor = Math.max(cursor, now); continue; }
@@ -1602,6 +1619,7 @@
         if (!nextCost || !canAfford(state.res, nextCost.res) || !equipDonorOk(state, nextCost)) { keep = false; break; }
         spendEquipCost(state, nextCost);
       }
+      q.reportWork?.(workStart, keep ? now : finishedAt);
       if (keep) {
         alive.push(it);
         for (let j = qi + 1; j < q.length; j++) alive.push(q[j]);
@@ -1732,7 +1750,7 @@
   }
 
   // 只折算本段经过的工作时间，保留已经完成的进度。
-  function processWithFuel(state, now, seconds) {
+  function processWithFuel(state, now, seconds, onWork) {
     if (!Base || !Base.maintenance || !(seconds > 0)) return processAll(state, now);
     const ind = state.base.industry, log = [];
     const rate = Base.maintenance(state).hourly / 3600000;
@@ -1769,24 +1787,30 @@
       }
       if (fuel > 0) Base.setFuel(state, end >= dryAt ? 0 : fuel - rate * (end - cursor));
       else delayHeads(cursor, end, 1 - speed);
-      log.push(...processAll(state, end));
+      // 断油时队首被推迟，按该段实际速度把虚拟完工时间换回真实在岗时间。
+      const report = onWork && ((member, start, finish) => {
+        const from = Math.max(cursor, end - (end - start) / speed);
+        const to = Math.min(end, end - (end - finish) / speed);
+        if (to > from) onWork(member, from, to);
+      });
+      log.push(...processAll(state, end, report));
       cursor = end;
     }
     return log;
   }
 
-  function processAll(state, now) {
+  function processAll(state, now, onWork) {
     const pm = (Base && Base.powerMult) ? Base.powerMult(state) : 1;
     const all = [];
-    all.push(...processQueue(state, "smelt", now, pm));
-    all.push(...processQueue(state, "manufacture", now, pm));
-    all.push(...processQueue(state, "equip", now, pm));
-    all.push(...processQueue(state, "invent", now, pm));
-    all.push(...processQueue(state, "booster", now, pm));
-    all.push(...processBuildQueue(state, now));
-    all.push(...processModuleQueue(state, now));
-    all.push(...processEnhanceQueue(state, now));
-    all.push(...processEquipEnhanceQueue(state, now));
+    all.push(...processQueue(state, "smelt", now, pm, null, null, null, onWork));
+    all.push(...processQueue(state, "manufacture", now, pm, null, null, null, onWork));
+    all.push(...processQueue(state, "equip", now, pm, null, null, null, onWork));
+    all.push(...processQueue(state, "invent", now, pm, null, null, null, onWork));
+    all.push(...processQueue(state, "booster", now, pm, null, null, null, onWork));
+    all.push(...processBuildQueue(state, now, null, null, onWork));
+    all.push(...processModuleQueue(state, now, null, null, onWork));
+    all.push(...processEnhanceQueue(state, now, null, null, onWork));
+    all.push(...processEquipEnhanceQueue(state, now, null, null, onWork));
     return all;
   }
 

@@ -28,7 +28,10 @@
   // v10（2026-11-28，STATE_VERSION 11）：装备实例化。成员 fitted 从裸 itemId 字符串
   //     升级为实例 uid（eq_<N>），实例本体存独立顶层字段 state.equipInstances。
   //     旧档 fitted 逐件幂等迁移（affixes 空）， wardrobe 计数库存不变 ⇒ 可平移，不重开。
-  const STATE_VERSION = 11;
+  // v11（2026-12-15，STATE_VERSION 12）：NPC 人生志向 / 觉醒潜能 / 固定台词。
+  //     成员新增 m.goals（固定 3 项新格式）/ m.potential / m.lineId / m.goalStats；
+  //     旧 goals 已完成项保留为 legacy 记录占前 N 槽，未完成槽按新规则补齐；可平移不重开。
+  const STATE_VERSION = 12;
 
   // 本地存档 NSK2：轻量混淆 + 完整性摘要。仅用于阻止误改/随手改，不等同于服务端防作弊签名。
   // 与 EVE 的 DSI2 同算法，前缀 / 掩码解耦为本作字面。无 NSK2 前缀的旧明文档走 JSON.parse 兼容。
@@ -461,11 +464,35 @@
         m.factionAffinity = (cd && cd.factionAffinity) || null;
         m.affinity = (cd && cd.affinity) || { repMult: 1, creditMult: 1, urgentSuccess: 0 };
       }
-      // 人生目的系统（⑤）：老档补全 goals + 重算 goalXp（确定性，按 member id 派生）
+      // 人生志向 / 潜能 / 台词（2026-12-15，STATE_VERSION 12）：成员循环后统一迁移
+      //   （见下方 Npc.migrateRoster + Names.ensureLines）
+    }
+    // 旧档职业/词条迁移必须先于人生志向与潜能生成（2026-12-15 修复）：
+    //   缺 profile 的旧成员若先跑 migrateRoster，会以默认采集职业抽潜能/职业理想；
+    //   先补/校正 profile（migrateProfiles），再用确定的职业生成志向与潜能。
+    {
+      const Traits = (typeof window !== "undefined" && window.NSK && window.NSK.Engine && window.NSK.Engine.State)
+        ? window.NSK.Engine.State.Traits : null;
+      if (Traits && Traits.migrateProfiles) Traits.migrateProfiles(s);
+    }
+    // 固定台词补分配：旧成员/候选按谈吐分组、稳定 ID 顺序一次分配（幂等，已有合法 lineId 保留）
+    {
+      const Names = (typeof window !== "undefined" && window.NSK && window.NSK.Data) ? window.NSK.Data.Names : null;
+      if (Names && Names.ensureLines) {
+        const all = (Array.isArray(s.members) ? s.members : []).slice();
+        if (s.recruit && Array.isArray(s.recruit.candidates)) for (const c of s.recruit.candidates) all.push(c);
+        Names.ensureLines(all);
+      }
+    }
+    // 旧档志向迁移（幂等）：0/1/2/3 项保留 → 未完成槽补齐；缺潜能/台词补齐；3/3 直接觉醒；
+    //   立即认可可靠状态（技能等级等），累计类统计从迁移后起算；读档两次一致（不重抽）。
+    {
       const Npc = (typeof window !== "undefined" && window.NSK && window.NSK.Engine && window.NSK.Engine.Npc) || null;
-      if (Npc) {
-        if (m.goals === undefined) m.goals = Npc.rollGoalsFor(m.id);
-        if (m.mods) Npc.recomputeGoalXp(m);
+      if (Npc && Npc.migrateRoster) Npc.migrateRoster(s);
+      else if (Npc) {
+        for (const m of (Array.isArray(s.members) ? s.members : [])) {
+          if (m && m.mods && Npc.recomputeGoalXp) Npc.recomputeGoalXp(m);
+        }
       }
     }
     // 装备实例迁移（2026-11-28，STATE_VERSION 11）：成员 fitted 裸 itemId → 实例 uid。
@@ -811,7 +838,6 @@
     const ma = Math.floor(Number(PR.autoenhCfg.maxAttempts) || 0);
     PR.autoenhCfg.maxAttempts = (isFinite(ma) && ma > 0) ? ma : 0;
 
-    globalThis.window?.NSK?.Engine?.State?.Traits?.migrateProfiles(s);
     return s;
   }
 

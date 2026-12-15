@@ -62,6 +62,38 @@ function runAll(){
     const fresh = Npc.rollGoalsFor('probe_member_'+Date.now());
     ok('新成员目的无 per-goal reward', fresh.every(function(g){ return g.reward===undefined; }),
        fresh.map(function(g){ return g.reward; }));
+
+    // —— 2026-12-15 志向/潜能/台词新结构 ——
+    ok('成员志向为固定 ID 新格式 3 项', m.goals.every(function(g){ return g && typeof g.id==='string' && ['wish','ideal','aspiration','legacy'].indexOf(g.cat)>=0; }),
+       m.goals.map(function(g){ return g.id; }));
+    ok('成员带觉醒潜能位（id 合法）', !!(m.potential && m.potential.id && Npc.POTENTIAL_BY_ID[m.potential.id]), m.potential);
+    ok('成员带 goalStats 统计与 lineId 台词', !!(m.goalStats && typeof m.goalStats.workSec==='number' && m.lineId));
+    const Names2 = NSK.Data.Names;
+    ok('lineOf 返回非空固定台词', !!(Names2 && Names2.lineOf && Names2.lineOf(m)), Names2 ? Names2.lineOf(m) : 'no-names');
+    ok('recomputeGoalXp 3/3 解锁潜能', m.potential.unlocked === true, m.potential);
+    const probeCtx = { personalityId: 'stoic', role: 'mine', traits: [], passion: {}, skills: {} };
+    const gA = Npc.rollGoalsFor('selftest_goal_probe', probeCtx);
+    const gB = Npc.rollGoalsFor('selftest_goal_probe', probeCtx);
+    ok('rollGoalsFor 确定性（同 ID 两次完全一致）', JSON.stringify(gA) === JSON.stringify(gB));
+    ok('rollGoalsFor 3 项目标类别 wish/ideal/aspiration 且无 reward',
+       gA.length===3 && gA[0].cat==='wish' && gA[1].cat==='ideal' && gA[2].cat==='aspiration' && gA.every(function(g){ return g.reward===undefined; }));
+    // 旧档 1 项已完成迁移：保留为 legacy 占首槽 + 补齐 2 项 + 幂等
+    const legM = JSON.parse(JSON.stringify(m));
+    delete legM.goalStats; delete legM.lineId; delete legM.potential; legM.milestones=[];
+    Object.keys(legM.skills).forEach(function(k){ legM.skills[k]=0; });
+    legM.goals = [{type:'visit',target:'region_1',targetName:'星域一',done:true},{type:'bindShip',targetTier:2,done:false},{type:'giveItem',target:'credits',done:false}];
+    const fakeSt = { reports: [] };
+    Npc.migrateMember(fakeSt, legM); Npc.recomputeGoalXp(legM);
+    const legSnap = JSON.stringify(legM.goals);
+    Npc.migrateMember(fakeSt, legM);
+    ok('旧档 1 项迁移：legacy 占首槽 + 新格式补齐 + 二次不漂移',
+       legM.goals.length===3 && legM.goals[0].cat==='legacy' && legM.goals[0].done===true &&
+       legM.goals.slice(1).every(function(g){ return !!Npc.GOAL_BY_ID[g.id]; }) && JSON.stringify(legM.goals)===legSnap,
+       legM.goals.map(function(g){ return g.id; }));
+    // 同批台词去重
+    const lineUsed = [], lineBatch = [];
+    for (let i=0;i<8;i++){ const x={ id:'selftest_line_'+i, personalityId:'stoic' }; Names2.assignLineFor(x, lineUsed); lineUsed.push(x.lineId); lineBatch.push(x.lineId); }
+    ok('同批 8 人同谈吐台词互不重复', new Set(lineBatch).size===8, lineBatch);
   } catch(e){
     fail++; lines.push('ERR '+(e&&e.stack? e.stack : e));
   }

@@ -63,6 +63,8 @@ B.normalize(old);assert.equal(old.base.modules.installed.length,9);
 console.log("PASS 11 hulls, 10 stores, gates, special slots, layout restore, migration");
 
 const sample=create(), m=sample.members[0];
+// 隔离随机人物三防词条，避免对已取整的数值二次取整。
+m.mods.hp=0;
 const normalHp=D.maxHpOf(m,sample), normalFuel=B.maintenance(sample).hourly;
 const normalResearch=Engine.Tech.researchSpeedMult(sample);
 sample.base.hullId="hull_blood_oath";

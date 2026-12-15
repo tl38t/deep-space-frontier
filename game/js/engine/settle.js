@@ -465,6 +465,146 @@
     return base * goal * bXp * rigXp;
   }
 
+  // ============================================================
+  // 志向门槛分段（2026-12-15 修复，离线跨门槛 parity）
+  //   单次大 dt 结算若整段使用旧 goalXp，会让「门槛之后」的产出仍按旧倍率算；
+  //   分成两次结算（或在线逐 tick）时门槛完成后会换新倍率。故按「当前连续推进的统计/技能
+  //   何时首次触达未完成目标门槛」求下一个切片点，切片内用当前倍率，切片尾 refreshGoals
+  //   刷新 goalXp，后续切片自然拿到新倍率。只求下一门槛、不遍历全部进度，保持 O(1) 量级。
+  // ============================================================
+  const TIME_STAT_SPEC = {
+    work_hours: { stat: "workSec" },
+    work_00_hours: { stat: "workByStratum", idx: 4 },
+    mine_lowsec_hours: { stat: "mineByStratum", idx: 3 },
+    mine_00_hours: { stat: "mineByStratum", idx: 4 },
+    industry_hours: { stat: "industrySec" },
+    train_hours: { stat: "trainSec" },
+    logistics_hours: { stat: "logisticsSec" },
+    cmd_combat_hours: { stat: "cmdCombatSec" },
+  };
+  function _skillXpAtLevel(lv) {
+    if (lv <= 1) return 0;
+    return Math.ceil(1000 * (Math.pow(1.1, lv - 1) - 1));
+  }
+  function _continuousSkillProgress(state, m, node, a) {
+    if (!m || !a) return null;
+    const E = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine : null;
+    const BaseM = E && E.Base;
+    const ME = E && E.ModuleEvolution;
+    if (a.type === "train") {
+      const sk = (a.trainSkill && m.skills && m.skills[a.trainSkill] !== undefined) ? a.trainSkill : "combatLaser";
+      const rate = XP_RATE.train * passionMult(m, sk) * xpMultOf(state, m, sk);
+      return rate > 0 ? { key: sk, rate: rate } : null;
+    }
+    if (a.type === "logistics") {
+      const sk = "piloting";
+      const rate = XP_RATE.piloting * passionMult(m, sk) * xpMultOf(state, m, sk);
+      return rate > 0 ? { key: sk, rate: rate } : null;
+    }
+    if (a.type === "mine" && node) {
+      const body = (Dispatch && Dispatch.bodyById) ? Dispatch.bodyById(state.starMap, a.nodeId, a.bodyId) : null;
+      const ab = (body && body.abundance) ? body.abundance : (node.abundance || {});
+      const ore = (a.oreId && ab[a.oreId] > 0) ? a.oreId : (Object.keys(ab).sort((x, y) => ab[y] - ab[x])[0] || Object.keys(ab)[0]);
+      if (!ore) return null;
+      const isGas = !!(Data && Data.Resources && Data.Resources.GAS && Data.Resources.GAS[ore]);
+      const key = isGas ? "gas" : "mining";
+      const rate = miningXpRate(node, isGas) * passionMult(m, key) * xpMultOf(state, m, key);
+      return rate > 0 ? { key: key, rate: rate } : null;
+    }
+    if (a.type === "station") {
+      if (a.slotType === "dock") {
+        const sk = (a.duty === "logistics") ? "piloting" : "manufacture";
+        const meDockXp = (ME && ME.dockJobXpMult) ? ME.dockJobXpMult(state) : 1;
+        const rate = XP_RATE[sk] * passionMult(m, sk) * xpMultOf(state, m, sk) * meDockXp;
+        return rate > 0 ? { key: sk, rate: rate } : null;
+      }
+      if (a.slotType === "habitat" && a.trainSkill && a.trainSkill !== "train" && m.skills && m.skills[a.trainSkill] !== undefined) {
+        const sk = a.trainSkill;
+        const comboXp = (BaseM && BaseM.comboXpMult) ? BaseM.comboXpMult(state) : 1;
+        const meXp = (ME && ME.xpMultOfMember) ? ME.xpMultOfMember(state, m, sk) : 1;
+        const meHabXp = (ME && ME.habitatXpMult) ? ME.habitatXpMult(state) : 1;
+        const boost = (BaseM && BaseM.boost) ? BaseM.boost(state, "habitat", a.slotId) : 1;
+        const rate = XP_RATE.train * passionMult(m, sk) * xpMultOf(state, m, sk) * comboXp * meXp * meHabXp
+          * (1 + (m.mods?.train || 0) + (m.mods?.work || 0)) * (boost || 1);
+        return rate > 0 ? { key: sk, rate: rate } : null;
+      }
+    }
+    return null;
+  }
+  function nextGoalCut(state, m, node, pdt, nowEnd) {
+    if (!(pdt > 0) || !m) return pdt;
+    const N = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Npc : Npc;
+    if (!N || !N.goalSatisfied || !N.GOAL_BY_ID) return pdt;
+    const goals = (Array.isArray(m.goals) ? m.goals : []).filter(g => g && !g.done);
+    if (!goals.length) return pdt;
+    // 基线已满足的目标（由本 tick 前序系统完成）不制造 0 时长切片，留待切片尾 refreshGoals 结算
+    const pending = [];
+    for (const g of goals) {
+      let sat = false;
+      try { sat = !!N.goalSatisfied(m, g); } catch (e) { sat = false; }
+      if (!sat) pending.push(g);
+    }
+    if (!pending.length) return pdt;
+    let cut = pdt;
+    const stats = m.goalStats || {};
+    let wp = null;
+    try { if (N.workProfile) wp = N.workProfile(state, m, node, nowEnd); } catch (e) { wp = null; }
+    if (wp && wp.worked) {
+      const kind = wp.kind;
+      const stratum = Number(wp.stratum) || 0;
+      const increments = (spec) => {
+        if (spec.stat === "workSec") return true;
+        if (spec.stat === "workByStratum") return stratum >= 1 && stratum <= 4;
+        if (spec.stat === "mineByStratum") return kind === "mine" && stratum >= 1 && stratum <= 4;
+        if (spec.stat === "trainSec") return kind === "train";
+        if (spec.stat === "logisticsSec") return kind === "logistics";
+        if (spec.stat === "industrySec") return kind === "industry";
+        if (spec.stat === "cmdCombatSec") return kind === "command";
+        return false;
+      };
+      for (const g of pending) {
+        const def = N.GOAL_BY_ID[g.id];
+        if (!def) continue;
+        const spec = TIME_STAT_SPEC[def.behavior];
+        if (!spec || !increments(spec)) continue;
+        const cur = (spec.stat === "workByStratum" || spec.stat === "mineByStratum")
+          ? Number(stats[spec.stat] && stats[spec.stat][spec.idx]) || 0
+          : Number(stats[spec.stat]) || 0;
+        const need = (Number(def.target) || 0) - cur;
+        if (need > 0) {
+          const eta = Math.max(1e-6, need);      // 统计按 1 秒/秒 推进
+          if (eta < cut) cut = eta;
+        }
+      }
+    }
+    // 连续技能经验（演训 / 泊位双岗 / 演训舱 / 采矿）：找到下一档技能等级门槛是否会让目标达成
+    let sp = null;
+    try { sp = _continuousSkillProgress(state, m, node, m.assignment); } catch (e) { sp = null; }
+    if (sp && sp.rate > 0 && m.skills) {
+      const key = sp.key;
+      const oldXp = Number(m.skills[key]) || 0;
+      const curLv = levelOf(oldXp);
+      try {
+        for (let lv = curLv + 1; lv <= 80; lv++) {
+          const needXp = _skillXpAtLevel(lv);
+          if (!(needXp > oldXp)) continue;
+          const eta = Math.max(1e-6, (needXp - oldXp) / sp.rate);
+          if (eta >= cut) break;
+          m.skills[key] = needXp + 1e-6;
+          let hit = false;
+          for (const g of pending) {
+            try { if (N.goalSatisfied(m, g)) { hit = true; break; } } catch (e) { /* 忽略单项判定异常 */ }
+          }
+          if (hit) { cut = eta; break; }
+        }
+      } finally {
+        m.skills[key] = oldXp;
+      }
+    }
+    if (!(cut > 0)) return pdt;
+    return cut > pdt ? pdt : cut;
+  }
+
   // rng 解耦：种子只依赖存档 rngSeed + 语义盐 + 单调计数器，与 now/调用频率无关 → 在线离线 parity。
   // （旧实现用 rngSeed^now 且多语义源共用一个 rng 实例，导致在线/离线随机序列分歧、事件触发不一致）
   function deriveRng(state, salt, counter) {
@@ -743,12 +883,14 @@
     for (const m of (state.members || [])) {
       if (!m || m.destroyed || !m.hp) continue;
       const cap = Ships.maxHpOf(m, state);   // 含 rig 谐振容量（1 代 priority50 乘区）
+      // 潜能解锁带来的上限增量不算「免费回血」：满血层只补到扣除潜能增量后的目标
+      const capped = (Npc && Npc.noFillCap) ? Npc.noFillCap(m, state, cap) : cap;
       const base = Ships.maxHp(m.shipId, Ships.enhLevelOf ? Ships.enhLevelOf(state, m) : 0);   // 不含技能容量的旧上限 = 满血判据
       for (const k of ["shield", "armor", "structure"]) {
         const c = cap[k] || 0;
         const b = base[k] || 0;
         if (!(c > 0)) continue;
-        if (m.hp[k] >= b - 1e-6) m.hp[k] = c;   // 满血层 → 跟随新上限
+        if (m.hp[k] >= b - 1e-6) m.hp[k] = (capped && capped[k] > 0) ? capped[k] : c;   // 满血层 → 跟随新上限
         else if (m.hp[k] > c) m.hp[k] = c;      // 技能被削/换小船 → 夹回上限
       }
     }
@@ -856,7 +998,13 @@
 
     // 舰基自动修复（§14）：受损成员回港后排队修复，每 tick 推进
     const Repair = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Repair : null;
-    if (Repair) Repair.tick(state, dt);
+    const tickStart = now - dt * 1000;
+    const stationWork = Npc?.stationWorkLog?.(state, tickStart, now);
+    const baseJobs = globalThis.window?.NSK?.Engine?.Base;
+    const mechanic = baseJobs?.dockDutyOf?.(state,"maintain");
+    if (Repair) Repair.tick(state, dt, mechanic && stationWork
+      ? seconds => stationWork.add(mechanic,tickStart,tickStart + seconds * 1000)
+      : null);
 
     // 增强剂计时（忠实 1 代逐瓶模型）：按当前在岗活动消耗对应槽位，工业四槽常驻运行。
     const Booster = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Booster : null;
@@ -938,6 +1086,7 @@
           // ★ 战斗技能经验：1 代副本战斗和普通战斗是同一条循环（combat.js 同一段 tick 经验），
           //   此前这里直接 continue，导致「刷副本完全不涨战斗技能」。现与据点共用 grantCombatSkillXp。
           grantCombatSkillXp(state, dr, memberById, dr.band || (dsSite && dsSite.band) || 1, dsLayers, adMult, dr.difficulty ? dr.difficulty.xp : 1, nid);
+          if (Npc && Npc.recordCombatResult) Npc.recordCombatResult(state, dr, dr.band || (dsSite && dsSite.band) || 1, nid, memberById);
           continue;
         }
         const focus = (state.combatFocus === nid);
@@ -1055,6 +1204,7 @@
         // 战斗经验：与死亡空间共用 grantCombatSkillXp（1 代副本战斗与普通战斗是同一条经验循环）
         // ★ 12-04：精英难度经验烈度透传（普通档 r.difficulty=null ⇒ ×1）
         grantCombatSkillXp(state, r, memberById, r.band, hitLayers, adMult, r.difficulty ? r.difficulty.xp : 1, nid);
+        if (Npc && Npc.recordCombatResult) Npc.recordCombatResult(state, r, r.band || 1, nid, memberById);
         // 战报每 tick 刷新（含波内进度，供 UI 画编队血条）；只写标量，不拼字符串、不建数组
         const b = state.battles[nid] || (state.battles[nid] = { waves: 0, credits: 0, rep: 0, lastTs: 0 });
         b.waves += r.waves;
@@ -1123,7 +1273,13 @@
     // 0.5) 科技研究推进（单线队列，绝对时间戳 endsAt，离线同样完成）
     const Tech = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Tech : null;
     if (Tech) {
+      const researchStart = state.tech?.active?.startedAt;
       const done = Tech.advance(state, now);
+      if (researchStart != null && stationWork) {
+        // 连续排队的科技从上一项完工时接续；工时抵扣不会增加实际在岗时间。
+        const finish = state.tech.active ? now : (done?.chained?.at(-1) || done)?.endedAt;
+        stationWork.add(baseJobs?.stationedOfType?.(state,"invent"), researchStart, finish);
+      }
       if (done && done.cycle) {
         // 循环研究：无上限，报「某线到 Lv.N」，不带编制那一行（与编制无关）
         pushReport(state, "循环研究完成 · " + done.def.name + " Lv." + done.level,
@@ -1145,12 +1301,34 @@
 
     // 2) 成员连续产出 + 经验 + 事件
     let eventBudget = MAX_EVENTS_PER_SETTLE;
+    const __dtBaseNow = now - dt * 1000;
     for (let mi = 0; mi < state.members.length; mi++) {
       const m = state.members[mi];
       if (m.destroyed || !m.assignment) continue;
-      const a = m.assignment;
-      const node = Data.StarMap.nodeById(state.starMap, a.nodeId);
-      // 物流效率（独立乘区）：远程派遣（采矿/行星开发）产出 × 此系数
+      // 2026-12-15 离线跨志向门槛：按下一门槛切片结算（每片与原「一次小段结算」同式），
+      //   切片尾 refreshGoals 刷新 goalXp，后续切片即自动获得新档奖励；无门槛时仍为单切片，行为不变。
+      let __elapsed = 0, __sliceGuard = 0;
+      while (__elapsed < dt && __sliceGuard++ < 128 && m.assignment && !m.destroyed) {
+        const __rem = dt - __elapsed;
+        if (!(__rem > 1e-12)) break;
+        const __a0 = m.assignment;
+        const __node = Data.StarMap.nodeById(state.starMap, __a0.nodeId);
+        const __endNow = __dtBaseNow + (__elapsed + __rem) * 1000;
+        let __cut = __rem;
+        try {
+          const c = nextGoalCut(state, m, __node, __rem, __endNow);
+          if (c > 0 && c < __cut) __cut = c;
+        } catch (e) { __cut = __rem; }
+        if (!(__cut > 1e-9)) __cut = __rem;
+        const __segNow = __dtBaseNow + (__elapsed + __cut) * 1000;
+        {
+          let dt = __cut;
+          let now = __segNow;
+          const a = m.assignment;
+          const node = __node;
+          // 人生志向归属（2026-12-15）：按实际在岗结算计工作秒 / 星域安等档 / 到访（不是下单即算）
+          if (Npc && Npc.observeTick) Npc.observeTick(state, m, dt, node, now);
+          // 物流效率（独立乘区）：远程派遣（采矿/行星开发）产出 × 此系数
       const effLogi = Logistics ? Logistics.jobEfficiency(state, a.nodeId) : 1;
       if (a.type === "mine" && node) {
         // 优先用星系内天体（belt）的 abundance 取矿；无 bodyId（旧档）回退节点 abundance
@@ -1359,11 +1537,14 @@
                   * (Arch && Arch.archExpMult ? Arch.archExpMult(state) : 1);
                 // 植入体·考古成功掉落（2026-11-29，1 代 `archaeology:success` 事件监听 4 枚）：
                 // 每个成功周期掷一次，确定性种子（archCounter 派生），在线逐周期 / 离线逐周期同核。
+                let cosmicId = null;
                 if (ImplantsRef && ImplantsRef.missingOfSource && ImplantsRef.missingOfSource(state, "archaeology").length > 0) {
                   state.archImpCounter = (state.archImpCounter || 0) + 1;
-                  ImplantsRef.rollDrop(state, "archaeology", ImplantsRef.DROP_ARCH_PER_SUCCESS,
+                  cosmicId = ImplantsRef.rollDrop(state, "archaeology", ImplantsRef.DROP_ARCH_PER_SUCCESS,
                     deriveRng(state, 0x4152, state.archImpCounter));
                 }
+                // 人生志向归属（2026-12-15）：本次成功次数 / Band≥3 / 奇珍发现归本人
+                if (Npc && Npc.recordArchResult) Npc.recordArchResult(state, m, band, cosmicId);
               }
               pushReport(state, "考古 · " + Data.Archaeology.profileById(focus).name, res.lines);
               // ★ 1 代考古干扰锁站（archaeology.js:310-317 / tick.js:602-603）：失败但舰未毁 ⇒ 锁站
@@ -1481,11 +1662,17 @@
       }
 
       // 行为里程碑检查（仅对在岗成员；幂等，已得不再发）
+      if (Npc && Npc.refreshGoals) Npc.refreshGoals(state, m);
       if (Npc && Npc.checkMilestones) Npc.checkMilestones(state, m);
+        }
+        __elapsed += __cut;
+        if (__elapsed > dt - 1e-9) __elapsed = dt;
+      }
     }
 
     // 3) 工业批次
-    const batchLog = Production.processWithFuel(state, now, dt);
+    const batchLog = Production.processWithFuel(state, now, dt, stationWork?.add);
+    stationWork?.commit();
     produced.push(...batchLog);
     // 精通点：完成 1 批工业/总装 +1（离散发点，非 tick；MAN 批次数已由 MAX_BATCHES 限流）
     if (batchLog.length && M && M.award) M.award(state, batchLog.length, "industry");
@@ -1499,6 +1686,10 @@
 
     // 4) 势力刷新（rng 内部派生，见 faction.js）
     Faction.refreshFactions(state, now);
+
+    // 人生志向自动完成（2026-12-15，含未在岗成员；3/3 觉醒潜能在 refreshHpCaps 之前生效，
+    //   上限增量由 noFillCap 排除 ⇒ 三防变化不免费回血）
+    if (Npc && Npc.refreshAll) Npc.refreshAll(state);
 
     // 防御技能容量刷新（放在经验发放之后：本 tick 涨的 defense 等级立刻体现在上限上）
     refreshHpCaps(state);
@@ -1610,7 +1801,7 @@
 
   return {
     settle, moveBase, levelOf, skillBonus, skillLvOf, skillBonusOf, skillBuffLv, xpForLevel, XP_RATE, BASE_MINE, LV_THRESHOLD, MAX_OFFLINE_SECONDS,
-    defenseCapBonus, DEFENSE_CAP_PER_LEVEL,
+    defenseCapBonus, DEFENSE_CAP_PER_LEVEL, nextGoalCut,
     // ★ 12-06 导出：三防写回成员的唯一咽喉（探针要能对账「舰队合计 === 引擎 hpAfter」）
     applyCombatDamage, noteCombatEndReason,
     // ★ 12-06 导出：弹药扣减唯一咽喉（探针要对账「res 扣量 === 账本 ammoUsed」「T1 不被 syncMirror 吞」）

@@ -46,8 +46,9 @@
     //   · 全员固定「启程级」rookie_corvette（不掷 星矛 分支），舰队实体只发 2 艘，第 3 人待配船。
     const members = [];
     const usedNames = [];  // 起始 3 人也走名册去重（同名同姓在同一个军团里太假）
+    const usedLines = [];  // 台词池去重（2026-12-15）：同批/在役同谈吐不重复用句
     for (let i = 0; i < START_MEMBERS; i++) {
-      members.push(makeMember(Data, rng, "node_0", usedNames, null, START_HULL_SHIP));
+      members.push(makeMember(Data, rng, "node_0", usedNames, null, START_HULL_SHIP, usedLines));
     }
 
     // 势力任务板（每势力 1 个初始任务）
@@ -64,7 +65,8 @@
 
     // 注意：这里先建对象再返回，因为「蓝图授予」需要拿到半成品 state 引用（1 代 ownedBlueprints）
     const st = {
-      version: 8,
+      // 2026-12-15（STATE_VERSION 12）：人生志向 / 觉醒潜能 / 固定台词（成员级新字段）
+      version: 12,
       createdAt: now,
       lastSeen: now,
       rngSeed: (Math.random() * 4294967296) >>> 0,
@@ -462,6 +464,12 @@
     for(const id of [...p.main,...p.nature,p.diplomacy]){
       for(const [k,v] of Object.entries(defs[id]?.effects||{})) effects[k]=(effects[k]||0)+v;
     }
+    // 觉醒潜能（2026-12-15）：与普通词条同类合并（幂等重算；潜能只存 m.potential，不进 profile，
+    //   否则 migrateProfiles 会把它判成非法词条而重抽）。作用域由读取点天然限定（岗位/驻舱键）。
+    let pot = null;
+    const _Npc = globalThis.window?.NSK?.Engine?.Npc;
+    if (m.potential && m.potential.unlocked && _Npc && _Npc.potentialDef) pot = _Npc.potentialDef(m);
+    if (pot && pot.effects) for (const [k,v] of Object.entries(pot.effects)) effects[k]=(effects[k]||0)+v;
     const xpMult={};
     for(const key of SKILL_KEYS) if(!combatKeys.includes(key)) xpMult[key]=1+(effects.civilXp||0);
     m.profile=p;
@@ -556,7 +564,7 @@
     return parts;
   }
   const Traits={traitContext,traitDisplay,quality,careers,defs,combatKeys,rollProfile,applyProfile,migrateProfiles,commander,commandStats};
-  function makeMember(Data, rng, nodeId, usedNames, state, fixedShipId) {
+  function makeMember(Data, rng, nodeId, usedNames, state, fixedShipId, usedLines) {
     // 先随机性别（用户 12-01 拍板）：名字池（Data.Names 的 *F）与立绘（v1/reveal=女，v2/v4=男）都据此挑选。
     const gender = rng() < 0.5 ? "female" : "male";
     const pid = Data.Names.PERSONALITIES[Math.floor(rng() * Data.Names.PERSONALITIES.length)].id;
@@ -574,7 +582,7 @@
     // 词条一次性初始经验加值（startXp，生成时撒入，不进 mods）
     clampSkills(skills, passion);
     const Npc = (typeof window !== "undefined" && window.NSK && window.NSK.Engine && window.NSK.Engine.Npc) || null;
-    const goals = Npc ? Npc.rollGoals(rng) : [];
+    if (Npc) Npc.rollGoals(rng);   // 兼容旧消耗量：占位 4 次 rng（后续 shipId/name/id 序列不变），结果丢弃
     // 初始舰船：多数启程级，约 1/3 星矛级（绑定舰船 → hp 上限来自舰船）
     // 替换 7 抽象桩为具名舰后，默认落到 rookie_corvette(启程级)/raylight(雷光级 T1 驱逐)
     const shipId = fixedShipId || (rng() < 0.34 ? "raylight" : "rifter");
@@ -616,9 +624,32 @@
       milestones: [],                              // 行为里程碑（称号/勋章 id 列表，见 Engine.Npc.MILESTONES）
       repUntil: 0,
       memoryTags: [],
-      goals: goals,                                // 人生目的（设计草案 ⑤）：[{type,target,targetName,targetTier,reward,done}]
+      goals: [],                                   // 人生志向（2026-12-15）：固定 3 项 [{id,cat,name,done,item?}]，见 Engine.Npc
     };
     applyProfile(member,profile);
+    // 2026-12-15：志向 / 潜能 / 固定台词按成员 ID 独立稳定序列生成（不消耗外部 rng）
+    if (Npc) {
+      member.goals = Npc.rollGoalsFor(member.id, {
+        personalityId: pid, role: profile.role,
+        traits: [...profile.main, ...profile.nature, ...(profile.diplomacy ? [profile.diplomacy] : [])],
+        passion: passion,
+        forcePassion: bs.childhood && bs.childhood.forcePassion ? bs.childhood.forcePassion : null,
+        skills: skills,
+      });
+      member.potential = Npc.rollPotentialFor(member.id, profile.role);
+      Npc.ensureStats(member);
+      Npc.recomputeGoalXp(member);
+    }
+    const Names = Data.Names;
+    if (Names && Names.assignLineFor) {
+      let usedL = Array.isArray(usedLines) ? usedLines : [];
+      if (!Array.isArray(usedLines) && state) {
+        for (const x of state.members || []) if (x && x.lineId) usedL.push(x.lineId);
+        if (state.recruit && Array.isArray(state.recruit.candidates)) for (const x of state.recruit.candidates) if (x && x.lineId) usedL.push(x.lineId);
+      }
+      const lid = Names.assignLineFor(member, usedL);
+      if (lid) usedL.push(lid);
+    }
     member.hp=Data.Ships.maxHpOf(member,state);
     return member;
   }

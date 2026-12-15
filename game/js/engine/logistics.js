@@ -65,7 +65,9 @@
     if (!w) return 0;
     const S = E && E.Settle;
     const lv = (S && S.skillLvOf) ? S.skillLvOf(state, w, "piloting") : skillLvOf(w, "piloting");
-    return Math.min(compCapOf(state), COMP_PER_LEVEL * lv + (w.mods?.logistics||0));
+    // 2026-12-15 单位统一：词条/潜能均以**小数**存（词条 0.05 = +5 个百分点、潜能 0.03 = +3pp），
+    //   这里 ×100 换算成百分点（此前漏乘让 +5pp 词条只值 0.05pp ⇒ 存量实际收益按说明值恢复，见交付偏离项）。
+    return Math.min(compCapOf(state), COMP_PER_LEVEL * lv + (w.mods?.logistics || 0) * 100);
   }
 
   // 兼容旧调用点：补偿已不需要按 dt 累积，这里只清残留值。

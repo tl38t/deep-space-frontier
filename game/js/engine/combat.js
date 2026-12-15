@@ -4150,6 +4150,8 @@
     // ★ 12-12 回填的两条 1 代通道（导出以便探针逐通道验掉率与 band 门禁）
     licenseDropOf, morphAlloyDropOf, cosmicCoreDropOf, queueCoreDropOf,
     sanshaBlueprintDrops,   // ★ 12-04 导出以便探针逐通道验证精英掉率倍率
+    // ★ 12-15 导出：击杀账本唯一写入口（死亡空间折叠/逐波也走 mergeKill/mergeKills）
+    mergeKill, mergeKills,
     combatDropPreview,   // ★ 2026-12-04 掉落预览（只读纯函数，照 1 代 getCombatDropPreview）
     // ★ 2026-11-27 P0 波次系统
     MAX_WAVE, WAVE_GUARD, ensureWavePlan, advanceWavePointer, planForWave, waveSecFrom, remainingWaveSec, expectedRound, effIncomingOf,

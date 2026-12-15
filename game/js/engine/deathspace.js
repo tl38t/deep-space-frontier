@@ -361,6 +361,9 @@
     const Pirates = _D() && _D().Pirates;
     if (!Combat || !Pirates || !Combat.waveOutcomeOfFleet) return null;
     let sec = 0, net = 0, ammo = { laser: 0, missile: 0, cannon: 0 };
+    // 2026-12-15 人生志向（海盗克星/舰队统帅）：折叠段补期望击坠账本（与逐波 mergeKill 同形，
+    //   在线逐波与离线折叠的 kills 口径一致；byType 供货柜/赏金按模板取值）。
+    const kills = { normal: 0, elite: 0, boss: 0, byType: {} };
     // ★ 12-06：三层失血（分层修理后 net 是三层之和，但写回成员要按层，故单独累计）
     const loss = { shield: 0, armor: 0, structure: 0 };
     // ★ 12-06：一本的维修燃料 / 维修秒数（三层合计）。两者都只在「真的在修」时累加。
@@ -379,6 +382,12 @@
       if (!o || !(o.sec > 0)) return null;
       sec += o.sec;
       net += o.net;
+      // 打穿该波 ⇒ 本波编队全灭：按敌舰模板 key 记入期望击坠（唯一出口 Combat.mergeKill）
+      for (const s of (fleet.ships || [])) {
+        if (!s) continue;
+        const kd = s.kind === "boss" ? "boss" : (s.kind === "elite" ? "elite" : "normal");
+        if (Combat.mergeKill) Combat.mergeKill(kills, s.type || null, kd, 1);
+      }
       if (o.loss) { loss.shield += o.loss.shield; loss.armor += o.loss.armor; loss.structure += o.loss.structure; }
       for (const pu of (o.perUnit || [])) {
         if (!pu || pu.id == null) continue;
@@ -394,7 +403,7 @@
         ammo[ty] += (P.ammoRate[ty] || 0) * o.sec;
       }
     }
-    return { sec: sec, net: net, ammo: ammo, waves: site.waves.length, loss: loss, repFuel: repFuel, repSec: repSec, unitLoss: unitLoss };
+    return { sec: sec, net: net, ammo: ammo, waves: site.waves.length, loss: loss, repFuel: repFuel, repSec: repSec, unitLoss: unitLoss, kills: kills };
   }
 
   // 我方满血池（每本之间回血 → 每本独立预算，不受上一本承伤影响）
@@ -480,7 +489,8 @@
         for (const idx of r.killed) {
           const s = r.fleet.ships[idx];
           const k = s && s.kind === "boss" ? "boss" : (s && s.kind === "elite" ? "elite" : "normal");
-          acc.kills[k]++;
+          if (Combat.mergeKill) Combat.mergeKill(acc.kills, s && s.type ? s.type : null, k, 1);
+          else acc.kills[k]++;
           segKills[k]++;
         }
         const pd = rollProbeDrops(state, site, segKills, Math.random);
@@ -708,6 +718,8 @@
     }
     acc.dsClears = k;
     acc.rep += ((site.waveLp || 1) * site.waves.length + (site.clearLpBonus || 0)) * k;
+    // 2026-12-15：折叠 k 本的期望击坠并入同一本账（与逐波路径的 acc.kills 同口径）
+    if (Combat.mergeKills && book.kills) Combat.mergeKills(acc.kills, book.kills, k);
     acc.dsSpent = k;
     state.res[site.ticket] = ticketCount(state, site.ticket) - k;   // 扣 k 把（已含保留阈值约束）
     state.dsClears[site.id] = (state.dsClears[site.id] || 0) + k;

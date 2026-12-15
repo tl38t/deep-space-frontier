@@ -537,6 +537,11 @@
     // 精通点：完成一次势力任务 +2（离散发点，非 tick）
     const M = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Mastery : null;
     if (M && M.award) M.award(state, 2, "quest");
+    // 人生志向（2026-12-15）：「指挥期间完成势力委托」归属驻守指挥塔者
+    const NpcQ = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Npc : null;
+    const TraitsQ = globalThis.window?.NSK?.Engine?.State?.Traits;
+    const cmdQ = TraitsQ && TraitsQ.commander ? TraitsQ.commander(state) : null;
+    if (NpcQ && NpcQ.recordQuest && cmdQ) NpcQ.recordQuest(state, cmdQ);
     return { rep, credits, lp };
   }
 

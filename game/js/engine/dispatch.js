@@ -150,12 +150,8 @@
         if (Tm) Tm.record(state, "combatDispatch", 1);
         if (m.achievementRecovery === "ready") { globalThis.window?.NSK?.Engine?.Achievements?.mark(state,"J06"); delete m.achievementRecovery; }
       }
-      // 人生目的系统（⑤）：派遣到目标星域节点即达成 visit 目的
-      const Npc = (typeof window !== "undefined" && window.NSK && window.NSK.Engine && window.NSK.Engine.Npc) || null;
-      if (Npc && nodeId && state.starMap) {
-        const node = Data.StarMap ? Data.StarMap.nodeById(state.starMap, nodeId) : null;
-        if (node) Npc.noteVisit(m, node);
-      }
+      // 2026-12-15：到访记录改为「实际在岗结算」时记（Settle 主循环 → Npc.observeTick），
+      //   派遣下单不算抵达（避免「派出去还没干活就达成到访/星域见闻」）。
       return { ok: true, member: m };
     }
     return { ok: false, err: "未知工作类型" };
