@@ -240,7 +240,7 @@
   const MISSION_SKILL_TARGET = Object.freeze({ D: 30, C: 50, B: 70, A: 90, S: 120 });
   function missionSkillTarget(difficulty) { return MISSION_SKILL_TARGET[difficulty] || MISSION_SKILL_TARGET.D; }
 
-  function missionSuccessChance(member, quest) {
+  function missionSuccessChance(member, quest, state) {
     if (!member || !quest) return 0;
     const skillLv = skillLevelOf(member.skills && member.skills[quest.skill] || 0);
     const S = Data && Data.Ships ? Data.Ships : null;
@@ -252,6 +252,7 @@
     let chance = 0.30 + 0.70 * skillLv / targetLv;
     chance += (legacyTier - 1) * 0.07; // 舰级加成
     if (member.factionAffinity === quest.factionId && member.affinity) chance += (member.affinity.urgentSuccess || 0); // 出身对该势力突发任务加值
+    chance += commanderMods(state).urgent || 0;
     return Math.max(0.05, Math.min(1, chance));
   }
 
@@ -506,14 +507,27 @@
       lostProgress: lostProgress, cooldownMs: missionCdMs(state) };
   }
 
-  function grantAndRefresh(state, f, quest, repMult, creditMult) {
+  function commanderMods(state) {return globalThis.window?.NSK?.Engine?.State?.Traits?.commander(state)?.mods || {};}
+  function quoteReward(state,quest,repMult,creditMult) {
+    const mods=commanderMods(state);
     // 外交线（2026-12-04）：声望 / 星币两条真实乘区，和成员亲和（repMult/creditMult）连乘。
     //   两个访问器缺省 1，旧调用点行为不变。
     const Th = techApi();
     const dipRep = (Th && Th.dipRepMult) ? Th.dipRepMult(state) : 1;
     const dipCred = (Th && Th.dipCreditMult) ? Th.dipCreditMult(state) : 1;
-    const rep = Math.max(1, Math.round(quest.reward.rep * repMult * dipRep));
-    const credits = Math.max(0, Math.round(quest.reward.credits * creditMult * dipCred));
+    const rep = Math.max(1, Math.round(quest.reward.rep * (repMult+(mods.rep||0)) * dipRep));
+    const credits = Math.max(0, Math.round(quest.reward.credits * (creditMult+(mods.credits||0)+(globalThis.window?.NSK?.Data?.Ships?.hullBonus?.(state,"questCredits") || 0)) * dipCred));
+    const lp = Math.round(rep * (globalThis.window?.NSK?.Data?.Ships?.hullBonus?.(state,"questLp") || 0));
+    return {rep,credits,lp};
+  }
+  function previewReward(state,factionId,q,m) {
+    if(!m && q.mode!=="dispatch") m=bestAffinityMember(state,factionId);
+    const a=m?.factionAffinity===factionId?m.affinity:null;
+    return quoteReward(state,q,a?.repMult||1,a?.creditMult||1);
+  }
+  function grantAndRefresh(state,f,quest,repMult,creditMult) {
+    const {rep,credits,lp}=quoteReward(state,quest,repMult,creditMult);
+    if(lp) state.res.lp=(state.res.lp||0)+lp;
     f.rep = factionRep(f) + rep;
     state.res.credits += credits;
     state.counters.delivered = (state.counters.delivered || 0) + 1;
@@ -523,7 +537,7 @@
     // 精通点：完成一次势力任务 +2（离散发点，非 tick）
     const M = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Mastery : null;
     if (M && M.award) M.award(state, 2, "quest");
-    return { rep: rep, credits: credits };
+    return { rep, credits, lp };
   }
 
   // 交付「提交类」任务（囤够物品→缴纳）。memberId 可省：省略时自动取该势力最高亲和成员享受加成。
@@ -560,7 +574,7 @@
     if (!memberId) return { ok: false, err: "需指定执行团员" };
     const m = state.members.find(x => x.id === memberId);
     if (!m || m.destroyed) return { ok: false, err: "团员不存在/已阵亡" };
-    const chance = missionSuccessChance(m, q);
+    const chance = missionSuccessChance(m, q, state);
     // 单次确定性掷骰（种子含 rngSeed + questId + memberId，**不掺真实时间**）。
     //   ⚠️ 原来这里有 `^ Date.now()`，导致同一个任务同一个人点两次结果不同 ——
     //   那就没法做「接单时算好、离线到点揭晓」，而且失败可以无限重掷。去掉后结果可复现。
@@ -659,7 +673,7 @@
   }
 
   return {
-    deliverQuest, attemptMission, missionSuccessChance, missionSkillTarget, refreshFactions,
+    previewReward, deliverQuest, attemptMission, missionSuccessChance, missionSkillTarget, refreshFactions,
     findFaction, cooldownLeft, cooldownText, factionRep, boardCap, applyKillRep,
     missionCdMs,
     ensureQuestRefresh, questRefreshUsed, questRefreshRemaining, rerollFaction, rerollPreview,

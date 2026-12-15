@@ -141,7 +141,7 @@
     const ImpM = (typeof window !== "undefined" && window.NSK && window.NSK.Engine && window.NSK.Engine.Implants) || null;
     if (ImpM) { const sp = ImpM.bonuses(state).archaeology.speed; if (sp > 0) period /= sp; }
     if (Logistics) period /= Math.max(ARCH_HOP_FLOOR, Logistics.jobEfficiency(state, nodeId));
-    return period;
+    return period / (1 + Data.Ships.hullBonus(state,"arch")) / (1+(m.mods?.arch||0)+(m.mods?.work||0));
   }
 
   // 战斗经验对回 1 代：按「齐射」发（1 代每齐射普通武器 +2 / defense +1，combat.js 真值）。
@@ -201,7 +201,8 @@
     const xpTech = Tech ? Tech.combatExpMult(state) : 1;
     // 2026-12-14 v6：指挥塔通用效果 —— 全队战斗经验 ×1.2（装了任意 2 级指挥塔即生效）
     const _MEc = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.ModuleEvolution : null;
-    const xpME = (_MEc && _MEc.teamCombatXpMult) ? _MEc.teamCombatXpMult(state) : 1;
+    const traits=globalThis.window?.NSK?.Engine?.State?.Traits, commander=traits?.commander(state);
+    const xpME = ((_MEc && _MEc.teamCombatXpMult) ? _MEc.teamCombatXpMult(state) : 1)*(1+(commander?traits.commandStats(state).xp:0));
     const inten = combatIntensity(band);
     const volleys = ledger.fightSec / Combat.ROUND_SEC;   // 1 代 1 齐射 = ROUND_SEC 秒
     // 电容管理经验锚（1 代 combat.js:1771 `volleyFuel × 0.3`）：volleyFuel 已含电容折扣 capMult。
@@ -218,6 +219,9 @@
       repairSec = ledger.repSec;
     }
     const repairRounds = repairSec / Combat.ROUND_SEC;
+    // 每支实际作战的小队按战斗时长计一次，六项各获单项武器基础经验的 10%。
+    if(commander && ledger.combatants.length) for(const key of traits.combatKeys)
+      giveXp(commander,key,COMBAT_VOLLEY_XP*.1*volleys*inten*xpAd*xpTech*eliteXp*xpME);
     for (const c of ledger.combatants) {
       const m = memberById[c.id];
       if (!m || m.destroyed) continue;
@@ -481,7 +485,12 @@
     const edge = (adj[state.base.nodeId] || []).find(e => e.to === toNodeId);
     if (!edge) return { ok: false, err: "无直达航线" };
     const node = Data.StarMap.nodeById(state.starMap, toNodeId);
-    if (node && node.trialOpen === false) return { ok: false, err: "该星域试玩期未开放" };
+    if (node && node.trialOpen === false) {
+      const region = (state.starMap.regions || []).find(r => r && r.id === node.region);
+      return { ok: false, err: region && Number(region.stage) === 2
+        ? "完成「拓荒许可」评估后开放低安星域" : region && Number(region.stage) === 3
+          ? "完成「0.0 开拓许可」后开放该星域" : "该星域尚未开放" };
+    }
     const E = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine : null;
     const T = E ? E.Tech : null;
     const fuelMult = (T && T.fuelMult) ? T.fuelMult(state) : 1;
@@ -489,10 +498,11 @@
     // 战斗 / 考古 / 死亡空间燃油不接这里：已归电容管理，避免双源。
     const R = E ? E.Repair : null;
     const save = (R && R.fuelSaveOf) ? R.fuelSaveOf(state) : 0;
-    const need = edge.fuelCost * WARP_FUEL_MULT * fuelMult * (1 - save);
+    const need = edge.fuelCost * (1-Data.Ships.hullBonus(state,"warp")) * WARP_FUEL_MULT * fuelMult * (1 - save);
     if (state.base.fuel < need) return { ok: false, err: "燃料不足" };
     _setFuel(state, state.base.fuel - need);
     state.base.nodeId = toNodeId;
+    E?.Achievements?.mark(state,"K10");
     if (node && !node.discovered) { node.discovered = true; state.starMap.discovered.push(toNodeId); }
     // 新手任务·星际跃迁：只在一次跃迁真实成功、燃料已扣除后记进度。
     const Tm = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Tutorial : null;
@@ -581,6 +591,7 @@
       // 浮点容差：血池封顶后 damage 恰等于血池，逐项相减会残留 ~1e-13，不能因此判定「还有结构」
       if ((m.hp.structure || 0) <= 1e-6) {
         m.hp.structure = 0;
+        m.achievementRecovery = "damaged";
         m.assignment = null;
         m.status = "idle";
         // ★ 12-06：结构打穿 = 本节点的撤离原因（面板要说清「为什么回港」）
@@ -704,6 +715,7 @@
       // 浮点容差：血池封顶后 damage 恰等于血池，逐项相减会残留 ~1e-13，不能因此判定「还有结构」
       if ((m.hp.structure || 0) <= 1e-6) {
         m.hp.structure = 0;
+        m.achievementRecovery = "damaged";
         m.assignment = null;
         m.status = "idle";
         // ★ 12-06：结构打穿 = 本节点的撤离原因（面板要说清「为什么回港」）
@@ -810,13 +822,15 @@
     const titanCapMult = Tech && Tech.titanCapFuelMult ? Tech.titanCapFuelMult(state) : 1;
     const R = Eng && Eng.Repair;
     const save = (R && R.fuelSaveOf) ? R.fuelSaveOf(state) : 0;
-    return baseFuel * ARCH_FUEL_MULT * eff * capMult * titanCapMult * (1 - save);
+    return baseFuel * (1-(m?.mods?.archFuel||0)) * ARCH_FUEL_MULT * eff * capMult * titanCapMult * (1 - save);
   }
 
   function settle(state, now) {
     const raw = Math.max(0, (now - state.lastSeen) / 1000);
     const dt = Math.min(raw, MAX_OFFLINE_SECONDS); // 封顶：超出部分丢弃（标准放置做法）
     if (dt <= 0) return { dt: 0, produced: [], events: [] };
+    const achievements = globalThis.window?.NSK?.Engine?.Achievements;
+    const away = achievements?.wasAway(state) && { ...state.res };
     const produced = [];
     const events = [];
     // ★ 工资结算（2026-12-07）：24h 周期、全团一起判定。先扣薪/定欠薪态，再算本 tick 产出乘区。
@@ -824,6 +838,7 @@
     //   （下次有 dt 的 settle 会用 now 追平所有到期周期，O(周期数)）。
     const Wg = _Wage();
     const wageResult = Wg ? Wg.settle(state, { now: now }) : null;
+    if (wageResult?.totalPaid > 0) achievements?.mark(state,"K03");
     // 欠薪惩罚：全产出 ×0.5（采矿/采气/战斗星币/考古星币图纸功勋/货柜掉落）。
     //   物品掉率概率 ×0.5 单独在各掉率出口接（dropChanceMult），两者不重复。
     const wageOut = Wg ? Wg.outputMult(state) : 1;
@@ -934,6 +949,8 @@
         if (r.waves > 0) {
           const Tm = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Tutorial : null;
           if (Tm) Tm.record(state, "combatWave", r.waves);
+          const permit = window.NSK && window.NSK.Engine && window.NSK.Engine.DeepSpacePermit;
+          if (permit) permit.recordWaves(state, nid, r.band, r.waves);
         }
         if (r.credits) state.res.credits += r.credits * wageOut;
         // 2026-12-01：据点肃清 LP → 功勋（与星币分开两本账，1 代 currency:lp）
@@ -1146,7 +1163,7 @@
         const isAsteroidOre = !!(Data.Resources && Data.Resources.ORE && Data.Resources.ORE[ore]);
         const abundanceBonus = isAsteroidOre && Tech && Tech.miningAbundanceBonus ? Tech.miningAbundanceBonus(state) : 0;
         const abv = (ab[ore] || 0) + abundanceBonus;
-        const ym = (m.mods && m.mods.yieldMult && m.mods.yieldMult.mine) || 1;
+        const ym = (1+(m.mods?.[isGas?"gas":"ore"]||0)+(isMoonOre?m.mods?.moon||0:0)+(m.mods?.work||0)) * (m.mods?.yieldMult?.mine||1);
         // 装配加成（Phase 2）：气云与矿石走**不同乘区**，高槽采集器与低槽提升器叠加。
         //   气云 → gasEfficiency + gasLaserEfficiency
         //   矿石 → miningEfficiency + miningLaserEfficiency
@@ -1198,8 +1215,9 @@
         //   每成员每 tick 一次、成员数十级 ⇒ O(成员²) 常数级，§14.5「与离线时长无关」不破。
         const auraB = (Data && Data.Ships && Data.Ships.starMiningAuraOf) ? Data.Ships.starMiningAuraOf(state, a.nodeId, mineKey) : null;
         const auraMult = 1 + ((auraB && auraB.bonus) || 0);
-        const y = BASE_MINE * skillBonusOf(state, m, mineKey) * abv * dt * ym * effLogi * fitEff * shipEff * bSpeed * (1 + bDouble + impDouble) * impCollect * techMining * moonMiningMult * adMult * debuffMult * auraMult * wageOut;
+        const y = BASE_MINE * (1+Data.Ships.hullBonus(state,isGas?"gas":"mine")) * skillBonusOf(state, m, mineKey) * abv * dt * ym * effLogi * fitEff * shipEff * bSpeed * (1 + bDouble + impDouble) * impCollect * techMining * moonMiningMult * adMult * debuffMult * auraMult * wageOut;
         state.res[ore] = (state.res[ore] || 0) + y;
+        achievements?.mine(state,ore,y,isGas);
         if (y > 0) {
           const Tm = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Tutorial : null;
           if (Tm) {
@@ -1243,7 +1261,7 @@
         const richTechChance = (!isMoonOre && Tech)
           ? Tech.bonusOfNode(state, isGas ? "gas_survey" : "mining_survey", isGas ? "gasRichChance" : "miningRichChance")
           : 0;
-        const richChance = Math.max(0, Math.min(1, richGearChance + richTechChance));
+        const richChance = Math.max(0, Math.min(1, richGearChance + richTechChance + (isGas?0:m.mods?.rich||0)));
         if (richChance > 0) {
           const RICH_T = isGas ? 22.5 : 15;   // 1 代基准区 baseTime（production.js:1001）
           const acc = (a.richProgress || 0) + dt / RICH_T;
@@ -1327,11 +1345,14 @@
               const res = Arch.cycle(state, m, ebody, focus, fit);
               // 探针停摆（cycle 内二次判定，double-check）：撤销进度并退还本周期燃料
               if (res.probeBlocked) { a.exploreProgress += 1; _setFuel(state, fuelPool); break; }
+              achievements?.scan(state,ebody,res,wageOut);
               if (res.drops.credits) state.res.credits = (state.res.credits || 0) + res.drops.credits * wageOut;
               if (res.drops.bp) state.res.bp = (state.res.bp || 0) + res.drops.bp * wageOut;
               if (res.drops.rep) state.res.lp = (state.res.lp || 0) + res.drops.rep * wageOut;
               if (res.success) {
                 const band = ebody.band || 1;
+                // 记录 Band 3 成功解析次数，接取许可前的成功也计入。
+                if (Number(band) === 3) state.archBand3Success = (Number(state.archBand3Success) || 0) + 1;
                 // ★ S4 dataarch 科技（1 代 archExp 组）：考古经验 ×(1+Σ archExp)
                 m.skills.archaeology = (m.skills.archaeology || 0)
                   + archXpForBand(band) * passionMult(m, "archaeology") * xpMultOf(state, m, "archaeology")
@@ -1416,7 +1437,7 @@
           const meXp = (EX && EX.xpMultOfMember) ? EX.xpMultOfMember(state, m, sk) : 1;
           // 2026-12-14 v6：演训舱通用效果 —— 演训经验 +20%（与研习型 +15% 相乘）
           const meHabXp = (EX && EX.habitatXpMult) ? EX.habitatXpMult(state) : 1;
-          m.skills[sk] = (m.skills[sk] || 0) + XP_RATE.train * dt * passionMult(m, sk) * xpMultOf(state, m, sk) * comboXp * meXp * meHabXp;
+          m.skills[sk] = (m.skills[sk] || 0) + XP_RATE.train * dt * passionMult(m, sk) * xpMultOf(state, m, sk) * comboXp * meXp * meHabXp * (1+(m.mods?.train||0)+(m.mods?.work||0)) * (globalThis.window?.NSK?.Engine?.Base?.boost?.(state,"habitat",a.slotId)||1);
         }
       }
 
@@ -1464,7 +1485,7 @@
     }
 
     // 3) 工业批次
-    const batchLog = Production.processAll(state, now);
+    const batchLog = Production.processWithFuel(state, now, dt);
     produced.push(...batchLog);
     // 精通点：完成 1 批工业/总装 +1（离散发点，非 tick；MAN 批次数已由 MAX_BATCHES 限流）
     if (batchLog.length && M && M.award) M.award(state, batchLog.length, "industry");
@@ -1497,6 +1518,11 @@
     }
 
     state.lastSeen = now;
+    if (achievements) {
+      if (away && raw > 28800) achievements.mark(state,"H15");
+      if (away && (produced.some(x => !x.protocol && x.ok !== false && x.qty !== 0) || Object.keys(state.res).some(k => state.res[k] > (away[k] || 0)))) achievements.mark(state,"J03");
+      achievements.tick(state,now);
+    }
     return { dt: dt, produced: produced, events: events };
   }
 

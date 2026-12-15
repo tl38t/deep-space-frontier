@@ -6,7 +6,7 @@
 <script>
 // 2026-11-25 实装：舱段建造从右栏即时建造改为走总装船坞队列。
 // 覆盖：页签/卡片/详情弹窗真 DOM、入队扣费、结算入库、同类上限含队列、共享总装槽、旧档无队列字段兼容。
-// 2026-12-14 v6：2 级舱段扩到 28 型（19 商店成品 + 9 拓殖议会 II 型蓝图）+ 全部 2 级通用效果。
+// 2026-12-15：2 级舱段 28 型全部是真蓝图（19 势力型 + 9 拓殖议会 II 型），买断后回船坞制造。
 const out=[]; let PASS=0, FAIL=0;
 const log=s=>{ out.push(s); document.getElementById("log").textContent=out.join("\n"); };
 const ok=(name,cond,extra)=>{ cond?PASS++:FAIL++; log((cond?"[PASS] ":"[FAIL] ")+name+(extra!==undefined?("  → "+extra):"")); };
@@ -43,9 +43,9 @@ function hookErrors(){ ERRS=[]; try{ W().addEventListener("error",e=>ERRS.push(S
   if(tabModule) tabModule.click();
   await wait(450);
   const cards=qa(".wb-panel .wb-recipe");
-  // 2026-12-14 v6：未买 II 蓝图时，舱段页只有 9 种 1 级（其余 2 级是商店成品、II 型买蓝图后才出现）
+  // 2026-12-15：未买任何 2 级蓝图时，舱段页只有 9 种 1 级
   const t2cards=cards.filter(c=>/2 级/.test(c.textContent)).length;
-  ok("U5 舱段页只列 9 种 1 级舱段（未买 II 蓝图）", cards.length===9 && t2cards===0, "cards="+cards.length+" t2="+t2cards);
+  ok("U5 舱段页只列 9 种 1 级舱段（未买 2 级蓝图）", cards.length===9 && t2cards===0, "cards="+cards.length+" t2="+t2cards);
   ok("U5b 舱段页只剩「1 级舱段」一个分组标题", qa(".wb-panel .wb-mgroup").length===1,
      "groups="+qa(".wb-panel .wb-mgroup").length);
   const tabOn=q('[data-act="workbench:tab:module"].on');
@@ -82,8 +82,8 @@ function hookErrors(){ ERRS=[]; try{ W().addEventListener("error",e=>ERRS.push(S
   ok("E2 入队成功且数量受同类上限约束", r1.ok && r1.count===2, JSON.stringify(r1));
   ok("E3 队列项写入 moduleType/repeat", st.base.industry.moduleQueue.length===1 && st.base.industry.moduleQueue[0].moduleType==="energy" && st.base.industry.moduleQueue[0].repeat===2);
   const cost=S().moduleBuildCost("energy");
-  ok("E4 入队即扣费（credits ×2）", st.res.credits===before.credits-cost.credits*2, before.credits+"->"+st.res.credits+" cost="+cost.credits);
-  ok("E5 入队即扣合金 ×2", st.res.fe_alloy===before.fe_alloy-cost.fe_alloy*2, before.fe_alloy+"->"+st.res.fe_alloy);
+  ok("E4 入队只扣首件 credits", st.res.credits===before.credits-cost.credits, before.credits+"->"+st.res.credits);
+  ok("E5 入队只扣首件合金", st.res.fe_alloy===before.fe_alloy-cost.fe_alloy, before.fe_alloy+"->"+st.res.fe_alloy);
 
   // 同类上限含队列：已有 1 + 队列 2 = 3 → 再入队应拒
   const r2=P().enqueueModule(st,"energy",1);
@@ -95,6 +95,7 @@ function hookErrors(){ ERRS=[]; try{ W().addEventListener("error",e=>ERRS.push(S
   const it=st.base.industry.moduleQueue[0];
   it.startedAt -= 1e7;
   const logDone=P().processModuleQueue(st,Date.now());
+  ok("E7a 两件完成共扣两份材料", st.res.credits===before.credits-cost.credits*2 && st.res.fe_alloy===before.fe_alloy-cost.fe_alloy*2);
   ok("E7 结算产出 2 个舱段", logDone.length===2, JSON.stringify(logDone));
   const owned=st.base.modules.owned.filter(m=>m.type==="energy").length;
   ok("E8 完成后入库（初始1 + 新建2 = 3）", owned===3, "owned="+owned);
@@ -117,18 +118,37 @@ function hookErrors(){ ERRS=[]; try{ W().addEventListener("error",e=>ERRS.push(S
   ok("E12 耗时按造价分档递增", S().moduleBuildTime("energy")===300 && S().moduleBuildTime("smelt")===480
      && S().moduleBuildTime("manufacture")===720 && S().moduleBuildTime("invent")===900);
 
-  // ===== 2 级舱段（2026-12-14 v6：19 商店成品 + 9 拓殖议会 II 型蓝图）=====
+  // ===== 2 级舱段（2026-12-15：19 势力蓝图 + 9 拓殖议会 II 型蓝图）=====
+  // 2 级边境料配方真值（2026-12-15 D 项：只用边境 band2 可产材料、总量≈1 级×3、9 类互不相同）
+  const T2EXP={
+    smelt:{fe_alloy:1500,bo_alloy:564,ga_moon:240,stable_fullerene:900,planet_lava:228},
+    manufacture:{fe_alloy:1500,mx_alloy:564,pt_moon:240,stable_fullerene:900,planet_ice:228},
+    equip:{fe_alloy:1500,ni_alloy:564,mx_alloy:240,he_gas:900,planet_gas:228},
+    booster:{fe_alloy:1500,he_gas:564,hy_gas:240,stable_fullerene:900,planet_gas:228},
+    dock:{fe_alloy:1500,ni_alloy:564,pt_moon:240,planet_ice:228,stable_fullerene:900},
+    habitat:{fe_alloy:1500,ni_alloy:564,ga_moon:240,planet_ice:228,planet_lava:900},
+    energy:{fe_alloy:1800,planet_gas:900,fuel:6000,hy_gas:180},
+    command:{fe_alloy:1500,mx_alloy:120,hf_moon:30},
+    invent:{ni_alloy:540,mx_alloy:60,he_gas:60,hf_moon:20}
+  };
   const ME=()=>W().NSK.Engine.ModuleEvolution;
   const T2=Object.keys(S().MODULE_TIER2||{});
   const SHOP_KEYS=Object.keys(S().MODULE_TIER2_SHOP_DEFS||{});
   const II_KEYS=Object.keys(S().MODULE_TIER2_II_DEFS||{});
-  ok("E13 2 级舱段共 28 型（19 商店成品 + 9 II 型）", T2.length===28 && SHOP_KEYS.length===19 && II_KEYS.length===9,
+  ok("E13 2 级舱段共 28 型（19 势力蓝图 + 9 II 型）", T2.length===28 && SHOP_KEYS.length===19 && II_KEYS.length===9,
      "total="+T2.length+" shop="+SHOP_KEYS.length+" ii="+II_KEYS.length);
   ok("E13b 每型 2 级都有通用效果文案", T2.every(k=>/通用：/.test(S().moduleSpec(k).effect||"")));
-  ok("E14 商店成品无建造成本；II 型有造价表与 1260s", (function(){
-    const noCost=SHOP_KEYS.every(k=>S().moduleBuildCost(k)===null && S().moduleBuildTime(k)===0);
+  ok("E14 势力型蓝图造价 = 1 级星币×5 + 按类型差异化的边境料配方 + 1800s；II 型 ×0.7 / 1260s", (function(){
+    const exp=T2EXP;
+    const same=(c,e)=>!!c && Object.keys(c).filter(x=>x!=="credits").length===Object.keys(e).length
+      && Object.keys(e).every(x=>c[x]===e[x]);
+    const shopCost=SHOP_KEYS.every(k=>{
+      const c=S().moduleBuildCost(k), t=S().MODULE_TIER2[k].type;
+      return !!c && S().moduleBuildTime(k)===1800
+        && c.credits===S().MODULE_BUILD_COST[t].credits*5 && same(c, exp[t]);
+    });
     const iiCost=II_KEYS.every(k=>!!S().moduleBuildCost(k) && S().moduleBuildTime(k)===1260);
-    return noCost && iiCost;
+    return shopCost && iiCost;
   })());
   ok("E15 每型上限 1 座", S().moduleInstanceCapOf("smelt2_study")===1 && S().moduleInstanceCapOf("manufacture2_speed")===1
      && S().moduleInstanceCapOf("smelt2_ii")===1);
@@ -136,18 +156,24 @@ function hookErrors(){ ERRS=[]; try{ W().addEventListener("error",e=>ERRS.push(S
     const d=S().MODULE_TIER2_SHOP_DEFS[k];
     return d.price===1500 && d.currency==="lp" && d.credits===500000 && d.relMin===600 && d.bodyLevelReq===1 && d.cap===1;
   }), SHOP_KEYS.length+"");
-  ok("E16b II 蓝图真值：9 张、700 功勋 + 10,000 星币、造价 ×0.7、1260s", (function(){
+  ok("E16b II 蓝图真值：9 张、700 功勋 + 10,000 星币、造价 = 同类型 2 级配方 ×0.7、1260s", (function(){
     const d=S().MODULE_TIER2_II_DEFS;
     const allOk=II_KEYS.every(k=>{
       const x=d[k];
       return x.price===700 && x.currency==="lp" && x.credits===10000 && x.relMin===600
         && x.bodyLevelReq===1 && x.cap===1 && x.buildSec===1260 && x.factionId==="settlers";
     });
-    const c=d.smelt2_ii.buildCost;
-    return allOk && c.credits===28000 && c.fe_alloy===3500 && c.mx_alloy===287 && c.bo_alloy===44
-      && c.pt_moon===245 && c.stable_fullerene===105 && c.planet_plasma===18
+    const iiSame=(k,t)=>{
+      const c=d[k].buildCost, e=T2EXP[t];
+      return c.credits===S().MODULE_BUILD_COST[t].credits*5*0.7
+        && Object.keys(e).every(m=>c[m]===Math.round(e[m]*0.7))
+        && Object.keys(c).filter(m=>m!=="credits").length===Object.keys(e).length;
+    };
+    return allOk && iiSame("smelt2_ii","smelt") && iiSame("manufacture2_ii","manufacture")
+      && iiSame("invent2_ii","invent") && iiSame("energy2_ii","energy")
       && d.manufacture2_ii.buildCost.credits===42000 && d.invent2_ii.buildCost.credits===56000
-      && d.energy2_ii.buildCost.credits===14000;
+      && d.energy2_ii.buildCost.credits===14000
+      && d.smelt2_ii.buildCost.fe_alloy===1050 && d.smelt2_ii.buildCost.bo_alloy===395;
   })());
 
   // 商店态 state 工厂：双币 + 材料充足 + 10 家在售势力友善 600 + 舰基星堡
@@ -155,42 +181,47 @@ function hookErrors(){ ERRS=[]; try{ W().addEventListener("error",e=>ERRS.push(S
     const o=opts||{};
     const s=mk();
     s.base.bodyLevel=(o.bodyLevel===undefined?1:o.bodyLevel);
-    s.res={credits:9e9,lp:9e6,fe_alloy:9e5,mx_alloy:9e5,bo_alloy:9e5,pt_moon:9e5,stable_fullerene:9e5,planet_plasma:9e5};
+    s.res={credits:9e9,lp:9e6,fe_alloy:9e5,ni_alloy:9e5,struct:9e5,bo_alloy:9e5,mx_alloy:9e5,
+      ga_moon:9e5,pt_moon:9e5,hf_moon:9e5,stable_fullerene:9e5,he_gas:9e5,hy_gas:9e5,
+      planet_lava:9e5,planet_gas:9e5,planet_ice:9e5,fuel:9e5};
     const rep=(o.rep===undefined?600:o.rep);
     s.factions=["abyssal_inst","salvage_union","mining_guild","federation","fed_navy","angel","blood","lone_star","settlers","bounty_league"].map(id=>({id,rep}));
     return s;
   }
   const FS0=()=>W().NSK.Engine.FactionShop;
-  const itSmelt=()=>FS0().items().find(x=>x.kind==="module" && x.id==="smelt2_study");
-  // 船坞不再承认 2 级成品：入队一律拒绝并指路到对应势力
+  const itSmelt=()=>FS0().items().find(x=>x.kind==="modulebp" && x.id==="smelt2_study");
+  // 未买蓝图时船坞拒绝入队并指路对应势力商店
   const rT2=P().enqueueModule(mkShop(),"smelt2_study",1);
-  ok("E18a 船坞入队 2 级成品被拒（指向对应势力商店）",
+  ok("E18a 未买蓝图时入队被拒（指向对应势力商店）",
      !rT2.ok && /势力商店/.test(rT2.err||"") && /深空研究院/.test(rT2.err||""), JSON.stringify(rT2));
   // 舰基未到星堡：商店购买锁死
   ok("E18 本体未到星堡时商店购买锁死", FS0().check(mkShop({bodyLevel:0}),itSmelt()).tone==="lock",
      JSON.stringify(FS0().check(mkShop({bodyLevel:0}),itSmelt())));
 
   const st4=mkShop();
-  const g1=FS0().buy(st4,"module","smelt2_study");
-  ok("E19 购买成功：同时扣 1,500 功勋 + 500,000 星币",
+  const g1=FS0().buy(st4,"modulebp","smelt2_study");
+  ok("E19 购买蓝图成功：同时扣 1,500 功勋 + 500,000 星币",
      !!g1.ok && st4.res.lp===9e6-1500 && st4.res.credits===9e9-500000, JSON.stringify(g1));
-  const g2=FS0().buy(st4,"module","smelt2_study");
-  ok("E20 同型只能买 1 座（再次购买被拒）", !g2.ok && /已拥有/.test(g2.err||""), JSON.stringify(g2));
+  const g2=FS0().buy(st4,"modulebp","smelt2_study");
+  ok("E20 同型蓝图只能买 1 张（再次购买被拒）", !g2.ok && /已拥有/.test(g2.err||""), JSON.stringify(g2));
 
-  // 购买即成品：实例直接进库存（不再有入队 → 结算两步）
-  const t2inst=(st4.base.modules.owned||[]).find(m=>S().moduleKeyOf(m)==="smelt2_study");
-  ok("E21 购买即入库的实例 type=smelt / tier=2 / branch=study", !!t2inst
+  // 买蓝图只写键，不给成品；实例在船坞结算时才生成
+  const noInst=(st4.base.modules.owned||[]).filter(m=>S().moduleKeyOf(m)==="smelt2_study").length;
+  ok("E21 买断只写 ownedBlueprints 键：module:smelt2_study", noInst===0
+     && (st4.ownedBlueprints||[]).indexOf("module:smelt2_study")>=0 && S().hasTier2Blueprint(st4,"smelt2_study"));
+  const gBuild=B().buildModule(st4,"smelt2_study");
+  const t2inst=gBuild.ok ? gBuild.module : null;
+  ok("E22 有蓝图后可造出实例：type=smelt / tier=2 / branch=study", !!t2inst
      && t2inst.type==="smelt" && t2inst.tier===2 && t2inst.branch==="study", JSON.stringify(t2inst||null));
-  ok("E22 2 级实例的配方键可反查（smelt2_study）", !!t2inst && S().moduleKeyOf(t2inst)==="smelt2_study"
-     && (S().moduleSpecOf(t2inst)||{}).name==="研习精炼环");
 
   // 装上后效果：研习 +15% 经验 / 速炼 ×0.95 / 富矿 +8%；只算已安装的
   function installT2(key){
     const s=mkShop();
-    const rb=FS0().buy(s,"module",key);
+    const rb=FS0().buy(s,"modulebp",key);
     if(!rb.ok) return null;
-    const inst=s.base.modules.owned.find(m=>S().moduleKeyOf(m)===key);
-    if(!inst) return null;
+    const bg=B().buildModule(s,key);
+    if(!bg.ok) return null;
+    const inst=bg.module;
     ok("   · 库存中（未装）不生效 "+key, ME().refineSpeedMult(s)===1 && ME().refineYieldMult(s)===1
        && ME().xpMultOfMember(s,{assignment:{type:"station",slotId:"3,1"}},"refine")===1);
     const cell=B().stateSlots(s).find(c=>!c.core && !s.base.modules.installed.some(e=>e.slotId===c.id));
@@ -216,10 +247,10 @@ function hookErrors(){ ERRS=[]; try{ W().addEventListener("error",e=>ERRS.push(S
     return Object.keys(s.base.modules.evolutions).length===0 && s.base.industry.moduleQueue.length===0;
   })());
 
-  // ===== 2 级舱段商品（2026-12-14 v6：19 件成品，1,500 功勋 + 500,000 星币，买下即成品）=====
+  // ===== 2 级舱段蓝图（2026-12-15：19 件势力蓝图，1,500 功勋 + 500,000 星币，买断后制造）=====
   const FS=()=>W().NSK.Engine.FactionShop;
-  const modItems=()=>FS().items().filter(x=>x.kind==="module");
-  ok("E30 商店上架 19 件 2 级舱段（不是蓝图）", modItems().length===19 && modItems().every(x=>x.key===null),
+  const modItems=()=>FS().items().filter(x=>x.kind==="modulebp" && !S().tier2IIDef(x.id));
+  ok("E30 商店上架 19 件 2 级势力蓝图（都有 module: 键）", modItems().length===19 && modItems().every(x=>/^module:/.test(x.key||"")),
      "n="+modItems().length);
   ok("E31 售价 = 1,500 功勋 + 500,000 星币（双币同扣）", modItems().every(x=>
        x.price===1500 && x.currency==="lp" && x.reqMat && x.reqMat.key==="credits" && x.reqMat.qty===500000));
@@ -240,12 +271,12 @@ function hookErrors(){ ERRS=[]; try{ W().addEventListener("error",e=>ERRS.push(S
   ok("E33b 新增显示名：循环精炼环 / 鸿运总装船坞 / 指挥塔海军型 / 精炼环 II", S().moduleSpec("smelt2_double").name==="循环精炼环"
      && S().moduleSpec("manufacture2_lucky").name==="鸿运总装船坞" && S().moduleSpec("command2_fire").name==="指挥塔海军型"
      && S().moduleSpec("smelt2_ii").name==="精炼环 II");
-  ok("E34 购买即得成品：进 owned、不写 ownedBlueprints、不进建造队列", (function(){
+  ok("E34 买蓝图只写键：不给成品、不自动入队", (function(){
     const s=mkShop(); s.ownedBlueprints=[];
-    const r=FS().buy(s,"module","smelt2_speed");
-    return !!r.ok && !!r.module
-      && (s.base.modules.owned||[]).some(m=>S().moduleKeyOf(m)==="smelt2_speed")
-      && s.ownedBlueprints.length===0
+    const r=FS().buy(s,"modulebp","smelt2_speed");
+    return !!r.ok && !r.module
+      && !(s.base.modules.owned||[]).some(m=>S().moduleKeyOf(m)==="smelt2_speed")
+      && (s.ownedBlueprints||[]).indexOf("module:smelt2_speed")>=0
       && (s.base.industry.moduleQueue||[]).length===0;
   })());
   ok("E35 声望不足 600 时商店锁死", (function(){
@@ -254,8 +285,9 @@ function hookErrors(){ ERRS=[]; try{ W().addEventListener("error",e=>ERRS.push(S
   })());
 
   // ===== 拓殖议会 II 型蓝图（700 lp + 10,000 星币 → 船坞 1260s 制造）=====
-  const bpItems=()=>FS().items().filter(x=>x.kind==="modulebp");
-  ok("E36 拓殖议会上架 9 张 II 型蓝图", bpItems().length===9 && bpItems().every(x=>x.factionId==="settlers"
+  const bpItems=()=>FS().items().filter(x=>x.kind==="modulebp" && !!S().tier2IIDef(x.id));
+  ok("E36 拓殖议会上架 9 张 II 型蓝图（全商店共 28 张 2 级蓝图）", bpItems().length===9
+     && FS().items().filter(x=>x.kind==="modulebp").length===28 && bpItems().every(x=>x.factionId==="settlers"
      && x.price===700 && x.currency==="lp" && x.reqMat && x.reqMat.key==="credits" && x.reqMat.qty===10000
      && x.relMin===600 && x.bodyLevel===1 && /^module:/.test(x.key||"")), "n="+bpItems().length);
   ok("E37 未买 II 蓝图不能入队制造", (function(){
@@ -273,8 +305,8 @@ function hookErrors(){ ERRS=[]; try{ W().addEventListener("error",e=>ERRS.push(S
      JSON.stringify(gbp&&{ok:gbp.ok,paid:gbp.paid}));
   ok("E39 II 蓝图重复购买被拒（已拥有）", !FS().buy(stII,"modulebp","smelt2_ii").ok);
   const gII=P().enqueueModule(stII,"smelt2_ii",1);
-  ok("E40 有蓝图后 II 型可入队：扣 28,000 星币 + 3,500 钛材、耗时 1260s", !!gII.ok
-     && stII.res.credits===9e9-10000-28000 && stII.res.fe_alloy===9e5-3500
+  ok("E40 有蓝图后 II 型可入队：扣 28,000 星币 + 1,050 钛材 / 395 同位复材、耗时 1260s", !!gII.ok
+     && stII.res.credits===9e9-10000-28000 && stII.res.fe_alloy===9e5-1050 && stII.res.bo_alloy===9e5-395
      && (stII.base.industry.moduleQueue||[]).length===1 && Math.abs(stII.base.industry.moduleQueue[0].dur-1260)<1e-6,
      JSON.stringify(gII));
   stII.base.industry.moduleQueue[0].startedAt-=1e8;
@@ -282,15 +314,24 @@ function hookErrors(){ ERRS=[]; try{ W().addEventListener("error",e=>ERRS.push(S
   const instII=(stII.base.modules.owned||[]).find(m=>S().moduleKeyOf(m)==="smelt2_ii");
   ok("E41 II 型结算入库：type=smelt / tier=2 / branch=ii", !!instII && instII.type==="smelt"
      && instII.tier===2 && instII.branch==="ii", JSON.stringify(instII||null));
-  ok("E42 II 型不能由商店直接授予成品（grantModule 拒绝）", !B().grantModule(stII,"smelt2_ii").ok);
+  ok("E42 2 级舱段不能由商店直接授予成品（grantModule 拒绝全部 2 级）",
+     !B().grantModule(stII,"smelt2_ii").ok && !B().grantModule(stII,"smelt2_speed").ok);
 
-  // ===== 2 级通用效果（2026-12-14 v6）=====
+  // ===== 2 级通用效果（2026-12-15：全部 28 型蓝图 → 船坞制造）=====
+  // 测试夹具：真走「买蓝图 → buildModule」两步（不 mock 实例），再装到格位
+  function buildOwned(key,s){
+    s = s || mkShop();
+    if (S().moduleSpec(key).tier === 2 && !S().hasTier2Blueprint(s,key)) {
+      const rb=FS0().buy(s,"modulebp",key);
+      if(!rb.ok) return null;
+    }
+    const bg=B().buildModule(s,key);
+    return bg.ok ? {s:s,inst:bg.module} : null;
+  }
   function installShop(key){
-    const s=mkShop();
-    const rb=FS0().buy(s,"module",key);
-    if(!rb.ok) return null;
-    const inst=s.base.modules.owned.find(m=>S().moduleKeyOf(m)===key);
-    if(!inst) return null;
+    const built=buildOwned(key);
+    if(!built) return null;
+    const s=built.s, inst=built.inst;
     const used=(s.base.modules.installed||[]).map(e=>e.slotId);
     const cell=B().stateSlots(s).find(c=>!c.core && used.indexOf(c.id)<0);
     const r=B().installModule(s,cell.id,inst.id);
@@ -298,13 +339,14 @@ function hookErrors(){ ERRS=[]; try{ W().addEventListener("error",e=>ERRS.push(S
   }
   ok("E43 通用 · 精炼排队位 +2（同产线多座 2 级只取一次）", (function(){
     const s=mkShop();
+    s.base.bodyLevel=2; // 两座二阶精炼环额外耗电 60
     const cap0=B().queueCap(s,"smelt");
     ["smelt2_study","smelt2_speed"].forEach(k=>{
-      FS0().buy(s,"module",k);
-      const inst=s.base.modules.owned.find(m=>S().moduleKeyOf(m)===k);
+      const built=buildOwned(k,s);
+      if(!built) return;
       const used=(s.base.modules.installed||[]).map(e=>e.slotId);
       const cell=B().stateSlots(s).find(c=>!c.core && used.indexOf(c.id)<0);
-      B().installModule(s,cell.id,inst.id);
+      B().installModule(s,cell.id,built.inst.id);
     });
     // 安装 2 座精炼环：installedTypeCount 带来的 extra +2 + 通用 +2 = +4
     return ME().genericQueueBonus(s,"smelt")===2 && B().queueCap(s,"smelt")===cap0+2+2;
@@ -313,8 +355,9 @@ function hookErrors(){ ERRS=[]; try{ W().addEventListener("error",e=>ERRS.push(S
     const s=mkShop();
     // 只留这一座 2 级模块在非特化格：排除特化格 / 成套组合 / 科技等其它乘区干扰
     const sp=(S().hullSpecialCell ? S().hullSpecialCell(s.base.hullId) : null);
-    FS0().buy(s,"module","smelt2_speed");
-    const inst=s.base.modules.owned.find(m=>S().moduleKeyOf(m)==="smelt2_speed");
+    const built=buildOwned("smelt2_speed",s);
+    if(!built) return false;
+    const inst=built.inst;
     const cell=B().stateSlots(s).find(c=>!c.core && !(sp && c.id===sp.id) && !s.base.modules.installed.some(e=>e.slotId===c.id));
     s.base.modules.installed=[{slotId:cell.id, moduleId:inst.id}];
     const mult=B().queueDurationMultiplier(s,"smelt");
@@ -359,6 +402,144 @@ function hookErrors(){ ERRS=[]; try{ W().addEventListener("error",e=>ERRS.push(S
       && ME().refineDoubleChance(stII)===0 && Math.abs(ME().moduleSpeedMult(stII,"smelt")-(1/1.2))<1e-9;
   })());
 
+  // ===== 舱段配合（成套组合）按 type 判定：2 级与 1 级吃同一套（2026-12-15 用户明确）=====
+  let comboFailure="";
+  function comboState(keys,cells){
+    const s=mkShop();
+    s.base.modules.owned=[]; s.base.modules.installed=[];
+    for(let i=0;i<keys.length;i++){
+      const built=buildOwned(keys[i],s);
+      if(!built) { comboFailure=keys[i]+" 无法制造"; return null; }
+      const r=B().installModule(s,cells[i],built.inst.id);
+      if(!r.ok) { comboFailure=keys[i]+" " + r.err; return null; }
+    }
+    return s;
+  }
+  const comboIds=s=>B().activeCombos(s).map(a=>a.combo.id).sort().join(",");
+  const cellProd=["3,1","4,1","4,2","3,2"];
+  const p1=comboState(["energy","smelt","manufacture","equip"],cellProd),
+        p2=comboState(["energy2_fusion","smelt2_speed","manufacture2_speed","equip2_speed"],cellProd);
+  ok("E56 2 级舱段按 type 触发同一套成套组合（熔铸总装环 + 全厂供能网）",
+     !!p1 && !!p2 && comboIds(p1)==="foundry,powergrid" && comboIds(p2)===comboIds(p1),
+     (p1?comboIds(p1):"null")+" / "+(p2?comboIds(p2):comboFailure));
+  ok("E57 2 级保留 1 级组合耗时倍率（组合 ×0.828 / ×0.9 后再叠 2 级专属+通用）",
+     !!p1 && !!p2
+     && Math.abs(B().queueDurationMultiplier(p2,"manufacture")-B().queueDurationMultiplier(p1,"manufacture")*(0.95/1.2))<1e-9
+     && Math.abs(B().queueDurationMultiplier(p2,"equip")-B().queueDurationMultiplier(p1,"equip")*(0.95/1.2))<1e-9,
+     (p1&&p2)?(B().queueDurationMultiplier(p1,"manufacture").toFixed(6)+"→"+B().queueDurationMultiplier(p2,"manufacture").toFixed(6)):"null");
+  const cellSup=["2,2","3,2","3,4","2,3"];
+  const q1=comboState(["energy","command","habitat","dock"],cellSup),
+        q2=comboState(["energy2_fusion","command2_fire","habitat2_study","dock2_repair"],cellSup);
+  ok("E58 2 级舱段同样触发非生产组合（演训经验 +10% / 物流补偿 +10%）",
+     !!q1 && !!q2 && comboIds(q1)==="academy,logistics" && comboIds(q2)===comboIds(q1)
+     && B().comboXpMult(q1)===1.1 && B().comboXpMult(q2)===1.1
+     && B().comboLogisticsMult(q1)===1.1 && B().comboLogisticsMult(q2)===1.1,
+     (q1&&q2)?(comboIds(q2)+" xp="+B().comboXpMult(q2)+" logi="+B().comboLogisticsMult(q2)):"null");
+
+  // ===== 1级材料翻倍 / 幽灵键清零 / 同类型唯一替换（2026-12-15）=====
+  ok("E59 1级舱段矿物材料×2 + 指挥塔500钛材（真值）", (function(){
+    const c=S().MODULE_BUILD_COST;
+    const same=(k,exp)=>!!c[k] && Object.keys(exp).every(x=>c[k][x]===exp[x])
+      && Object.keys(c[k]).filter(x=>x!=="credits").every(x=>x in exp);
+    const gen={fe_alloy:500,ni_alloy:188,ga_moon:80,stable_fullerene:300,planet_ice:76};
+    return ["smelt","manufacture","equip","booster","dock","habitat"].every(k=>same(k,gen))
+      && same("energy",{fe_alloy:600,planet_gas:300,fuel:2000})
+      && same("invent",{ni_alloy:180,mx_alloy:20})
+      && same("command",{fe_alloy:500});
+  })());
+  ok("E60 struct/rep/prop 幽灵键清零（造价/升级/事件奖励全在白名单）", (function(){
+    const C=S().MODULE_BUILD_COST;
+    if(Object.keys(C).some(k=>"struct" in C[k])) return false;
+    for(let lv=0;lv<4;lv++){const u=S().upgradeCost(lv);if(u&&"struct" in u)return false;}
+    const all=(W().NSK.Data.Resources||{}).ALL||{};
+    const EV=((W().NSK.Narrative||{}).EVENTS)||[];
+    const ks=[];
+    for(const e of EV){
+      if(e.deltas) ks.push(...Object.keys(e.deltas));
+      for(const o of (e.options||[])) if(o.dels&&o.dels.deltas) ks.push(...Object.keys(o.dels.deltas));
+    }
+    return ks.length>0 && ks.every(k=>!!all[k]);
+  })());
+  ok("E61 指挥塔/科研舱 cap=1，装2级自动替换1级并撤下驻舱", (function(){
+    if(S().moduleInstanceCapOf("command")!==1 || S().moduleInstanceCapOf("invent")!==1) return false;
+    const s=mkShop();
+    // 初始档自带一座 1 级指挥塔：先摘掉清出 cap，再走「造 1 级 → 装 → 换 2 级」
+    s.base.modules.installed=s.base.modules.installed.filter(e=>{
+      const m=s.base.modules.owned.find(x=>x.id===e.moduleId); return !m||m.type!=="command";
+    });
+    s.base.modules.owned=s.base.modules.owned.filter(m=>m.type!=="command");
+    const g=B().buildModule(s,"command"); if(!g.ok) return false;
+    const freeCell=()=>B().stateSlots(s).find(c=>!c.core
+      && !(s.base.modules.installed||[]).some(e=>e.slotId===c.id));
+    const c1=freeCell(); if(!c1) return false;
+    const r1=B().installModule(s,c1.id,g.module.id); if(!r1.ok) return false;
+    s.members.push({id:"m1",assignment:{type:"station",slotId:c1.id},status:"station"});
+    const buy=FS0().buy(s,"modulebp","command2_fire"); if(!buy.ok) return false;
+    const g2=B().buildModule(s,"command2_fire"); if(!g2.ok) return false;
+    const c2=freeCell(); if(!c2) return false;
+    const r2=B().installModule(s,c2.id,g2.module.id);
+    if(!r2.ok || !r2.replaced || r2.replaced.id!==g.module.id) return false;
+    const cmds=s.base.modules.installed.filter(e=>{const m=s.base.modules.owned.find(x=>x.id===e.moduleId);return m&&m.type==="command";});
+    return cmds.length===1 && cmds[0].moduleId===g2.module.id
+      && s.base.modules.owned.some(m=>m.id===g.module.id)
+      && (!s.members[0].assignment || s.members[0].assignment.slotId!==c1.id);
+  })());
+
+  // ===== 2 级材料 D 项：边境可产 / 总量≈1 级×3 / 9 类配方互不相同（2026-12-15）=====
+  ok("E62 2 级材料全为边境可产 + 总量≈1 级×3 + 9 类配方互不相同", (function(){
+    const border=["fe_alloy","ni_alloy","bo_alloy","mx_alloy","stable_fullerene","he_gas","hy_gas",
+      "planet_lava","planet_gas","planet_ice","ga_moon","pt_moon","hf_moon","fuel"];
+    const keys=Object.keys(T2EXP);
+    // 1) 全部 28 型造价材料键只在边境白名单内（planet_plasma 等 stage2/深空料已出局），且与真值表一致
+    const allCosts=[...SHOP_KEYS,...II_KEYS].map(k=>S().moduleBuildCost(k));
+    const whitelistOk=allCosts.every(c=>Object.keys(c).filter(x=>x!=="credits").every(x=>border.indexOf(x)>=0));
+    // 2) 每类总量 ≈ 对应 1 级总量 ×3（允许 2.9~3.5 倍区间）
+    const sumOf=o=>Object.keys(o).filter(x=>x!=="credits").reduce((n,x)=>n+o[x],0);
+    const ratioOk=keys.every(t=>{
+      const r=sumOf(T2EXP[t])/sumOf(S().MODULE_BUILD_COST[t]);
+      return r>=2.9 && r<=3.5;
+    });
+    // 3) 9 类配方（材料键集合）两两不同
+    const sigs=keys.map(t=>Object.keys(T2EXP[t]).sort().join(","));
+    const distinctOk=new Set(sigs).size===9;
+    // 4) 所有 19 势力型 2 级成本 = 真值表；II 型 = 真值表 ×0.7 四舍五入
+    const shopOk=SHOP_KEYS.every(k=>{
+      const c=S().moduleBuildCost(k), e=T2EXP[S().MODULE_TIER2[k].type];
+      return Object.keys(e).every(m=>c[m]===e[m]);
+    });
+    const iiOk=II_KEYS.every(k=>{
+      const t=S().MODULE_TIER2[k].type, c=S().moduleBuildCost(k), e=T2EXP[t];
+      return Object.keys(e).every(m=>c[m]===Math.round(e[m]*0.7));
+    });
+    return whitelistOk && ratioOk && distinctOk && shopOk && iiOk;
+  })());
+
+  // 用独立测试库存操作真实工作台按钮，不写入玩家存档。
+  {
+    const s=mkShop();
+    const cost=S().moduleBuildCost("energy");
+    for (const k in cost) s.res[k]=cost[k]; // 只够一件，仍可选择两件
+    B().setFuel(s,cost.fuel);
+    const wb=W().NSK.UI.Workbench;
+    wb.init({getState:()=>s, renderView:()=>{}, toast:()=>{}, fmt:String,
+      esc:x=>String(x), resName:String, resIcon:()=>"", skillCn:String, boosterStripHtml:()=>""});
+    const card=qa(".wb-panel .wb-recipe").find(c=>/能源舱/.test(c.textContent));
+    if(card) card.click();
+    await wait(150);
+    click('[data-act="workbench:count:1"]');
+    await wait(150);
+    const add=q('[data-act="workbench:add"]');
+    const credits=s.res.credits;
+    if(add && !add.disabled) add.click();
+    await wait(150);
+    const jobs=s.base.industry.moduleQueue;
+    ok("U10 工作台选择两件并加入队列，只扣首件", jobs.length===1 && jobs[0].repeat===2 && s.res.credits===credits-cost.credits);
+    if(jobs.length) {
+      jobs[0].startedAt=Date.now()-1e9;
+      const made=P().processModuleQueue(s,Date.now());
+      ok("U11 界面下单后断料只完成一件", made.length===1 && jobs.length===0);
+    } else ok("U11 界面下单后断料只完成一件", false);
+  }
   ok("E29 无未捕获运行时错误", ERRS.length===0, ERRS.join(" | "));
   log("\n======== RESULT: PASS="+PASS+" FAIL="+FAIL+" ========");
 })().catch(e=>{ log("\n[FATAL] "+e.stack); log("\n======== RESULT: PASS="+PASS+" FAIL="+FAIL+" ========"); });

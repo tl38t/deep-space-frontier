@@ -118,8 +118,13 @@
       }
       job.componentPlan = plan;
       if (Object.keys(plan).length === 0) { job.phase = "assembly"; return log; }
-      // 找一条配方入队（componentId → 配方 out === compId）。一次一件，避免爆槽。
-      const compId = Object.keys(plan)[0];
+      // 已排队的部件也覆盖缺口，避免每个 tick 重复提交相同部件。
+      const queued = (state.base.industry.manufactureQueue || []).reduce((counts, item) => {
+        if (item.out) counts[item.out] = (counts[item.out] || 0) + (item.qty || 1) * Math.max(0, (item.repeat || 1) - (item.done || 0));
+        return counts;
+      }, {});
+      const compId = Object.keys(plan).find(id => plan[id] > (queued[id] || 0));
+      if (!compId) return log;
       const recipe = D.Recipes.COMPONENT.find(r => r.out === compId);
       if (!recipe) return log; // 无配方的部件（如泰坦子总成）交给玩家手动，协议停在此
       const r = P.enqueue(state, "manufacture", recipe.id, 1);
@@ -154,8 +159,7 @@
   // ---------------------------------------------------------------
   // 自动强化协议
   // ---------------------------------------------------------------
-  // 一键连续强化：每次调 Production.enhanceShip(state, memberId, 1)，它本身走队列
-  //   并在结算时逐次续扣；这里按 maxAttempts 入队 N 次（0 = 一次入队到槽位上限）。
+  // 一键连续强化使用一条重复队列，结算时逐次扣料。0 使用默认次数上限。
   // 1 代 runAutoEnhancement 的「跑到材料不足」→ 本作用 enhanceShip 的 canAfford 门禁实现。
   function runAutoEnhance(state, memberId, maxAttempts, now) {
     if (!isEnabled(state, "autoenh")) return { ok: false, err: "协议未解锁或未开启", attempts: 0 };
@@ -167,14 +171,8 @@
     let cap = Math.floor(Number(maxAttempts != null ? maxAttempts : cfg.maxAttempts) || 0);
     if (!isFinite(cap) || cap < 0) cap = 0;
     if (cap === 0) cap = INTSHIP_MAX_QTY; // 0 = 尽量跑（受槽位/材料限制）
-    let attempts = 0;
-    let lastErr = null;
-    for (let i = 0; i < cap; i++) {
-      const r = P.enhanceShip(state, mid, 1);
-      if (!r.ok) { lastErr = r.err; break; }
-      attempts++;
-    }
-    return { ok: attempts > 0, err: attempts > 0 ? null : (lastErr || "无法强化"), attempts: attempts };
+    const r = P.enhanceShip(state, mid, cap);
+    return { ok: r.ok, err: r.ok ? null : (r.err || "无法强化"), attempts: r.ok ? cap : 0 };
   }
 
   // ---------------------------------------------------------------

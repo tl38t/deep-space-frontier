@@ -185,6 +185,7 @@
       startedAt: Date.now(),
     };
     if (state.stats.deathspace) state.stats.deathspace.lastSite = site.id;
+    globalThis.window?.NSK?.Engine?.Achievements?.mark(state,"E26");
     return { ok: true, site: site };
   }
 
@@ -488,6 +489,10 @@
     };
     const finishBook = function () {
       acc.dsClears++;
+      if ((globalThis.window?.NSK?.Data?.Ships?.hullBonus?.(state,"ds") || 0) > 0 && Math.random() < (globalThis.window?.NSK?.Data?.Ships?.hullBonus?.(state,"ds") || 0)) {
+        const key=_dsMatKey(site,"core");
+        if(key) acc.drops[key]=(acc.drops[key]||0)+1;
+      }
       acc.rep += (site.waveLp || 1) * site.waves.length + (site.clearLpBonus || 0);
       state.dsClears[site.id] = (state.dsClears[site.id] || 0) + 1;
       if (state.stats.deathspace) {
@@ -713,6 +718,8 @@
     // 二项抽样掉落（保真实分布）★ 12-04：核心/协议同吃精英 drop ×1.2
     const dr = foldSiteDrops(state, site, k, Math.random, (P.elite && P.elite.drop) ? P.elite.drop : 1);
     if (dr.coreKey) acc.drops[dr.coreKey] = dr.core;
+    const chance=(globalThis.window?.NSK?.Data?.Ships?.hullBonus?.(state,"ds") || 0), key=_dsMatKey(site,"core");
+    if(chance && key) acc.drops[key]=(acc.drops[key]||0)+binomial(k*chance,chance,Math.random);
     if (dr.protoKey) acc.drops[dr.protoKey] = dr.proto;
     // 泰坦原矿：折叠 k 本 = 每本一份 × k（确定性，不掷骰 —— 与逐本路径逐值相等）
     {

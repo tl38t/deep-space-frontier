@@ -22,7 +22,7 @@ const files = [
   "js/data/pirates.js", "js/data/raids.js", "js/data/tech.js",
   "js/data/factions.js", "js/data/names.js", "js/lib/eveidle/data/boosters.js",
   "js/engine/state.js", "js/engine/recruit.js", "js/engine/dispatch.js", "js/engine/base.js", "js/engine/npc.js",
-  "js/engine/booster.js", "js/engine/mastery.js", "js/engine/tech.js",
+  "js/engine/booster.js", "js/engine/mastery.js", "js/engine/tech.js", "js/engine/fleet.js",
   "js/engine/production.js", "js/engine/faction.js", "js/engine/combat.js", "js/engine/logistics.js", "js/engine/sites.js", "js/narrative/events.js",
   "js/engine/settle.js", "js/engine/ship-enhancement.js", "js/engine/rig-resonance.js", "js/engine/archaeology.js", "js/engine/repair.js",
 ];
@@ -94,6 +94,14 @@ console.log("[debug] mine=", mine && mine.node.id + "/" + mine.body.id + "/" + m
             " arch=", arch && arch.node.id, " combat=", combat && combat.id);
 
 const [m0, m1, m2, m3, m4, m5] = st.members;
+// 新成员需要实体舰船，测试按舰队配属流程交付。
+for (const m of [m0, m1, m2, m5]) {
+  if (!m.pendingHull) continue;
+  const ship = Engine.Fleet.newShip(st, "rookie_corvette", null);
+  st.ships.push(ship);
+  const result = Engine.Fleet.assign(st, ship.id, m.id);
+  if (!result.ok) throw new Error("配属失败：" + result.err);
+}
 // 给战斗成员装武器（触发 fuelPerVolley + capMult；hull.fuelEfficiency 自然生效）
 m2.fitted = { high: ["t1_small_laser"], mid: [], low: [], rig: [] };
 m0.fitted = { high: ["t1_small_laser"], mid: [], low: [], rig: [] };
@@ -102,8 +110,9 @@ m1.fitted = { high: ["t1_small_laser"], mid: [], low: [], rig: [] };
 const r1 = Disp.assign(st, m0.id, "mine", { nodeId: mine.node.id, bodyId: mine.body.id, oreId: mine.ore });
 const r2 = Disp.assign(st, m1.id, "explore", { nodeId: arch.node.id, bodyId: arch.body ? arch.body.id : null, focus: "salvage" });
 const r3 = Disp.assign(st, m2.id, "combat", { nodeId: combat.id });
-const r4 = Disp.assign(st, m3.id, "train", { nodeId: combat.id, trainSkill: "combatLaser" });
-const r5 = Disp.assign(st, m4.id, "logistics", {});
+const installedSlot = type => st.base.modules.installed.find(x => Engine.Base.moduleAt(st, x.slotId)?.type === type)?.slotId;
+const r4 = Disp.assign(st, m3.id, "station", { slotId: installedSlot("habitat"), trainSkill: "archaeology" });
+const r5 = Disp.assign(st, m4.id, "station", { slotId: installedSlot("dock"), duty: "logistics" });
 const r6 = Disp.assign(st, m5.id, "transport", { nodeId: mine.node.id });
 console.log("[debug] assign:", JSON.stringify([r1.ok, r2.ok, r3.ok, r4.ok, r5.ok, r6.ok]));
 
@@ -180,11 +189,11 @@ ok("③b 扣燃料管线函数正常（考古燃料成本>0 且 装备燃料成�
 const combatXp = (m2.skills.combatLaser || 0) + (m2.skills.missile || 0) + (m2.skills.combatTurret || 0);
 ok("④ 战斗成员武器技能经验在涨（combatLaser/missile/combatTurret）", combatXp > 0, "xp="+combatXp.toFixed(0));
 
-const comp = (st.logistics && st.logistics.compensation) || 0;
+const comp = Engine.Logistics.compensationOf(st);
 ok("⑤ 物流补偿累积（piloting 驱动）", comp > 0, "comp="+comp.toFixed(1));
 
-const trainXp = m3.skills.combatLaser || 0;
-ok("⑥ 演训/训练成员技能经验在涨（combatLaser）", trainXp > 0, "xp="+trainXp.toFixed(0));
+const trainXp = m3.skills.archaeology || 0;
+ok("⑥ 演训成员考古经验在涨", trainXp > 0, "xp="+trainXp.toFixed(0));
 
 const totalXp = st.members.reduce((s, m) => s + Object.values(m.skills || {}).reduce((a, b) => a + (b || 0), 0), 0);
 ok("⑦ 全员技能经验总和 > 0（各路 grantBatchXp 未断）", totalXp > 0, "sum="+totalXp.toFixed(0));

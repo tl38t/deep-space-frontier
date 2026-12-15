@@ -124,5 +124,12 @@
   // 按来源取（已归一化到本作键）；虫洞系 7 枚 source=wormholeShop，本作无来源 → 永不命中。
   function ofSource(src) { return all().filter(i => i.source === src); }
 
-  return { MILESTONE_LEVEL, DB, BY_SKILL, all, byId, bySkill, skillKeys, ofSource };
+  // 考古遗珍在本作以宇宙奇珍入库，保留原植入体标记承载既有增益。
+  const ARCH_COSMIC = {
+    implant_collect_mining: "cosmic_arch_ore_yield",
+    implant_collect_gas: "cosmic_arch_gas_yield",
+    implant_double_mining: "cosmic_arch_ore_twin",
+    implant_double_gas: "cosmic_arch_gas_twin",
+  };
+  return { MILESTONE_LEVEL, DB, BY_SKILL, ARCH_COSMIC, all, byId, bySkill, skillKeys, ofSource };
 });

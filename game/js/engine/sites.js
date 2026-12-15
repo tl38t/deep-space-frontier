@@ -46,7 +46,7 @@
   function _Planets() { return (Data && Data.Planets) ? Data.Planets : null; }
 
   function ensure(state) { if (!state.sites || typeof state.sites !== "object") state.sites = {}; }
-  function slots(state) { return 2 + ((state.base && state.base.bodyLevel) || 0) * 2; }  // Lv1 本体=2 … Lv4=8
+  function slots(state) { return 2 + Data.Ships.hullBonus(state,"sites") + ((state.base && state.base.bodyLevel) || 0) * 2; }  // Lv1 本体=2 … Lv4=8
   function byBody(state, bodyId) { ensure(state); return state.sites[bodyId] || null; }
 
   // 行星资源测绘：部署与升级共用同一建设成本折扣，星币和材料按 0.01 精度计价。
@@ -98,7 +98,7 @@
     // 1 代主树补完·行星工业管理（2026-11-30）：planProd 科研乘子作用于采集装置产率。
     const T = _Tech();
     const planProd = (T && T.planProdMult) ? T.planProdMult(state) : 1;
-    return SITE_RATE * levelMult(site.level) * rich * chipMult * impPlanet * planProd;
+    return SITE_RATE * (1+Data.Ships.hullBonus(state,"planet")) * levelMult(site.level) * rich * chipMult * impPlanet * planProd;
   }
   function capOf(rate) { return rate * BUFFER_HOURS * 3600; }
   function capOfSite(state, bodyId) {
@@ -319,6 +319,7 @@
     const amount = site.buffer || 0;
     if (amount <= 0) return { ok: false, reason: "缓冲为空" };
     state.res[resKey] = (state.res[resKey] || 0) + amount;
+    globalThis.window?.NSK?.Engine?.Achievements?.add(state,"G09",amount);
     site.buffer = 0;
     // 新手任务·行星开发：手动收取成功（缓冲非空）记一步。
     const Tm = (window.NSK && window.NSK.Engine) ? window.NSK.Engine.Tutorial : null;
@@ -368,6 +369,7 @@
     const gained = amount * eff;
     const lost = amount - gained;
     state.res[resKey] = (state.res[resKey] || 0) + gained;
+    globalThis.window?.NSK?.Engine?.Achievements?.add(state,"G09",gained);
     site.buffer = 0;
     // 远程提取同属「手动收取」：有星际物流值班才有这条路径，成功即记一步。
     const Tm = (window.NSK && window.NSK.Engine) ? window.NSK.Engine.Tutorial : null;

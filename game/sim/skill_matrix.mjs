@@ -23,7 +23,10 @@ const files = [
   "js/engine/settle.js", "js/engine/ship-enhancement.js", "js/engine/rig-resonance.js", "js/engine/archaeology.js", "js/engine/repair.js",
 ];
 
-const sandbox = { console, Date, Math, JSON, Object, Array, String, Number, isNaN, parseInt, parseFloat };
+let testSeed = 123456;
+const testMath = Object.create(Math);
+testMath.random = () => { testSeed = (Math.imul(testSeed, 1664525) + 1013904223) >>> 0; return testSeed / 4294967296; };
+const sandbox = { console, Date, Math: testMath, JSON, Object, Array, String, Number, isNaN, parseInt, parseFloat };
 sandbox.window = sandbox;
 sandbox.self = sandbox;
 sandbox.module = undefined;
@@ -411,7 +414,8 @@ function smeltRun({ occupy, lv, sec }) {
   // 科研：驻科研舱 + 研究完成涨经验；无人驻舱 → 研究变慢（×1.4）
   const st = fresh();
   const m = solo(st);
-  const nodeId = (Data.Tech.all() || [])[0].id;
+  st.res.credits = 1e9;
+  const nodeId = Data.Tech.all().find(n => Tech.canStart(st, n.id).ok).id;
   const noOne = Tech.researchSpeedMult(st);
   ok("科研:科研舱无人 → 研究时长 ×1.4", Math.abs(noOne - 1.4) < 1e-9, "=" + noOne);
   setLv(m, "research", 10);
@@ -482,17 +486,17 @@ function logisticsRun(lv, sec) {
   const m = solo(st);
   if (lv) setLv(m, "piloting", lv);
   const l0 = m.skills.piloting || 0, c0 = m.skills.capacitor || 0;
-  m.assignment = { type: "logistics", nodeId: st.base.nodeId, startedAt: now, eventRoll: 0 };
-  m.status = "dispatched";
+  const r = Disp.assign(st, m.id, "station", { slotId: slotIdOf(st, "dock"), duty: "logistics" });
+  if (!r.ok) throw new Error(r.err);
   tick(st, now, sec);
-  return { st, m, comp: st.logistics.compensation || 0, xp: (m.skills.piloting || 0) - l0, capXp: (m.skills.capacitor || 0) - c0 };
+  return { st, m, comp: Logi.compensationOf(st), xp: (m.skills.piloting || 0) - l0, capXp: (m.skills.capacitor || 0) - c0 };
 }
 {
   const r = logisticsRun(0, 30);
   ok("驾驶:物流岗 30s 后 xp 增长（双路涨经验·本岗）", r.xp > 0, "xp=" + r.xp.toFixed(1));
   ok("电容管理:物流岗不再顺带涨（已挪至战斗）", Math.abs(r.capXp) < 1e-9, "cap=" + r.capXp.toFixed(1));
   const lo = logisticsRun(1, 30), hi = logisticsRun(44, 30);
-  ok("驾驶:技能提升 → 补偿累积更快", hi.comp > lo.comp * 1.05,
+  ok("驾驶:技能提升 → 物流岗位补偿提高", hi.comp > lo.comp * 1.05,
     "Lv1=" + lo.comp.toFixed(2) + " Lv10=" + hi.comp.toFixed(2) + " (" + pct(hi.comp, lo.comp) + ")");
 }
 {
@@ -507,14 +511,16 @@ function logisticsRun(lv, sec) {
   const before = st.base.fuel;
   const r = Settle.moveBase(st, edge.to);
   const spent = r.ok ? (before - st.base.fuel) : -1;
-  ok("电容管理: 不影响跃迁（1 代 warpFuel ≠ 战斗燃料）", r.ok && Math.abs(spent - edge.fuelCost) < 1e-6,
+  ok("电容管理: 不影响跃迁", r.ok && Math.abs(spent - edge.fuelCost * Settle.WARP_FUEL_MULT) < 1e-6,
     "原价=" + edge.fuelCost.toFixed(2) + " 实耗=" + spent.toFixed(2));
 }
 {
   // 战斗燃料：剿匪扣 base.fuel（对回 1 代战斗燃料）；电容每级降耗 2%（×1/(1+Lv×0.02)）
   function combatFuelOf(st, capLv) {
+    testSeed = 314159; // 两组使用相同的战斗随机序列。
     const m = solo(st);
-    if (capLv != null) setLv(m, "capacitor", capLv);
+    if (capLv === 0) m.skills.capacitor = 0;
+    else if (capLv != null) setLv(m, "capacitor", capLv);
     const n = st.starMap.nodes.find(x => !!x.raid);
     m.fitted = { high: ["t1_small_laser"], mid: [], low: [], rig: [] };
     m.assignment = { type: "combat", nodeId: n.id, startedAt: now, eventRoll: 0 };
@@ -524,7 +530,7 @@ function logisticsRun(lv, sec) {
     tick(st, now, 30);
     return 1e9 - st.base.fuel;
   }
-  const lo = fresh(), hi = fresh();
+  const lo = fresh(), hi = JSON.parse(JSON.stringify(lo));
   const f0 = combatFuelOf(lo, 0);      // 电容 Lv1（xp=0 → levelOf=1）
   const f10 = combatFuelOf(hi, 10);    // 电容 Lv10
   ok("战斗燃料: 剿匪 30s 消耗 fuel（对回 1 代战斗燃料）", f0 > 0 && f0 < 1e9, "耗油=" + f0.toFixed(2));
@@ -544,10 +550,10 @@ function logisticsRun(lv, sec) {
   const hullEff = Data.Ships.shipById(m.shipId).fuelEfficiency;   // 0.85
   m.skills.capacitor = 0;                       // xp=0 → levelOf=1，电容折扣 1/(1+1×0.02)
   const cost0 = Settle.archaeologyFuelCost(st, m);
-  const exp0 = fc * hullEff / (1 + Settle.levelOf(0) * 0.02);
+  const exp0 = fc * Settle.ARCH_FUEL_MULT * hullEff / (1 + Settle.levelOf(0) * 0.02);
   setLv(m, "capacitor", 10);
   const cost10 = Settle.archaeologyFuelCost(st, m);
-  const expect = fc * hullEff / (1 + 10 * 0.02);
+  const expect = fc * Settle.ARCH_FUEL_MULT * hullEff / (1 + 10 * 0.02);
   ok("考古燃料: 基础 = 武器 combat.fuelCost × 船体效率 × 电容折扣（Lv1 起步）", Math.abs(cost0 - exp0) < 1e-9, "cost0=" + cost0.toFixed(4) + " 期望=" + exp0.toFixed(4));
   ok("考古燃料: Lv10 电容降耗 ×1/(1+10×0.02)", Math.abs(cost10 - expect) < 1e-9, "cost10=" + cost10.toFixed(4) + " 期望=" + expect.toFixed(4));
 }
@@ -682,7 +688,7 @@ function logisticsRun(lv, sec) {
   // 考古燃料成本：baseFuel(小型激光 fuelCost=3) × hullEff × capMult(Lv1=1/1.02)
   const mArch = { shipId: "rookie_corvette", skills: { capacitor: 0 }, fitted: { high: ["t1_small_laser"], mid: [], low: [], rig: [] } };
   const afc = Settle.archaeologyFuelCost(st0, mArch);
-  const expectAfc = 3 * EFF_A / 1.02;
+  const expectAfc = 3 * Settle.ARCH_FUEL_MULT * EFF_A / 1.02;
   ok("燃料:archaeologyFuelCost 同时含 hull+电容折扣", Math.abs(afc - expectAfc) < 1e-6, "afc=" + afc.toFixed(4) + " 期望=" + expectAfc.toFixed(4));
 }
 

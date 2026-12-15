@@ -81,10 +81,10 @@ console.log("[① 数据完整性]");
   }
   ok("combat_aim 归战斗线", Data.Tech.lineOf(Data.Tech.byId("combat_aim")) === "combat");
   ok("smelt_1 归制造线", Data.Tech.lineOf(Data.Tech.byId("smelt_1")) === "industry");
-  ok("hop_1 归后勤线", Data.Tech.lineOf(Data.Tech.byId("hop_1")) === "logistics");
+  ok("hop_1 归外交线", Data.Tech.lineOf(Data.Tech.byId("hop_1")) === "diplomacy");
   const bn = Data.Tech.byId("bounty_1");
-  ok("bounty_1 前置 combat_squad_1 Lv1", bn.requires.length === 1 && bn.requires[0].id === "combat_squad_1" && bn.requires[0].level === 1, bn.requires);
-  ok("combat_aim 前置 combat_squad_1 Lv1", Data.Tech.byId("combat_aim").requires[0].id === "combat_squad_1");
+  ok("bounty_1 前置 combat_theory Lv1", bn.requires.length === 1 && bn.requires[0].id === "combat_theory" && bn.requires[0].level === 1, bn.requires);
+  ok("combat_aim 前置 firectrl Lv2", Data.Tech.byId("combat_aim").requires.some(r => r.id === "firectrl" && r.level === 2));
 }
 
 // ---------- ② 6 乘区取值（数据→引擎聚合） ----------
@@ -92,17 +92,17 @@ console.log("[② 六乘区访问器取值]");
 {
   const st = state0();
   st.tech.levels.combat_aim = 3;
-  ok("hitBonus L3 = 9", approx(Tech.hitBonus(st), 9));
+  ok("hitBonus L3 = 6", approx(Tech.hitBonus(st), 6));
   st.tech.levels.bounty_1 = 3;
-  ok("bountyMult L3 = 1.30", approx(Tech.bountyMult(st), 1.30));
+  ok("bountyMult L3 = 1.18", approx(Tech.bountyMult(st), 1.18));
   st.tech.levels.smelt_1 = 3;
-  ok("smeltYieldMult L3 = 1.24", approx(Tech.smeltYieldMult(st), 1.24));
+  ok("smeltYieldMult L3 = 1.15", approx(Tech.smeltYieldMult(st), 1.15));
   st.tech.levels.manu_1 = 2;
-  ok("manuSpeedFactor L2 = 0.90", approx(Tech.manuSpeedFactor(st), 0.90));
+  ok("manuSpeedFactor L2 = 0.94", approx(Tech.manuSpeedFactor(st), 0.94));
   st.tech.levels.hop_1 = 3;
   ok("hopReduce L3 = 0.06", approx(Tech.hopReduce(st), 0.06));
   st.tech.levels.fuel_1 = 2;
-  ok("fuelMult L2 = 0.84", approx(Tech.fuelMult(st), 0.84));
+  ok("fuelMult L2 = 0.94", approx(Tech.fuelMult(st), 0.94));
   // 封顶：manuSpeed 即便给满也不穿透 0.1 地板
   st.tech.levels.manu_1 = 100;
   ok("manuSpeedFactor 封顶 0.1 地板", approx(Tech.manuSpeedFactor(st), 0.1, 1e-9), Tech.manuSpeedFactor(st));
@@ -112,18 +112,31 @@ console.log("[② 六乘区访问器取值]");
 console.log("[③ 门禁 / 推进 / 取消续研]");
 {
   const st = state0();
+  const award = state0();
+  award.tech.levels.combat_theory = 1; award.res.credits = 1e9;
+  ok("成就工时只发一次", Tech.grantAchievementHours(award,"test_1",36000) && !Tech.grantAchievementHours(award,"test_1",36000));
+  const step = Tech.start(award,"bounty_1",1000);
+  ok("开研保留成就工时", step.ok && Tech.hourBankOf(award)===36000 && step.bankUsedMs===0);
+  const used = Tech.applyHours(award,1000,36000,"bounty_1");
+  ok("工时上限与进度", used===step.fullSec/2 && Tech.hourAllowance(award,1000)===0 && approx(Tech.progress(award,1000),used*1000/(step.endsAt-1000)));
+  const restored = JSON.parse(JSON.stringify(award));
+  const cancel = Tech.cancel(restored,1000+(step.endsAt-1000)*0.1,"bounty_1");
+  ok("读档取消只保留真实进度并退工时", cancel.ok && approx(cancel.progress,0.1) && Tech.reservedHoursSec(restored)===36000 && Tech.hourBankOf(restored)===36000);
+  Tech.advance(award,step.endsAt);
+  ok("研究完成不返还已用工时", Tech.hourBankOf(award)===36000-used && Tech.levelOf(award,"bounty_1")===1);
   const v0 = Tech.canStart(st, "bounty_1");
   ok("bounty_1 前置未满足不可研究", v0.ok === false, v0);
-  st.tech.levels.combat_squad_1 = 1; st.res.credits = 1e9;
+  st.tech.levels.combat_theory = 1; st.res.credits = 1e9;
   const v1 = Tech.canStart(st, "bounty_1");
   ok("bounty_1 前置满足可研究", v1.ok === true, v1);
-  const r = Tech.start(st, "bounty_1", 0);   // startedAt=0, endsAt=2,417.3×1000×1.4=3,384,220（bounty_1 = 1 代 combat rank 1.1 首级）
+  const r = Tech.start(st, "bounty_1", 0);
   ok("开始研究 bounty_1", r.ok === true, r);
-  const c = Tech.cancel(st, 2_000_000, "bounty_1");   // reached ≈ 2e6/3.384e6 ≈ 0.591
+  const halfway = r.endsAt / 2;
+  const c = Tech.cancel(st, halfway, "bounty_1");
   ok("取消保留进度", c.ok && (st.tech.prog.bounty_1 || 0) > 0.3, c);
-  const r2 = Tech.start(st, "bounty_1", 2_000_000);   // base 接 prog（约 0.591）
+  const r2 = Tech.start(st, "bounty_1", halfway);
   ok("取消后续研成功（base 接 prog）", r2.ok === true && r2.base > 0.3, r2);
-  Tech.cancel(st, 2_000_000, "bounty_1");
+  Tech.cancel(st, halfway, "bounty_1");
   st.tech.active = { id: "bounty_1", targetLevel: 1, base: 0, startedAt: -1000, endsAt: -1 };
   const done = Tech.advance(st, -1);
   ok("advance 完成 → 等级 = 1", done && st.tech.levels.bounty_1 === 1, { done: !!done, lv: st.tech.levels.bounty_1 });
@@ -150,7 +163,7 @@ console.log("[④ 集成·冶炼产出]");
   before = st2.res[smelt.out] || 0;
   Production.processQueue(st2, "smelt", t0 + 100000, 1);
   const yYes = (st2.res[smelt.out] || 0) - before;
-  ok("精炼工艺 L3：冶炼产出 ×1.24", approx(yYes, smelt.qty * 1.24, 1e-6), yYes);
+  ok("精炼工艺 L3：冶炼产出 ×1.15", approx(yYes, smelt.qty * 1.15, 1e-6), yYes);
 }
 
 // ---------- ⑤ 集成：制造耗时（production，比值法，抗 sf/mm） ----------
@@ -174,7 +187,7 @@ console.log("[⑤ 集成·制造耗时]");
   const dNo = run({});
   const dYes = run({ manu_1: 2 });
   ok("柔性产线 L2 同窗口完工数 > 无节点", dYes > dNo, { dNo, dYes });
-  ok("柔性产线 L2 比值 ≈ 1/0.90", approx(dYes / dNo, 1 / 0.90, 0.03), { dNo, dYes, ratio: dYes / dNo });
+  ok("柔性产线 L2 比值 ≈ 1/0.94", approx(dYes / dNo, 1 / 0.94, 0.03), { dNo, dYes, ratio: dYes / dNo });
 }
 
 // ---------- ⑥ 集成：跳数惩罚（logistics） ----------
@@ -198,17 +211,17 @@ console.log("[⑦ 集成·燃料消耗]");
   e0.fuelCost = 50;            // 探针强制设定，避免依赖生成器默认值
   const fromId = e0.from, toId = e0.to;
   function mkFuel() {
-    const st = state0(); st.starMap = map; st.base.nodeId = fromId; st.base.fuel = 1000; st.base.fuelMax = 2000;
+    const st = state0(); st.starMap = map; st.base.nodeId = fromId; st.base.fuel = 100000; st.base.fuelMax = 200000;
     return st;
   }
   const sNo = mkFuel();
   Settle.moveBase(sNo, toId);
-  const spentNo = 1000 - sNo.base.fuel;
-  ok("跃迁基础消耗 = edge.fuelCost(50)", approx(spentNo, 50, 1e-9), spentNo);
+  const spentNo = 100000 - sNo.base.fuel;
+  ok("跃迁基础消耗 = 50 × 200", approx(spentNo, 50 * 200, 1e-9), spentNo);
   const sFu = mkFuel(); sFu.tech.levels.fuel_1 = 2;
   Settle.moveBase(sFu, toId);
-  const spentFu = 1000 - sFu.base.fuel;
-  ok("跃迁增效 L2：消耗 = 50×0.84 = 42", approx(spentFu, 50 * 0.84, 1e-9), spentFu);
+  const spentFu = 100000 - sFu.base.fuel;
+  ok("跃迁增效 L2：消耗 = 50 × 200 × 0.94", approx(spentFu, 50 * 200 * 0.94, 1e-9), spentFu);
 }
 
 // ---------- ⑧ 集成：命中 + 赏金（combat.prepareNode） ----------
@@ -243,7 +256,7 @@ console.log("[⑧ 集成·命中 / 赏金]");
   const dropNo = pB.creditsPerWave;
   const pBn = Combat.prepareNode(mkCombat({ bounty_1: 3 }), nid);
   const dropYes = pBn.creditsPerWave;
-  ok("战利品协议 L3 让赏金 ×1.30", approx(dropYes / dropNo, 1.30, 1e-6), { dropNo, dropYes, ratio: dropYes / dropNo });
+  ok("战利品协议 L3 让赏金 ×1.18", approx(dropYes / dropNo, 1.18, 1e-6), { dropNo, dropYes, ratio: dropYes / dropNo });
 }
 
 // ---------- ⑨ 2026-12-04：功能线标签 / 循环研究 / 外交线 ----------
@@ -254,7 +267,7 @@ console.log("[⑨ 功能线 / 循环研究 / 外交]");
   const byLine = {};
   for (const n of T.all()) { const k = T.lineOf(n); byLine[k] = (byLine[k] || 0) + 1; }
   ok("每条线都有节点", T.LINES.every(l => (byLine[l.key] || 0) > 0), byLine);
-  ok("外交线 6 节点", (byLine.diplomacy || 0) === 6);
+  ok("外交线包含航线优化与跃迁增效", ["hop_1", "fuel_1"].every(id => T.lineOf(T.byId(id)) === "diplomacy"));
   // 分层：同线前置的层号必须严格小于后继（否则画布上的连线会反向/自环）
   const badTier = [];
   for (const n of T.all()) {

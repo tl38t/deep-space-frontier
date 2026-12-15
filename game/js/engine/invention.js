@@ -118,7 +118,7 @@
     // 2026-12-14 v6：迅捷科研舱（÷0.95）+ 2 级通用效果（×1.2），速度倍率连乘；只作用发明循环
     const ME = E ? E.ModuleEvolution : null;
     const meF = (ME && ME.inventionSpeedFactor) ? ME.inventionSpeedFactor(state) : 1;
-    return base * (m > 1 ? m : 1) * meF;
+    return base * (m > 1 ? m : 1) * meF * (E?.Base?.boost?.(state,"invent")||1);
   }
   function matrixFreeChance(state) { return LAB_FREE_PER_LV * techLv(state, "inv_lab_matrix"); }
   function creditCutPerCycle(state) { return LAB_CREDIT_PER_LV * techLv(state, "inv_lab_reduce"); }

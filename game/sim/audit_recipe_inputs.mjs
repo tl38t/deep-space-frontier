@@ -142,6 +142,15 @@ for (const k of gasKeys) rawReachable.add(k);
 if (planetMapValid) for (const k of planetProduced) rawReachable.add(k);
 // tactic:t1..t5：战斗掉落（Combat.advance → settle 写回），已实装 → 计入可获取集
 if (tacticHasSource) for (const k of tacticKeys) rawReachable.add(k);
+// 使用实际掉落入口核验势力许可与莫尔石，避免仅凭资源已注册就认为可获取。
+for (const faction of ["angel", "blood", "sansha"]) {
+  for (const band of [1, 2, 3, 4, 5]) {
+    const drop = Engine.Combat.licenseDropOf(st, "audit", band, faction, { boss: 100 }, 1);
+    if (drop && drop.qty > 0) rawReachable.add(drop.key);
+  }
+}
+const morphDrop = Engine.Combat.morphAlloyDropOf(st, "audit", 5, { boss: 1 }, 1);
+if (morphDrop && morphDrop.qty > 0) rawReachable.add(morphDrop.key);
 // 死亡空间校准核心/改良协议（2026-11-29 A2 接线）：数据层 site.coreMaterial 是中文显示名，
 // 真键走 Resources.dsMatKey(faction, dedTier, kind)。8/10 清场掉落 → 计入可获取集。
 const dsMatKeys = new Set();

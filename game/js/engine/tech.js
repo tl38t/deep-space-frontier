@@ -607,6 +607,8 @@
   function planProdMult(state) { return 1 + bonusSum(state, "planProd"); }
   function planBuildCostMult(state) { return Math.max(0.1, 1 - bonusSum(state, "planBuildCost")); }
   function autoRenewUnlocked(state) { return levelOf(state, "planauto") >= 1; }
+  // 行星丰度探测（2026-12-15）：未研究只显示档位，研究后可看精确丰度倍率（UI app.js planetAbTxt）。
+  function planetAbundanceUnlocked(state) { return levelOf(state, "planet_scan") >= 1; }
   // 势力委托板容量加成（2026-12-01）：每级 +1 单，上限由 data/reputation.js 的 BOARD_CAP_MAX 收口。
   //   这里只返回「加多少」，基础值与上限都在数据层，避免两处各自写死数字。
   function questSlots(state) { return bonusSum(state, "questSlot"); }
@@ -737,6 +739,7 @@
     }
     const key = formatStepKey(id, want);
     state.tech.queue.push(key);
+    if (state.tech.queue.length === QUEUE_LIMIT) globalThis.window?.NSK?.Engine?.Achievements?.mark(state,"J05");
     state._dirty = true;
     return { ok: true, reason: null, key: key, id: id, targetLevel: want, name: (cyc ? def.name : def.name) };
   }
@@ -939,7 +942,7 @@
     const w = B.stationedOfType(state, "invent");
     const base = !w ? (B.UNMANNED_PENALTY || 1.4)
       : 1 / (1 + (B.memberSkillLv ? B.memberSkillLv(w, "research", state) : 1) * RESEARCH_SPEED_PER_LV);
-    return base * meFactor;
+    return base * meFactor / (1+(w?.mods?.research||0)+(w?.mods?.work||0)) / (1+(globalThis.window?.NSK?.Data?.Ships?.hullBonus?.(state,"research") || 0)) / (B.boost?.(state,"invent")||1);
   }
 
   function start(state, id, now) {
@@ -956,7 +959,8 @@
     // 科研工时银行抵扣（2026-11-30 广告系统，1 代 addResearchHours 语义）：
     //   先扣银行，剩余才走真实时间。银行够则 endsAt=t，下一次 advance 立即完成（照 1 代）。
     const bankMs = Math.max(0, (Number(state.tech.hourBank) || 0) * 1000);
-    const usedMs = Math.min(needMs, bankMs);
+    // 成就部分留给玩家手动投入，广告和事件工时仍沿用开研自动抵扣。
+    const usedMs = Math.min(needMs, Math.max(0, bankMs - reservedHoursSec(state) * 1000));
     if (usedMs > 0) {
       state.tech.hourBank = Math.max(0, (bankMs - usedMs) / 1000);
       state._dirty = true;
@@ -967,6 +971,7 @@
       base: base,
       startedAt: t,
       endsAt: t + (needMs - usedMs),
+      hourCapSec: full / 2, appliedSec: 0,
     };
     return {
       ok: true, node: v.node, base: base, speedMult: speed, fullSec: full,
@@ -985,6 +990,45 @@
     return { ok: true, addedSeconds: add, bankSeconds: state.tech.hourBank };
   }
 
+  // 共用余额，成就部分不自动花掉。每个成就只记一次，保留实际发放秒数。
+  function reservedHoursSec(state) {
+    return Math.max(0, Math.min(Number(state.tech.hourBank) || 0, Number(state.tech.reservedSec) || 0));
+  }
+  function grantAchievementHours(state, id, seconds) {
+    const t = ensure(state);
+    if (!/^[a-zA-Z][a-zA-Z0-9_-]*$/.test(id) || !Number.isFinite(seconds) || seconds <= 0) return false;
+    const ledger = t.hourAwards || (t.hourAwards = {});
+    if (id in ledger) return false;
+    const reserved = reservedHoursSec(state);
+    addResearchHours(state, seconds);
+    t.reservedSec = reserved + seconds;
+    ledger[id] = seconds;
+    return true;
+  }
+  function hourAllowance(state, now) {
+    const t = ensure(state), a = t.active;
+    if (!a) return 0;
+    const cap = a.hourCapSec ?? Math.max(0, (a.endsAt - a.startedAt) / 2000);
+    return Math.max(0, Math.min(cap - (a.appliedSec || 0), (a.endsAt - now) / 1000, hourBankOf(state)));
+  }
+  function applyHours(state, now, seconds, id) {
+    const used = Math.min(seconds, hourAllowance(state, now));
+    const t = state.tech, a = t.active;
+    if (!a || a.id !== id || !Number.isFinite(used) || used <= 0) return 0;
+    const reserved = reservedHoursSec(state), fromAwards = Math.min(used, reserved);
+    t.reservedSec = reserved - fromAwards;
+    t.hourBank -= used;
+    globalThis.window?.NSK?.Engine?.Achievements?.mark(state,"K13");
+    a.awardUsed = (a.awardUsed || 0) + fromAwards;
+    a.appliedSec = (a.appliedSec || 0) + used;
+    // 同步平移起止点，投入的时间立即体现在进度上。
+    a.startedAt -= used * 1000;
+    a.endsAt -= used * 1000;
+    state._dirty = true;
+    if (a.endsAt <= now) advance(state, now);
+    return used;
+  }
+
   // 取消研究：**不退星币**，但把已熬的进度折成比例存进 prog[id]，下次接着来。
   // 为什么进度封顶 0.999：刚好压到 1 会让「重新开始 → 立刻完成」，等于白嫖一次判定。
   // id 可选：传了就校验「当前研究的确实是它」，防止 UI 上的陈旧按钮误取消别的项目。
@@ -998,7 +1042,16 @@
       return { ok: false, err: "正在研究的是「" + ((node && node.name) || a.id) + "」" };
     }
     const t = isFinite(now) ? now : Date.now();
-    const reached = progress(state, t);          // 已含 base
+    const refund = Math.max(0, Math.min(a.appliedSec || 0, a.hourCapSec ?? (a.endsAt - a.startedAt) / 2000));
+    if (refund > 0) {
+      if (t >= a.endsAt) return { ok:false, err:"研究已完成" };
+      const reserved = reservedHoursSec(state);
+      addResearchHours(state, refund);
+      state.tech.reservedSec = reserved + Math.min(refund, a.awardUsed || 0);
+      a.startedAt += refund * 1000;
+      a.endsAt += refund * 1000;
+    }
+    const reached = progress(state, t);          // 仅保留实际研究进度
     if (reached > 0) state.tech.prog[a.id] = Math.min(0.999, reached);
     state.tech.active = null;
     return { ok: true, node: node, id: a.id, progress: savedProgressOf(state, a.id) };
@@ -1250,7 +1303,7 @@
     titanResearchUnlocked, recordTitanAssembly, TITAN_RESEARCH_LOCK_TEXT, lineUnlockState,
     progress, savedProgressOf, nodeView, list, reset, STATUS_CN, researchSpeedMult, secOf,
     RESEARCH_SPEED_PER_LV,
-    addResearchHours, hourBankOf,
+    addResearchHours, hourBankOf, grantAchievementHours, reservedHoursSec, hourAllowance, applyHours,
     // 研究队列（2026-12-05）
     QUEUE_LIMIT, enqueue, enqueueCascade, dequeue, moveQueue, moveQueueToTop, moveQueueToBottom,
     queueView, startNextFromQueue, startQueued, formatStepKey, parseStepKey, levelOfProjected,
@@ -1261,7 +1314,7 @@
     titanMaterialCostMult, titanCapFuelMult,
     allMiningMult, allMfgMult, boosterMfgMult, shipCompMfgMult, shipAsmMfgMult,
     allWeaponMult, combatExpMult, tierHpMult, repairMult,
-    reclaimBonus, buildSpeedFactor, planProdMult, planBuildCostMult, industrialShipEfficiencyMult, industrialShipAuraBonus, autoRenewUnlocked, questSlots,
+    reclaimBonus, buildSpeedFactor, planProdMult, planBuildCostMult, industrialShipEfficiencyMult, industrialShipAuraBonus, autoRenewUnlocked, planetAbundanceUnlocked, questSlots,
     researchWeaponMult, researchHpMult,
     // 循环研究
     CYCLE_PREFIX, isCycleId, cycleIdOf, cycleView, cycleList, cycleLevelOf, cycleUnlocked,

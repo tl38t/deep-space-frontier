@@ -124,7 +124,7 @@
   }
   // 1 代 getArchaeologyCycleSeconds：researchMult = 1 + Σ archEff（arch 与 deeparch 同组相加）
   function archResearchMult(state) { return 1 + _techSum(state, "archEff"); }
-  function successBonus(state) { return _techSum(state, "archSuccess"); }   // 概率值（0.006/级）
+  function successBonus(state) { return _techSum(state, "archSuccess")+(globalThis.window?.NSK?.Data?.Ships?.hullBonus?.(state,"chance") || 0); }   // 概率值（0.006/级）
   function backlashReduction(state) { return Math.min(0.95, _techSum(state, "backlash")); }
   function archExpMult(state) { return 1 + _techSum(state, "archExp"); }
 
@@ -135,7 +135,7 @@
     const difficulty = Data.Archaeology.difficultyFor(band) + (profile.difficultyMod || 0);
     const ss = scanStrength(m, preFit, state);
     const percentBonus = state ? successBonus(state) : 0;
-    return Math.max(0.05, Math.min(0.95, 0.50 + (ss - difficulty) * 0.01 + percentBonus));
+    return Math.max(0.05, Math.min(0.95, 0.50 + (ss - difficulty) * 0.01 + percentBonus + (m?.mods?.chance||0)));
   }
 
   // 对成员三防船体施加比例伤害（shield→armor→structure 顺序）。考古反噬不致死。
@@ -385,7 +385,7 @@
   // 稀有发现（1 代 resolveArchaeologyRare 同式）：每次成功最多一次。
   // rate = location.rareRate × decoderMul × rareShift × labMult，封顶 0.99；
   // 本作无脑插/军团/增强剂 rareShift 字段 → 后两者取 1（decoder 走装配）。
-  function resolveRare(state, band, loc, fit, rng, tier, dropFactor) {
+  function resolveRare(state, band, loc, fit, rng, tier, dropFactor, member) {
     const AC = _AC();
     if (!AC || !loc) return null;
     const decoderMul = 1 + ((fit && fit.archaeologyDecoder) || 0);
@@ -397,7 +397,7 @@
     const IMP = _Imp();
     const impUnique = (IMP && state) ? (IMP.bonuses(state).archaeology.unique || 1) : 1;
     const techRareMult = 1 + Math.max(0, _techSum(state, "archRareChance"));
-    const rate = Math.min(0.99, loc.rareRate * decoderMul * rareShift * impUnique * techRareMult)
+    const rate = Math.min(0.99, loc.rareRate * (1+(member?.mods?.rare||0)) * decoderMul * rareShift * impUnique * techRareMult)
       * ((typeof dropFactor === "number") ? dropFactor : 1);   // ★ 12-07 欠薪：掉率概率 ×df
     if (!(rng() < rate)) return null;
     const rw = loc.rareWeights || {};
@@ -475,11 +475,13 @@
       // 2026-12-01：功勋信标 → state.res.lp（1 代 LP 原样，唯一用途是买蓝图）
       const lp = Math.round((art.lpValue || 0) * n * voucherMult(state, "rep"));
       state.res.lp = (state.res.lp || 0) + lp;
+      globalThis.window?.NSK?.Engine?.Achievements?.add(state,"F20",lp);
       return { kind: "lp", qty: lp };
     }
     if (art.category === "common_isk" || art.category === "unique") {
       const credits = Math.round((art.iskValue || 0) * n * voucherMult(state, "credits"));
       state.res.credits = (state.res.credits || 0) + credits;
+      globalThis.window?.NSK?.Engine?.Achievements?.add(state,"sold",n);
       const Tm = typeof window !== "undefined" && window.NSK && window.NSK.Engine && window.NSK.Engine.Tutorial;
       if (Tm && credits > 0) Tm.record(state, "archSell", 1);
       return { kind: "credits", qty: credits };
@@ -556,7 +558,7 @@
         drops.artifacts = reg.found.filter(x => x.kind === "artifact");
         drops.cargo = reg.found.filter(x => x.kind === "cargo");
         drops.calibration = resolveCalibration(state, band, focusId, rng, archDrop);
-        drops.rare = resolveRare(state, band, loc, fit, rng, tier, archDrop);
+        drops.rare = resolveRare(state, band, loc, fit, rng, tier, archDrop,m);
         drops.probe = charge;
         // ★ 打捞臂被动货柜：最后掷，不扰动上面任何既有序列（1 代 archaeology.js:703 同位置）。
         const salvCargo = resolveSalvageCargo(state, loc, fit, rng, archDrop);

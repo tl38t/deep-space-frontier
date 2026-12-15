@@ -177,7 +177,7 @@
   //     3 → lowsec    (安等 0.4-0.3)
   //     4 → deepsec   (安等 0.2-0.1)
   //     5 → nullsec   (安等 0.0 外环)
-  //   ⚠️ band5 用 nullsec **不是** deepnull：本作 SEC_BAND（data/raids.js:49）只有 5 档且 "0.0"→5，
+  //   ⚠️ band5 用 nullsec **不是** deepnull：0.0 星域高档节点为 band5，
   //      band5 敌舰是 lv80/lv82，对应 1 代「0.0 外环」（data/combat.js:166-168，formationPool:"nullsec"）。
   //      deepnull 对应 lv90 深层 / lv110 深渊，本作没有这两档敌舰，暂不接（将来加深层星域再启用）。
   //   ★ 2026-12-04 接回 1 代 getFactionEliteChanceBonus（负势力声望拉高精英率）：

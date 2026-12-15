@@ -65,6 +65,12 @@
       return { dup: true, extractor: "small" };
     }
     state.implants[id] = true;
+    // 考古遗珍以宇宙奇珍入库，原标记继续用于永久增益与防重复掉落。
+    const cosmic = d.ARCH_COSMIC && d.ARCH_COSMIC[id];
+    if (cosmic) {
+      if (!state.res || typeof state.res !== "object") state.res = {};
+      state.res[cosmic] = 1;
+    }
     if (typeof state._dirty !== "undefined") state._dirty = true;
     return { ok: true, id: id };
   }

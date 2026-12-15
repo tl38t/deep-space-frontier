@@ -38,7 +38,7 @@
   // —— 并发格数已由 bodyLevel 产出（repairBays），再给一份就是双源。
   function repairDuration(shipId, state) {
     const m = classMultOf(shipId);
-    const base = REPAIR_TIME_BASE * m;
+    const base = REPAIR_TIME_BASE * m / (1+(globalThis.window?.NSK?.Data?.Ships?.hullBonus?.(state,"repair") || 0)) / (globalThis.window?.NSK?.Engine?.Base?.boost?.(state,"dock")||1);
     const E = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine : null;
     const B = E ? E.Base : null;
     // 2026-12-14 v6：快修泊位 —— 修复耗时 ×0.85（独立相乘，与泊位维修整备岗技能加速同层）
@@ -48,7 +48,7 @@
     const w = (state && B && B.dockDutyOf) ? B.dockDutyOf(state, "maintain") : null;
     if (!w) return base * meFix;
     const lv = B.memberSkillLv ? B.memberSkillLv(w, "manufacture", state) : 1;
-    return (base / (1 + lv * 0.02)) * meFix;
+    return (base / (1 + lv * 0.02)) * meFix / (1+(w.mods?.service||0)+(w.mods?.work||0));
   }
 
   // 维修整备岗的燃料折减（2026-12-07 用户定案）：制造每级 −0.3%，L100 封顶 −30%。
@@ -119,6 +119,7 @@
       }
       if (m.hp.shield >= max.shield && m.hp.armor >= max.armor && m.hp.structure >= max.structure) {
         m.hp.shield = max.shield; m.hp.armor = max.armor; m.hp.structure = max.structure;
+        if (m.achievementRecovery === "damaged") m.achievementRecovery = "ready";
         m.status = (m.assignment && m.assignment.type === "station") ? "stationed" : "idle"; // 驻舱的人修好回 stationed，不能变 idle
       }
     }

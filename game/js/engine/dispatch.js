@@ -148,6 +148,7 @@
       if (type === "combat") {
         const Tm = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Tutorial : null;
         if (Tm) Tm.record(state, "combatDispatch", 1);
+        if (m.achievementRecovery === "ready") { globalThis.window?.NSK?.Engine?.Achievements?.mark(state,"J06"); delete m.achievementRecovery; }
       }
       // 人生目的系统（⑤）：派遣到目标星域节点即达成 visit 目的
       const Npc = (typeof window !== "undefined" && window.NSK && window.NSK.Engine && window.NSK.Engine.Npc) || null;

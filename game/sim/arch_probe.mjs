@@ -522,13 +522,19 @@ ok("词条修正O(1):多倍率词条不增加结算耗时", traitRatio < 3, "无
   ok("能源:默认供能充足", Engine.Base.powerReport(sb).ok === true);
   ok("能源:默认棕化系数=1", Math.abs(Engine.Base.powerMult(sb) - 1) < 1e-9);
 
-  // 22c) upgradeCore：付 upgradeCost(Lv0) 后 bodyLevel→1，预算 = 180(外壳)+100 = 280
-  sb.res.credits = 100000; sb.res.fe_alloy = 1000; sb.res.ni_alloy = 1000; sb.res.struct = 1000; sb.res.bo_alloy = 1000; sb.res.px_alloy = 1000;
+  // 22c) upgradeCore：付 upgradeCost(Lv0) 后 bodyLevel→1，预算 = 110(外壳)+100 = 210
+  sb.res.credits = 100000;
+  const coreCost = Data.Ships.upgradeCost(sb.base.bodyLevel);
+  for (const k in coreCost) {
+    if (k === "fuel") Engine.Base.setFuel(sb, coreCost[k]);
+    else sb.res[k] = Math.max(sb.res[k] || 0, coreCost[k]);
+  }
   const lvlBefore = sb.base.bodyLevel;
+  const creditsBefore = sb.res.credits;
   const up = Engine.Base.upgradeCore(sb);
   ok("upgradeCore:成功且bodyLevel+1", up.ok && sb.base.bodyLevel === lvlBefore + 1, "lv " + lvlBefore + "->" + sb.base.bodyLevel);
-  ok("upgradeCore:升级后预算提升(280)", Math.abs(Engine.Base.energyBudget(sb) - 280) < 1e-9, "budget=" + Engine.Base.energyBudget(sb));
-  ok("upgradeCore:扣除了upgradeCost资源", sb.res.credits < 100000);
+  ok("upgradeCore:升级后预算提升(210)", Math.abs(Engine.Base.energyBudget(sb) - 210) < 1e-9, "budget=" + Engine.Base.energyBudget(sb));
+  ok("upgradeCore:扣除了upgradeCost资源", sb.res.credits === creditsBefore - coreCost.credits);
 
   // 22d) 安装门禁：卸下能源舱→过载(负载160>预算80)；此时装非能源模块被拒，装能源舱自救成功
   //   ⚠ 2026-11-28 开罗化：installModule / uninstallModule 的第二个参数是**格位坐标 id**
@@ -583,7 +589,7 @@ ok("词条修正O(1):多倍率词条不增加结算耗时", traitRatio < 3, "无
   const sb = Engine.State.defaultState(now, Data);
   // upgradeCost 还会吃 fe_alloy / ni_alloy / struct / bo_alloy / px_alloy 等，
   // 只补造船 cost 会漏 → 直接按 Resources.ALL 铺满。
-  const fillAll = st => { for (const k of Object.keys(Data.Resources.ALL)) st.res[k] = 1e8; };
+  const fillAll = st => { for (const k of Object.keys(Data.Resources.ALL)) st.res[k] = 1e8; Engine.Base.setFuel(st, 1e8); };
   const fillCost = (st, id) => {
     const c = Data.Ships.shipById(id).cost || {};
     for (const k in c) st.res[k] = Math.max(st.res[k] || 0, c[k] * 4);
@@ -592,6 +598,7 @@ ok("词条修正O(1):多倍率词条不增加结算耗时", traitRatio < 3, "无
   fillCost(sb, SB_SMALL);
   fillCost(sb, SB_MID);
   const shipsBefore = sb.ships.length;
+  const builtBefore = (sb.counters && sb.counters.builtShips) || 0;
   const b0 = Engine.Production.buildShip(sb, SB_SMALL);
   ok("造船:起始档 " + SB_SMALL + " 可造且入队", b0.ok && (sb.base.industry.buildQueue || []).length === 1, JSON.stringify(b0));
   // 中级舰需 bodyLevel>=1 才能造：起始档被拒
@@ -605,7 +612,7 @@ ok("词条修正O(1):多倍率词条不增加结算耗时", traitRatio < 3, "无
   // 结算足够时长（两艘依次完工）
   Engine.Settle.settle(sb, now + 4000 * 1000);
   ok("造船:结算后 state.ships +2", sb.ships.length === shipsBefore + 2, "before=" + shipsBefore + " after=" + sb.ships.length);
-  ok("造船:counters.builtShips 累计=2", (sb.counters.builtShips || 0) === 2, "built=" + sb.counters.builtShips);
+  ok("造船:counters.builtShips 增加 2", (sb.counters.builtShips || 0) === builtBefore + 2, "built=" + sb.counters.builtShips);
   ok("造船:总装槽位已释放", Engine.Production.manufactureUsed(sb) === 0, "used=" + Engine.Production.manufactureUsed(sb));
 
   // 23b) 增强剂整舱生效（新系统）：装备 smeltSpeed 增强剂 → smeltSpeedMultiplier 生效；同窗口精炼产出 > 无增强剂对照
@@ -854,9 +861,11 @@ ok("词条修正O(1):多倍率词条不增加结算耗时", traitRatio < 3, "无
     ok("闭环:制造产出部件", ec.ok && (s25.res[PART_OUT] || 0) > cs0, PART_OUT + " " + cs0 + "→" + (s25.res[PART_OUT] || 0));
 
     // 4) 升级核心 Lv2 + 装舱（能源门禁内）
-    //    升级价（Lv1→Lv2）= 星币 5000 + 标准钛材 100；闭环内先把这两项补足（正常玩法由采矿→精炼累积）
-    s25.res.credits = (s25.res.credits || 0) + 8000;
-    s25.res.fe_alloy = (s25.res.fe_alloy || 0) + 200;
+    const upgrade = Data.Ships.upgradeCost(s25.base.bodyLevel);
+    for (const k in upgrade) {
+      if (k === "fuel") Engine.Base.setFuel(s25, upgrade[k]);
+      else s25.res[k] = Math.max(s25.res[k] || 0, upgrade[k]);
+    }
     const up = Engine.Base.upgradeCore(s25);
     ok("闭环:核心升级到 Lv2", up.ok && s25.base.bodyLevel === 1, JSON.stringify({ ok: up.ok, lv: s25.base.bodyLevel }));
     const pw25 = Engine.Base.powerReport(s25);
@@ -871,7 +880,7 @@ ok("词条修正O(1):多倍率词条不增加结算耗时", traitRatio < 3, "无
     }
     let moved = { ok: false, err: "no-target" };
     if (target) {
-      s25.base.fuel = Math.max(s25.base.fuel, 200);
+      Engine.Base.setFuel(s25, Math.max(s25.base.fuel, 1000000));
       moved = Engine.Settle.moveBase(s25, target.id);
     }
     ok("闭环:跃迁到相邻节点", moved.ok === true, JSON.stringify({ ok: moved.ok, err: moved.err, to: target && target.name }));

@@ -184,6 +184,41 @@
     if (typeof s.questRefresh.date !== "string") s.questRefresh.date = "";
     if (!isFinite(Number(s.questRefresh.used)) || Number(s.questRefresh.used) < 0) s.questRefresh.used = 0;
 
+    // 拓荒许可 v2（2026-12-15）：迁移为四阶段任务链；旧版简化许可不跳过新门槛。
+    if (!s.frontierPermit || typeof s.frontierPermit !== "object" || Array.isArray(s.frontierPermit)
+        || Number(s.frontierPermit.v) !== 2) {
+      s.frontierPermit = { v: 2, accepted: false, currentStep: 0, boostersDelivered: false, feePaid: false, unlocked: false };
+    }
+    s.frontierPermit.v = 2;
+    s.frontierPermit.accepted = s.frontierPermit.accepted === true;
+    s.frontierPermit.currentStep = Math.max(0, Math.min(5, Math.floor(Number(s.frontierPermit.currentStep) || 0)));
+    s.frontierPermit.boostersDelivered = s.frontierPermit.boostersDelivered === true;
+    s.frontierPermit.feePaid = s.frontierPermit.feePaid === true;
+    s.frontierPermit.unlocked = s.frontierPermit.unlocked === true;
+    if (s.frontierPermit.unlocked) { s.frontierPermit.accepted = true; s.frontierPermit.currentStep = 5; }
+    // 0.0 许可独立保存，已有低安许可和其他进度保持原样。
+    if (!s.deepSpacePermit || typeof s.deepSpacePermit !== "object" || Array.isArray(s.deepSpacePermit)) {
+      s.deepSpacePermit = {};
+    }
+    const dp = s.deepSpacePermit;
+    if (Number(dp.v) === 1) {
+      if (Number(dp.step) >= 3) dp.step = Number(dp.step) - 1;
+      delete dp.surveys; delete dp.surveyDelivered;
+      dp.v = 2;
+    }
+    if (Number(dp.v) === 2) {
+      dp.step = dp.unlocked ? 6 : Math.min(3, Math.max(0, Math.floor(Number(dp.step) || 0)));
+      dp.v = 3;
+    } else if (Number(dp.v) !== 3) {
+      s.deepSpacePermit = { v: 3 };
+    }
+    const permit = s.deepSpacePermit;
+    permit.v = 3;
+    for (const key of ["accepted", "equipmentMade", "industryDelivered", "unlocked"]) permit[key] = permit[key] === true;
+    permit.step = Math.max(0, Math.min(6, Math.floor(Number(permit.step) || 0)));
+    permit.waves = Math.max(0, Math.min(30, Math.floor(Number(permit.waves) || 0)));
+    if (permit.unlocked) { permit.accepted = true; permit.step = 6; }
+
     // 泰坦门禁状态（④ 泰坦子系统，2026-11-10）：旧档补 legion.formed / starMapDone
     if (!s.legion || typeof s.legion !== "object") s.legion = { formed: false };
     if (typeof s.legion.formed !== "boolean") s.legion.formed = false;
@@ -203,9 +238,10 @@
         reg.stage = def.stage;
         reg.pirate = def.pirate;
         reg.rich = def.rich;
-        reg.trialOpen = def.stage <= 1;
+        reg.trialOpen = def.stage <= 1 || (def.stage === 2 && s.frontierPermit.unlocked)
+          || (def.stage === 3 && s.frontierPermit.unlocked && permit.unlocked);
       });
-      // 只刷试玩门禁（由 stage 派生、无副作用）；节点 richness/abundance/bodies 是生成时
+      // 只刷星域门禁（stage 1 开放、stage 2/3 分别检查对应许可）；节点 richness/abundance/bodies 是生成时
       // 烘焙的内容，重算要动主 PRNG 且会改玩家既有产出，本次范围外 —— 旧档保持原值。
       for (const n of (s.starMap.nodes || [])) {
         const reg = s.starMap.regions.find(r => r.id === n.region);
@@ -440,7 +476,7 @@
     } catch (e) { /* fitted 迁移失败不阻断读档（下一轮重试） */ }
     // 星系内部天体回填（旧档 node 可能无 bodies；ensureBodies 幂等，按 node.id 确定性生成）
     if (s.starMap && s.starMap.nodes && window.NSK.Data && window.NSK.Data.StarMap && window.NSK.Data.StarMap.ensureBodies) {
-      window.NSK.Data.StarMap.ensureBodies(s.starMap);
+      window.NSK.Data.StarMap.ensureBodies(s.starMap, { protect: Object.keys(s.sites || {}) });
     }
     // ⚠️ 2026-11-01：持久战斗小队（s.squad）与 base.squadTier 已退役，此处不再补默认值。
     //    迁移在上方 normalizeMembers 开头做（squadTier → 科技等级，然后删字段）。
@@ -542,6 +578,16 @@
         for (const k in R.ALL) if (typeof s.res[k] !== "number") s.res[k] = 0;
       }
     } catch (e) { /* 资源清洗失败不阻断读档 */ }
+
+    // 旧档考古植入体转换为奇珍，保留原有永久增益。
+    const implantData = typeof window !== "undefined" && window.NSK && window.NSK.Data && window.NSK.Data.Implants;
+    if (implantData && implantData.ARCH_COSMIC && s.res && s.implants) {
+      for (const [id, key] of Object.entries(implantData.ARCH_COSMIC)) {
+        if (s.implants[id] || Number(s.res[key]) > 0) { s.implants[id] = true; s.res[key] = 1; }
+      }
+    }
+    s.archBand4Success = isFinite(Number(s.archBand4Success)) ? Math.max(0, Math.floor(Number(s.archBand4Success))) : 0;
+    s.archBand3Success = isFinite(Number(s.archBand3Success)) ? Math.max(0, Math.floor(Number(s.archBand3Success))) : 0;
 
     // 燃料口径统一（2026-11-26）：base.fuel 为唯一真相源，res.fuel 退为镜像；燃料无容量上限。
     // 旧档两本账开局同为 100、之后只有 base.fuel 随回复/消耗变化 → 取 base.fuel 为准，
@@ -765,6 +811,7 @@
     const ma = Math.floor(Number(PR.autoenhCfg.maxAttempts) || 0);
     PR.autoenhCfg.maxAttempts = (isFinite(ma) && ma > 0) ? ma : 0;
 
+    globalThis.window?.NSK?.Engine?.State?.Traits?.migrateProfiles(s);
     return s;
   }
 

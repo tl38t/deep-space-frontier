@@ -69,6 +69,7 @@
       lastSeen: now,
       rngSeed: (Math.random() * 4294967296) >>> 0,
       archCounter: 0,        // 考古结算确定性计数器（每次遗址周期 +1，存档持久化）
+      archBand3Success: 0,   // Band 3 考古成功次数
       // 伴生矿/气 rig（1 代 miningRichChance/gasRichChance）：全局掷骰计数器（存档，确定性种子）
       //   在线逐周期掷骰时 +1；离线走期望不掷骰 → 计数器不动（与 1 代逐周期骰序列口径一致）。
       richCounter: 0,
@@ -166,6 +167,9 @@
       battles: {},              // 剿匪战报累计：nodeId → {waves,credits,rep,lastTs,waveSec,progress,squadDps,...}
       ships: [],               // {id, shipId, name, status:'idle'|'mission', nodeId}
       factions: factions,
+      frontierPermit: { v: 2, accepted: false, currentStep: 0, boostersDelivered: false, feePaid: false, unlocked: false },
+      deepSpacePermit: { v: 3, accepted: false, step: 0, equipmentMade: false,
+        industryDelivered: false, waves: 0, unlocked: false },
       // 每日委托刷新额度（2026-12-02）：全局共享 3 次/天，UTC+8 零点按 date 自动归零。
       questRefresh: { date: "", used: 0 },
       reports: [
@@ -356,73 +360,202 @@
     { id: "turret_child", title: "激光炮手之子", desc: "舰队炮战学校的子弟，激光校准刻进肌肉记忆。", forcePassion: "combatLaser", factionAffinity: "blood", affinity: A_BONDED },
   ];
 
-  const TRAIT_DEFS = [
-    { id: "vet_gunner", title: "退役舰队炮手", desc: "曾在巡逻线打满服役期，炮台手感极佳。", trait: { id: "vet_gunner", name: "炮台专精", desc: "炮台经验 ×1.3", effects: { xpMult: { combatTurret: 1.3 } } } },
-    { id: "vein_guide", title: "矿脉向导", desc: "能凭岩层纹路预判富集矿囊。", trait: { id: "vein_guide", name: "矿脉直觉", desc: "采矿产出 ×1.15", effects: { yieldMult: { mine: 1.15 } } } },
-    { id: "fast_learner", title: "速学者", desc: "记性奇好，干啥都上手快。", trait: { id: "fast_learner", name: "速学", desc: "全局学习 ×1.25", effects: { learnMult: 1.25 } } },
-    { id: "ghost_signals", title: "幽灵信号员", desc: "擅长从噪声里抠出异常信号。", trait: { id: "ghost_signals", name: "信号敏感", desc: "扫描经验 ×1.3", effects: { xpMult: { scanning: 1.3 } } } },
-    { id: "relic_fanatic", title: "残骸考古迷", desc: "对先驱造物有病态执着。", trait: { id: "relic_fanatic", name: "考古底子", desc: "考古初始经验 +200", effects: { startXp: { archaeology: 200 } } } },
-    { id: "iron_wall", title: "铁壁护卫", desc: "几次死里逃生，深知怎么扛。", trait: { id: "iron_wall", name: "铁壁", desc: "防御经验 ×1.3", effects: { xpMult: { defense: 1.3 } } } },
-    { id: "black_broker", title: "黑市掮客", desc: "战场缴获总能卖出好价。", trait: { id: "black_broker", name: "销赃能手", desc: "战斗星币 ×1.2", effects: { creditMult: { combat: 1.2 } } } },
-    { id: "war_surgeon", title: "战地医师", desc: "在交火中学会保人保己。", trait: { id: "war_surgeon", name: "战术素养", desc: "指挥经验 ×1.2 · 战斗星币 ×1.1", effects: { xpMult: { command: 1.2 }, creditMult: { combat: 1.1 } } } },
-    { id: "deep_diver", title: "深空潜行者", desc: "长的航时里专啃遗迹。", trait: { id: "deep_diver", name: "遗迹嗅觉", desc: "考古经验 ×1.3", effects: { xpMult: { archaeology: 1.3 } } } },
-    { id: "forge_master", title: "冶炼宗师", desc: "摸过半条船的炉子。", trait: { id: "forge_master", name: "冶炼宗师", desc: "冶炼经验 ×1.3", effects: { xpMult: { refine: 1.3 } } } },
-    { id: "assembly_ace", title: "装配能手", desc: "闭眼能装出整船部件。", trait: { id: "assembly_ace", name: "装配能手", desc: "制造经验 ×1.3", effects: { xpMult: { manufacture: 1.3 } } } },
-    { id: "inventor_wind", title: "发明奇才", desc: "拆解样机常有顿悟。", trait: { id: "inventor_wind", name: "发明奇才", desc: "发明经验 ×1.3", effects: { xpMult: { invent: 1.3 } } } },
-    // —— 2026-10-23 增补：义体改造词条（用户要求「加进词条 + 生图需求」）——
-    { id: "aug_eye", title: "义眼", desc: "视觉增强义体，机械光学替代原生眼球。", tbd: true, trait: { id: "aug_eye", name: "义眼", desc: "义体·视觉增强（效果待定）", effects: {} } },
-    { id: "aug_limb", title: "义肢", desc: "动力/外骨骼义体，替代原生肢体。", tbd: true, trait: { id: "aug_limb", name: "义肢", desc: "义体·肢体增强（效果待定）", effects: {} } },
-    // —— 2026-10-23 增补：环世界（RimWorld）可借鉴词条，仅录入中文名，具体效果待定 ——
-    { id: "rw_tough", title: "硬骨头", desc: "RimWorld Tough：减伤方向（效果待定）。", tbd: true, trait: { id: "rw_tough", name: "硬骨头", desc: "减伤向（待定）", effects: {} } },
-    { id: "rw_industrious", title: "勤务标兵", desc: "RimWorld Industrious：工作速度 +（效果待定）。", tbd: true, trait: { id: "rw_industrious", name: "勤务标兵", desc: "工作速度 +（待定）", effects: {} } },
-    { id: "rw_hardworker", title: "勤恳", desc: "RimWorld Hard Worker：工作速度 +（效果待定）。", tbd: true, trait: { id: "rw_hardworker", name: "勤恳", desc: "工作速度 +（待定）", effects: {} } },
-    { id: "rw_jogger", title: "疾行", desc: "RimWorld Jogger：移动速度 +（效果待定）。", tbd: true, trait: { id: "rw_jogger", name: "疾行", desc: "移动速度 +（待定）", effects: {} } },
-    { id: "rw_fastwalker", title: "快步", desc: "RimWorld Fast Walker：移动速度 +（效果待定）。", tbd: true, trait: { id: "rw_fastwalker", name: "快步", desc: "移动速度 +（待定）", effects: {} } },
-    { id: "rw_carefulshooter", title: "稳枪手", desc: "RimWorld Careful Shooter：精度↑射速↓（效果待定）。", tbd: true, trait: { id: "rw_carefulshooter", name: "稳枪手", desc: "精度↑射速↓（待定）", effects: {} } },
-    { id: "rw_triggerhappy", title: "连射狂", desc: "RimWorld Trigger-happy：射速↑精度↓（效果待定）。", tbd: true, trait: { id: "rw_triggerhappy", name: "连射狂", desc: "射速↑精度↓（待定）", effects: {} } },
-    { id: "rw_sanguine", title: "乐天派", desc: "RimWorld Sanguine：心情 +（效果待定）。", tbd: true, trait: { id: "rw_sanguine", name: "乐天派", desc: "心情 +（待定）", effects: {} } },
-    { id: "rw_optimist", title: "乐观", desc: "RimWorld Optimist：心情 +（效果待定）。", tbd: true, trait: { id: "rw_optimist", name: "乐观", desc: "心情 +（待定）", effects: {} } },
-    { id: "rw_pessimist", title: "悲观", desc: "RimWorld Pessimist：心情 −（效果待定）。", tbd: true, trait: { id: "rw_pessimist", name: "悲观", desc: "心情 −（待定）", effects: {} } },
-    { id: "rw_depressive", title: "抑郁", desc: "RimWorld Depressive：心情 −（效果待定）。", tbd: true, trait: { id: "rw_depressive", name: "抑郁", desc: "心情 −（待定）", effects: {} } },
-    { id: "rw_ironwilled", title: "铁意志", desc: "RimWorld Iron-willed：精神阈值 −（效果待定）。", tbd: true, trait: { id: "rw_ironwilled", name: "铁意志", desc: "精神阈值 −（待定）", effects: {} } },
-    { id: "rw_steadfast", title: "坚毅", desc: "RimWorld Steadfast：精神阈值 −（效果待定）。", tbd: true, trait: { id: "rw_steadfast", name: "坚毅", desc: "精神阈值 −（待定）", effects: {} } },
-    { id: "rw_kind", title: "亲和", desc: "RimWorld Kind：社交 +（效果待定）。", tbd: true, trait: { id: "rw_kind", name: "亲和", desc: "社交 +（待定）", effects: {} } },
-    { id: "rw_abrasive", title: "刻薄", desc: "RimWorld Abrasive：社交 −（效果待定）。", tbd: true, trait: { id: "rw_abrasive", name: "刻薄", desc: "社交 −（待定）", effects: {} } },
-    { id: "rw_beautiful", title: "俊美", desc: "RimWorld Beautiful：外貌/魅惑 +（效果待定）。", tbd: true, trait: { id: "rw_beautiful", name: "俊美", desc: "魅惑 +（待定）", effects: {} } },
-    { id: "rw_bloodlust", title: "嗜血", desc: "RimWorld Bloodlust：杀戮无罚/战斗增益（效果待定）。", tbd: true, trait: { id: "rw_bloodlust", name: "嗜血", desc: "战斗增益（待定）", effects: {} } },
-    { id: "rw_psychopath", title: "冷血", desc: "RimWorld Psychopath：无情绪成本（效果待定）。", tbd: true, trait: { id: "rw_psychopath", name: "冷血", desc: "无情绪成本（待定）", effects: {} } },
-    { id: "rw_bodymodder", title: "躯体改造狂热者", desc: "RimWorld Body Modder：装义体 +buff（效果待定）。", tbd: true, trait: { id: "rw_bodymodder", name: "躯体改造狂热者", desc: "义体 +buff（待定）", effects: {} } },
-    { id: "rw_bodypurist", title: "躯体纯粹主义者", desc: "RimWorld Body Purist：装义体 −buff（效果待定）。", tbd: true, trait: { id: "rw_bodypurist", name: "躯体纯粹主义者", desc: "义体 −buff（待定）", effects: {} } },
-    { id: "rw_nimble", title: "灵巧", desc: "RimWorld Nimble：闪避/近战（效果待定）。", tbd: true, trait: { id: "rw_nimble", name: "灵巧", desc: "闪避/近战（待定）", effects: {} } },
-  ];
-
-  // 把 trait.effects 预聚合成 settle 热路径只读的 mods（O(1)，生成时算一次）
-  function compileMods(trait) {
-    const e = (trait && trait.effects) || {};
-    const xp = {};
-    if (e.xpMult) {
-      for (const k in e.xpMult) {
-        if (k === "all") { for (const s of SKILL_KEYS) xp[s] = (xp[s] || 1) * e.xpMult.all; }
-        else xp[k] = (xp[k] || 1) * e.xpMult[k];
-      }
+  // 词条按编号保存，数值在读档时重建。职业先确定，首个兴趣与职业匹配。
+  const combatKeys=["combatLaser","combatTurret","missile","defense","piloting","capacitor"];
+  const careers={
+    mine:["采集专家",["mining","gas"]],industry:["工业工程师",["refine","manufacture"]],
+    science:["遗迹研究员",["archaeology","research"]],combat:["舰队战斗员",combatKeys],
+    command:["舰队参谋",combatKeys],support:["后勤教官",["piloting","manufacture"]]
+  };
+  const quality=["普通","优秀","稀有","史诗","传奇"];
+  const defs={};
+  function define(group,rows) {
+    for(const [id,name,desc,effects] of rows) defs[id]={id,group,name,desc,effects};
+  }
+  define("mine",[
+    ["vein_guide","矿脉直觉","自身采矿时，矿石产量 +12%（含月矿）",{ore:.12}],
+    ["cloud","气云猎手","自身采气时，气体产量 +12%",{gas:.12}],
+    ["rich","富矿专家","自身采矿时，伴生矿触发率 +5 个百分点",{rich:.05}],
+    ["moon","月矿专家","自身开采月矿时，月矿产量 +18%",{moon:.18}],
+    ["survey","资源勘探员","自身采矿、采气时，产量 +7%",{ore:.07,gas:.07}]
+  ]);
+  define("industry",[
+    ["forge_master","冶炼宗师","驻守精炼环时，该舱段冶炼产量 +8%",{smelt:.08}],
+    ["assembly_ace","装配大师","驻守总装船坞时，该舱段舰船部件制造速度 +15%",{manufacture:.15}],
+    ["shipwright","造舰大师","驻守总装船坞时，该舱段舰船总装速度 +20%",{build:.20}],
+    ["precision","精密加工","驻守制造车间时，该舱段装备制造材料消耗 -5%",{equipCut:.05}],
+    ["chemist","化学天才","驻守反应实验室时，该舱段增强剂产量 +10%",{booster:.10}],
+    ["frugal","节约主义","驻守精炼环、总装船坞、制造车间或反应实验室时，对应生产材料消耗 -3%",{cut:.03}]
+  ]);
+  define("science",[
+    ["inventor_wind","科研天才","驻守科研舱时，科技研究速度 +15%",{research:.15}],
+    ["deep_diver","遗迹嗅觉","自身解析遗址时，成功率 +5 个百分点",{chance:.05}],
+    ["ghost_signals","信号敏感","自身解析遗址时，考古速度 +15%",{arch:.15}],
+    ["relic_fanatic","文物鉴赏家","自身考古时，稀有文物获取概率相对提高 20%",{rare:.2}],
+    ["decoder","节能解析","自身考古时，燃料消耗 -25%",{archFuel:.25}]
+  ]);
+  define("combat",[
+    ["laser","激光专精","自身作战时，激光伤害 +12%",{laser:.12}],
+    ["vet_gunner","炮台专精","自身作战时，炮台伤害 +12%",{cannon:.12}],
+    ["missile","导弹专精","自身作战时，导弹伤害 +12%",{missile:.12}],
+    ["iron_wall","铁壁","自身舰船护盾、装甲、结构上限各 +10%",{hp:.1}],
+    ["ace","王牌驾驶员","自身作战时，闪避值 +5",{dodge:5}],
+    ["ammo","弹药专家","自身作战时，弹药消耗 -15%",{ammo:.15}],
+    ["black_broker","赏金猎人","自身参与剿匪时，个人赏金贡献 +15%",{bounty:.15}],
+    ["medic","战地医师","自身作战时，舰载维修装备的维修量 +15%",{repair:.15}]
+  ]);
+  define("command",[
+    ["leader","天生领袖","驻守母舰指挥塔时，基础指挥提供的伤害、命中和三防加成提高 20%",{lead:.2}],
+    ["war_surgeon","战术大师","驻守母舰指挥塔时，全体作战团员伤害 +5%",{teamDmg:.05}],
+    ["guard","防御专家","驻守母舰指挥塔时，全队舰船三防上限 +5%",{teamHp:.05}],
+    ["aim","火控专家","驻守母舰指挥塔时，全体作战团员命中 +5",{hit:5}],
+    ["supply","后勤大师","驻守母舰指挥塔时，全体作战团员弹药消耗 -8%",{teamAmmo:.08}],
+    ["mentor","身先士卒","驻守母舰指挥塔时，全队战斗技能经验获取 +10%",{teamXp:.10}]
+  ]);
+  define("support",[
+    ["logistics","物流专家","在舰队泊位负责物流时，物流补偿 +5 个百分点",{logistics:.05}],
+    ["coach","刻苦钻研","自身在演训舱训练时，所练技能经验获取 +20%",{train:.20}],
+    ["technician","维修技师","在舰队泊位负责维修时，舰船维修速度 +15%",{service:.15}]
+  ]);
+  define("diplomacy",[
+    ["negotiator","谈判专家","驻守母舰指挥塔时，势力委托星币奖励 +20%",{credits:.2}],
+    ["envoy","外交能手","驻守母舰指挥塔时，势力委托声望奖励 +15%",{rep:.15}],
+    ["diplomat","八面玲珑","驻守母舰指挥塔时，势力委托星币和声望奖励各 +10%",{credits:.10,rep:.10}],
+    ["contacts","人脉广泛","驻守母舰指挥塔时，突发委托成功率 +10 个百分点",{urgent:.10}],
+    ["trader","商业奇才","驻守母舰指挥塔时，势力商店购买价格 -5%（含母舰）",{shop:.05}]
+  ]);
+  define("nature",[
+    ["diligent","勤奋","自身采矿与采气产量、考古速度、驻舱生产与科研速度、泊位维修速度及演训经验 +8%；自身日薪 +20%",{work:.08,wage:.2}],
+    ["lazy","懒惰","自身采矿与采气产量、考古速度、驻舱生产与科研速度、泊位维修速度及演训经验 -8%；自身日薪 -30%",{work:-.08,wage:-.30}],
+    ["fast_learner","天才","自身所有技能经验获取 +30%；自身日薪 +50%",{learn:.3,wage:.5}],
+    ["outlaw","亡命徒","自身舰船三防上限 -10%；自身作战伤害 +15%",{damage:.15,hp:-.1}],
+    ["careful","谨慎","自身舰船三防上限 +15%；自身作战伤害 -8%",{hp:.15,damage:-.08}],
+    ["miser","守财奴","自身所有技能经验获取 -10%；自身日薪 -40%",{wage:-.4,learn:-.1}],
+    ["perfect","完美主义","驻守工业舱段时，该舱段材料消耗 -5%，制造速度 -10%",{cut:.05,industry:-.1}],
+    ["rough","粗心大意","驻守工业舱段时，该舱段材料消耗 +5%，制造速度 +20%",{cut:-.05,industry:.2}],
+    ["scholar","学者","自身驻守科研舱时的研究速度、解析遗址时的考古速度 +10%；自身作战伤害 -10%",{research:.1,arch:.1,damage:-.1}],
+    ["veteran","身经百战","自身非战斗技能经验获取 -20%；自身作战伤害 +10%",{damage:.1,civilXp:-.2}]
+  ]);
+  const TRAIT_DEFS=Object.values(defs).map(trait=>({id:trait.id,title:trait.name,trait}));
+  const groups=group=>Object.values(defs).filter(t=>t.group===group).map(t=>t.id);
+  const excludes=[["diligent","lazy"],["outlaw","careful"],["perfect","rough"],["lazy","perfect"],["diligent","rough"]];
+  function rollProfile(rng,legacy) {
+    const pick=list=>list[Math.floor(rng()*list.length)];
+    const r=rng(),rank=r<.5?0:r<.8?1:r<.95?2:r<.99?3:4;
+    const former=defs[legacy], keep=former && careers[former.group];
+    const role=keep?former.group:pick(Object.keys(careers));
+    const main=keep?[legacy]:[],nature=legacy==="fast_learner"?[legacy]:[];
+    const pool=Object.values(defs).filter(t=>careers[t.group]);
+    while(main.length<[1,1,2,3,3][rank]){
+      const local=rng()<.7;
+      const candidates=pool.filter(t=>!main.includes(t.id) && (t.group===role)===local);
+      main.push(pick(candidates).id);
     }
-    return { xpMult: xp, yieldMult: Object.assign({}, e.yieldMult || {}), creditMult: Object.assign({}, e.creditMult || {}), learnMult: e.learnMult || 1 };
+    while(nature.length<[0,1,1,1,2][rank]){
+      nature.push(pick(groups("nature").filter(id=>!nature.includes(id)&&!excludes.some(pair=>pair.includes(id)&&nature.some(x=>pair.includes(x))))));
+    }
+    const diplomacy=main.some(id=>defs[id].group==="command") && rng()<.5 ? pick(groups("diplomacy")) : null;
+    return {role,rank:nature.length && !rank?1:rank,main,nature,diplomacy};
   }
-
-  // 抽 出身(童年) + 经历(成年，带词条)；childhood 可能强制某技能 passion 为 major
-  function rollBackstory(rng) {
-    const childhood = BACKSTORY_DEFS[Math.floor(rng() * BACKSTORY_DEFS.length)];
-    // 2026-10-23：tbd 词条（环世界候选 / 义体改造）效果未定前不参与随机；定效果后即可进入随机池
-    const pool = TRAIT_DEFS.filter(t => !t.tbd);
-    const adulthood = pool[Math.floor(rng() * pool.length)];
-    return { childhood: childhood, adulthood: adulthood };
+  function applyProfile(m,p) {
+    const effects={};
+    for(const id of [...p.main,...p.nature,p.diplomacy]){
+      for(const [k,v] of Object.entries(defs[id]?.effects||{})) effects[k]=(effects[k]||0)+v;
+    }
+    const xpMult={};
+    for(const key of SKILL_KEYS) if(!combatKeys.includes(key)) xpMult[key]=1+(effects.civilXp||0);
+    m.profile=p;
+    m.mods={...effects,xpMult,learnMult:1+(effects.learn||0),goalXp:m.mods?.goalXp||1,
+      creditMult:{combat:1+(effects.bounty||0)},yieldMult:{}};
+    const primary=defs[p.main[0]];
+    m.trait={id:primary.id,name:primary.name,desc:primary.desc};
+    m.backstory ||= {};
+    m.backstory.adulthood={id:primary.id,title:careers[p.role][0],desc:p.main.map(id=>defs[id].name).join("、")};
+    return m;
   }
-
-  // usedNames（可选）：名册已有名字数组，用于同团去重（makeName 会就地追加本次结果）
-  // state（可选，12-06 加）：只用于把「科研 HP / 植入体三围」乘区算进初始 hp 池。
-  //   开局 defaultState 阶段 state 还不存在 → 传 null（那时也没有科研/植入体，口径等价）。
-  // fixedShipId（可选，12-07 加）：强制指定舰种，跳过随机（新档统一「启程级」用）。
-  //   招募仍走随机分支（不传此参），保持既有手感。
+  function migrateProfiles(state) {
+    for(const m of [...(state.members||[]),...(state.recruit?.candidates||[])]){
+      if(!m) continue;
+      let p=m.profile;
+      if(!p || !careers[p.role] || !Array.isArray(p.main) || !p.main.length || !Array.isArray(p.nature) || [...p.main,...p.nature].some(id=>!defs[id])){
+        let seed=0x9e3779b9;
+        for(const c of String(m.id||m.name)) seed=Math.imul(seed^c.charCodeAt(0),16777619);
+        p=rollProfile(()=>((seed=Math.imul(seed,1664525)+1013904223)>>>0)/4294967296,m.trait?.id);
+      }
+      applyProfile(m,p);
+    }
+  }
+  function commander(state) {
+    return state?.members?.find(m=>!m.destroyed && m.assignment?.type==="station" && m.assignment.slotType==="command") || null;
+  }
+  function commandStats(state) {
+    const m=commander(state), E=globalThis.window?.NSK?.Engine;
+    if(!m) return {level:0,hitAdd:0,dmgMult:1,hp:0,ammo:0,xp:0};
+    const level=combatKeys.reduce((n,k)=>n+(E?.Settle?.skillLvOf(state,m,k)??skillLevel(m.skills[k])),0)/6;
+    const e=m.mods||{}, grid=E?.Base?.boost?.(state,"command",m.assignment.slotId)||1;
+    const power=level*(1+(e.lead||0));
+    return {level,hitAdd:(power*.2+(e.hit||0))*grid,dmgMult:1+(power*.002+(e.teamDmg||0))*grid,
+      hp:(power*.001+(e.teamHp||0))*grid,ammo:(e.teamAmmo||0)*grid,xp:(e.teamXp||0)*grid};
+  }
+  // 状态按团员当前岗位、采集目标和装配判断，不要求此刻恰好完成一个生产周期。
+  function traitContext(state,m) {
+    const {Data,Engine,Core}=globalThis.window.NSK;
+    const a=m.assignment||{}, live=!m.destroyed, combat=a.type==="combat";
+    const station=a.type==="station"?a.slotType:null;
+    const body=(a.type==="mine"||a.type==="explore") && Engine.Dispatch.bodyById(state.starMap,a.nodeId,a.bodyId);
+    let ore;
+    if(a.type==="mine"){
+      const node=Data.StarMap.nodeById(state.starMap,a.nodeId);
+      const ab=body?.abundance||node?.abundance||{};
+      ore=ab[a.oreId]>0?a.oreId:Object.keys(ab).sort((x,y)=>ab[y]-ab[x])[0]||Object.keys(node?.abundance||{})[0];
+    }
+    const gas=!!Data.Resources.GAS[ore],mine=!!ore&&!gas;
+    const arch=a.type==="explore"&&body?.kind==="derelict";
+    const production=["smelt","manufacture","equip","booster"].includes(station);
+    const repair=station==="dock" && Engine.Base.dockDutyOf(state,"maintain")===m;
+    const assigned=commander(state)===m;
+    const fit=combat?["high","mid","low","rig"].flatMap(k=>m.fitted?.[k]||[]).map(ref=>{
+      const id=Core.EquipInstances?.itemIdOf(state,ref)||ref;
+      return Data.Equipment.byId(id)?.combat;
+    }).filter(Boolean):[];
+    const armed=fit.some(c=>c.kind==="weapon")||m.shipId==="titan";
+    const free=Engine.Wage.isFreeAt(state.members.indexOf(m));
+    return {live,assigned,free,combat,armed,production,station,arch,repair,gas,mine,
+      work:!!ore||arch||production||station==="invent"||repair||station==="habitat"&&!!a.trainSkill,
+      matches:{
+        vein_guide:mine,cloud:gas,rich:mine,moon:!!Data.Resources.MOON_ORE[ore],survey:!!ore,
+        forge_master:station==="smelt",assembly_ace:station==="manufacture",shipwright:station==="manufacture",
+        precision:station==="equip",chemist:station==="booster",frugal:production,inventor_wind:station==="invent",
+        logistics:station==="dock"&&Engine.Base.dockDutyOf(state,"logistics")===m,
+        coach:station==="habitat"&&!!a.trainSkill,technician:repair,
+        laser:fit.some(c=>c.weaponType==="laser"),vet_gunner:fit.some(c=>c.weaponType==="cannon"),missile:fit.some(c=>c.weaponType==="missile"),
+        medic:fit.some(c=>c.kind==="repair"),ammo:armed,iron_wall:true,ace:combat,black_broker:combat,
+        perfect:production,rough:production
+      }};
+  }
+  function traitDisplay(id,ctx) {
+    const d=defs[id], c=ctx||{}, parts=[];
+    function add(label,text,on,exempt=false){
+      parts.push({label,text,status:!ctx?"":exempt?"免薪":c.live&&on?"已生效":"未生效"});
+    }
+    if(d.group==="command"||d.group==="diplomacy"){
+      add(d.group==="command"?"指挥官":"外交",d.desc,c.assigned);
+    }else if(d.effects.wage){
+      const [effect,wage]=d.desc.split("；");
+      add(d.effects.work?"工作":"自身",effect,d.effects.work?c.work:true);
+      add("薪资",wage,!c.free,c.free);
+    }else if(["careful","outlaw","scholar","veteran"].includes(id)){
+      const [effect,damage]=d.desc.split("；");
+      add(id==="scholar"?"科研 / 考古":"自身",effect,id==="scholar"?c.station==="invent"||c.arch:true);
+      add("作战",damage,c.combat&&c.armed);
+    }else{
+      const label=id==="iron_wall"?"自身":d.group==="mine"?"采集":d.group==="combat"?"作战":
+        d.group==="science"&&id!=="inventor_wind"?"考古":"驻舱";
+      add(label,d.desc,c.matches?.[id]??c.arch);
+    }
+    return parts;
+  }
+  const Traits={traitContext,traitDisplay,quality,careers,defs,combatKeys,rollProfile,applyProfile,migrateProfiles,commander,commandStats};
   function makeMember(Data, rng, nodeId, usedNames, state, fixedShipId) {
     // 先随机性别（用户 12-01 拍板）：名字池（Data.Names 的 *F）与立绘（v1/reveal=女，v2/v4=男）都据此挑选。
     const gender = rng() < 0.5 ? "female" : "male";
@@ -431,18 +564,15 @@
     const origin = pool[Math.floor(rng() * pool.length)];
     const passion = rollPassion(rng);
     // 抽经历（RimWorld 式 出身+经历 双槽）
-      const bs = rollBackstory(rng);
-      if (bs.childhood && bs.childhood.forcePassion) passion[bs.childhood.forcePassion] = "major";
-      const affinity = (bs.childhood && bs.childhood.affinity) || { repMult: 1, creditMult: 1, urgentSuccess: 0 };
-      const skills = seedSkills(rng, passion);
+    const bs = {childhood:BACKSTORY_DEFS[Math.floor(rng()*BACKSTORY_DEFS.length)]};
+    const profile=rollProfile(rng);
+    const relevant=careers[profile.role][1];
+    if(!relevant.some(k=>passion[k]==="major")) passion[relevant[Math.floor(rng()*relevant.length)]]="major";
+    if (bs.childhood && bs.childhood.forcePassion) passion[bs.childhood.forcePassion] = "major";
+    const affinity = (bs.childhood && bs.childhood.affinity) || { repMult: 1, creditMult: 1, urgentSuccess: 0 };
+    const skills = seedSkills(rng, passion);
     // 词条一次性初始经验加值（startXp，生成时撒入，不进 mods）
-    const te = bs.adulthood && bs.adulthood.trait && bs.adulthood.trait.effects;
-    if (te && te.startXp) { for (const k in te.startXp) skills[k] = (skills[k] || 0) + te.startXp[k]; }
-    // 招募钳制（F 决策，2026-10-27）：单项≤10 / 总和≤30，生成后 clamp 且保 major 专精
     clampSkills(skills, passion);
-    const mods = compileMods(bs.adulthood ? bs.adulthood.trait : null);
-    mods.goalXp = 1; // 人生目的全局经验乘区（O(1），由 Engine.Npc 按完成个数给档：1个×1.1 / 2个×1.2 / 3个×1.3）
-    // 人生目的系统（设计草案 ⑤）：入职确定性抽 3 个目的
     const Npc = (typeof window !== "undefined" && window.NSK && window.NSK.Engine && window.NSK.Engine.Npc) || null;
     const goals = Npc ? Npc.rollGoals(rng) : [];
     // 初始舰船：多数启程级，约 1/3 星矛级（绑定舰船 → hp 上限来自舰船）
@@ -455,7 +585,7 @@
       used: usedNames,
       gender: gender,                                    // 按性别选名字池
     });
-    return {
+    const member = {
       id: "m_" + Date.now().toString(36) + "_" + Math.floor(rng() * 1e6).toString(36),
       name: name,
       gender: gender,                                   // "male" | "female"：名字/立绘/文案 [他/她] 同源
@@ -466,8 +596,6 @@
       backstory: bs,                               // { childhood, adulthood } RimWorld 式双槽
       factionAffinity: (bs.childhood && bs.childhood.factionAffinity) || null, // 出身绑定势力（突发任务+成功率/缴纳+声望收入）
       affinity: affinity,                          // 预聚合势力任务加成（O(1)）
-      trait: bs.adulthood ? bs.adulthood.trait : null, // 经历词条（机械修正）
-      mods: mods,                                  // 预聚合修正（settle 热路径只读，O(1)）
       assignment: null,                            // {type, nodeId, startedAt} 见 dispatch
       status: "idle",                              // idle | dispatched | traveling | repairing
       shipId: shipId,                              // 绑定舰船（EVE-IDLE 解耦名）
@@ -490,6 +618,9 @@
       memoryTags: [],
       goals: goals,                                // 人生目的（设计草案 ⑤）：[{type,target,targetName,targetTier,reward,done}]
     };
+    applyProfile(member,profile);
+    member.hp=Data.Ships.maxHpOf(member,state);
+    return member;
   }
 
   // 招募一名新成员（名册 < 20）。cost 暂为 0（经济平衡待架构跑通后标定）
@@ -519,7 +650,7 @@
   }
 
   return {
-    defaultState, freshSkills, makeMember, recruitMember, fireMember, EMPTY_MODS, BACKSTORY_DEFS, TRAIT_DEFS,
+    defaultState, freshSkills, makeMember, recruitMember, fireMember, Traits, EMPTY_MODS, BACKSTORY_DEFS, TRAIT_DEFS,
     SKILL_KEYS, SKILL_LEVEL_CAP, SKILL_LEVEL_SUM_CAP, clampSkills, skillLevel, xpAtLevel,
   };
 });

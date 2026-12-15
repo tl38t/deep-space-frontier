@@ -102,7 +102,7 @@
     },
 
     // ================= 战斗 combat =================
-    { id: "com_win", activity: "combat", weight: 10, title: "巡逻交火", lines: ["小队清剿了一股走私武装，缴获战利品。"], deltas: { credits: 600, rep: 3 } },
+    { id: "com_win", activity: "combat", weight: 10, title: "巡逻交火", lines: ["小队清剿了一股走私武装，缴获战利品。"], deltas: { credits: 600, lp: 3 } },
     { id: "com_intel", activity: "combat", weight: 5, title: "俘获情报官", lines: ["审讯得到敌方部署，全员战术素养提升。"], skillKey: "missile", skill: 50 },
     { id: "com_skirmish", activity: "combat", weight: 3, title: "零星骚扰", lines: ["海盗试探性打了几个照面就退走，正好练手。"], skillKey: "defense", skill: 40 },
     {
@@ -110,9 +110,9 @@
       lines: ["残余敌舰拖着火光逃向碎石带，甲板上还留着未及带走的战利品。"],
       options: [
         { label: "追击残敌", chance: 0.6, chanceBonus: { vet_gunner: 0.15 },
-          success: { deltas: { credits: 500, rep: 4 }, skillKey: "combatTurret", skill: 50, title: "战果 · 全歼", lines: ["追上并击毁残敌，缴获额外赏金。"] },
+          success: { deltas: { credits: 500, lp: 4 }, skillKey: "combatTurret", skill: 50, title: "战果 · 全歼", lines: ["追上并击毁残敌，缴获额外赏金。"] },
           fail: { skillKey: "defense", skill: 30, title: "战果 · 追之不及", lines: ["残敌跃迁逃脱，小队只带回少量战利品。"] } },
-        { label: "回收残骸（无风险）", dels: { deltas: { credits: 250, struct: 2 }, skillKey: "manufacture", skill: 20, lines: ["拆回可用的结构与部件。"] } },
+        { label: "回收残骸（无风险）", dels: { deltas: { credits: 250, mx_alloy: 2 }, skillKey: "manufacture", skill: 20, lines: ["拆回可用的结构与部件。"] } },
         { label: "联系黑市销赃（需「销赃能手」）", require: { trait: "black_broker" },
           dels: { deltas: { credits: 800 }, skillKey: "missile", skill: 30, lines: ["黑市不问货源，价格给得很痛快。"] } },
       ],
@@ -122,10 +122,10 @@
       lines: ["航道两翼的陨石后突然亮起引擎尾焰——是个早就摆好的口袋。"],
       options: [
         { label: "正面强攻", chance: 0.65, chanceBonus: { iron_wall: 0.15 },
-          success: { deltas: { credits: 700, rep: 5 }, skillKey: "combatLaser", skill: 50, title: "遭遇伏击 · 正面击穿", lines: ["顶着火力撕开缺口，反把伏击者围歼。"] },
+          success: { deltas: { credits: 700, lp: 5 }, skillKey: "combatLaser", skill: 50, title: "遭遇伏击 · 正面击穿", lines: ["顶着火力撕开缺口，反把伏击者围歼。"] },
           fail: { skillKey: "defense", skill: 30, title: "遭遇伏击 · 被迫脱离", lines: ["硬扛着撤出交战，没吃到战利品。"] } },
         { label: "绕后突袭（风险更高，收益更大）", chance: 0.5,
-          success: { deltas: { credits: 1000, rep: 6 }, skillKey: "missile", skill: 60, title: "遭遇伏击 · 反包围", lines: ["从陨石背面绕出，反把伏击者钉在航道上。"] },
+          success: { deltas: { credits: 1000, lp: 6 }, skillKey: "missile", skill: 60, title: "遭遇伏击 · 反包围", lines: ["从陨石背面绕出，反把伏击者钉在航道上。"] },
           fail: { skillKey: "defense", skill: 20, title: "遭遇伏击 · 绕行失败", lines: ["绕行路线被预判，只能仓促脱离。"] } },
         { label: "谨慎脱离（无风险）", dels: { skillKey: "defense", skill: 40, lines: ["果断掉头脱离，保存战力。"] } },
       ],
@@ -137,7 +137,7 @@
       lines: ["情报显示走私团在三个节点之间用固定航线补给。指挥层决定掐断这条链。"],
       options: [
         { label: "伏击运输队", chance: 0.6, chanceBonus: { vet_gunner: 0.1 },
-          success: { deltas: { credits: 400, rep: 2 }, skillKey: "combatLaser", skill: 40, title: "断链行动 · 一阶段完成", lines: ["补给船被截停，货单指向下一处据点。"] },
+          success: { deltas: { credits: 400, lp: 2 }, skillKey: "combatLaser", skill: 40, title: "断链行动 · 一阶段完成", lines: ["补给船被截停，货单指向下一处据点。"] },
           fail: { skillKey: "defense", skill: 30, title: "断链行动 · 一阶段失利", lines: ["运输队提前跃迁，线索中断，行动告吹。"] } },
         { label: "放弃行动", dels: { lines: ["指挥部撤销了这次行动。"] } },
       ],
@@ -148,10 +148,10 @@
       lines: ["货单指向一处隐蔽据点。守军不多，但入口只有一个。"],
       options: [
         { label: "强攻入口", chance: 0.55,
-          success: { deltas: { credits: 700, rep: 3 }, skillKey: "combatTurret", skill: 50, title: "断链行动 · 二阶段完成", lines: ["据点被攻破，守军溃散。"] },
+          success: { deltas: { credits: 700, lp: 3 }, skillKey: "combatTurret", skill: 50, title: "断链行动 · 二阶段完成", lines: ["据点被攻破，守军溃散。"] },
           fail: { skillKey: "defense", skill: 40, title: "断链行动 · 二阶段受阻", lines: ["入口火力太密，小队被迫退出，行动中止。"] } },
         { label: "施放干扰后突入", chance: 0.7,
-          success: { deltas: { credits: 600, rep: 3 }, skillKey: "missile", skill: 50, title: "断链行动 · 二阶段完成", lines: ["干扰弹压下火控，小队贴墙突入。"] },
+          success: { deltas: { credits: 600, lp: 3 }, skillKey: "missile", skill: 50, title: "断链行动 · 二阶段完成", lines: ["干扰弹压下火控，小队贴墙突入。"] },
           fail: { skillKey: "defense", skill: 20, title: "断链行动 · 二阶段受阻", lines: ["干扰未生效，只能撤离。"] } },
       ],
     },
@@ -161,8 +161,8 @@
       lines: ["据点深处是指挥舰的对接舱。走私团头目就在里面。"],
       options: [
         { label: "突入斩首", chance: 0.5, chanceBonus: { war_surgeon: 0.1 },
-          success: { deltas: { credits: 2000, rep: 12, bp: 1 }, skillKey: "combatLaser", skill: 80, title: "断链行动 · 完成", lines: ["头目被击毙，整条走私链瓦解。缴获一枚解析矩阵，指挥部发来嘉奖令。"] },
-          fail: { deltas: { rep: 2 }, skillKey: "defense", skill: 40, title: "断链行动 · 功亏一篑", lines: ["头目从应急通道逃走，只留下一地残骸。"] } },
+          success: { deltas: { credits: 2000, lp: 12, bp: 1 }, skillKey: "combatLaser", skill: 80, title: "断链行动 · 完成", lines: ["头目被击毙，整条走私链瓦解。缴获一枚解析矩阵，指挥部发来嘉奖令。"] },
+          fail: { deltas: { lp: 2 }, skillKey: "defense", skill: 40, title: "断链行动 · 功亏一篑", lines: ["头目从应急通道逃走，只留下一地残骸。"] } },
       ],
     },
 
@@ -183,18 +183,18 @@
     },
 
     // ================= 制造 manufacture =================
-    { id: "mfg_break", activity: "manufacture", weight: 5, title: "良品出炉", lines: ["一批部件公差极小，额外溢出。"], deltas: { struct: 3, prop: 2 } },
+    { id: "mfg_break", activity: "manufacture", weight: 5, title: "良品出炉", lines: ["一批部件公差极小，额外溢出。"], deltas: { mx_alloy: 3, power_core: 2 } },
     { id: "mfg_skill", activity: "manufacture", weight: 5, title: "装配手感", lines: ["重复装配让手法更稳。"], skillKey: "manufacture", skill: 50 },
     {
       id: "mfg_rush_choice", activity: "manufacture", weight: 5, title: "产线 · 赶工与精工",
       lines: ["订单催得紧，产线可以赶工，也可以慢工出细活。"],
       options: [
         { label: "赶工交付", chance: 0.6,
-          success: { deltas: { credits: 400, struct: 2 }, skillKey: "manufacture", skill: 50, title: "产线 · 赶工成功", lines: ["按期交付，客户很满意。"] },
+          success: { deltas: { credits: 400, mx_alloy: 2 }, skillKey: "manufacture", skill: 50, title: "产线 · 赶工成功", lines: ["按期交付，客户很满意。"] },
           fail: { skillKey: "manufacture", skill: 20, title: "产线 · 返工", lines: ["公差超标被退回返工，白忙一场。"] } },
-        { label: "精工细作（无风险）", dels: { deltas: { struct: 4 }, skillKey: "manufacture", skill: 30, lines: ["放慢节拍，成品质量扎实。"] } },
+        { label: "精工细作（无风险）", dels: { deltas: { mx_alloy: 4 }, skillKey: "manufacture", skill: 30, lines: ["放慢节拍，成品质量扎实。"] } },
         { label: "能手装配（需「装配能手」）", require: { trait: "assembly_ace" },
-          dels: { deltas: { struct: 6, prop: 3 }, skillKey: "manufacture", skill: 60, lines: ["闭眼装配，又快又准。"] } },
+          dels: { deltas: { mx_alloy: 6, power_core: 3 }, skillKey: "manufacture", skill: 60, lines: ["闭眼装配，又快又准。"] } },
       ],
     },
 
@@ -375,6 +375,9 @@
   }
 
   // 门槛报错要把 id 翻成中文名（2026-12-02）：玩家不该在按钮提示里看到 vein_guide 这种内部键。
+  function traitIds(m) {
+    return m?.profile ? [...m.profile.main,...m.profile.nature] : [m?.trait?.id];
+  }
   function traitNameOf(id) {
     const E = _Engine();
     const T = (E && E.State && E.State.TRAIT_DEFS) ? E.State.TRAIT_DEFS : null;
@@ -393,7 +396,7 @@
     if (!req) return { ok: true };
     if (req.trait) {
       const tid = member && member.trait ? member.trait.id : null;
-      if (tid !== req.trait) return { ok: false, err: "需要词条「" + traitNameOf(req.trait) + "」" };
+      if (!traitIds(member).includes(req.trait)) return { ok: false, err: "需要词条「" + traitNameOf(req.trait) + "」" };
     }
     // 2026-12-02：出身门槛（childhood.id）。与经历词条(trait)是两套槽位，互不替代。
     if (req.backstory) {
@@ -460,7 +463,7 @@
       for (const k of (opt.skills || [])) lv += (E && S && S.skillLvOf) ? S.skillLvOf(state, member, k) : 0;
       chance = Math.max(0, Math.min(1, lv / (opt.chanceCap || 160)));
     }
-    if (opt.chanceBonus && member && member.trait && opt.chanceBonus[member.trait.id]) chance += opt.chanceBonus[member.trait.id];
+    if (opt.chanceBonus && member) for(const id of traitIds(member)) chance+=opt.chanceBonus[id]||0;
     // 2026-12-02：出身加成（childhood.id）。与 chanceBonus 同口径——绝对加值（0.3 = +30 个百分点）。
     if (opt.backstoryBonus && member && member.backstory && member.backstory.childhood) {
       const bv = opt.backstoryBonus[member.backstory.childhood.id];
@@ -525,7 +528,7 @@
     if (!b || !member) return 1;
     const tid = member.trait && member.trait.id;
     const bid = member.backstory && member.backstory.childhood && member.backstory.childhood.id;
-    const hit = (b.trait && b.trait === tid) || (b.backstory && b.backstory === bid);
+    const hit = (b.trait && traitIds(member).includes(b.trait)) || (b.backstory && b.backstory === bid);
     return hit ? (Number(b.mult) || 1) : 1;
   }
 

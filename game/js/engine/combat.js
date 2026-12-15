@@ -209,16 +209,11 @@
   }
 
   // 指挥塔全局战斗加成（2026-11-01 用户定）。
-  // 指挥值 cmdLv = 驻塔者三项战斗技能的算术平均；命中 +cmdLv×2、伤害 ×(1+cmdLv×1%)。
+  // 指挥塔战斗加成统一由 State.Traits.commandStats 计算。
   // 两个系数都是 1 代单兵（+4 命中 / 2% 伤害）的一半 —— 受益的是全队 5 人而不是自己一人。
   // ⚠️ 闪避唯一技能来源 = 驾驶（piloting，1 代同：每级 +1 闪避）；defense 归减伤、其余技能不碰闪避，避免双源。
   function stationCommandBuff(state) {
-    const B = _Base(), S = _Settle();
-    if (!B || !B.stationedOfType || !S || !state) return { hitAdd: 0, dmgMult: 1 };
-    const m = B.stationedOfType(state, "command");
-    if (!m) return { hitAdd: 0, dmgMult: 1 };
-    const lv = (S.skillLvOf(state, m, "combatLaser") + S.skillLvOf(state, m, "combatTurret") + S.skillLvOf(state, m, "missile")) / 3;
-    return { hitAdd: lv * 2, dmgMult: 1 + lv * 0.01 };
+    return globalThis.window?.NSK?.Engine?.State?.Traits?.commandStats(state) || {hitAdd:0,dmgMult:1};
   }
 
   // 扫某成员的装配，汇总「武器 / 维修 / 减伤」三类战斗贡献。
@@ -239,7 +234,7 @@
     const _adB = (state && typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.AdBuff : null;
     const _adDmg = _adB ? _adB.multiplier(state) : 1;
     const Th = (state && typeof window !== "undefined" && window.NSK && window.NSK.Engine && window.NSK.Engine.Tech) ? window.NSK.Engine.Tech : null;
-    const ammoSaveOf = (tier, weaponType) => {
+    const techAmmoSave = (tier, weaponType) => {
       const tierKey = String(tier || "T1").toUpperCase() === "T2" ? "T2" : "T1";
       const byType = combatTechProfile && combatTechProfile["ammoSave" + tierKey + "ByType"];
       if (byType && byType[weaponType] != null) return Math.max(0, Number(byType[weaponType]) || 0);
@@ -247,6 +242,7 @@
       if (combatTechProfile && combatTechProfile[legacyKey] != null) return Math.max(0, Number(combatTechProfile[legacyKey]) || 0);
       return (Th && Th.ammoSaveChance) ? Th.ammoSaveChance(state, tierKey, weaponType) : 0;
     };
+    const ammoSaveOf=(tier,weaponType)=>1-(1-techAmmoSave(tier,weaponType))*(1-(m.mods?.ammo||0))*(1-(cmd?.ammo||0));
     const repairFuelFactor = combatTechProfile ? combatTechProfile.repairFuelFactor : ((Th && Th.repairFuelMult) ? Th.repairFuelMult(state) : 1);
     // 1 代主树补完（2026-11-30）：科研伤害乘区必须**按武器类型**在武器循环里取
     //   （1 代 selectors.js:2461-2464 COMBAT_RESEARCH_GROUPS：allWeapon+weaponDmg+
@@ -255,7 +251,7 @@
     // 2026-12-14 v6：指挥塔海军型 —— 全队武器伤害 +10%（独立乘区，与指挥塔/脑突触同层相乘）
     const _MEw = (state && typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.ModuleEvolution : null;
     const _meWpnDmg = (_MEw && _MEw.weaponDamageMult) ? _MEw.weaponDamageMult(state) : 1;
-    const dmgMult = ((cmd && cmd.dmgMult) || 1) * (_adDmg > 1 ? _adDmg : 1) * _meWpnDmg;
+    const dmgMult = (1+(m.mods?.damage||0)) * ((cmd && cmd.dmgMult) || 1) * (_adDmg > 1 ? _adDmg : 1) * _meWpnDmg * (1+(globalThis.window?.NSK?.Data?.Ships?.hullBonus?.(state,"damage") || 0));
     // ⚡ 性能（2026-11-30 全量回归抓到）：researchWeaponMult 内部 4 次 bonusSum，
     //   每次 O(全树 49 节点)。若在每门武器循环里直接调用，单段 scanFit 会从 1 次涨到
     //   「武器数×4」次 → 闭式 advance 实测 0.166ms→0.859ms（arch_probe 阈值 0.5ms）。
@@ -337,7 +333,7 @@
           const impW = impB ? (impB.weaponDamage[c.weaponType] || 1) : 1;
           // 科研按型乘区（1 代 researchGroups，与 allWeapon/weaponDmg 同组相加）
           const techW = techWOf(c.weaponType);
-          let dmg = (c.baseDamage || 0) * eqMult * (1 + lv * 0.02) * dmgMult * techW * wbm * impW * (1 + (shipB[c.weaponType + "Damage"] || 0)) * enhDmg * ammoDmg; // 1 代伤害乘区 × 指挥塔 × 脑突触 × 科研(按型) × 增强剂 × 植入体 × 舰船武器伤害加成 × 强化 × T2 dmgMult
+          let dmg = (1+(m.mods?.[c.weaponType]||0)) * (c.baseDamage || 0) * eqMult * (1 + lv * 0.02) * dmgMult * techW * wbm * impW * (1 + (shipB[c.weaponType + "Damage"] || 0)) * enhDmg * ammoDmg; // 1 代伤害乘区 × 指挥塔 × 脑突触 × 科研(按型) × 增强剂 × 植入体 × 舰船武器伤害加成 × 强化 × T2 dmgMult
           // 死亡空间 X 型武器小技能（1 代 systems/combat.js:955-995）在本作 O(1) 闭式下的口径：
           //   1 代是逐轮状态机（dot 每轮首 tick / vuln 2 轮 / lifesteal 即时回甲），离线侧也逐轮仿真，
           //   与本作「O(1) 纯闭式、绝不逐秒回放」铁律冲突。这里按 1 代**持续开火稳定态**折算：
@@ -457,6 +453,7 @@
     // 1 代主树补完·战场维修理论（archaeology.js:206）+ 植入体维修量：都是**全局**乘区，三层各乘一次。
     //   只乘主动维修池、不进 X 型回流/xRepair（后者是独立修理流，不进任何维修乘区）。
     let gRepair = 1;
+    gRepair *= 1+(m.mods?.repair||0);
     if (Th && Th.repairMult) { const tr = Th.repairMult(state); if (tr !== 1) gRepair *= tr; }
     if (m && m.shipId === "titan" && Th && Th.titanRepairMult) gRepair *= Th.titanRepairMult(state);
     if (impB && impB.repair && impB.repair !== 1) gRepair *= impB.repair;
@@ -766,7 +763,7 @@
       const m = members[mi];
       const shp = (Data.Ships && Data.Ships.shipById) ? Data.Ships.shipById(m.shipId) : null;
       const shipDodge = (shp && typeof shp.dodge === "number") ? shp.dodge : 20;
-      const pilotLv = Settle.skillLvOf(state, m, "piloting");   // 驾驶：每级 +1 闪避（含潜能芯片 +5）
+      const pilotLv = Settle.skillLvOf(state, m, "piloting") + (m.mods?.dodge||0);   // 驾驶：每级 +1 闪避（含潜能芯片 +5）
       dodgeSum += shipDodge + pilotLv;
       // ★ 12-06：逐单位闪避（1 代每个目标各自 calcDamage(attacker.hit, 该目标 dodge)）
       if (units[mi]) units[mi].dodge = shipDodge + pilotLv;
@@ -3774,6 +3771,7 @@
                 if (leftFuel <= 1e-9) acc.fuelStarved = true;
               }
               acc.waves += k * e.waves;
+              globalThis.window?.NSK?.Engine?.Achievements?.raid(state,nodeId,P,0,e.hp,e.dmgTaken,e.ammo,true);
               acc.damage += e.dmgTaken * k;
               acc.fightSec += e.sec * k;
               // ★ 12-06 逐成员扣血（有逐成员数据时）；否则退回聚合三层按比例摊
@@ -3837,6 +3835,7 @@
 
         const r = advanceCore(state, nodeId, segSec, wHp, focus, curComp, resView, { units: unitHp });
         absorb(r, P.ammoTier2Share);
+        globalThis.window?.NSK?.Engine?.Achievements?.raid(state,nodeId,P,wHp,(r.waves ? P.fleetHp : r.waveHp)-wHp,r.damage,r.ammoUsed,false);
         wHp = r.waveHp || 0;
         remaining -= (r.fightSec || 0);
         // ★ 12-06 逐单位血量由账本演化后回传（每艘船各自三层，不再是一个合并池）
@@ -3920,6 +3919,7 @@
           // ★ P2 肃清功勋：打穿第 20 波（= 完成一轮）额外发 clearLp（1 代 :1374-1380）
           if (roundDone > 0) {
             const Pirates0 = _Pirates();
+            globalThis.window?.NSK?.Engine?.Achievements?.finish(state,nodeId,P);
             const clp = (Pirates0 && Pirates0.clearLpOf) ? Pirates0.clearLpOf(P.band) : 0;
             if (clp > 0) acc.rep += clp * roundDone;
           }
@@ -3957,7 +3957,7 @@
     //   每击毁一艘敌舰发它自己表里的 iskDrop × 乘区（悬赏倍率 × 成员信用加成 × 战利品协议 × 精英难度）。
     //   三条推进路径（焦点真仿真 / 逐波闭式 / 整轮折叠）共用 acc.kills 一本账，
     //   折叠段的浮点期望由「整数部分直发 + 小数位节点确定性掷一次」收成整数 ⇒ 星币永远是整数。
-    acc.credits = creditDropOf(state, nodeId, band, P0.faction, acc.kills, P0.creditFactor);
+    acc.credits = (1+(globalThis.window?.NSK?.Data?.Ships?.hullBonus?.(state,"bounty") || 0)) * creditDropOf(state, nodeId, band, P0.faction, acc.kills, P0.creditFactor);
     // ★ 2026-12-04 战术材料：同样回到 1 代逐杀整数口径（普通 70%×1 / 精英 2~3 / 首领 6~10）。
     const tacDrop = tacticDropOf(state, nodeId, band, acc.kills, dm ? dm.drop : 1);
     if (tacDrop) dropsTotal[tacDrop.key] = (dropsTotal[tacDrop.key] || 0) + tacDrop.qty;

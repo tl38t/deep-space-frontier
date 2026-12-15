@@ -87,8 +87,9 @@
   function dropChanceMult(state) { return teamOverdue(state) ? DROP_MULT_OVERDUE : 1; }
 
   // 本期应付总额 = 应付薪人数 × 日薪（免费名额不计）。
+  function salary(m) { return Math.round(WAGE_PER_MEMBER * (1+(m?.mods?.wage||0))); }
   function totalDue(state) {
-    return payroll(state).length * WAGE_PER_MEMBER;
+    return payroll(state).reduce((sum,m)=>sum+salary(m),0);
   }
 
   // O(1) 离线结算：按到期周期数一次推进。周期数与离线时长线性，但每周期只做常数工作，
@@ -140,6 +141,7 @@
     if (due > 0) state.res.credits = have - due;
     for (const m of payroll(state)) m.salaryState = "paid";
     syncFreeSlots(state);
+    if (due > 0) globalThis.window?.NSK?.Engine?.Achievements?.mark(state,"K03");
     return { ok: true, paid: due };
   }
 
@@ -170,6 +172,6 @@
   return {
     WAGE_PER_MEMBER, SETTLEMENT_MS, OUTPUT_MULT_OVERDUE, DROP_MULT_OVERDUE, FREE_SLOTS,
     ensure, isOverdue, isFreeAt, payroll, teamOverdue, outputMult, dropChanceMult,
-    totalDue, settle, payNow, snapshot,
+    salary, totalDue, settle, payNow, snapshot,
   };
 });

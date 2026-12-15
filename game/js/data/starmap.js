@@ -46,7 +46,7 @@
     "0.7-0.5": { name: "边境", iskMult: 1.5, repMult: 1.2, fuelMult: 1.1,  band: 2 },
     "0.4-0.3": { name: "低安", iskMult: 2.0, repMult: 1.5, fuelMult: 1.2,  band: 3 },
     "0.2-0.1": { name: "深空", iskMult: 2.5, repMult: 1.8, fuelMult: 1.35, band: 4 },
-    "0.0":     { name: "0.0", iskMult: 3.5, repMult: 2.5, fuelMult: 1.8,  band: 5 },
+    "0.0":     { name: "0.0", iskMult: 3.5, repMult: 2.5, fuelMult: 1.8,  band: 4 },
   };
 
   // 富裕度完全由安等决定（EVE 式：高安贫瘠、低安富、0.0 最肥），不再有独立 T 评级
@@ -57,7 +57,7 @@
   // 海盗强度不再有独立标量：由 band → pirates.fleetFor(band, faction) 取 1 代 ENEMY_DATABASE 原值
   // 2026-11-27 定稿：12 星域 = 4 安等（高安/边境/低安/00）× 3 势力（苍/赤/静），
   //   每势力 4 域、每域 17~18 星系，合计 207。四个安等各出一档 band：
-  //   高安 band1 / 边境 band2 / 低安 band3 / 00 band4（secLevel 用 0.2-0.1）；
+  //   高安 band1 / 边境 band2 / 低安 band3 / 00 band4；
   //   band5 由各域内 1/4 的「高档节点」产生（见 data/raids.js attach），不占独立安等。
   //   ⇒ 1 代档4/5/6 三档压进本作 band4/5：00 普通节点=档4，高档节点=档5。
   //
@@ -82,9 +82,9 @@
     { name: "幽烬星域", color: "#9b8cff", rich: 3, stage: 2, secLevel: "0.4-0.3", pirate: "blood",  ring: 1, deg: 177, half: 42, size: 17 },
     { name: "玄渊星域", color: "#b07cff", rich: 3, stage: 2, secLevel: "0.4-0.3", pirate: "sansha", ring: 1, deg: 290, half: 44, size: 17 },
     // 00 band4（ring 0：紧贴遗迹；死亡空间 8/10/10/10 的钥匙挂高档节点）
-    { name: "碧落星域", color: "#7ee0c0", rich: 4, stage: 3, secLevel: "0.2-0.1", pirate: "angel",  ring: 0, deg: 2,   half: 60, size: 18 },
-    { name: "残辉星域", color: "#e879a8", rich: 4, stage: 3, secLevel: "0.2-0.1", pirate: "blood",  ring: 0, deg: 132, half: 64, size: 18 },
-    { name: "赤潮星域", color: "#ef6b5a", rich: 4, stage: 3, secLevel: "0.2-0.1", pirate: "sansha", ring: 0, deg: 245, half: 56, size: 18 },
+    { name: "碧落星域", color: "#7ee0c0", rich: 4, stage: 3, secLevel: "0.0", pirate: "angel",  ring: 0, deg: 2,   half: 60, size: 18 },
+    { name: "残辉星域", color: "#e879a8", rich: 4, stage: 3, secLevel: "0.0", pirate: "blood",  ring: 0, deg: 132, half: 64, size: 18 },
+    { name: "赤潮星域", color: "#ef6b5a", rich: 4, stage: 3, secLevel: "0.0", pirate: "sansha", ring: 0, deg: 245, half: 56, size: 18 },
   ];
 
   // ============================================================
@@ -129,16 +129,39 @@
     };
   }
 
-  // —— MVP 试玩门禁（用户 2026-10-26 确认）：仅开放 stage ≤ TRIAL_STAGE_MAX 的区域 ——
-  // 试玩 = stage1 两档（高安 1.0-0.8 + 边境 0.7-0.5）；stage ≥ 2（低安/深空/0.0）本周锁定。
+  // —— 初始开放 stage 1；stage 2 由拓荒许可任务开放，stage 3（0.0）保留后续门禁 ——
+  // 地图数据先按 stage 生成初始 trialOpen；存档规范化会叠加已签发的拓荒许可。
   const TRIAL_STAGE_MAX = 1;
-  // 行星类型按区域 stage 分层：试玩(stage1) 只出 lava/gas/ice 三类；stage2+（本周锁定）出 plasma/temperate/storm。
+  // 行星类型按区域 stage 分层（2026-12-15 用户改：低安与 0.0 要有所有产出的星球）：
+  //   · stage1（高安/边境）仍只出 lava/gas/ice —— 试玩期固定星图与新手引导的类型分布不变；
+  //   · stage2/3（低安/0.0）改为全 6 种池 → 低安与 00 同时能采到 lava/gas/ice + plasma/temperate/storm。
+  //   ⚠️ pool 变长但 rand() 消耗次数仍恰好 1 次 ⇒ 后续天体/角度序列不动；stage2/3 的 planetType 会重掷。
   // 每颗行星天体固定 1 个 planetType → 只产其对应产物（满足「每种行星只产出其对应产品」）。
   const TRIAL_PLANET_TYPES = ["lava", "gas", "ice"];
   const LOCKED_PLANET_TYPES = ["plasma", "temperate", "storm"];
-  function planetTypeForStage(stage, rand) {
-    const pool = (stage || 1) <= TRIAL_STAGE_MAX ? TRIAL_PLANET_TYPES : LOCKED_PLANET_TYPES;
-    return pool[Math.floor(rand() * pool.length)];
+  const ALL_PLANET_TYPES = TRIAL_PLANET_TYPES.concat(LOCKED_PLANET_TYPES);
+  //   ⚠️ stage1 仍用主 PRNG 抽 3 选 1（固定星图逐位不变）；stage2/3 照旧消耗 1 次 rand 后，
+  //      改用 hashPrng(bodyId+"_pt") 从 6 种池抽 —— 这样旧档 ensureBodies 迁移能算出同一个类型。
+  function planetTypeForStage(stage, rand, bodyId) {
+    if ((stage || 1) <= TRIAL_STAGE_MAX) return TRIAL_PLANET_TYPES[Math.floor(rand() * TRIAL_PLANET_TYPES.length)];
+    rand();   // 主序列照旧消耗 1 次 rand → 轨道/角度/后续天体序列不动
+    const pr = hashPrng(bodyId + "_pt");
+    return ALL_PLANET_TYPES[Math.floor(pr() * ALL_PLANET_TYPES.length)];
+  }
+  // 行星产物丰度（2026-12-15）：按节点 band 给区间（高安低、低安/00 高；提议值待标定）。
+  //   · 与矿/气同思路「band 越高越肥」，但区间对齐旧 planetRichness 的 0.8~1.4 基线（高安不变档）。
+  //   · 个体值走 hashPrng(body.id + "_planet")，独立于 makeBodies 主 PRNG（不耗 rand，固定星图不重排）。
+  const PLANET_RANGE = {
+    1: [0.80, 1.20],
+    2: [0.95, 1.40],
+    3: [1.15, 1.70],
+    4: [1.40, 2.00],
+    5: [1.65, 2.40],
+  };
+  function planetAbundance(nodeBand, bodyId) {
+    const rng = PLANET_RANGE[nodeBand] || PLANET_RANGE[1];
+    const pr = hashPrng(bodyId + "_planet");
+    return +(rng[0] + pr() * (rng[1] - rng[0])).toFixed(3);
   }
 
   // —— 星座名池（原创，足够多，避免与系统名/星域名撞车）——
@@ -375,7 +398,11 @@
         name: node.name + "-" + (i + 1) + (k === "planet" ? " 行星" : " 空间站"),
         orbit: Math.round(orbit), ang: ang, size: size, tier: rt,
       };
-      if (k === "planet") b.planetType = planetTypeForStage(regionStage, rand);
+      if (k === "planet") {
+        b.planetType = planetTypeForStage(regionStage, rand, b.id);
+        if ((regionStage || 1) > TRIAL_STAGE_MAX) b.ptPool = 2;   // 低安/00 已按全 6 种池生成（旧档迁移判据）
+        b.abundance = planetAbundance(yldBand, b.id);   // 2026-12-15：行星产物也有丰度（按节点 band）
+      }
       bodies.push(b);
     }
     // 残骸场先定角度（此时月岩区还没入列表 → 候选角与改前逐位一致）。
@@ -386,7 +413,7 @@
     return bodies;
   }
   // 旧档/外部构造补天体（幂等）：缺 bodies 才生成；已存在则补全全矿种/全气体（O(1) 不破坏新档确定性）
-  function ensureBodies(map) {
+  function ensureBodies(map, opts) {
     if (!map || !map.nodes) return map;
     // 老档补全节点 band：按 map.nodes 顺序分域计数（与 raids.js:79 同规则），band5 高档节点同样生效。
     const nbByNode = {};
@@ -449,6 +476,23 @@
         const band3 = SECLEVEL_TABLE[reg3.secLevel] ? SECLEVEL_TABLE[reg3.secLevel].band : 1;
         n.bodies.push(makeMoonBody(n, band3));
         placeMoon(n, n.bodies);   // 残骸场角度不动，月岩区自己避让
+      }
+      // 行星（2026-12-15）：① 低安/0.0 旧档行星（无 ptPool 标记）按同一 hashPrng 重掷进全 6 种池；
+      //   已部署采集装置的 body（opts.protect，由 store.js 传 state.sites 的键）保留原 planetType，免得在运产物被换；
+      //   ② 缺 abundance 的旧档行星按 nodeBand 补丰度。打标记后幂等，不升 STATE_VERSION。
+      const regP = (map.regions || []).find(r => r.id === n.region) || {};
+      for (const b of n.bodies) {
+        if (!b || b.kind !== "planet") continue;
+        if ((regP.stage || 1) > TRIAL_STAGE_MAX && b.ptPool !== 2) {
+          const prot = opts && opts.protect;
+          const hasSite = prot && (typeof prot.has === "function" ? prot.has(b.id) : Array.prototype.indexOf.call(prot, b.id) >= 0);
+          if (!hasSite) {
+            const pr = hashPrng(b.id + "_pt");
+            b.planetType = ALL_PLANET_TYPES[Math.floor(pr() * ALL_PLANET_TYPES.length)];
+          }
+          b.ptPool = 2;
+        }
+        if (!(Number(b.abundance) > 0)) b.abundance = planetAbundance(nodeBand2, b.id);
       }
     }
     return map;
@@ -943,5 +987,6 @@
 
   return { generateStarMap, adjacency, nodeById, shortestHops, ensureBodies, makeBodies, makeDerelict, placeDerelict, DR_ORBIT, pirateRaid, ORE_BY_TIER, REGION_DEFS, SECLEVEL_TABLE,
     makeMoonBody, placeMoon, MOON_ORES, MOON_SEC_ABUND, MOON_ORE_MULT, moonAbundance,
+    PLANET_RANGE, ALL_PLANET_TYPES, planetAbundance,
     BAND_YIELD, MOON_BASE };
 });

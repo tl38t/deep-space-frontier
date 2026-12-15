@@ -83,7 +83,7 @@
     probe: "explore", dataarch: "explore", arch_rare_signal: "explore",
     arch_salvage_spec: "explore", arch_research_spec: "explore", arch_cache_spec: "explore",
     arch_exchange_value: "explore", autoconv: "explore",
-    planfin: "gather", planind: "gather", planauto: "gather",
+    planfin: "gather", planind: "gather", planet_scan: "gather", planauto: "gather",
     mining_all: "gather", gas_theory: "gather", mining_survey: "gather", gas_survey: "gather", moon_deep: "gather", asteroid_core: "gather",
     planet_survey: "gather", mining_fleet: "gather", ind_command_battleship: "gather", ind_command_flagship: "gather",
     ind_mining_cruiser: "gather", ind_mining_battleship: "gather", ind_mining_flagship: "gather",
@@ -263,7 +263,7 @@
     // 单级节点不走本线 rank 的那几类（1 代 protocol 档 = rank 2.5 = 1.53h）
     RANK_BY_ID: {
       autoconv: 2.5, planauto: 2.5, intship: 2.5, autoenh: 2.5, autorepair: 2.5,
-      planfin: 0.9, planind: 0.9, planet_survey: 0.9, mining_fleet: 0.9,
+      planfin: 0.9, planind: 0.9, planet_survey: 0.9, planet_scan: 0.9, mining_fleet: 0.9,
       hop_1: 0.9, fuel_1: 0.9, englog: 0.9,
       combat_squad_2: 2.5, questslot_1: 2.5, questslot_2: 2.5,
       inv_root: 0.6, inv_rig_quality: 1.0, inv_dec_auto: 2.5, inv_lab_xp: 2.5,
@@ -1208,12 +1208,22 @@
       desc: "结合探针数据定位富集气云，提高采气触发伴生气体的概率。",
     },
     {
-      id: "planet_survey", name: "行星资源测绘", cat: "industry", maxLevel: 3,
+      id: "planet_survey", name: "行星资源测绘", cat: "industry", maxLevel: 3, treeRow: 0,
       requires: [{ id: "planind", level: 2 }, { id: "signal", level: 2 }],
       cost: { credits: 18000 }, xp: 60,
       bonus: { planBuildCost: 0.03 },
       effects: ["行星基地建设资源消耗 -3%", "-6%（累计）", "-9%（累计）"],
       desc: "将信号解析用于行星资源分布测绘，降低部署与升级行星采集装置所需的星币和材料。",
+    },
+    {
+      // 2026-12-15：行星丰度探测（采集线行星分支，位于行星资源测绘之后、行星维护自动化之前）。
+      //   未研究时 UI 只显示丰度档位（贫瘠/普通/丰富/非常丰富）；研究后显示精确倍率 ×x.xx。
+      id: "planet_scan", name: "行星丰度探测", cat: "industry", maxLevel: 1, treeRow: 1,
+      requires: [{ id: "planind", level: 3 }],
+      cost: { credits: 18000 }, xp: 60,
+      bonus: {},
+      effects: ["解锁查看行星精确丰度"],
+      desc: "在行星轨道部署丰度扫描阵列：研究后可查看每颗行星的精确丰度倍率；未研究时只按档位显示（贫瘠 <1.0、普通 1.0–1.5、丰富 1.5–2.0、非常丰富 ≥2.0）。",
     },
     {
       id: "ind_mining_cruiser", name: "工业巡洋舰采矿效率", cat: "industry", maxLevel: 5,
@@ -1477,7 +1487,7 @@
       desc: "训练山海级工业指挥旗舰的采集协同；每级同时提升本舰采矿、采气效率与所选采集光环强度（相对）。",
     },
     {
-      id: "planauto", name: "行星维护自动化", cat: "industry", maxLevel: 1, requires: [{ id: "planfin", level: 5 }, { id: "planind", level: 5 }, { id: "autocon", level: 1 }],
+      id: "planauto", name: "行星维护自动化", cat: "industry", maxLevel: 1, treeRow: 2, requires: [{ id: "planfin", level: 5 }, { id: "planind", level: 5 }, { id: "autocon", level: 1 }],
       cost: { credits: 30000 }, xp: 60,
       bonus: {},
       effects: ["解锁行星采集装置自动续费"],

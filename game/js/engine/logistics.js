@@ -65,7 +65,7 @@
     if (!w) return 0;
     const S = E && E.Settle;
     const lv = (S && S.skillLvOf) ? S.skillLvOf(state, w, "piloting") : skillLvOf(w, "piloting");
-    return Math.min(compCapOf(state), COMP_PER_LEVEL * lv);
+    return Math.min(compCapOf(state), COMP_PER_LEVEL * lv + (w.mods?.logistics||0));
   }
 
   // 兼容旧调用点：补偿已不需要按 dt 累积，这里只清残留值。
@@ -101,9 +101,14 @@
     return null;
   }
 
-  // 行星开发丰度（确定性，由 body id 哈希派生 0.8~1.4；不写回星图数据，兼容旧档）
+  // 行星开发丰度（2026-12-15）：优先读星图行星的 body.abundance（按节点 band 定档 0.80~2.40，
+  //   由 Data.StarMap.planetAbundance 生成，UI 直接显示这个值）。
+  //   旧档/外部构造的 body 没有该字段时，回退旧口径「body.id 哈希 0.8~1.4」兜底。
   function planetRichness(body) {
-    if (!body || !body.id) return 1;
+    if (!body) return 1;
+    const ab = Number(body.abundance);
+    if (ab > 0) return ab;
+    if (!body.id) return 1;
     let h = 2166136261 >>> 0;
     for (let i = 0; i < body.id.length; i++) { h ^= body.id.charCodeAt(i); h = Math.imul(h, 16777619); }
     const r = ((h >>> 0) % 1000) / 1000; // 0..1

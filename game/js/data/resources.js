@@ -90,8 +90,10 @@
   // 行星产物（MVP 瘦移植 EVE-IDLE PLANET_TYPES 数据模型，2026-10-26 B 决策）：
   // 六类行星各产 1 种专属产物，挂到星系内 planet 天体上，由 Engine.Sites 采集装置时间戳结算产出（EVE 式收菜）。
   // 不搬 EVE-IDLE 殖民 Canvas / 维护费 mini-game；产物 tier 沿用 EVE-IDLE 各行星 level 语义。
-  // 试玩（stage1）只生成 lava/gas/ice → 仅 planet_lava/planet_gas/planet_ice 实际可出；
-  // plasma/temperate/storm 产物随 stage2 区域开放（与星图锁定一致）。
+  // 行星类型池（2026-12-15 用户定）：高安/边境（stage1）仍只生成 lava/gas/ice；
+  // 低安（stage2）与 0.0（stage3）改为全 6 种池 —— 低安与 00 同时产出六类行星产物。
+  // 每颗行星带 body.abundance（按节点 band 定档 0.80~2.40，见 starmap.js PLANET_RANGE），
+  // 由 Sites.rateOf → Logistics.planetRichness 乘进采集装置产率，UI 直接显示。
   // ⚠️ 显示名必须逐字等于 1 代 js/data/planets.js 的 PLANET_TYPES[i].output
   // （重金属/稀有气体/同位素/等离子体/生物质/磁场聚合物，2026-11-06 修正：
   //  先前自创的「熔岩矿粹/凝析轻气/极地同位素/等离子流体/生态基质/磁聚合物」与 1 代全不匹配）。
@@ -101,9 +103,9 @@
     planet_lava: { id: "planet_lava", name: "重金属",     icon: "🌋", cat: "planet", planetType: "lava",       tier: 1, desc: "熔岩行星产物，重金属富集，采集装置产出。" },
     planet_gas:  { id: "planet_gas",  name: "稀有气体",   icon: "💨", cat: "planet", planetType: "gas",        tier: 1, desc: "气态行星产物，稀有气体凝析，采集装置产出。" },
     planet_ice:  { id: "planet_ice",  name: "同位素",     icon: "🧊", cat: "planet", planetType: "ice",        tier: 2, desc: "冰行星产物，极地同位素富集，采集装置产出。" },
-    planet_plasma:{ id: "planet_plasma", name: "等离子体", icon: "⚡", cat: "planet", planetType: "plasma",    tier: 3, desc: "等离子行星产物，stage2 解锁。" },
-    planet_bio:  { id: "planet_bio",  name: "生物质",     icon: "🌿", cat: "planet", planetType: "temperate",  tier: 4, desc: "温带行星产物，生物质基质，stage2 解锁。" },
-    planet_mag:  { id: "planet_mag",  name: "磁场聚合物", icon: "🧲", cat: "planet", planetType: "storm",      tier: 4, desc: "风暴行星产物，磁场聚合物，stage2 解锁。" },
+    planet_plasma:{ id: "planet_plasma", name: "等离子体", icon: "⚡", cat: "planet", planetType: "plasma",    tier: 3, desc: "等离子行星产物，低安与 0.0 星域可采。" },
+    planet_bio:  { id: "planet_bio",  name: "生物质",     icon: "🌿", cat: "planet", planetType: "temperate",  tier: 4, desc: "温带行星产物，低安与 0.0 星域可采。" },
+    planet_mag:  { id: "planet_mag",  name: "磁场聚合物", icon: "🧲", cat: "planet", planetType: "storm",      tier: 4, desc: "风暴行星产物，低安与 0.0 星域可采。" },
   };
 
   // 月矿（卫星开采专属稀有金属）
@@ -212,6 +214,10 @@
   //   ⚠️ 必须进 ALL：store.js 读档会删掉不在 ALL 的 state.res 键；startingResources 也须补 0。
   //   持有即给精炼环 +5% 效率（production.js 的 smeltFit 唯一出口），不叠层、不可再得。
   const COSMIC = {
+    cosmic_arch_ore_yield: { id: "cosmic_arch_ore_yield", name: "矿脉·增产遗珍", icon: "⛏️", cat: "cosmic", desc: "考古解析可寻获。获得后永久增加 3% 采矿效率，全游戏唯一。" },
+    cosmic_arch_gas_yield: { id: "cosmic_arch_gas_yield", name: "气云·增产遗珍", icon: "☁️", cat: "cosmic", desc: "考古解析可寻获。获得后永久增加 3% 采气效率，全游戏唯一。" },
+    cosmic_arch_ore_twin: { id: "cosmic_arch_ore_twin", name: "矿脉·双生遗珍", icon: "✨", cat: "cosmic", desc: "考古解析可寻获。获得后采矿有 4% 概率双倍产出，全游戏唯一。" },
+    cosmic_arch_gas_twin: { id: "cosmic_arch_gas_twin", name: "气云·双生遗珍", icon: "🌟", cat: "cosmic", desc: "考古解析可寻获。获得后采气有 4% 概率双倍产出，全游戏唯一。" },
     metal_crystal_core: { id: "metal_crystal_core", name: "金属枝晶母核", icon: "💠", cat: "cosmic", desc: "从异常金属锭中完整剥离的特殊结晶，内部结构仍在缓慢生长，这可能会是宇宙间仅此一枚的奇珍。" },
     // 恒星锻核（12-04）：事件链「不可能的配方」三阶段通关唯一产出，全游戏唯一。
     //   ⚠️ 必须进 ALL + startingResources 补 0（见 12-03 母核同一坑）。
@@ -479,6 +485,7 @@
       deep_data_firmament: 0, deep_data_bastion: 0, deep_data_rift: 0,
       // 宇宙奇珍：全游戏唯一，新档为 0，只能由一次性事件授予。
       metal_crystal_core: 0, stellar_forge_core: 0,
+      cosmic_arch_ore_yield: 0, cosmic_arch_gas_yield: 0, cosmic_arch_ore_twin: 0, cosmic_arch_gas_twin: 0,
       // 空间站核心五件（2026-12-13）：战斗掉落，全游戏唯一，与 Resources.COSMIC 同步。
       //   ⚠️ 漏登记 ⇒ 掉落写进 state.res 后被 store.js 按 ALL 清洗掉（掉落白给）。
       cosmic_smelt: 0, cosmic_ship_eng: 0, cosmic_equip_eng: 0, cosmic_booster: 0, cosmic_precursor: 0,
