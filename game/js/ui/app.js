@@ -294,7 +294,7 @@
       const pick = ACT_PRODUCTION_SLOTS[a.slotType];
       if (pick) {
         const args = pick();
-        const q = baseQueueState(args[0], args[1]);
+        const q = baseQueueState(args[0], args[1], a.slotId);
         if (q.count > 0) return q;
         const nm = ACT_IDLE_SLOT_NAME[a.slotType] || "舱段";
         return { label: nm + "空闲", progress: 0, detail: "队列已空 · 可去基地排产", idle: true };
@@ -340,7 +340,7 @@
         const tag = row.querySelector(".tag");
         if (tag) { tag.className = "tag" + (act.cls ? " " + act.cls : ""); tag.textContent = act.label; }
         const sub = row.querySelector(".act-row-sub");
-        if (sub) sub.textContent = (pers ? pers.name : "") + " · " + (ship ? ship.name : "—") + (act.detail ? " · " + act.detail : "");
+        if (sub) sub.textContent = (pers ? pers.name : "") + " · " + (ship ? memberShipDispName(m) : "—") + (act.detail ? " · " + act.detail : "");
         const slot = row.querySelector(".act-prog-slot");
         if (slot) slot.innerHTML = actProgressHtml(ap);
       }
@@ -363,7 +363,7 @@
         + '<div class="act-row-top"><span class="act-name">' + esc(m.name) + '</span>'
         + '<span class="act-row-actions">' + recallBtn
         + '<span class="tag ' + act.cls + '">' + act.label + "</span></span></div>"
-        + '<div class="act-row-sub dim">' + (pers ? esc(pers.name) : "") + " · " + (ship ? esc(ship.name) : "—")
+        + '<div class="act-row-sub dim">' + (pers ? esc(pers.name) : "") + " · " + (ship ? esc(memberShipDispName(m)) : "—")
         + (act.detail ? " · " + esc(act.detail) : "") + "</div>"
         + '<div class="act-prog-slot">' + actProgressHtml(ap) + "</div>"
         + "</div>";
@@ -567,10 +567,11 @@
     }
     html += "</svg></div></div>";
 
-    // 星域图例（领地一览 + 进度档 / EVE 式安全等级分档 / 剿匪倍率 / 主导海盗）
+    // 星域图例（仅已探明星域：领地一览 + 进度档 / EVE 式安全等级分档 / 剿匪倍率 / 主导海盗）
     if (map.regions && map.regions.length) {
-      html += "<h3>星域（" + map.regions.length + "）</h3><div class='grid region-legend'>";
-      for (const r of map.regions) {
+      const discRegions = map.regions.filter(r => map.nodes.some(n => n.region === r.id && n.discovered));
+      html += "<h3>已探明星域（" + discRegions.length + "/" + map.regions.length + "）</h3><div class='grid region-legend'>";
+      for (const r of discRegions) {
         const cnt = map.nodes.filter(n => n.region === r.id).length;
         const disc = map.nodes.filter(n => n.region === r.id && n.discovered).length;
         const home = r.id === (Data.StarMap.nodeById(map, map.startId) || {}).region ? ' <span class="tag good">起</span>' : "";
@@ -604,19 +605,6 @@
       html += '<div class="row"><span>' + esc(n.name) +
         (n.discovered ? "" : '<span class="tag warn">未探明</span>') + choke + lockTag + "</span>" +
         '<button class="sm" data-act="move:' + n.id + '"' + (can ? "" : " disabled") + ">跃迁 ⛽" + nb.fuelCost.toFixed(1) + "</button></div>";
-    }
-    html += "</div>";
-
-    // 已探明节点（丰度参考）
-    html += "<h3>已探明节点（" + map.discovered.length + "/" + map.nodes.length + "）</h3><div class='grid'>";
-    for (const n of map.nodes.filter(x => x.discovered)) {
-      const ab = Object.entries(n.abundance).filter(([, v]) => v > 0).map(([o, v]) => {
-        const shown = oreAbundanceOf(o, v);
-        return '<span class="tag ' + (shown > 1 ? "good" : "") + '">' + resIcon(o) + resName(o) + " " + oreAbundanceTxt(o, v) + "</span>";
-      }).join("");
-      html += '<div class="node-card' + (n.id === cur ? " cur" : "") + '"><div class="row"><b>' + esc(n.name) + '</b></div>' +
-        '<div class="dim">丰度（' + (n.id === cur ? "当前作业点" : "可派遣采矿") + "）</div><div>" + ab + "</div>" +
-        '<div class="row"><button class="sm" data-act="sys:' + n.id + '">查看星系</button></div></div>';
     }
     html += "</div>";
     // 供 applyMapTransform 首次对焦：把视野落到当前节点上（见 applyMapTransform 注释）
@@ -1973,8 +1961,16 @@
     }
   }
 
-  function baseQueueState(type, recipes) {
-    const q = state.base.industry[type + "Queue"] || [];
+  // 多座同类舱段各自独立排产（队列项按 unitId 归属舱段实例）：
+  //   传 slotId 时只取该舱段自己那一线（unitStats 会顺手补齐旧档项的 unitId）；
+  //   不传时保持旧行为，取整条队列队首（仅兼容旧调用）。
+  function baseQueueState(type, recipes, slotId) {
+    let q = state.base.industry[type + "Queue"] || [];
+    if (slotId) {
+      const P = Engine.Production;
+      const u = P && P.unitStats ? P.unitStats(state, type, slotId) : null;
+      q = (u && u.id) ? q.filter(it => it.unitId === u.id) : [];
+    }
     const it = q[0];
     const recipe = it && recipes ? recipes.find(r => r.id === it.recipeId) : null;
     if (!it) return { count: 0, label: "待命", progress: 0, detail: "暂无排产" };
@@ -2143,10 +2139,10 @@
     const shortDesc = { energy: "能源输出", smelt: "矿石 → 矿材", manufacture: "部件 / 舰船", equip: "装备 / 改装件", invent: "图纸研发", dock: stockShips + " 艘待配属", command: "小队管理", habitat: "技能演训", booster: "增强剂瓶身" };
     let label = installed ? "在线" : "待装配";
     let progress = 0;
-    if (installed && t === "smelt") { const q = baseQueueState("smelt", Data.Recipes.SMELT); label = q.count ? q.label : "精炼待命"; progress = q.progress; }
-    if (installed && t === "manufacture") { const q = baseQueueState("manufacture", Data.Recipes.COMPONENT); label = q.count ? q.label : "总装待命"; progress = q.progress; }
-    if (installed && t === "invent") { const q = baseQueueState("invent", Data.Recipes.INVENT); label = plan.invent <= 0 ? "核心 Lv.2 解锁" : q.count ? q.label : "研发待命"; progress = q.progress; }
-    if (installed && t === "equip") { const q = baseQueueState("equip", null); label = q.count ? q.label : "制造待命"; progress = q.progress; }
+    if (installed && t === "smelt") { const q = baseQueueState("smelt", Data.Recipes.SMELT, slot.id); label = q.count ? q.label : "精炼待命"; progress = q.progress; }
+    if (installed && t === "manufacture") { const q = baseQueueState("manufacture", Data.Recipes.COMPONENT, slot.id); label = q.count ? q.label : "总装待命"; progress = q.progress; }
+    if (installed && t === "invent") { const q = baseQueueState("invent", Data.Recipes.INVENT, slot.id); label = plan.invent <= 0 ? "核心 Lv.2 解锁" : q.count ? q.label : "研发待命"; progress = q.progress; }
+    if (installed && t === "equip") { const q = baseQueueState("equip", null, slot.id); label = q.count ? q.label : "制造待命"; progress = q.progress; }
     if (installed && t === "dock") label = "待配属 " + stockShips + " 艘";
     if (installed && t === "command") label = "小队容量 " + Engine.Combat.squadCapacity(state);
     const special = slot.special ? " special" : "";
@@ -2407,9 +2403,6 @@
     const activeHull = Engine.Base.hullOf(state);
     const hull = vh;
     const up = Data.Ships.upgradeCost(state.base.bodyLevel);
-    const smelt = baseQueueState("smelt", Data.Recipes.SMELT);
-    const manufacture = baseQueueState("manufacture", Data.Recipes.COMPONENT);
-    const invent = baseQueueState("invent", Data.Recipes.INVENT);
     // 甲板页脚的即时电网读数（2026-11-26）：与下方「能源电网」面板同源 powerReport，
     // 避免玩家在第一屏看不到负载/供能。只作用于当前核心舰基；预览别家船体不显示。
     const pw = Engine.Base.powerReport(state);
@@ -2750,6 +2743,15 @@
   }
 
   // 成员当前在干什么（舰队页「状态」列）
+  // 成员当前驾驶船的展示名（2026-12-16）：优先船实例自定义名，否则舰种名。
+  function memberShipDispName(m) {
+    if (!m) return "";
+    const inst = (Data.Ships.shipInstanceOf) ? Data.Ships.shipInstanceOf(state, m) : null;
+    if (inst && inst.customName) return inst.customName;
+    const sh = Data.Ships.shipById(m.shipId);
+    return sh ? sh.name : "";
+  }
+
   function fleetDutyOf(m) {
     if (!m) return "—";
     if (m.destroyed) return "阵亡";
@@ -2816,8 +2818,8 @@
 
       html += '<article class="fleet-card t' + r.tier + (lost ? " lost" : "") + (dmg && !lost ? " dmg" : "") + '">'
         + '<div class="fc-head">' + shipGlyph(r.tier)
-        + '<div class="fc-id"><b>' + esc(r.def ? r.def.name : r.name) + '</b>'
-        + '<small>' + esc(r.label) + ' · ' + esc(tierCn)
+        + '<div class="fc-id"><b>' + esc(r.customName || (r.def ? r.def.name : r.name)) + '</b>'
+        + '<small>' + esc(r.label) + (r.customName && r.def ? ' · ' + esc(r.def.name) : '') + ' · ' + esc(tierCn)
         + (r.enhancementLevel > 0 ? ' · <b class="fc-enh">+' + r.enhancementLevel + '</b>' : '')
         + '</small></div>'
         + '<div class="fc-tags">' + tag + '</div></div>';
@@ -2850,8 +2852,10 @@
         // 装配入口（2026-11-01 从成员档案迁入）：装备由驾驶者带上舰，所以只有在役舰可装配。
         html += '<button class="sm fit' + (r.fittedCount < r.slotTotal ? " warn" : "") + '" data-act="fleetFit:' + r.id + '">'
           + '装配 ' + r.fittedCount + "/" + r.slotTotal + '</button>';
+        html += '<button class="sm ghost" data-act="fleetRename:' + r.id + '" title="给这艘船改名">改名</button>';
       } else {
         html += '<button class="sm" data-act="fleetPick:' + r.id + '">配属给成员</button>';
+        html += '<button class="sm ghost" data-act="fleetRename:' + r.id + '" title="给这艘船改名">改名</button>';
         html += '<span class="fc-hint">配属驾驶者后可装配</span>';
       }
       html += "</div></article>";
@@ -2869,6 +2873,7 @@
 
   function openFleetPicker(shipUid) {
     closeFleetPicker();
+    closeFleetRename();
     closeFleetFit();   // 两个弹窗互斥，避免叠在同一屏
     const F = Engine.Fleet;
     if (!F) return;
@@ -2882,13 +2887,13 @@
     el.tabIndex = -1;
     el.setAttribute("role", "dialog");
     el.setAttribute("aria-modal", "true");
-    el.setAttribute("aria-label", "舰船配属：" + ship.name);
+    el.setAttribute("aria-label", "舰船配属：" + ship.displayName);
 
     let rows = "";
     for (const m of cands) {
       const cur = ship.owner && ship.owner.id === m.id;
       const mine = state.ships.find(s => s.id === m.shipUid) || null;
-      const mineName = mine ? (Data.Ships.shipById(mine.shipId) || {}).name || mine.shipId : "无舰";
+      const mineName = mine ? (F.displayNameOf ? F.displayNameOf(mine) : ((Data.Ships.shipById(mine.shipId) || {}).name || mine.shipId)) : "无舰";
       rows += '<button class="fp-row' + (cur ? " cur" : "") + '" data-act="fleetAssign:' + ship.id + ":" + m.id + '">'
         + '<span class="fp-av">' + esc(String(m.name || "?").slice(0, 1)) + "</span>"
         + '<span class="fp-nm"><b>' + esc(m.name) + '</b><small>现任：' + esc(mineName) + " · " + esc(fleetDutyOf(m)) + "</small></span>"
@@ -2900,7 +2905,8 @@
     el.innerHTML = '<div class="wh-detail fleet-pick">'
       + '<button class="whd-x" data-whclose="1" title="关闭" aria-label="关闭">✕</button>'
       + '<div class="fp-head"><span class="fp-kicker">FLEET ASSIGNMENT / 舰船配属</span>'
-      + '<h3>' + esc(ship.name) + ' <small>' + esc(ship.label) + " · " + esc((Data.Ships.SHIP_CLASS_CN && Data.Ships.SHIP_CLASS_CN[ship.tier]) || "舰船") + "</small></h3>"
+      + '<h3>' + esc(ship.displayName) + ' <small>' + esc(ship.label) + " · " + esc((Data.Ships.SHIP_CLASS_CN && Data.Ships.SHIP_CLASS_CN[ship.tier]) || "舰船") + "</small></h3>"
+      + (ship.customName ? '<p class="fp-alias">舰种：' + esc(ship.def ? ship.def.name : ship.name) + '</p>' : "")
       + '<p>选择接收这艘舰船的成员。若对方已在驾驶另一艘舰，两舰将对调，对方的旧舰回库存。</p></div>'
       + '<div class="fp-list">' + rows + "</div>"
       + '<div class="fp-foot">换乘后三防按<b>当前损伤比例</b>迁移到新舰上限（不会自动修满）；'
@@ -2914,6 +2920,66 @@
     document.body.appendChild(el);
     fleetPickEl = el;
     el.focus();
+  }
+
+  // ---- 舰船改名弹窗（2026-12-16）----
+  // 给舰队页每艘船起自定义名（存在 state.ships[i].customName），挂在 body 上不受 1Hz 重绘影响。
+  let fleetRenameEl = null;
+  function closeFleetRename() {
+    if (fleetRenameEl) { fleetRenameEl.remove(); fleetRenameEl = null; }
+  }
+
+  function openFleetRename(shipUid) {
+    closeFleetRename();
+    closeFleetPicker();
+    closeFleetFit();
+    const F = Engine.Fleet;
+    if (!F || !F.setCustomName) { toast("舰队模块未就绪"); return; }
+    const ship = F.rows(state).find(r => r.id === shipUid);
+    if (!ship) return;
+    if (ship.status === "lost") { toast("该舰已战损，无法改名"); return; }
+    const defName = ship.def ? ship.def.name : ship.name;
+    const tierCn = (Data.Ships.SHIP_CLASS_CN && Data.Ships.SHIP_CLASS_CN[ship.tier]) || "舰船";
+    const maxN = F.NAME_MAX || 12;
+    const el = document.createElement("div");
+    el.className = "wh-detail-mask fleet-rename-mask";
+    el.tabIndex = -1;
+    el.setAttribute("role", "dialog");
+    el.setAttribute("aria-modal", "true");
+    el.setAttribute("aria-label", "舰船改名：" + ship.displayName);
+    el.innerHTML = '<div class="wh-detail fleet-rename">'
+      + '<button class="whd-x" data-rnclose="1" title="关闭" aria-label="关闭">✕</button>'
+      + '<div class="fp-head"><span class="fp-kicker">SHIP RENAME / 舰船改名</span>'
+      + '<h3>' + esc(defName) + ' <small>' + esc(ship.label) + " · " + esc(tierCn) + '</small></h3>'
+      + '<p>给这艘船起一个自定义名，会显示在舰队名册与舰船相关界面；留空或点「恢复默认名」则回到「' + esc(defName) + '」。最多 ' + maxN + ' 个字。</p></div>'
+      + '<form class="rn-form" autocomplete="off">'
+      + '<input class="rn-input" type="text" maxlength="24" spellcheck="false" placeholder="' + esc(defName) + '" aria-label="舰船名称">'
+      + '<div class="rn-acts">'
+      + '<button type="button" class="sm ghost" data-rnreset="1">恢复默认名</button>'
+      + '<button type="button" class="sm" data-rnclose="1">取消</button>'
+      + '<button type="submit" class="sm primary">保存</button>'
+      + '</div></form></div>';
+    function apply(raw) {
+      const r = F.setCustomName(state, shipUid, raw);
+      if (!r.ok) { toast(r.err || "改名失败"); return; }
+      closeFleetRename();
+      toast(r.reset ? ("已恢复默认名「" + r.displayName + "」") : ("已改名为「" + r.displayName + "」"));
+      renderView();
+    }
+    const input = el.querySelector(".rn-input");
+    if (input) input.value = ship.customName || "";
+    el.addEventListener("click", function (ev) {
+      if (ev.target.closest("[data-rnreset]")) { apply(""); return; }
+      if (ev.target.closest("[data-rnclose]")) { closeFleetRename(); return; }
+      if (!ev.target.closest(".wh-detail")) closeFleetRename();
+    });
+    el.addEventListener("submit", function (ev) { ev.preventDefault(); apply(input ? input.value : ""); });
+    el.addEventListener("keydown", function (ev) {
+      if (ev.key === "Escape") { ev.preventDefault(); closeFleetRename(); }
+    });
+    document.body.appendChild(el);
+    fleetRenameEl = el;
+    if (input) { input.focus(); if (input.value) input.select(); } else el.focus();
   }
 
   // ---- 舰船装配入口（2026-11-01）----
@@ -3017,7 +3083,7 @@
       const pers = Data.Names.personalityById(m.personalityId);
       const ship = Data.Ships.shipById(m.shipId);
       // 待配船（2026-12-07）：新档第 3 人无实体舰，卡上直说，不显示舰种免得误导。
-      const shipName = m.pendingHull ? "未配舰船" : (ship ? ship.name : "—");
+      const shipName = m.pendingHull ? "未配舰船" : (ship ? memberShipDispName(m) || ship.name : "—");
       // 派遣落点里的天体名（小行星带/行星/残骸），让成员卡直接看出「在哪采矿」
       const ab = (function () {
         if (!m.assignment || !m.assignment.bodyId) return null;
@@ -4584,6 +4650,18 @@
     const cap = (F && F.boardCap) ? F.boardCap(state) : 1;
     const refreshLeft = (F && F.questRefreshRemaining) ? F.questRefreshRemaining(state, Date.now()) : 3;
     let html = '<div class="fac-mission-intro"><div><span class="fac-kicker">CONTRACT UPLINK / ' + String(taskCount).padStart(2, "0") + ' ACTIVE</span><h3>外部委托终端</h3><p>一家势力一个标签页，每页三个任务位。提交物资或派遣成员完成行动，可获取星币与声望；已开放席位每 30 分钟补 1 单，未开放席位需先研究「委托席位」。刷新只重掷尚未备齐物资的单，已备齐的物资单与已开打的悬赏不受影响；放弃单张委托会让该势力进入 30 分钟补单冷却。</p></div><span class="fac-refresh">每 <b>30 分钟</b> 补 1 单 · 板上限 <b>' + cap + '</b> 单 · 今日刷新 <b>' + refreshLeft + '/3</b></span></div>';
+    // 第五轮：委托页内二级分段「常规委托｜专项委托」，常规默认选中。
+    const MGVS = window.NSK && NSK.UI && NSK.UI.MiningGuildContractView;
+    const SCVS = window.NSK && NSK.UI && NSK.UI.StrategicContractView;
+    const specialOn = !!(MGVS && MGVS.getSection && MGVS.getSection() === "special");
+    const strategicOn = !!(MGVS && MGVS.getSection && MGVS.getSection() === "strategic");
+    const regularOn = !specialOn && !strategicOn;
+    html += '<div class="mgc-seg" role="tablist" aria-label="委托类型">'
+      + '<button type="button" role="tab" aria-selected="' + regularOn + '" class="mgc-seg-btn' + (regularOn ? ' on' : '') + '" data-act="mgcSection:regular">常规委托</button>'
+      + '<button type="button" role="tab" aria-selected="' + specialOn + '" class="mgc-seg-btn' + (specialOn ? ' on' : '') + '" data-act="mgcSection:special">专项委托</button>'
+      + '<button type="button" role="tab" aria-selected="' + strategicOn + '" class="mgc-seg-btn' + (strategicOn ? ' on' : '') + '" data-act="mgcSection:strategic">战略合约</button></div>';
+    if (strategicOn) return html + (SCVS && SCVS.renderSection ? SCVS.renderSection() : '<div class="fac-empty">战略合约模块未加载。</div>');
+    if (specialOn) return html + (MGVS && MGVS.renderSection ? MGVS.renderSection() : '<div class="fac-empty">专项委托模块未加载。</div>');
     if (!board.length) return html + '<div class="fac-empty">当前没有可发布委托的势力。</div>';
 
     let cur = null;
@@ -6316,7 +6394,7 @@
         return '<div class="mini-hp"><span>' + lab + '</span><i style="width:' + pct.toFixed(1) + '%"></i></div>';
       }).join("");
       html += '<div class="repair-row"><div class="repair-row-head"><b>' + esc(e.name) + '</b>' + badge
-        + '<small>' + esc(ship ? ship.name : "") + ' · ' + eta + '</small></div>' + bars + "</div>";
+        + '<small>' + esc(m ? memberShipDispName(m) : (ship ? ship.name : "")) + ' · ' + eta + '</small></div>' + bars + "</div>";
     }
     html += "</div>";
     return html;
@@ -6328,7 +6406,7 @@
     if (!m) return;
     const pers = Data.Names.personalityById(m.personalityId);
     const ship = Data.Ships.shipById(m.shipId);
-    const shipName = m.pendingHull ? "未配舰船（待交付）" : (ship ? ship.name : "—");
+    const shipName = m.pendingHull ? "未配舰船（待交付）" : (ship ? (memberShipDispName(m) || ship.name) : "—");
     const shipClass = (m.pendingHull || !ship) ? "" : Data.Ships.shipClassName(m.shipId);
     const statusLabel = m.destroyed ? "阵亡" : m.assignment ? jobName(m.assignment.type, m.assignment) : "待命";
     const statusClass = m.destroyed ? "bad" : m.assignment ? "good" : "idle";
@@ -6654,6 +6732,41 @@
     }
   }
 
+  // 视图内部可滚动容器（分段页签条 .seg-tabs / 船坞卡片 .base-hull-cards / 库存条 .base-inventory-strip /
+  // 舱段库 .bs-list / 势力页签 .fac-mission-tabs / 商店分类与门店 .sr-cats .sr-stores …）：
+  // 1Hz 整页重设 innerHTML 会把它们的 scrollLeft/scrollTop 清零（与星图视角、科技树滚动同一类坑）。
+  // 遍历 #nsk-view 子树，用「相对根的元素路径（父路径/标签名+同标签序号）」作键：同构重绘后键一一对应。
+  function _walkViewScroll(root, fn) {
+    (function rec(parent, prefix) {
+      const cnt = Object.create(null);
+      for (let el = parent.firstElementChild; el; el = el.nextElementSibling) {
+        const tag = el.tagName;
+        cnt[tag] = (cnt[tag] || 0) + 1;
+        const key = prefix + "/" + tag + cnt[tag];
+        fn(el, key);
+        if (el.firstElementChild) rec(el, key);
+      }
+    })(root, "");
+  }
+  function captureInnerScroll() {
+    const out = [];
+    _walkViewScroll($view, function (el, key) {
+      if (el.scrollLeft || el.scrollTop) out.push([key, el.scrollLeft, el.scrollTop]);
+    });
+    return out;
+  }
+  function restoreInnerScroll(list) {
+    if (!list || !list.length) return;
+    const m = Object.create(null);
+    for (const r of list) m[r[0]] = r;
+    _walkViewScroll($view, function (el, key) {
+      const r = m[key];
+      if (!r) return;
+      if (r[1]) el.scrollLeft = r[1];
+      if (r[2]) el.scrollTop = r[2];
+    });
+  }
+
   function renderView() {
     // 正在拖动舱段/队列项时冻结重绘（1Hz 定时器会打断拖拽）。pointerup/cancel 必定清空这两个状态。
     if (baseDragState || techQueueDrag || (tab === "tech" && rtTreePointerId !== null)) return;
@@ -6678,9 +6791,11 @@
     const groupScroll = tab === "achievements" ? $view.querySelector(".ach-groups")?.scrollLeft : 0;
     const mvPathsScroll = tab === "achievements" ? ($view.querySelector(".mv-paths")?.scrollLeft || 0) : 0;
     const mvDetail = tab === "achievements" ? (function () { const d = $view.querySelector(".mv-detail"); return d ? { top: d.scrollTop, left: d.scrollLeft } : null; })() : null;
+    const innerScroll = captureInnerScroll();
     $view.innerHTML = html;
     const FSVr = window.NSK && NSK.UI && NSK.UI.FactionShopView;
     if (FSVr && FSVr.afterRender) FSVr.afterRender();
+    restoreInnerScroll(innerScroll);
     if (groupScroll) $view.querySelector(".ach-groups").scrollLeft = groupScroll;
     if (mvPathsScroll) { const mp = $view.querySelector(".mv-paths"); if (mp) mp.scrollLeft = mvPathsScroll; }
     if (mvDetail) { const md = $view.querySelector(".mv-detail"); if (md) { md.scrollTop = mvDetail.top; md.scrollLeft = mvDetail.left; } }
@@ -6719,6 +6834,12 @@
     if (FSVa && FSVa.handleAction && FSVa.handleAction(act)) return;
     const MVa = window.NSK && NSK.UI && NSK.UI.MasteryView;
     if (MVa && MVa.handleAction && MVa.handleAction(act, e)) return;
+    // 第五轮专项委托：先于通用 settle / render，接取与领取要结算到点击时刻。
+    const MGVA = window.NSK && NSK.UI && NSK.UI.MiningGuildContractView;
+    if (MGVA && MGVA.handleAction && MGVA.handleAction(act, e)) return;
+    // 第七轮战略合约：独立前缀 sgc，先于通用 settle / render。
+    const SGVA = window.NSK && NSK.UI && NSK.UI.StrategicContractView;
+    if (SGVA && SGVA.handleAction && SGVA.handleAction(act, e)) return;
     const [cmd, a, b] = act.split(":");
     // 星系视图缩放（2026-12-12）：只改 viewBox 就地重画，不整页重绘（不丢滚动、不闪）。
     if (cmd === "sysZoom") {
@@ -6862,6 +6983,7 @@
       return;
     }
     if (cmd === "fleetPick") { openFleetPicker(a); return; }
+    if (cmd === "fleetRename") { openFleetRename(a); return; }
     if (cmd === "fleetAssign") {
       const r = Engine.Fleet.assign(state, a, b);
       if (!r.ok) { toast(r.err); return; }
@@ -8369,6 +8491,20 @@
       gotoFactionMissions: (fid) => { missionFaction = fid || missionFaction; factionSubtab = "missions"; tab = "factions"; renderTabs(); renderView(); },
       gotoPermit: (which) => { questSub = "permit"; tab = "quest"; renderTabs(); renderView(); },
     });
+    // 矿业公会专项委托（第五轮）：首帧渲染前注入上下文，界面/动作独立在 js/ui/mining-guild-contract.js。
+    const MGVI = window.NSK && NSK.UI && NSK.UI.MiningGuildContractView;
+    if (MGVI && MGVI.init) MGVI.init({
+      getState: () => state, esc, fmt, toast, confirmBox,
+      renderView, renderTabs, renderHUD,
+      save: () => { try { return Persistence ? Persistence.save(state) : Core.save(state); } catch (e) { return false; } },
+    });
+    // 战略合约《黎明之前》（第七轮）：首帧渲染前注入上下文，界面/动作独立在 js/ui/strategic-contract.js。
+    const SGVI = window.NSK && NSK.UI && NSK.UI.StrategicContractView;
+    if (SGVI && SGVI.init) SGVI.init({
+      getState: () => state, esc, fmt, toast, confirmBox,
+      renderView, renderTabs, renderHUD,
+      save: () => { try { return Persistence ? Persistence.save(state) : Core.save(state); } catch (e) { return false; } },
+    });
     curSystem = state.base.nodeId;
     const h = (location.hash || "").replace("#", "");
     if (TABS.some(t => t.id === h)) tab = h;   // 支持 #base / #members 等直达（调试/分享）
@@ -8377,6 +8513,14 @@
       tab = "factions"; factionSubtab = "shop";
       const hp = h.split(":");
       if (hp[2] && FSV0 && FSV0.openFaction) FSV0.openFaction(hp[2], hp[3] || "supply");
+    }
+    else if (h === "factions:missions:special") {
+      tab = "factions"; factionSubtab = "missions";
+      if (MGVI && MGVI.setSection) MGVI.setSection("special");
+    }
+    else if (h === "factions:missions:strategic") {
+      tab = "factions"; factionSubtab = "missions";
+      if (MGVI && MGVI.setSection) MGVI.setSection("strategic");
     }
     else if (storyAuto && storyAuto.started) { tab = "quest"; questSub = "story"; }   // 开局无指定页时推到「任务 · 剧情回放」
     renderTabs(); renderHUD(); renderView();

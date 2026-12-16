@@ -99,6 +99,45 @@
     },
   ];
 
+  // ================================================================
+  // 3B · 常规委托倾向（用户确认的 3A 试算配置）
+  //   mode[0] = 全板击杀概率，mode[1] = 全板派遣概率；dispatchChance 存的是
+  //   「未抽到击杀后的条件概率」，故按 dispatch/(1-kill) 换算；kill=1 时显式 0。
+  //   bias：主供 6 / 次供 3 / 其余 1；ship 为最终权重（保留各家稀有度）。
+  //   只覆盖发单势力的配置，不改任务板/门槛/奖励/刷新逻辑；旧单不受影响。
+  // ================================================================
+  const QUEST_MODE_3B = {
+    angel: [0.40, 0.20], blood: [0.30, 0.25], mining_guild: [0.10, 0.15],
+    salvage_union: [0.15, 0.25], lone_star: [0.10, 0.20], abyssal_inst: [0.10, 0.35],
+    bounty_league: [0.65, 0.20], settlers: [0.10, 0.20], federation: [0.20, 0.25],
+    fed_navy: [1, 0],
+  };
+  const QUEST_BIAS_3B = {
+    angel:          { main: ["ammo", "equipment"], sub: ["fuel", "component_high"], ship: 0.20 },
+    blood:          { main: ["booster", "gas"], sub: ["fuel", "equipment"], ship: 0.20 },
+    mining_guild:   { main: ["ore", "mineral"], sub: ["gas", "moon_ore"], ship: 0.194 },
+    salvage_union:  { main: ["component", "component_high"], sub: ["mineral", "equipment"], ship: 0.25 },
+    lone_star:      { main: ["gas", "fuel"], sub: ["component", "planet"], ship: 0.202 },
+    abyssal_inst:   { main: ["booster", "gas"], sub: ["planet", "equipment"], ship: 0.25 },
+    bounty_league:  { main: ["ammo", "equipment"], sub: ["booster", "fuel"], ship: 0.25 },
+    settlers:       { main: ["planet", "component"], sub: ["fuel", "component_high"], ship: 0.25 },
+    federation:     { main: ["ore", "mineral", "component"], sub: ["gas", "fuel"], ship: 0.25 },
+  };
+  const QUEST_KINDS_3B = ["ore", "mineral", "component", "gas", "planet", "component_high",
+    "ammo", "fuel", "moon_ore", "equipment", "booster", "ship"];
+  for (const f of FACTIONS) {
+    const mode = QUEST_MODE_3B[f.id];
+    if (!mode) continue;
+    f.killChance = mode[0];
+    f.dispatchChance = mode[0] >= 1 ? 0 : mode[1] / (1 - mode[0]); // 显式 0 不被默认值覆盖
+    const b = QUEST_BIAS_3B[f.id];
+    if (!b) continue; // 海军 killOnly，不发布交付单，无需 bias
+    const bias = {};
+    for (const k of QUEST_KINDS_3B) bias[k] = b.main.indexOf(k) >= 0 ? 6 : (b.sub.indexOf(k) >= 0 ? 3 : 1);
+    bias.ship = b.ship;
+    f.bias = bias;
+  }
+
   // 任务模板：按 tier 决定要哪种产物；矿种/矿材名复用 EVE-IDLE 解耦名。
   // 2026-12-02 扩展（用户拍板）：删图纸单，加入行星产物/高阶部件/弹药/燃料/月矿/装备/舰船。
   //   · 舰船与装备单是「资产交付」：q.item 仍是 id，但库存源不是 state.res —— 见 faction.js 的
@@ -445,8 +484,32 @@
     const R = (typeof window !== "undefined" && window.NSK.Data) ? window.NSK.Data.Resources : null;
     const m = R && R.meta ? R.meta(id) : null;
     const cat = (m && m.cat) || kind;
-    if (cat !== "mineral") return {}; // 其余品类无本作生产硬门槛，保持原行为
     const Recipes = recipesApi();
+    // 高级部件（component_high/component）：按真实制造配方推导门槛——
+    //   核心等级取配方自身 bodyLevelReq 与各矿材输入（Recipes.SMELT.bodyLevelReq）的最大值；
+    //   必要科技收集配方与矿材冶炼的 requiresTech；morph_alloy 输入标记 needBand5（由引擎按开放星域 band5 可及性放行）。
+    if (cat === "component") {
+      const cr = (Recipes && Recipes.COMPONENT) ? Recipes.COMPONENT.find(x => x.out === id) : null;
+      if (!cr) return {};
+      let bodyLevel = Number(cr.bodyLevelReq) || 0;
+      const techs = [];
+      let needBand5 = false;
+      const addTech = (t) => { if (t && techs.indexOf(t) < 0) techs.push(t); };
+      if (cr.requiresTech) addTech(cr.requiresTech);
+      for (const k in (cr.in || {})) {
+        const km = (R && R.meta) ? R.meta(k) : null;
+        if (!km || km.cat !== "mineral") continue;
+        const sr = (Recipes.SMELT) ? Recipes.SMELT.find(x => x.out === k) : null;
+        if (sr) {
+          bodyLevel = Math.max(bodyLevel, Number(sr.bodyLevelReq) || 0);
+          addTech(sr.requiresTech);
+        } else if (k === "morph_alloy") {
+          needBand5 = true;
+        }
+      }
+      return { bodyLevel: bodyLevel, requiresTech: techs, needBand5: needBand5 };
+    }
+    if (cat !== "mineral") return {}; // 其余品类无本作生产硬门槛，保持原行为
     const r = Recipes && Recipes.SMELT ? Recipes.SMELT.find(x => x.out === id) : null;
     return r ? { bodyLevel: Number(r.bodyLevelReq) || 0 } : {};
   }
@@ -753,8 +816,19 @@
     return Math.max(1, Math.round(repOfTier(difficulty) * count / KILL_QTY_MIN));
   }
   // targetBand：从 1..min(maxShipClass, cap) 里按权重抽，越高档越稀有（近似 1 代的档位梯度）。
-  function rollKillBand(rng, maxShipClass) {
+  // allowedBands（2C，可选）：当前许可下开放星域实际存在的 band；传入空数组表示无合法目标 → 返回 0。
+  // 不传时保持旧探针/旧调用的原有序列与结果。
+  function rollKillBand(rng, maxShipClass, allowedBands) {
     const cap = Math.min(KILL_BAND_CAP, Math.max(1, Number(maxShipClass) || 1), KILL_FIGHTABLE_BAND);
+    if (Array.isArray(allowedBands)) {
+      const legal = allowedBands.map(Number).filter(b => b >= 1 && b <= cap);
+      if (!legal.length) return 0;
+      const w = b => Math.max(1, 6 - b);
+      let total = 0; for (const b of legal) total += w(b);
+      let r = rng() * total;
+      for (const b of legal) { r -= w(b); if (r <= 0) return b; }
+      return legal[0];
+    }
     const weights = [];
     let total = 0;
     for (let b = 1; b <= cap; b++) { const w = Math.max(1, 6 - b); weights.push(w); total += w; }
@@ -768,15 +842,38 @@
   function killRewardCreditsOf(band, difficulty, killOnly, qty) {
     return killCreditsOf(band, difficulty, qty) * (killOnly ? NAVY_CREDITS_MULT : 1);
   }
-  function makeKillQuest(rng, faction, rolledDifficulty, maxShipClass) {
-    const band = rollKillBand(rng, maxShipClass);
+  // killCtx（2C，可选）：{bands:[开放 band], combos:["band:faction"]}。不传时完全保持旧序列。
+  // 联邦海军在合法组合里先按原 band 权重抽 band、再在该 band 的合法阵营里等概率抽阵营（仍消耗 2 次 rng）。
+  function makeKillQuest(rng, faction, rolledDifficulty, maxShipClass, killCtx) {
+    const killOnly = !!(faction && faction.killOnly);
+    const ctx = (killCtx && typeof killCtx === "object") ? killCtx : null;
+    let band = 0, targetFaction = null;
+    if (killOnly && ctx && Array.isArray(ctx.combos)) {
+      const cap = Math.min(KILL_BAND_CAP, Math.max(1, Number(maxShipClass) || 1), KILL_FIGHTABLE_BAND);
+      const legal = ctx.combos.map(String).filter(c => {
+        const p = c.split(":");
+        return Number(p[0]) >= 1 && Number(p[0]) <= cap && NAVY_TARGET_FACTIONS.indexOf(p[1]) >= 0;
+      });
+      if (!legal.length) return null;
+      const bands = [];
+      for (const c of legal) { const b = Number(c.split(":")[0]); if (bands.indexOf(b) < 0) bands.push(b); }
+      const w = b => Math.max(1, 6 - b);
+      let total = 0; for (const b of bands) total += w(b);
+      let r = rng() * total;
+      for (const b of bands) { r -= w(b); if (r <= 0) { band = b; break; } }
+      if (!band) band = bands[0];
+      const facs = legal.filter(c => Number(c.split(":")[0]) === band).map(c => c.split(":")[1]);
+      targetFaction = facs[Math.floor(rng() * facs.length)];
+    } else {
+      band = rollKillBand(rng, maxShipClass, ctx && Array.isArray(ctx.bands) ? ctx.bands : undefined);
+      if (!band) return null;
+      // 联邦海军旧口径（无上下文）：band 与阵营分别随机，保持钉桩探针序列。
+      if (killOnly) targetFaction = NAVY_TARGET_FACTIONS[Math.floor(rng() * NAVY_TARGET_FACTIONS.length)];
+    }
     // 悬赏档位由实际目标舰级决定；rolledDifficulty 仍由调用方先抽取，以保持既有 RNG 序列稳定。
     const difficulty = killTierOfBand(band);
     const P = piratesDataApi();
     const cls = (P && P.CLASS_CN && P.CLASS_CN[band]) ? P.CLASS_CN[band] : ("舰级 " + band);
-    const killOnly = !!(faction && faction.killOnly);
-    // 联邦海军：额外抽一个目标敌方阵营（消耗 1 次 rng，仅海军单，其它势力序列不变）。
-    const targetFaction = killOnly ? NAVY_TARGET_FACTIONS[Math.floor(rng() * NAVY_TARGET_FACTIONS.length)] : null;
     const targetName = (P && P.FACTION_NAME && P.FACTION_NAME[targetFaction]) ? P.FACTION_NAME[targetFaction] : (targetFaction || "");
     const qty = KILL_QTY_MIN + Math.floor(rng() * (KILL_QTY_MAX - KILL_QTY_MIN + 1));
     const credits = killRewardCreditsOf(band, difficulty, killOnly, qty);
@@ -789,11 +886,10 @@
       qty: qty,
       progress: 0,
       difficulty: difficulty,
-      targetFaction: targetFaction,   // null = 旧口径（不区分阵营，任意来源击坠都算）
-      targetBand: band,               // 与 band 同值；显式存一份供按船级判定
+      targetFaction: targetFaction,
+      targetBand: band,
       reward: {
         credits: credits,
-        // 声望只给任务份 10~65：联邦海军**不叠双倍**（用户口径只说星币双倍）。
         rep: killRepOf(difficulty, qty),
       },
       desc: killOnly
@@ -815,31 +911,38 @@
   //   数量只影响星币。难度档同时是 UI 徽章与「任务值不值得做」的唯一判断依据。
   // allowBoost（第 8 参，可选）：增强剂可造白名单（Engine.Faction.buildableBoosterIds）。
   //   2026-12-03 用户拍板新增增强剂交付单：档位=配方等级、价格 ×1.5、数量随档放大。
-  function generateQuest(rng, faction, tierHint, skillLv, maxShipClass, allowShips, allowEquip, allowBoost, allowRes) {
+  // 派遣单构造抽成独立函数：正常派遣与「无合法交付候选」兜底共用，避免重复代码。
+  function makeDispatchQuest(rng, faction, difficulty, skillLv) {
+    const skill = DISPATCH_SKILLS[Math.floor(rng() * DISPATCH_SKILLS.length)];
+    return {
+      id: "q_" + Date.now().toString(36) + "_" + Math.floor(rng() * 1e6).toString(36),
+      factionId: faction.id,
+      mode: "dispatch",
+      skill: skill,
+      difficulty: difficulty,
+      title: DISPATCH_TITLE[skill] || "突发任务",
+      reward: { credits: dispatchCreditsOf(difficulty, skillLv), rep: repOfTier(difficulty) },
+      desc: faction.name + " 发布「" + (DISPATCH_TITLE[skill] || "突发") + "」：需派遣擅长「" + (DISPATCH_SKILL_CN[skill] || "综合") + "」的团员执行（成功率按技能、舰船、势力亲和及任务难度综合判定）。",
+    };
+  }
+  // killCtx（第 10 参，可选，2C）：Engine.Faction.killContextFor 给出的开放星域敌人 band/阵营组合。
+  // 不传时完全兼容旧探针与缺省调用（旧随机口径不变）。
+  function generateQuest(rng, faction, tierHint, skillLv, maxShipClass, allowShips, allowEquip, allowBoost, allowRes, killCtx) {
     let difficulty = rollTier(rng, skillLv);
-    // 联邦海军（killOnly）：只发击杀单，100% 走 makeKillQuest，不出提交/派遣。
-    if (faction && faction.killOnly) return makeKillQuest(rng, faction, difficulty, maxShipClass);
+    // 联邦海军（killOnly）：只发击杀单；无合法目标时返回 null（空板），不生成其它类型。
+    if (faction && faction.killOnly) return makeKillQuest(rng, faction, difficulty, maxShipClass, killCtx);
     // 抽取顺序固定：先难度档 → 再判定是否击杀单（消耗 1 次 rng）→ 派遣/提交。
-    // ⚠️ 新增击杀判定会多消耗一次 rng，同种子序列整体位移；钉桩探针需按新序列重基线。
-    if (rng() < KILL_CHANCE) return makeKillQuest(rng, faction, difficulty, maxShipClass);
-    const isDispatch = rng() < ((faction && faction.dispatchChance) || 0.34);
-    if (isDispatch) {
-      const skill = DISPATCH_SKILLS[Math.floor(rng() * DISPATCH_SKILLS.length)];
-      const reward = {
-        credits: dispatchCreditsOf(difficulty, skillLv),
-        rep: repOfTier(difficulty),
-      };
-      return {
-        id: "q_" + Date.now().toString(36) + "_" + Math.floor(rng() * 1e6).toString(36),
-        factionId: faction.id,
-        mode: "dispatch",
-        skill: skill,
-        difficulty: difficulty,
-        title: DISPATCH_TITLE[skill] || "突发任务",
-        reward: reward,
-        desc: faction.name + " 发布「" + (DISPATCH_TITLE[skill] || "突发") + "」：需派遣擅长「" + (DISPATCH_SKILL_CN[skill] || "综合") + "」的团员执行（成功率按技能、舰船、势力亲和及任务难度综合判定）。",
-      };
+    // 击杀目标不合法时沿用后续抽取（不在本 tick 重复掷骰），不写空订单。
+    // 3B：势力击杀概率配置化；未配置的势力/旧调用仍走 KILL_CHANCE（0.22），保持兼容。
+    const killChance = (faction && faction.killChance !== undefined) ? faction.killChance : KILL_CHANCE;
+    if (rng() < killChance) {
+      const kq = makeKillQuest(rng, faction, difficulty, maxShipClass, killCtx);
+      if (kq) return kq;
     }
+    // 显式 0 必须保留，不能被默认值 0.34 覆盖（海军 killOnly 在上文已返回）。
+    const dispatchChance = (faction && faction.dispatchChance !== undefined) ? faction.dispatchChance : 0.34;
+    const isDispatch = rng() < dispatchChance;
+    if (isDispatch) return makeDispatchQuest(rng, faction, difficulty, skillLv);
     // 船单可造门禁（2026-12-03）：白名单与船模板求交，交为空则整类船单不出。
     //   白名单判据与造舰入口 production.buildShip 同序（蓝图 → 核心等级 → 科技/军团/主线），见 Engine.Faction.buildableShipIds。
     const shipTpl = TEMPLATES.find(t => t.kind === "ship") || null;
@@ -854,20 +957,14 @@
     const allowBo = Array.isArray(allowBoost) ? allowBoost : null;
     const boostPool = (allowBo && allowBo.length) ? allowBo : (allowBo ? [] : boosterCatalog());
     let tpl = weightedTpl(rng, faction, tierHint, true, !!(allow && !shipPool.length), !!(allowEq && !equipPool.length), !!(allowBo && !boostPool.length), allowRes);
-    if (!tpl) {
-      // 兜底：tierHint 低时只在基础四类里抽（高阶部件/装备/舰船需 tierHint≥3）。
-      const roll = rng();
-      if (tierHint <= 2 && rng() < 0.28) tpl = TEMPLATES[3]; // 气体
-      else if (tierHint >= 2 && roll > 0.25) tpl = TEMPLATES[1 + Math.floor(rng() * 2)];
-      else tpl = TEMPLATES[Math.floor(rng() * 2)]; // 矿石/矿材
-    }
+    // 2C：候选池为空时不再回退到未过滤的完整模板池；改走合法派遣（无合法击杀也可回退）。
+    if (!tpl) return makeDispatchQuest(rng, faction, difficulty, skillLv);
     // 船单按可造白名单抽具体船（含强化单同门禁）；装备单在「同档池」里抽；资源单在可产白名单里抽；其它照旧。
     let itemPool = itemsForTpl(tpl, allowRes);
     if (tpl.kind === "ship" && allow && shipPool.length) itemPool = shipPool;
     else if (tpl.kind === "equipment") itemPool = equipPoolForTier(equipPool, difficulty, function (t) { difficulty = t; });
     else if (tpl.kind === "booster") itemPool = boosterPoolForTier(boostPool, difficulty, function (t) { difficulty = t; });
-    if (!itemPool || !itemPool.length) { tpl = TEMPLATES[0]; itemPool = itemsForTpl(tpl, allowRes); } // 兜底：白名单异常不崩
-    if (!itemPool || !itemPool.length) { tpl = TEMPLATES[0]; itemPool = tpl.items; } // 终极兜底：保持旧行为，绝不返回空池
+    if (!itemPool || !itemPool.length) return makeDispatchQuest(rng, faction, difficulty, skillLv);
     const item = itemPool[Math.floor(rng() * itemPool.length)];
     // 船单：档位由舰级决定，不用 rollTier 的随机结果（上面那次 rng 消耗保留，序列不变）。
     if (tpl.kind === "ship") {

@@ -115,6 +115,8 @@
   function applyDelta(state, type, used, opts) {
     if (!(used > 0)) return;
     const stacks = getSelectedStacks(state, type, opts);
+    // 战斗按 res 总量消耗 T1，装填栈耗尽后同步扣除仓储栈。
+    if (opts?.onlyTier === "T1") stacks.push(...reserveStacks(state, type));
     let need = used;
     for (const s of stacks) {
       if (need <= 0) break;
@@ -135,15 +137,40 @@
     if (qty <= 0) return null;
     const loadedMatch = arr.find(s => s && s.type === opts.type && s.tier === t && s.loaded !== false);
     const unloadedMatch = arr.find(s => s && s.type === opts.type && s.tier === t && s.loaded === false);
-    const existing = loadedMatch || unloadedMatch;
+    const existing = opts.loaded === false ? unloadedMatch : (loadedMatch || unloadedMatch);
     if (existing) { existing.qty += qty; return existing; }
     const st = {
       id: nextId(state), type: opts.type, tier: t, name: nm,
       props: { dmgMult: (p && p.dmgMult != null) ? p.dmgMult : 1, hitMult: (p && p.hitMult != null) ? p.hitMult : 1 },
-      qty: qty, loaded: true
+      qty: qty, loaded: opts.loaded !== false
     };
     arr.push(st);
     return st;
+  }
+
+  function reserveStacks(state, type) {
+    return (state.ammo || []).filter(s => s && s.type === type && s.tier === "T1" && s.loaded === false);
+  }
+  // res 已含栈数量，生产的散装 T1 只在 res 里。不能再加一遍栈数量。
+  function deliverable(state, type) {
+    let free = Number(state.res?.[RES_OF[type]]) || 0;
+    for (const s of state.ammo || []) {
+      if (s && s.type === type && (s.tier !== "T1" || s.loaded !== false)) free -= Math.max(0, Number(s.qty) || 0);
+    }
+    return Math.max(0, Math.floor(free));
+  }
+  function spendReserve(state, type, qty) {
+    if (!Number.isSafeInteger(qty) || qty <= 0 || qty > deliverable(state, type)) return false;
+    let left = qty;
+    for (const stack of reserveStacks(state, type)) {
+      const take = Math.min(left, stack.qty);
+      stack.qty -= take;
+      left -= take;
+      if (!left) break;
+    }
+    if (state.ammo) state.ammo = state.ammo.filter(s => !(s && s.type === type && s.tier === "T1" && s.loaded === false && !s.qty));
+    state.res[RES_OF[type]] -= qty;
+    return true;
   }
 
   // 读档规范化（幂等）：字段纠正 / 按档位重命名 / 重复 id 修复 / 播种分配器。
@@ -232,6 +259,7 @@
   }
 
   return {
+    deliverable, spendReserve,
     AMMO_TIER_PROPS: AMMO_TIER_PROPS, AMMO_TYPE_NAMES: AMMO_TYPE_NAMES, TYPES: TYPES, RES_OF: RES_OF,
     ammoDisplayName: ammoDisplayName, getAmmoTierProps: getAmmoTierProps, ammoTierRank: ammoTierRank,
     nextId: nextId, seedSeq: seedSeq, ensure: ensure,

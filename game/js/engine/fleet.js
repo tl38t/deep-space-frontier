@@ -41,8 +41,42 @@
   // 出勤中 / 维修中不能换船：换船会改三防上限与槽位，中途换等于白嫖一次维修，
   // 也会让战斗快照与实船对不上。
   const BUSY_STATUS = { dispatched: 1, traveling: 1, repairing: 1 };
+  // 舰船自定义名（2026-12-16）：纯展示字段 customName，空/缺省回退到舰种名。
+  //   与 s.name（舰种名，迁移/兼容旧逻辑用）分开存，避免和按 shipId 查表的口径混淆。
+  const NAME_MAX = 12;
 
   function shipsOf(state) { return (state && Array.isArray(state.ships)) ? state.ships : []; }
+
+  // 清洗玩家输入：去控制字符 + 折叠空白 + 首尾去空；按字符（码点）截到 NAME_MAX。
+  function cleanCustomName(raw) {
+    let s = String(raw == null ? "" : raw).replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim();
+    const arr = Array.from(s);
+    if (arr.length > NAME_MAX) s = arr.slice(0, NAME_MAX).join("").trim();
+    return s;
+  }
+
+  // 船的展示名：有自定义名用自定义名，否则舰种名。
+  function displayNameOf(ship) {
+    if (!ship) return "";
+    if (typeof ship.customName === "string" && ship.customName) return ship.customName;
+    const def = (Data && Data.Ships && Data.Ships.shipById) ? Data.Ships.shipById(ship.shipId) : null;
+    return (def && def.name) || ship.name || ship.shipId || "";
+  }
+
+  // 改名 / 恢复默认名（传空串或传回舰种名 = 删除自定义名）。不改状态机，战损舰也可改名。
+  function setCustomName(state, shipUid, raw) {
+    const ship = shipsOf(state).find(s => s && s.id === shipUid);
+    if (!ship) return { ok: false, err: "舰船不存在" };
+    const def = (Data && Data.Ships && Data.Ships.shipById) ? Data.Ships.shipById(ship.shipId) : null;
+    const defName = (def && def.name) || ship.name || ship.shipId || "";
+    const nm = cleanCustomName(raw);
+    if (!nm || nm === defName) {
+      delete ship.customName;
+      return { ok: true, reset: true, customName: "", displayName: defName };
+    }
+    ship.customName = nm;
+    return { ok: true, reset: false, customName: nm, displayName: nm };
+  }
   function maxHp(shipId, enhLvl) { return Data.Ships.maxHp(shipId, enhLvl); }
 
   // 舰船显示编号：s_<时间戳36>_<随机36> → S-XXXX
@@ -84,6 +118,12 @@
       // 强化等级补 0（含库存船）：船是独立资产，库存船同样可以有强化等级
       if (typeof s.enhancementLevel !== "number" || !isFinite(s.enhancementLevel) || s.enhancementLevel < 0) s.enhancementLevel = 0;
       else s.enhancementLevel = Math.floor(s.enhancementLevel);
+      // 自定义名清洗（2026-12-16，幂等）：旧档无此字段不动；非法/空/与舰种名相同 → 删掉回退默认。
+      if (s.customName !== undefined) {
+        const d0 = Data.Ships.shipById ? Data.Ships.shipById(s.shipId) : null;
+        const nm0 = cleanCustomName(s.customName);
+        if (!nm0 || (d0 && nm0 === d0.name)) delete s.customName; else s.customName = nm0;
+      }
     }
 
     for (const m of members) {
@@ -217,7 +257,7 @@
     return {
       ok: true, ship: target, member: m,
       swapped: !!(prev && prev.id !== m.id), prev: (prev && prev.id !== m.id) ? prev : null,
-      shipName: target.name || target.shipId,
+      shipName: displayNameOf(target),
       memberName: m.name,
     };
   }
@@ -253,6 +293,8 @@
       for (const slot of SLOTS) used[slot] = fitted && Array.isArray(fitted[slot]) ? fitted[slot].length : 0;
       out.push({
         id: s.id, shipId: s.shipId, name: s.name || (def ? def.name : s.shipId),
+        customName: (typeof s.customName === "string" && s.customName) ? s.customName : "",
+        displayName: displayNameOf(s),
         label: label(s.id), tier: def ? Data.Ships.shipClassOf(s.shipId) : 1, def: def,
         status: s.status || "idle", owner: owner,
         enhancementLevel: Number(s.enhancementLevel) || 0,
@@ -293,8 +335,9 @@
   }
 
   return {
-    SLOTS, BUSY_STATUS,
+    SLOTS, BUSY_STATUS, NAME_MAX,
     ensure, assign, summary, rows, stockShips, assignableMembers,
     label, newShip, maxHp, shipOf, enhLevelOf,
+    cleanCustomName, displayNameOf, setCustomName,
   };
 });

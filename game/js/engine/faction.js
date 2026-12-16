@@ -134,7 +134,9 @@
   //     ② 核心等级（bodyLevelReq ≤ state.base.bodyLevel）
   //     ③ requiresTech / requiresAlliance / requiresStarMap（泰坦等终局舰）
   //   返回全量白名单，数据层只与船模板求交，不关心具体条目。
-  function buildableShipIds(state) {
+  // 舰船可造白名单（2B）：原有蓝图/核心/科技/军团/主线门禁之外，增加真实造船材料链校验。
+  //   resAllow 由 2A 的 buildableResourceIds 算出并复用；非资源目录材料（加密数据/深层数据/泰坦料）走 materialAvailable。
+  function buildableShipIds(state, resAllow) {
     const S = (Data && Data.Ships) ? Data.Ships : null;
     if (!S || !S.SHIPS) return [];
     const lv = Number(state && state.base && state.base.bodyLevel) || 0;
@@ -142,6 +144,7 @@
     const techs = (state && state.tech && state.tech.levels) ? state.tech.levels : {};
     const legionOk = !!(state && state.legion && state.legion.formed);
     const mapOk = !!(state && state.starMapDone);
+    const ctx = gateContext(state, resAllow);
     const out = [];
     for (const id of Object.keys(S.SHIPS)) {
       const d = S.SHIPS[id];
@@ -151,32 +154,47 @@
       if (d.requiresTech != null && (Number(techs[d.requiresTech]) || 0) < 1) continue;
       if (d.requiresAlliance && !legionOk) continue;
       if (d.requiresStarMap && !mapOk) continue;
+      if (S.shipBuildCost) {
+        const cost = S.shipBuildCost(id);
+        if (cost && Object.keys(cost).some(k => !materialAvailable(state, k, ctx))) continue;
+      }
       out.push(id);
     }
     return out;
   }
 
-  // 装备可造白名单（2026-12-03）：与 buildableShipIds 同构，供装备交付单门禁。
-  //   · 数据候选来自 Data.Factions.equipCatalog()（已剔除吃考古文物的 rig 改装件）；
-  //   · 核心等级门禁与 production.buildEquipment 同源（equipGateLevel，取不到时按同一公式复算）；
-  //   · requiresBlueprint 的件要 state.ownedBlueprints 里有 `equipment:<id>` 才放行（设计稿第 78 行键格式）。
-  function buildableEquipIds(state) {
+  // 装备可造白名单（2B）：与 production.buildEquipment 同序同门槛——
+  //   蓝图 → 势力声望 requiresRel → 核心等级 → 前置装备 inputEquipment（递归）→ 材料获取链。
+  //   不查库存数量、不查舱段安装；候选仍来自 equipCatalog()（已剔除吃考古文物的 rig）。
+  function buildableEquipIds(state, resAllow) {
     const F = Data && Data.Factions;
     if (!F || !F.equipCatalog) return [];
     const ids = F.equipCatalog();
     const lv = Number(state && state.base && state.base.bodyLevel) || 0;
     const bps = (state && Array.isArray(state.ownedBlueprints)) ? state.ownedBlueprints : [];
+    const techs = (state && state.tech && state.tech.levels) ? state.tech.levels : {};
     const Prod = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Production : null;
     const gateOf = (Prod && Prod.equipGateLevel) ? Prod.equipGateLevel : function (l) { return Math.min(3, Math.floor((Number(l) - 1) / 20)); };
     const E = Data.Equipment;
-    const out = [];
-    for (const id of ids) {
+    const ctx = gateContext(state, resAllow);
+    const canBuild = (id, depth, seen) => {
+      if (!id || depth > 4 || seen.indexOf(id) >= 0) return false;
       const d = (E && E.byId) ? E.byId(id) : null;
-      if (!d) continue;
-      if (d.requiresBlueprint && bps.indexOf("equipment:" + id) < 0) continue;
-      if (lv < gateOf(d.level)) continue;
-      out.push(id);
-    }
+      if (!d) return false;
+      if (d.requiresBlueprint && bps.indexOf("equipment:" + id) < 0) return false;
+      if (d.requiresTech != null && (Number(techs[d.requiresTech]) || 0) < 1) return false;
+      if (d.requiresRel && Object.keys(d.requiresRel).some(fid => {
+        const ent = (state && Array.isArray(state.factions)) ? state.factions.find(x => x && x.id === fid) : null;
+        return factionRep(ent) < d.requiresRel[fid];
+      })) return false;
+      if (lv < gateOf(d.level)) return false;
+      if (d.inputEquipment && d.inputEquipment.itemId
+          && !canBuild(d.inputEquipment.itemId, depth + 1, seen.concat(id))) return false;
+      for (const k in (d.cost || {})) if (!materialAvailable(state, k, ctx)) return false;
+      return true;
+    };
+    const out = [];
+    for (const id of ids) if (canBuild(id, 0, [])) out.push(id);
     return out;
   }
 
@@ -213,15 +231,121 @@
   //   · 候选来自 Data.Factions.resourceCatalog()（TEMPLATES 里 source:"res" 的全集）；
   //   · 门槛由 Data.Factions.resourceRequirementOf() 给出（本作生产真值 Recipes.SMELT.bodyLevelReq）；
   //   · 数据层缺失时返回 null = 不设门禁（旧探针/无 Data 环境不回归）。
+  // 开放据点信息：按当前许可折算 trialOpen 后只遍历一次星图，结果按 state + 许可状态缓存。
+  //   maxBand 供 2A 的 morph_alloy/needBand5 使用；bands/combos 供 2B 的特殊材料（加密数据/密钥/战术料/死亡空间料）使用。
+  const raidInfoCache = new WeakMap();
+  function openRaidInfo(state) {
+    const permitKey = (((state && state.frontierPermit && state.frontierPermit.unlocked) ? 1 : 0)
+      | ((state && state.deepSpacePermit && state.deepSpacePermit.unlocked) ? 2 : 0));
+    const hit = state && raidInfoCache.get(state);
+    if (hit && hit.key === permitKey) return hit.info;
+    const info = { maxBand: 0, bands: {}, combos: {} };
+    const map = state && state.starMap;
+    const Raids = Data && Data.Raids;
+    if (map && Array.isArray(map.nodes) && Raids && Raids.raidAt) {
+      const open = {};
+      for (const r of (map.regions || [])) open[r.id] = r.trialOpen !== false;
+      for (const n of map.nodes) {
+        if (!n || n.trialOpen === false) continue;
+        if (n.region && open[n.region] === false) continue;
+        const raid = Raids.raidAt(map, n.id);
+        if (!raid) continue;
+        const b = Number(raid.band) || 0;
+        if (b > info.maxBand) info.maxBand = b;
+        info.bands[b] = true;
+        info.combos[b + ":" + raid.faction] = true;
+      }
+    }
+    if (state) raidInfoCache.set(state, { key: permitKey, info });
+    return info;
+  }
+  function accessibleMaxRaidBand(state) { return openRaidInfo(state).maxBand; }
+  // 2C：开放星域真实存在的敌人 band 与 band×阵营组合（在最高舰级以内），供击杀委托按真实目标出单。
+  function killContextFor(state, maxShipClass) {
+    const ri = openRaidInfo(state);
+    const cap = Math.min(7, Math.max(1, Number(maxShipClass) || 1));
+    const bands = [], combos = [];
+    for (const key of Object.keys(ri.combos)) {
+      const p = key.split(":");
+      const b = Number(p[0]);
+      if (!(b >= 1) || b > cap) continue;
+      if (bands.indexOf(b) < 0) bands.push(b);
+      combos.push(key);
+    }
+    bands.sort((a, b) => a - b);
+    return { bands: bands, combos: combos };
+  }
+  // 2A 资源白名单 + 2B 特殊材料的共享上下文（不重复遍历星图）。
+  function gateContext(state, resAllow) {
+    const ri = openRaidInfo(state);
+    const allow = Array.isArray(resAllow) ? resAllow : (buildableResourceIds(state) || []);
+    return { maxBand: ri.maxBand, bands: ri.bands, combos: ri.combos, resAllow: allow };
+  }
+  // 制造链材料是否在当前许可/核心/科技下可获得。目录内资源直接复用 2A 白名单，
+  // 目录外的战斗/死亡空间/泰坦材料按真实来源判定；不要求库存充足。
+  function materialAvailable(state, id, ctx) {
+    if (id === "credits" || id === "lp") return true;
+    const R = Data && Data.Resources;
+    const F = Data && Data.Factions;
+    const meta = R && R.meta ? R.meta(id) : null;
+    const cat = meta && meta.cat;
+    const techs = (state && state.tech && state.tech.levels) ? state.tech.levels : {};
+    const hasTech = (t) => !t || (Number(techs[t]) || 0) >= 1;
+    if (id === "fuel") return ctx.resAllow.indexOf("crude_fullerene") >= 0;
+    if (ctx.resAllow.indexOf(id) >= 0) return true; // 2A 已判定的矿/气/行星/月矿/部件/弹药/燃料等
+    if (cat === "mineral") {
+      const rec = (Data.Recipes && Data.Recipes.SMELT) ? Data.Recipes.SMELT.find(x => x.out === id) : null;
+      if (!rec) return id === "morph_alloy" && ctx.maxBand >= 5;
+      return hasTech(rec.requiresTech) && Object.keys(rec.in || {}).every(k => materialAvailable(state, k, ctx));
+    }
+    if (cat === "component") {
+      const req = F && F.resourceRequirementOf ? F.resourceRequirementOf(id) : null;
+      return !!req && Number(state && state.base && state.base.bodyLevel) >= (Number(req.bodyLevel) || 0)
+        && (!req.requiresTech || req.requiresTech.every(hasTech)) && (!req.needBand5 || ctx.maxBand >= 5);
+    }
+    if (cat === "tactic") return !!ctx.bands[Number(String(id).split(":")[1]) || 0];
+    const ds = /^ds_(?:core|proto)_([a-z]+)_(\d+)$/.exec(id);
+    if (ds) {
+      const site = Data.DeathSpace && Data.DeathSpace.SITES
+        ? Data.DeathSpace.SITES.find(s => s.faction === ds[1] && Number(s.dedTier) === Number(ds[2])) : null;
+      return !!(site && Number(site.band) > 0 && ctx.combos[site.band + ":" + site.faction]);
+    }
+    const enc = /^enc_([a-z]+)_(low|mid|high)$/.exec(id);
+    if (enc) {
+      const need = enc[2] === "low" ? 2 : enc[2] === "mid" ? 3 : 4;
+      return Object.keys(ctx.bands).some(b => Number(b) >= need && ctx.combos[b + ":" + enc[1]]);
+    }
+    if (/^deep_data_/.test(id)) {
+      const fac = id.indexOf("firmament") >= 0 ? "angel" : id.indexOf("bastion") >= 0 ? "blood" : "sansha";
+      return Object.keys(ctx.bands).some(b => Number(b) >= 5 && ctx.combos[b + ":" + fac]);
+    }
+    const lic = /^lic_([a-z]+)_([dcbas])$/.exec(id);
+    if (lic) return !!ctx.combos[({ d: 1, c: 2, b: 3, a: 4, s: 5 })[lic[2]] + ":" + lic[1]];
+    if (cat === "titan" || id === "star_corpse_titanium" || id === "phase_iridium_core") {
+      // 原矿由 8/10 清场直接产出（band5）；合金需先研究「泰坦生产许可」再冶炼（Recipes.SMELT.requiresTech）。
+      return ctx.maxBand >= 5 && (!/^titan_.*_alloy$/.test(id) || hasTech("titan_license"));
+    }
+    return false;
+  }
   function buildableResourceIds(state) {
     const F = Data && Data.Factions;
     if (!F || !F.resourceCatalog || !F.resourceRequirementOf) return null;
     const ids = F.resourceCatalog();
     const lv = Number(state && state.base && state.base.bodyLevel) || 0;
+    const techs = (state && state.tech && state.tech.levels) ? state.tech.levels : {};
+    let maxBand = -1;
+    const band5Ok = () => {
+      if (maxBand < 0) maxBand = accessibleMaxRaidBand(state);
+      return maxBand >= 5;
+    };
     const out = [];
     for (const id of ids) {
       const req = F.resourceRequirementOf(id);
       if (req.bodyLevel != null && lv < req.bodyLevel) continue;
+      if (req.requiresTech && req.requiresTech.some(t => (Number(techs[t]) || 0) < 1)) continue;
+      // 暗质晶核（无冶炼配方）唯一合法来源 = band5 战斗掉落（精英 5% / 首领 100%，combat.js morphAlloyDropOf）
+      // 与含 morph_alloy 输入的高级部件：仅当开放星域存在 band5 敌人时放行；不要求库存/配方。
+      if ((id === "morph_alloy" || req.needBand5) && !band5Ok()) continue;
       out.push(id);
     }
     return out;
@@ -349,18 +473,22 @@
     const ceil = bestSkillLv(state);
     const hint = (state.base && Number(state.base.bodyLevel) + 1) || 1;
     const gate = highestShipClass(state);
-    const ships = buildableShipIds(state);
-    const equips = buildableEquipIds(state);
-    const boosters = buildableBoosterIds(state);
     const resources = buildableResourceIds(state);
-    f.quests = keep.concat(reroll.map(() => Data.Factions.generateQuest(rng, meta, hint, ceil, gate, ships, equips, boosters, resources)));
+    const ships = buildableShipIds(state, resources);
+    const equips = buildableEquipIds(state, resources);
+    const boosters = buildableBoosterIds(state);
+    const killCtx = killContextFor(state, gate);
+    const fresh = reroll.map(() => Data.Factions.generateQuest(rng, meta, hint, ceil, gate, ships, equips, boosters, resources, killCtx)).filter(Boolean);
+    // 无合法目标（如海军暂无可用 band×阵营）→ 保持原板、当日刷新次数不消耗。
+    if (!fresh.length) return { ok: false, err: "当前无合法委托可生成" };
+    f.quests = keep.concat(fresh);
 
     const q = ensureQuestRefresh(state);
     const key = questRefreshKey(t);
     if (q.date !== key) { q.date = key; q.used = 0; }
     q.used = (Number(q.used) || 0) + 1;
     state._dirty = true;
-    return { ok: true, rerolled: reroll.length, kept: keep.length, remaining: dailyRefreshCap() - q.used };
+    return { ok: true, rerolled: fresh.length, kept: keep.length, remaining: dailyRefreshCap() - q.used };
   }
 
   // 内部：发奖 + 从任务板移除该单（submit / dispatch 共用）。
@@ -394,6 +522,9 @@
   function questStockOf(state, q) {
     if (!q) return 0;
     const src = q.source || "res";
+    if (src === "res" && q.item === "fuel") return Math.max(0, Number(state.base?.fuel) || 0);
+    if (src === "res" && /^ammo_(laser|missile|cannon)$/.test(q.item))
+      return Core?.AmmoStacks?.deliverable(state, q.item.slice(5)) ?? 0;
     if (src === "equipment") {
       const need = Math.max(0, Number(q.enhance) || 0);
       if (need > 0) return equipInstancesOf(state).filter(e => e.itemId === q.item && (Number(e.level) || 0) >= need).length;
@@ -420,6 +551,14 @@
   function questSpendOf(state, q) {
     const src = q.source || "res";
     const qty = Math.max(1, Number(q.qty) || 1);
+    if (src === "res" && q.item === "fuel") {
+      const base = globalThis.window?.NSK?.Engine?.Base;
+      if (!base?.setFuel || questStockOf(state, q) < qty) return false;
+      base.setFuel(state, state.base.fuel - qty);
+      return true;
+    }
+    if (src === "res" && /^ammo_(laser|missile|cannon)$/.test(q.item))
+      return Core?.AmmoStacks?.spendReserve(state, q.item.slice(5), qty) ?? false;
     if (src === "equipment") {
       const need = Math.max(0, Number(q.enhance) || 0);
       if (need > 0) {
@@ -679,40 +818,49 @@
   //   与旧版「每 6 小时整板重掷」的区别：旧版会把你没接的单直接冲掉，且交掉即补 = 无限刷；
   //   新版只增不减，板满即停（板满期间时间不累积，否则取走一单能瞬间补满）。
   //   静默集群 questGiver:false，永远不发任务，active 只保留空板。
-  function refreshFactions(state, now) {
+  function refreshFactions(state, now, boards = state.factions) {
     const R = repApi();
     const cd = missionCdMs(state);
     let ceil = null;   // 全团技能上限：整轮只算一次（9 家共用同一权重语境）
     let cap = 0;
-    for (const f of state.factions) {
+    // 自动补单与手动刷新共用同一套可造白名单；整轮只算一次（不随势力重复遍历星图/材料链）。
+    let gate = 0, shipAllow = null, equipAllow = null, boostAllow = null, resAllow = null, assetsReady = false, killCtx = null;
+    for (const f of boards) {
       const meta = Data.Factions.factionById(f.id);
       if (!meta || meta.questGiver === false) { f.quests = []; continue; }
       if (!Array.isArray(f.quests)) f.quests = [];
       for (const q of f.quests) if (normalizeKillQuestTier(q, meta)) state._dirty = true;
       if (!cap) cap = boardCap(state);
       if (ceil === null) ceil = bestSkillLv(state);
-      const gate = highestShipClass(state);
-      // 船单/装备单可造白名单：整轮只算一次（同一次 refresh 内场上资产不变）。
-      const shipAllow = buildableShipIds(state);
-      const equipAllow = buildableEquipIds(state);
-      const boostAllow = buildableBoosterIds(state);
-      const resAllow = buildableResourceIds(state);
+      if (!assetsReady) {
+        gate = highestShipClass(state);
+        resAllow = buildableResourceIds(state);
+        shipAllow = buildableShipIds(state, resAllow);
+        equipAllow = buildableEquipIds(state, resAllow);
+        boostAllow = buildableBoosterIds(state);
+        killCtx = killContextFor(state, gate);
+        assetsReady = true;
+      }
       // 首次（新档 / 老档迁移后 lastMissionAt 为 0）：把起点推到「刚好可以补一单」，即刻补满。
       if (!(Number(f.lastMissionAt) > 0)) f.lastMissionAt = now - cd;
       let guard = 0;
       while (f.quests.length < cap && (now - (Number(f.lastMissionAt) || 0)) >= cd && guard++ < 32) {
-        f.quests.push(Data.Factions.generateQuest(factionRng(state, f), meta, state.base.bodyLevel + 1, ceil, gate, shipAllow, equipAllow, boostAllow, resAllow));
+        const q = Data.Factions.generateQuest(factionRng(state, f), meta, state.base.bodyLevel + 1, ceil, gate, shipAllow, equipAllow, boostAllow, resAllow, killCtx);
+        if (!q) { f.lastMissionAt = now; break; } // 无合法目标 → 暂时空板，不写空对象
+        f.quests.push(q);
         f.lastMissionAt = (Number(f.lastMissionAt) || 0) + cd;
       }
-      // 板满：把计时器贴到当前时刻，杜绝「离线攒了 8 小时 → 取走一单立刻补满」的无限存货。
-      if (f.quests.length >= cap && (now - (Number(f.lastMissionAt) || 0)) >= cd) f.lastMissionAt = now;
+      // 板满：补单计时器空闲，锚点始终贴到「当前时刻」（tick 级），板满期间不累积任何补单进度。
+      //   ⚠️ 原写法只在 elapsed ≥ cd 时才贴 now，导致板满后 lastMissionAt 停在「上一单补入/上次满板循环」的时刻：
+      //   玩家在 27 分钟后交掉一单，倒计时只剩 2 分半（看到 lastMissionAt+30min−now 的残值），而不是从交单起重新算 30 分钟。
+      if (f.quests.length >= cap) f.lastMissionAt = now;
     }
   }
 
   return {
     previewReward, deliverQuest, attemptMission, missionSuccessChance, missionSkillTarget, refreshFactions,
     findFaction, cooldownLeft, cooldownText, factionRep, boardCap, applyKillRep,
-    missionCdMs,
+    missionCdMs, killContextFor,
     ensureQuestRefresh, questRefreshUsed, questRefreshRemaining, rerollFaction, rerollPreview,
     questStockOf, questSpendOf,
     highestShipClass, buildableShipIds, buildableEquipIds, buildableBoosterIds, buildableResourceIds, recordKillProgress, killQuestReady, abandonQuest,

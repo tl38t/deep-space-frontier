@@ -637,8 +637,7 @@
       if (A.protocols.autoconv) {
         const r = recycleAll(state, "all");
         if (r.count) {
-          drops.credits += (r.credits || 0);
-          drops.rep += (r.lp || 0);
+          // recycleAll 已入账并记录成就。这里只写通讯，drops 仅含待结算收益。
           const gains = [];
           if (r.credits) gains.push("+ " + r.credits + "⛁");
           if (r.lp) gains.push("+ " + r.lp + " 🎖 功勋");

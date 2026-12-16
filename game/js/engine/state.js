@@ -59,7 +59,7 @@
       id: f.id,
       rep: 0,             // 势力声望：只做门槛（八档），**不可花费**；付账走全局 state.res.lp（功勋）
       lastMissionAt: 0,
-      quests: f.questGiver === false ? [] : [Data.Factions.generateQuest(rng, f, 1, 1)],
+      quests: [],
     }));
     const baseIdentity = Data.Ships.createInitialBase();
 
@@ -251,6 +251,8 @@
       }
     }
 
+    // 等星图、初始舰船和免费蓝图就绪，再按正常补单规则发首单。
+    window.NSK.Engine.Faction?.refreshFactions(st, now);
     return st;
   }
 

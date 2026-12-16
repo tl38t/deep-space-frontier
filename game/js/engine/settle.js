@@ -1067,7 +1067,7 @@
           if (dr.rep) {
             const _MgL = _Mastery();
             const _lm = (_MgL && _MgL.tradeLpMult) ? _MgL.tradeLpMult(state) : 1;
-            state.res.lp = (state.res.lp || 0) + dr.rep * _lm;
+            state.res.lp = (state.res.lp || 0) + dr.rep * wageOut * _lm;
           }
           writeAmmoUsage(state, dr.ammoUsed, dr.ammoTier2);
           if (dr.drops) for (const k in dr.drops) if (dr.drops[k] > 0) state.res[k] = (state.res[k] || 0) + dr.drops[k] * wageOut;
@@ -1105,6 +1105,13 @@
             const dkb = Number(dr.band || (dsSite && dsSite.band) || 0);
             // 12-04：传敌方阵营，联邦海军「指定势力+船级」单只认对应来源。
             if (dkn > 0 && dkb > 0) FnKill.recordKillProgress(state, dkb, dkn, (dsSite && dsSite.faction) || dr.faction);
+          }
+          // 第七轮战略合约第三阶段：只按 deathspace site.band===3 + 完整通关 dsClears 计数；副本击杀不重复计入据点目标。
+          {
+            const SgcDs = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.StrategicContract : null;
+            if (SgcDs && typeof SgcDs.recordDsClears === "function" && dr.dsClears > 0) {
+              SgcDs.recordDsClears(state, dr.siteId || (dsSite && dsSite.id), dr.dsClears);
+            }
           }
           // ★ 战斗技能经验：1 代副本战斗和普通战斗是同一条循环（combat.js 同一段 tick 经验），
           //   此前这里直接 continue，导致「刷副本完全不涨战斗技能」。现与据点共用 grantCombatSkillXp。
@@ -1146,6 +1153,14 @@
           const kn = (r.kills.normal || 0) + (r.kills.elite || 0) + (r.kills.boss || 0);
           // 12-04：传敌方阵营，联邦海军「指定势力+船级」单只认对应来源。
           if (kn > 0) Fn0.recordKillProgress(state, r.band || 1, kn, r.faction);
+        }
+        // 第七轮战略合约第三阶段：普通据点（非死亡空间）击坠；低安按据点所属星域 stage===2 判定。
+        {
+          const SgcRaid = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.StrategicContract : null;
+          if (SgcRaid && typeof SgcRaid.recordRaidKills === "function" && r.kills) {
+            const sgk = (r.kills.normal || 0) + (r.kills.elite || 0) + (r.kills.boss || 0);
+            if (sgk > 0) SgcRaid.recordRaidKills(state, nid, sgk);
+          }
         }
         // 弹药扣除（按弹种+档位分摊到实例栈；某弹种打空该型武器哑火，全部打空则整队撤退）
         writeAmmoUsage(state, r.ammoUsed, r.ammoTier2);
@@ -1430,6 +1445,13 @@
         const mgYield = (MgMine && MgMine.miningYieldMult) ? MgMine.miningYieldMult(state, mgKind) : 1;
         const y = BASE_MINE * (1+Data.Ships.hullBonus(state,isGas?"gas":"mine")) * skillBonusOf(state, m, mineKey) * abv * dt * ym * effLogi * fitEff * shipEff * bSpeed * (1 + bDouble + impDouble) * impCollect * techMining * moonMiningMult * adMult * debuffMult * auraMult * wageOut * mgYield;
         state.res[ore] = (state.res[ore] || 0) + y;
+        // 第五轮矿业公会专项委托（2026-12-16）：只认主矿实际入库这一行。
+        //   grantMiningYield（事件奖励 N 分钟产量）不调用本钩子；伴生矿 / 气 / 月矿 / 购买 / 返料也不走这里。
+        {
+          const MGC = (typeof window !== "undefined" && window.NSK && window.NSK.Engine)
+            ? window.NSK.Engine.MiningGuildContract : null;
+          if (MGC && typeof MGC.recordMining === "function") MGC.recordMining(state, ore, y);
+        }
         achievements?.mine(state,ore,y,isGas);
         // 军团精通·伴生矿脉：普通矿石（非气/非月矿）最终主矿 8% 额外同阶映射矿（不扣主产、不递归、无经验/进度）
         if (isAsteroidOre && MgMine && MgMine.companionActive && MgMine.companionActive(state)) {

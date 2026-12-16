@@ -545,21 +545,18 @@
       }
     } catch (e) { /* 声望迁移失败不阻断读档 */ }
 
+    const newBoards = [];
     // 势力任务板迁移（幂等）：老档补齐新增的 questGiver 势力（questGiver:false 的野怪势力不补）。
     // 放在 normalize 里，load / 云档合并都会过这里；some() 去重保证多次调用不重复派任务。
     try {
       const F = (typeof window !== "undefined" && window.NSK && window.NSK.Data) ? window.NSK.Data.Factions : null;
-      const mkRng = (typeof window !== "undefined" && window.NSK && window.NSK.Core && window.NSK.Core.makeRng) ? window.NSK.Core.makeRng : null;
-      if (F && F.FACTIONS && F.generateQuest && mkRng && Array.isArray(s.factions)) {
+      if (F && F.FACTIONS && Array.isArray(s.factions)) {
         for (const f of F.FACTIONS) {
           if (f.questGiver === false) continue;
           if (s.factions.some(x => x.id === f.id)) continue;
-          s.factions.push({
-            id: f.id,
-            rep: 0,
-            lastMissionAt: 0,
-            quests: [F.generateQuest(mkRng((Math.random() * 4294967296) >>> 0), f, 1, 1)],
-          });
+          const board = { id: f.id, rep: 0, lastMissionAt: 0, quests: [] };
+          s.factions.push(board);
+          newBoards.push(board);
         }
         // nextRefreshAt 已退役（2026-12-01：整板 6 小时重掷 → 30 分钟累积补单）；
         // 静默集群的板必须为空，questGiver:false 的旧档残留任务一并清掉。
@@ -858,6 +855,8 @@
     const ma = Math.floor(Number(PR.autoenhCfg.maxAttempts) || 0);
     PR.autoenhCfg.maxAttempts = (isFinite(ma) && ma > 0) ? ma : 0;
 
+    // 仅补新增势力，既有任务板和离线补单计时器留给正常结算。
+    if (newBoards.length) window.NSK.Engine?.Faction?.refreshFactions(s, Date.now(), newBoards);
     return s;
   }
 

@@ -899,7 +899,7 @@
       if (!["laser", "missile", "cannon"].includes(ty) || !AS || typeof AS.add !== "function")
         return { ok: false, err: "弹药定义缺失" };
       if (!state.res) state.res = {};
-      const st = AS.add(state, { type: ty, tier: "T1", qty: qty });
+      const st = AS.add(state, { type: ty, tier: "T1", qty: qty, loaded: false });
       if (!st) return { ok: false, err: "弹药入库失败" };
       state.res[p.key] = (Number(state.res[p.key]) || 0) + qty;
       return { ok: true };

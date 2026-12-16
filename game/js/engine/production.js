@@ -1448,18 +1448,24 @@
   // ② 2 代重做：每次尝试 = 从当前等级升 1 级（失败照扣、材料随等级指数递增），由成功率公式决定是否升级。
   // 入队即扣「本次（level=curL）」成本；结算逐次续扣（失败也扣，标准 genre）。
   // 单队列项 repeat=N：占 1 个槽位连续尝试 N 次，每次独立掷骰、等级随成功推进。
-  function enhanceShip(state, memberId, repeat, slotId) {
+  // shipUid 可选（2026-12-16）：强化目标直接指定船实例（「强化舰船」页列的是舰船，不再是成员）；
+  //   此时 memberId 可为 null（库存舰无人驾驶），舰船的驾驶员由 shipInst.memberId 决定，
+  //   出勤/维修门禁也按该驾驶员判定。旧调用（只传 memberId）行为不变。
+  function enhanceShip(state, memberId, repeat, slotId, shipUid) {
     const unit = unitStats(state, "manufacture", slotId);
-    const m = (state.members || []).find(x => x.id === memberId);
-    if (!m) return { ok: false, err: "成员不存在" };
-    if (m.status === "dispatched" || m.status === "traveling" || m.status === "repairing")
-      return { ok: false, err: "成员正在出勤/维修，回港后才能强化" };
     const Ship = Data.Ships;
-    // 2026-12-02：强化对象是「成员驾驶的那艘船」（船实例），不是成员本人。
-    //   等级挂在 state.ships[i].enhancementLevel（1 代 instance.enhancementLevel 口径），
-    //   换船不会把等级带走，库存船也保留自己的等级。
-    const shipInst = Ship.shipInstanceOf ? Ship.shipInstanceOf(state, m) : null;
-    if (!shipInst) return { ok: false, err: "该成员尚未配属舰船" };
+    const m = memberId ? (state.members || []).find(x => x.id === memberId) : null;
+    if (memberId && !m) return { ok: false, err: "成员不存在" };
+    // 2026-12-02：强化对象是「船实例」，等级挂在 state.ships[i].enhancementLevel（换船不带走）。
+    let shipInst = null;
+    if (shipUid) shipInst = (state.ships || []).find(x => x && x.id === shipUid) || null;
+    else shipInst = m && Ship.shipInstanceOf ? Ship.shipInstanceOf(state, m) : null;
+    if (!shipInst) return { ok: false, err: shipUid ? "舰船不存在" : "该成员尚未配属舰船" };
+    if (shipInst.status === "lost") return { ok: false, err: "该舰已在战斗中损失，无法强化" };
+    const pilot = shipInst.memberId ? (state.members || []).find(x => x.id === shipInst.memberId) || null : null;
+    const crew = pilot || m;
+    if (crew && (crew.status === "dispatched" || crew.status === "traveling" || crew.status === "repairing"))
+      return { ok: false, err: "驾驶员正在出勤/维修，回港后才能强化" };
     if ((state.base.industry.enhanceQueue || []).some(it => it.shipUid === shipInst.id))
       return { ok: false, err: "该舰船已有强化任务，请在原任务中连续强化" };
     const shipId = shipInst.shipId;
@@ -1472,14 +1478,15 @@
     const ES = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.ShipEnhancement : null;
     if (!ES) return { ok: false, err: "强化系统未就绪" };
     const curL = Math.max(0, Math.floor(Number(shipInst.enhancementLevel) || 0));
-    const cost = ES.getCost(state, m, shipId, curL); // 升到 curL+1 的成本
+    const cost = ES.getCost(state, m || pilot || null, shipId, curL); // 升到 curL+1 的成本
     if (!canAfford(state.res, cost)) return { ok: false, err: "材料/星币/泰坦料不足" };
     spend(state.res, cost);
     const Base = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Base : null;
     const durationMult = Base && Base.queueDurationMultiplier ? Base.queueDurationMultiplier(state, "manufacture", unit.slotId) : 1;
     const dur = 30 * durationMult; // 短耗时（提议 30s，待标定）：与造船同构但快得多
     const q = state.base.industry.enhanceQueue || (state.base.industry.enhanceQueue = []);
-    q.push({ unitId: unit.id, memberId: memberId, shipUid: shipInst.id, shipId: shipId, level: curL, fromLevel: curL, toLevel: curL + 1, repeat: repeat || 1, dur: dur, startedAt: Date.now(), done: 0 });
+    const queueMemberId = shipInst.memberId || (m && m.id) || null;
+    q.push({ unitId: unit.id, memberId: queueMemberId, shipUid: shipInst.id, shipId: shipId, level: curL, fromLevel: curL, toLevel: curL + 1, repeat: repeat || 1, dur: dur, startedAt: Date.now(), done: 0 });
     return { ok: true, fromLevel: curL, toLevel: curL + 1, shipUid: shipInst.id };
   }
 
@@ -1517,7 +1524,7 @@
         const shipInst = it.shipUid
           ? (state.ships || []).find(x => x && x.id === it.shipUid) || null
           : (m && Data.Ships.shipInstanceOf ? Data.Ships.shipInstanceOf(state, m) : null);
-        if (!m || !shipInst) { keep = false; break; } // 成员/舰船丢失：丢弃该项（零副作用）
+        if (!shipInst) { keep = false; break; } // 舰船丢失：丢弃该项（零副作用）；驾驶员可空（库存舰）
         const shipId = shipInst.shipId;
         const ship = Data.Ships.shipById(shipId);
         if (!ship) { keep = false; break; }
@@ -1559,9 +1566,9 @@
               Sx.grantBatchXp(state, w.member, w.skill, xpAmt);
             }
           }
-          log.push({ memberId: m.id, shipUid: shipInst.id, shipId: shipId, level: targetL, ok: true });
+          log.push({ memberId: m ? m.id : null, shipUid: shipInst.id, shipId: shipId, level: targetL, ok: true });
         } else {
-          log.push({ memberId: m.id, shipUid: shipInst.id, shipId: shipId, level: curL, ok: false }); // 失败：等级不变、料已扣
+          log.push({ memberId: m ? m.id : null, shipUid: shipInst.id, shipId: shipId, level: curL, ok: false }); // 失败：等级不变、料已扣
         }
         it.done += 1;
         finishedAt = it.startedAt + effDur(it) * 1000;

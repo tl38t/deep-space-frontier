@@ -181,6 +181,7 @@
     state.dsRuns[nodeId] = {
       siteId: site.id,
       ticket: site.ticket,
+      ticketPaid: true,
       wave: 1,
       startedAt: Date.now(),
     };
@@ -522,8 +523,23 @@
 
     if (dt <= 0) return acc;
 
+    // 入场时已付首本（旧档同样如此）。整本结算后才进入待续本状态。
+    const prepaid = run.ticketPaid !== false;
+    const reserve = reserveOf(state);
+    const usable = Math.max(0, Math.floor(ticketCount(state, site.ticket)) - reserve);
+    if (!prepaid && !usable) {
+      leave(state, nodeId, "密钥见底出本");
+      return acc;
+    }
+
     // ---- 逐波真仿真：焦点 + 短 dt（在线看血条）----
     if (focus && dt <= Combat.SIM_MAX_SEC) {
+      if (!prepaid) {
+        if (!spendTicket(state, site.ticket)) return acc;
+        run.ticketPaid = true;
+        acc.dsSpent = 1;
+      }
+      run.foldSec = 0;
       // ★ 12-06 逐单位血量状态（1 代 legion-combat-squad 编队口径：每艘船各自三层血池）。
       //   一本内多波之间必须逐波推进 —— 旧实现每波都拿 members 的现值当血池，
       //   同一 tick 内每波都以为自己满血，分层修理也拿不到真上限。
@@ -610,10 +626,11 @@
     if (!book || !(book.sec > 0)) return acc;
 
     // 四道闸门：钥匙数 / 血池 / 弹药 / 燃料 / 时间
-    let have = ticketCount(state, site.ticket);
-    const reserve = reserveOf(state);
-    let kTickets = Math.max(0, have - reserve);       // 保留阈值：留 reserve 把不刷
-    let k = Math.floor(dt / book.sec);
+    const kTickets = usable + (prepaid ? 1 : 0);
+    // 非焦点短步也能攒满一本；不把缺弹、缺油时的整本时间存到下次。
+    const elapsed = dt + Math.min(book.sec, Math.max(0, Number(run.foldSec) || 0));
+    let k = Math.floor(elapsed / book.sec);
+    run.foldSec = elapsed % book.sec;
     k = Math.min(k, kTickets, MAX_RESUME);
     if (book.net > 0) k = Math.min(k, Math.floor(poolOf(P) / book.net));   // 每本回血 → 单本承伤不能打死本队
     // ★ 12-06 逐成员安全阀：一本就会把**某一艘船**打穿 → 不折叠（1 代「打不穿就停」）。
@@ -720,8 +737,9 @@
     acc.rep += ((site.waveLp || 1) * site.waves.length + (site.clearLpBonus || 0)) * k;
     // 2026-12-15：折叠 k 本的期望击坠并入同一本账（与逐波路径的 acc.kills 同口径）
     if (Combat.mergeKills && book.kills) Combat.mergeKills(acc.kills, book.kills, k);
-    acc.dsSpent = k;
-    state.res[site.ticket] = ticketCount(state, site.ticket) - k;   // 扣 k 把（已含保留阈值约束）
+    acc.dsSpent = k - (prepaid ? 1 : 0);
+    state.res[site.ticket] = ticketCount(state, site.ticket) - acc.dsSpent;
+    run.ticketPaid = false;
     state.dsClears[site.id] = (state.dsClears[site.id] || 0) + k;
     if (state.stats.deathspace) {
       state.stats.deathspace.clears += k;

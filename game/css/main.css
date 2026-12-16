@@ -1664,6 +1664,20 @@ img.res-img { width: 1.15em; height: 1.15em; object-fit: contain; vertical-align
 .fp-foot { margin-top: 10px; padding-top: 9px; border-top: 1px solid rgba(86,143,164,.2); color: #7d99a5; font-size: 10px; line-height: 1.55; }
 .fp-foot b { color: #a9cdd6; }
 
+/* 舰船改名弹窗（2026-12-16）：复用 .wh-detail / .fp-head 外壳 */
+.fleet-rename { width: min(400px, 92vw); }
+.fp-head p.fp-alias { margin-bottom: 4px; color: #8fb6c2; font-size: 11px; }
+.rn-form { display: flex; flex-direction: column; gap: 12px; margin-top: 6px; }
+.rn-input { width: 100%; box-sizing: border-box; padding: 9px 10px; border-radius: 4px;
+  border: 1px solid rgba(86,143,164,.42); background: rgba(8,20,29,.85); color: #e6f4f7;
+  font-family: inherit; font-size: 14px; line-height: 1.3; outline: none;
+  transition: border-color .14s ease, box-shadow .14s ease; }
+.rn-input:focus { border-color: rgba(88,190,206,.75); box-shadow: 0 0 0 2px rgba(88,190,206,.15); }
+.rn-input::placeholder { color: #5c7b88; }
+.rn-acts { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
+.rn-acts .sm { min-height: 32px; }
+.rn-acts [data-rnreset] { margin-right: auto; }
+
 /* ===== 舰船装配 · 环带弹窗（移植 1 代 .equip-* 系列，2026-11-01）=====
    来源：1 代 css/components.css「===== 舰船装备环带弹窗 =====」段。
    配色改造：1 代外框/面板/按钮用金黄 #d4a867，本作主色为青 #57c8e0，故整体换色；
@@ -2039,6 +2053,9 @@ img.res-img { width: 1.15em; height: 1.15em; object-fit: contain; vertical-align
     border: 1px solid rgba(60,110,130,.35); border-radius: 10px; background: rgba(9,20,28,.45); }
   .wb-overlay .wb-col-right > .wb-recipes.iv-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .wb-overlay .wb-col-right > .wb-study-detail { max-height: 190px; overflow-y: auto; }
+  /* 改装件强化 / 芯片解码 / 强化舰船页：内容长于右栏，必须自己吃掉剩余高度并可滚（否则被右栏 overflow:hidden 裁掉） */
+  .wb-overlay .wb-col-right > .wb-rig-wrap, .wb-overlay .wb-col-right > .wb-enh-wrap { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding-right: 4px;
+    scrollbar-width: thin; scrollbar-color: #2c5663 transparent; }
   .wb-overlay .wb-col-right > .wb-recipe-detail { flex: 0 1 auto; min-height: 0; max-height: 46%; margin-top: 10px; }
   .wb-overlay .wb-col-left, .wb-overlay .wb-col-right > .wb-recipes, .wb-overlay .wb-col-right > .wsc-grid {
     scrollbar-width: thin; scrollbar-color: #2c5663 transparent; }
@@ -3907,4 +3924,138 @@ img.res-img { width: 1.15em; height: 1.15em; object-fit: contain; vertical-align
   .mv-bar-acts { flex: 1 1 100%; }
   .mv-bar-acts button { flex: 1 1 0; min-width: 0; }
   .mv-ov-row { grid-template-columns: 64px minmax(0, 1fr); }
+}
+/* ===== 第五轮 · 矿业公会专项委托（2026-12-16） ===== */
+.mgc-seg { display: flex; gap: 6px; margin: 10px 0; border-bottom: 1px solid rgba(84,134,151,.22); }
+.mgc-seg-btn { position: relative; padding: 7px 14px; border: 0; background: transparent; color: #8299a3;
+  font: 600 11px/1 var(--font-tech); letter-spacing: .06em; cursor: pointer; white-space: nowrap; }
+.mgc-seg-btn::after { content: ""; position: absolute; left: 8px; right: 8px; bottom: -1px; height: 2px; background: transparent; }
+.mgc-seg-btn.on { color: #e2f1f2; }
+.mgc-seg-btn.on::after { background: var(--fac-color, #b5793f); }
+.mgc-card { min-width: 0; padding: 12px; border: 1px solid rgba(181,121,63,.35); border-radius: 4px;
+  background: linear-gradient(155deg, rgba(28,24,18,.92), rgba(8,18,26,.96)); }
+.mgc-head { display: flex; align-items: center; gap: 10px; min-width: 0; padding-bottom: 10px; border-bottom: 1px solid rgba(181,121,63,.22); }
+.mgc-portrait { width: 48px; height: 48px; flex: 0 0 auto; overflow: hidden; border-radius: 3px;
+  border: 1px solid rgba(181,121,63,.45); background: rgba(0,0,0,.3); display: flex; align-items: center; justify-content: center; color: #c99b63; font-size: 22px; }
+.mgc-portrait img { width: 100%; height: 100%; object-fit: cover; }
+.mgc-head > div:nth-child(2) { min-width: 0; flex: 1 1 auto; }
+.mgc-head small { display: block; color: #a98a63; font: 600 8px/1.2 var(--font-tech); letter-spacing: .1em; }
+.mgc-head h4 { margin: 4px 0 3px; color: #f0e5d4; font-size: 14px; }
+.mgc-head > div:nth-child(2) > span { display: block; color: #8b9aa1; font-size: 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mgc-status { flex: 0 0 auto; padding: 4px 7px; border: 1px solid rgba(181,121,63,.4); border-radius: 2px;
+  color: #e2bb84; font-size: 10px; white-space: nowrap; }
+.mgc-story { padding: 10px 0 8px; }
+.mgc-story small { display: block; color: #7b919a; font-size: 9px; letter-spacing: .08em; }
+.mgc-story b { display: block; margin: 3px 0; color: #e9f2f2; font-size: 13px; }
+.mgc-story p { margin: 0; color: #95aab1; font-size: 11px; line-height: 1.5; }
+.mgc-cond { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; padding: 7px 0; border-top: 1px dashed rgba(84,134,151,.2); }
+.mgc-cond > span { color: #8299a3; font-size: 10px; }
+.mgc-cond b { font-size: 12px; }
+.mgc-rep-ok { color: #6cc47a; }
+.mgc-rep-low { color: #e8b96a; }
+.mgc-cond small { color: #d99a76; font-size: 10px; }
+.mgc-progress { padding: 8px 0; }
+.mgc-progress > div { display: flex; justify-content: space-between; gap: 8px; font-size: 11px; color: #91a7ae; }
+.mgc-progress b { color: #e3d1b2; font-variant-numeric: tabular-nums; }
+.mgc-progress > i { display: block; height: 5px; margin-top: 6px; overflow: hidden; border-radius: 3px; background: rgba(0,0,0,.42); }
+.mgc-progress > i > b { display: block; height: 100%; background: linear-gradient(90deg, #9c6e3c, #e0b26d); }
+.mgc-progress-idle > i > b { background: #3a4650; }
+.mgc-rewards { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 7px 0; border-top: 1px dashed rgba(84,134,151,.2); }
+.mgc-rewards > span { color: #8299a3; font-size: 10px; }
+.mgc-rewards b { color: #e8d8a0; font-size: 11px; }
+.mgc-ops { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 4px; }
+.mgc-spent { color: #7d9199; font-size: 10px; }
+.mgc-history, .mgc-memento { margin-top: 10px; padding-top: 8px; border-top: 1px solid rgba(84,134,151,.18); }
+.mgc-history > b, .mgc-memento > b { display: block; margin-bottom: 5px; color: #8299a3; font-size: 10px; }
+.mgc-history > div { display: flex; flex-wrap: wrap; gap: 5px; }
+.mgc-hist { padding: 3px 7px; border: 1px solid rgba(181,121,63,.3); border-radius: 2px; background: rgba(0,0,0,.25); color: #c8b596; font-size: 10px; cursor: pointer; }
+.mgc-memento span { display: block; color: #e0c384; font-size: 11px; }
+.mgc-memento small { color: #748a93; font-size: 9px; }
+.mgc-letter { width: min(560px, 94vw); max-height: 88vh; display: flex; flex-direction: column; padding: 16px; }
+.mgc-letter-head { padding-right: 30px; border-bottom: 1px solid rgba(181,121,63,.28); }
+.mgc-letter-head span { color: #a98a63; font: 600 9px/1.2 var(--font-tech); letter-spacing: .12em; }
+.mgc-letter-head h3 { margin: 6px 0 10px; color: #f2e7d6; font-size: 17px; }
+.mgc-letter-body { min-height: 80px; max-height: 180px; overflow-y: auto; overscroll-behavior: contain;
+  padding: 10px 4px 4px 0; color: #c5d4d8; font-size: 12.5px; line-height: 1.75; }
+.mgc-line { margin: 0 0 10px; white-space: pre-line; }
+.mgc-letter-acts { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; padding-top: 10px; border-top: 1px solid rgba(84,134,151,.2); }
+@media (max-width: 560px) {
+  .mgc-seg-btn { padding: 7px 10px; }
+  .mgc-head { align-items: flex-start; }
+  .mgc-portrait { width: 40px; height: 40px; }
+  .mgc-status { font-size: 9px; }
+  .mgc-letter { max-height: 90vh; padding: 13px; }
+  .mgc-letter-body { max-height: 160px; }
+}
+/* ===== 第七轮 · 联邦海军战略合约《黎明之前》（2026-12-16） ===== */
+.sgc-card { min-width: 0; padding: 12px; border: 1px solid rgba(63,127,208,.4); border-radius: 4px;
+  background: linear-gradient(155deg, rgba(14,27,45,.95), rgba(8,16,26,.97)); }
+.sgc-head { display: flex; align-items: center; gap: 10px; min-width: 0; padding-bottom: 10px; border-bottom: 1px solid rgba(63,127,208,.25); }
+.sgc-portrait { width: 48px; height: 48px; flex: 0 0 auto; display: flex; align-items: center; justify-content: center;
+  border: 1px solid rgba(95,155,230,.5); border-radius: 3px; background: rgba(0,0,0,.3); color: #7fb4ee; font-size: 24px; }
+.sgc-head-main { min-width: 0; flex: 1 1 auto; }
+.sgc-head-main small { display: block; color: #7fa3cc; font: 600 8px/1.2 var(--font-tech); letter-spacing: .1em; }
+.sgc-head-main h4 { margin: 4px 0 3px; color: #eaf3ff; font-size: 14px; }
+.sgc-head-main > span { display: block; overflow: hidden; color: #8da6bd; font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
+.sgc-status { flex: 0 0 auto; padding: 4px 7px; border: 1px solid rgba(95,155,230,.42); border-radius: 2px;
+  color: #a9d0ff; font-size: 10px; white-space: nowrap; }
+.sgc-story { padding: 10px 0 8px; }
+.sgc-story small { display: block; color: #7f97ae; font-size: 9px; letter-spacing: .08em; }
+.sgc-story b { display: block; margin: 3px 0; color: #e9f2ff; font-size: 13px; }
+.sgc-story p { margin: 0; color: #9db1c5; font-size: 11px; line-height: 1.5; }
+.sgc-cond { display: grid; gap: 4px; padding: 7px 0; border-top: 1px dashed rgba(84,134,151,.22); }
+.sgc-cond-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; min-width: 0; }
+.sgc-cond-row > span { color: #819ab2; font-size: 10px; }
+.sgc-cond-row b { font-size: 11px; }
+.sgc-cond-row small { color: #d99a76; font-size: 10px; }
+.sgc-ok { color: #72cf88; }
+.sgc-low { color: #e8b36a; }
+.sgc-allreq { margin-top: 7px; padding: 8px; border: 1px solid rgba(84,134,151,.2); border-radius: 3px; background: rgba(4,10,18,.35); }
+.sgc-allreq > b { display: block; margin-bottom: 5px; color: #93aec8; font-size: 10px; }
+.sgc-allreq ul { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.sgc-allreq li { display: flex; flex-wrap: wrap; gap: 2px 8px; min-width: 0; color: #c0d1e3; font-size: 10px; line-height: 1.5; }
+.sgc-allreq li span { color: #8fb6e0; white-space: nowrap; }
+.sgc-allreq li i { color: #b9c9d8; font-style: normal; overflow-wrap: anywhere; }
+.sgc-allreq > small { display: block; margin-top: 6px; color: #e3cf9d; font-size: 10px; line-height: 1.5; }
+.sgc-stage-box { margin-top: 8px; padding: 8px; border: 1px solid rgba(63,127,208,.25); border-radius: 3px; background: rgba(8,18,32,.45); }
+.sgc-stage-head small { display: block; color: #7f97ae; font-size: 9px; }
+.sgc-stage-head b { display: block; margin-top: 2px; color: #dbe9f8; font-size: 12px; }
+.sgc-stage-brief { margin: 5px 0 7px; color: #9db1c5; font-size: 11px; line-height: 1.5; }
+.sgc-plan { display: grid; gap: 4px; }
+.sgc-plan-row { display: flex; justify-content: space-between; gap: 8px; padding: 4px 6px; border-radius: 2px; background: rgba(255,255,255,.03); font-size: 10.5px; }
+.sgc-plan-row span { color: #a9bdd0; }
+.sgc-plan-row b { color: #d8e6f4; font-variant-numeric: tabular-nums; text-align: right; }
+.sgc-plan-row.lack b { color: #e8a36a; }
+.sgc-lack-hint { display: block; margin-top: 6px; color: #dba173; font-size: 10px; line-height: 1.45; }
+.sgc-bar { margin: 6px 0; }
+.sgc-bar > div { display: flex; justify-content: space-between; gap: 8px; color: #9db1c5; font-size: 10.5px; }
+.sgc-bar b { color: #d8e6f4; font-variant-numeric: tabular-nums; }
+.sgc-bar > i { display: block; height: 5px; margin-top: 5px; overflow: hidden; border-radius: 3px; background: rgba(0,0,0,.45); }
+.sgc-bar > i > b { display: block; height: 100%; background: linear-gradient(90deg, #3f6ea8, #7fb4ee); }
+.sgc-ops { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; margin-top: 9px; }
+.sgc-spent { color: #7f95aa; font-size: 10px; line-height: 1.5; }
+.sgc-archive, .sgc-record, .sgc-memento { margin-top: 10px; padding-top: 8px; border-top: 1px solid rgba(84,134,151,.18); }
+.sgc-archive > b, .sgc-record > b, .sgc-memento > b { display: block; margin-bottom: 5px; color: #819ab2; font-size: 10px; }
+.sgc-archive > div { display: flex; flex-wrap: wrap; gap: 5px; }
+.sgc-chip { padding: 3px 7px; border: 1px solid rgba(95,155,230,.32); border-radius: 2px; background: rgba(0,0,0,.25);
+  color: #bcd4ee; font-size: 10px; cursor: pointer; text-align: left; }
+.sgc-chip.unseen { border-color: rgba(232,181,106,.6); color: #f0d39a; }
+.sgc-record ul { display: grid; gap: 3px; margin: 0; padding: 0; list-style: none; }
+.sgc-record li { color: #c2d2df; font-size: 10px; line-height: 1.5; }
+.sgc-memento span { display: block; color: #e6c781; font-size: 11px; }
+.sgc-memento small { display: block; margin-top: 2px; color: #788ea3; font-size: 9px; line-height: 1.45; }
+.sgc-letter { width: min(580px, 94vw); max-height: 90vh; display: flex; flex-direction: column; padding: 16px; }
+.sgc-letter-head { padding-right: 30px; border-bottom: 1px solid rgba(63,127,208,.28); }
+.sgc-letter-head span { color: #7fa3cc; font: 600 9px/1.2 var(--font-tech); letter-spacing: .12em; }
+.sgc-letter-head h3 { margin: 6px 0 10px; color: #edf4ff; font-size: 17px; }
+.sgc-letter-body { min-height: 80px; max-height: 180px; overflow-y: auto; overscroll-behavior: contain;
+  padding: 10px 4px 4px 0; color: #c9d7e4; font-size: 12.5px; line-height: 1.75; }
+.sgc-line { margin: 0 0 10px; white-space: pre-line; }
+.sgc-letter-acts { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; padding-top: 10px; border-top: 1px solid rgba(84,134,151,.2); }
+@media (max-width: 560px) {
+  .sgc-head { align-items: flex-start; }
+  .sgc-portrait { width: 40px; height: 40px; font-size: 20px; }
+  .sgc-status { font-size: 9px; }
+  .sgc-letter { max-height: 92vh; padding: 13px; }
+  .sgc-letter-body { max-height: 160px; }
 }

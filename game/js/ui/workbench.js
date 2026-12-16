@@ -115,6 +115,10 @@
     open(slotId);
     cur.tab = "enhance";
     cur.enhMember = memberId || null;
+    // 强化目标是「舰船实例」不是成员：从成员面板跳来时反查其驾驶的船作为预选。
+    const mem = memberId ? (st.members || []).find(x => x.id === memberId) : null;
+    const si = (mem && Data().Ships.shipInstanceOf) ? Data().Ships.shipInstanceOf(st, mem) : null;
+    cur.enhShip = si ? si.id : null;
     cur.enhMode = "ship";   // 成员面板按钮固定落在「舰船」段，装备段用页内切换进入
     cur.enhRef = null;
     cur.recipeId = null;
@@ -146,7 +150,8 @@
       studyTier: 0,            // 0 = 全部；1..5 = 按蓝图档位筛选
       studyQuery: "",          // 蓝图名 / key 搜索
       studyDir: "me",          // me | te
-      recipeId: null, count: 1, overlay: null, enhMember: null,   // enhMember: 强化子页签预选成员 id
+      recipeId: null, count: 1, overlay: null, enhMember: null,   // enhMember: 强化装备子页签的成员 id（装备段按成员列实例）
+      enhShip: null,             // 强化舰船页选中的船实例 id（等级挂船实例，目标是船不是成员）
       enhMode: "ship", enhRef: null,   // 强化页签内切换：ship=舰船 / equip=装备；enhRef=选中装备实例 uid
       rigTarget: null,         // 改装件强化页：选中的 itemId
       rigFocus: null,          // 改装件强化页：焦点系列（null = 不指定，全池随机）
@@ -270,9 +275,11 @@
       list.push({ qk: "moduleQueue", i: i, it: j, out: d ? d.name : j.moduleType });
     });
     (ind.enhanceQueue || []).forEach((j, i) => {
-      const m = (state() && state().members) ? state().members.find(x => x.id === j.memberId) : null;
       const s = Data().Ships.shipById(j.shipId);
-      list.push({ qk: "enhanceQueue", i: i, it: j, out: (m ? m.name : "?") + " 的" + (s ? s.name : "?") + " 强化 Lv" + j.fromLevel + "→" + j.toLevel });
+      const Fl = (window.NSK && window.NSK.Engine) ? window.NSK.Engine.Fleet : null;
+      const inst = j.shipUid ? ((state() && state().ships) || []).find(x => x && x.id === j.shipUid) : null;
+      const nm = (inst && inst.customName) ? inst.customName : (s ? s.name : "?");
+      list.push({ qk: "enhanceQueue", i: i, it: j, out: nm + (Fl && j.shipUid ? " " + Fl.label(j.shipUid) : "") + " 强化 Lv" + j.fromLevel + "→" + j.toLevel });
     });
     (ind.equipEnhanceQueue || []).forEach((j, i) => {
       const m = (state() && state().members) ? state().members.find(x => x.id === j.memberId) : null;
@@ -1250,78 +1257,98 @@
     return h;
   }
 
-  // ---- 强化子页签：选成员 → 显示下一级成本/成功率/自动×N → 强化 ----
+  // ---- 强化子页签：强化舰船（目标=舰船实例）/ 强化装备（目标=成员身上的装备实例） ----
+  // 2026-12-16：强化等级挂在船实例上（state.ships[i].enhancementLevel），所以「强化舰船」段的
+  //   列表直接列**舰船**（含库存舰，带 S-XXXX 编号与驾驶员），不再列成员；按钮文案也写舰名。
+  //   驻舱成员只是「执行强化的技师」（成功率按总装船坞驻舱者的制造等级算），不是强化对象。
   function enhanceCards() {
     const st = state();
     const members = st.members || [];
-    if (!members.length) return '<div class="wb-empty">名册为空，先到「招募」征募成员。</div>';
     const eqMode = cur.enhMode === "equip";
-    // 强化等级挂在船实例上（2026-12-02）：界面显示「这艘船的强化等级」，不是成员等级。
-    const shipInstOf = (mm) => (st.ships || []).find(x => x && x.id === mm.shipUid) || null;
-    const enhOf = (mm) => { const si = shipInstOf(mm); return si ? (Math.max(0, Math.floor(Number(si.enhancementLevel) || 0))) : 0; };
     let h = '<div class="wb-tabs wb-enh-mode">'
       + '<span class="wb-tab' + (eqMode ? '' : ' on') + '" data-act="workbench:enhmode:ship">强化舰船</span>'
       + '<span class="wb-tab' + (eqMode ? ' on' : '') + '" data-act="workbench:enhmode:equip">强化装备</span>'
       + '</div>';
-    h += '<div class="wb-sec">选择目标成员（舰船需已配属且在港；成功率按总装船坞驻舱成员的制造等级计算）</div>';
+
+    if (eqMode) {
+      if (!members.length) return h + '<div class="wb-empty">名册为空，先到「招募」征募成员。</div>';
+      h += '<div class="wb-sec">选择目标成员（成功率按总装船坞驻舱成员的制造等级计算）</div>';
+      h += '<div class="wb-enh-members">';
+      for (const m of members) {
+        const ship = Data().Ships.shipById(m.shipId);
+        const sel = cur.enhMember === m.id ? ' sel' : '';
+        const busy = (m.status === 'dispatched' || m.status === 'traveling' || m.status === 'repairing');
+        const dis = busy ? ' dis' : '';
+        h += '<button class="wb-recipe' + sel + dis + '" data-act="workbench:enhsel:' + m.id + '">'
+          + '<div class="wb-r1">' + CTX.esc(m.name) + ' · ' + (ship ? CTX.esc(ship.name) : '?') + '</div>'
+          + '<div class="wb-r2">' + (busy ? '出勤/维修中，不可强化' : '点击选择') + '</div>'
+          + '</button>';
+      }
+      h += '</div>';
+      const m = members.find(x => x.id === cur.enhMember);
+      if (m) h += equipEnhanceDetail(st, m);
+      else h += '<div class="wb-note">选择一个成员查看装备强化成本与成功率。</div>';
+      return h;
+    }
+
+    // ---- 强化舰船：列在港舰船（lost 除外）；驾驶员出勤/维修中则该船不在港 ----
+    const Fl = (window.NSK && window.NSK.Engine) ? window.NSK.Engine.Fleet : null;
+    const ships = (st.ships || []).filter(s => s && s.status !== "lost");
+    h += '<div class="wb-sec">选择目标舰船（在港舰船；成功率按总装船坞驻舱成员的制造等级计算）</div>';
+    if (!ships.length) return h + '<div class="wb-empty">船坞里没有可强化的舰船。</div>';
     h += '<div class="wb-enh-members">';
-    for (const m of members) {
-      const ship = Data().Ships.shipById(m.shipId);
-      const sel = cur.enhMember === m.id ? ' sel' : '';
-      const busy = (m.status === 'dispatched' || m.status === 'traveling' || m.status === 'repairing');
-      const dis = busy ? ' dis' : '';
-      h += '<button class="wb-recipe' + sel + dis + '" data-act="workbench:enhsel:' + m.id + '">'
-        + '<div class="wb-r1">' + CTX.esc(m.name) + ' · ' + (ship ? CTX.esc(ship.name) : '?')
-        + ' <span class="dim">强化 Lv' + enhOf(m) + '</span></div>'
-        + '<div class="wb-r2">' + (busy ? '出勤/维修中，不可强化' : '点击选择') + '</div>'
+    for (const s of ships) {
+      const ship = Data().Ships.shipById(s.shipId);
+      const owner = s.memberId ? members.find(x => x.id === s.memberId) : null;
+      const busy = !!(owner && (owner.status === 'dispatched' || owner.status === 'traveling' || owner.status === 'repairing'));
+      const sel = cur.enhShip === s.id ? ' sel' : '';
+      const lv = Math.max(0, Math.floor(Number(s.enhancementLevel) || 0));
+      const sub = !owner ? '库存舰（无人驾驶） · 点击选择'
+        : (busy ? '驾驶员 ' + CTX.esc(owner.name) + ' · 出勤/维修中，不可强化' : '驾驶员 ' + CTX.esc(owner.name) + ' · 点击选择');
+      h += '<button class="wb-recipe' + sel + (busy ? ' dis' : '') + '" data-act="workbench:enhship:' + CTX.esc(s.id) + '">'
+        + '<div class="wb-r1">' + CTX.esc(s.customName || (ship ? ship.name : '?')) + (Fl ? ' ' + Fl.label(s.id) : '')
+        + ' <span class="dim">强化 Lv' + lv + '</span></div>'
+        + '<div class="wb-r2">' + sub + '</div>'
         + '</button>';
     }
     h += '</div>';
-    const m = members.find(x => x.id === cur.enhMember);
-    if (m && eqMode) {
-      h += equipEnhanceDetail(st, m);
-    } else if (m) {
-      const ES = (window.NSK && window.NSK.Engine) ? window.NSK.Engine.ShipEnhancement : null;
-      const shipInst = shipInstOf(m);
-      if (!shipInst) {
-        h += '<div class="wb-note">该成员尚未配属舰船，无法强化。请先到舰队页配属。</div>';
-        return h;
-      }
-      const shipId = shipInst.shipId;
-      const ship = Data().Ships.shipById(shipId);
-      const curL = enhOf(m);
-      const prev = ES ? ES.getPreview(st, m, shipId, curL) : null;
-      h += '<div class="wb-enh-detail">';
-      h += '<div class="wb-sec">强化「' + (ship ? CTX.esc(ship.name) : '') + '」'
-        + (window.NSK.Engine.Fleet ? '（' + window.NSK.Engine.Fleet.label(shipInst.id) + '）' : '')
-        + '：Lv' + curL + ' → Lv' + (curL + 1) + '</div>';
-      if (prev) {
-        const cost = prev.cost || {};
-        const costHtml = Object.keys(cost).map(k => CTX.resIcon(k) + CTX.resName(k) + ' ×' + cost[k]).join(' ');
-        h += '<div class="wb-r2">成功率 <b>' + (prev.chance * 100).toFixed(1) + '%</b>（总装船坞驻舱'
-          + (prev.workerName ? '「' + CTX.esc(prev.workerName) + '」' : '无人，按基础 Lv1')
-          + ' · 制造 Lv' + prev.eng + '，舰船制造需求 Lv' + prev.req + '）</div>';
-        h += '<div class="wb-r2">单次成本：' + costHtml + '</div>';
-        h += '<div class="wb-note">失败照扣（每次尝试都扣料/星币/泰坦料）。材料随等级指数递增 N(L)=2^floor(L/5)。'
-          + '强化成功提升 HP 上限与武器伤害（每 5 级一档）。</div>';
-      }
-      h += '<div class="wb-sec">连续强化次数（每次独立掷骰）</div>';
-      h += '<div class="wb-stepper">'
-        + '<button class="wb-step" data-act="workbench:count:-1">−</button>'
-        + '<div class="wb-count">' + CTX.fmt(cur.count) + '</div>'
-        + '<button class="wb-step" data-act="workbench:count:1">+</button>'
-        + '<span class="wb-chips">'
-        + '<span class="wb-chip" data-act="workbench:chip:1">×1</span>'
-        + '<span class="wb-chip" data-act="workbench:chip:5">×5</span>'
-        + '<span class="wb-chip" data-act="workbench:chip:20">×20</span>'
-        + '</span></div>';
-      const canAdd = prev ? Prod().canAfford(st.res, prev.cost) : false;
-      h += '<button class="wb-add' + (canAdd ? '' : ' off') + '" data-act="workbench:add"' + (canAdd ? '' : ' disabled') + '>'
-        + '强化 ' + CTX.fmt(cur.count) + ' 次 · ' + CTX.esc(m.name) + '</button>';
-      h += '</div>';
-    } else {
-      h += '<div class="wb-note">选择一个成员查看强化成本与成功率。</div>';
+    const shipInst = cur.enhShip ? ships.find(x => x.id === cur.enhShip) : null;
+    if (!shipInst) return h + '<div class="wb-note">选择一艘舰船查看强化成本与成功率。</div>';
+    const owner = shipInst.memberId ? members.find(x => x.id === shipInst.memberId) : null;
+    const shipId = shipInst.shipId;
+    const ship = Data().Ships.shipById(shipId);
+    const curL = Math.max(0, Math.floor(Number(shipInst.enhancementLevel) || 0));
+    const ES = (window.NSK && window.NSK.Engine) ? window.NSK.Engine.ShipEnhancement : null;
+    const prev = ES ? ES.getPreview(st, owner, shipId, curL) : null;
+    h += '<div class="wb-enh-detail">';
+    h += '<div class="wb-sec">强化「' + CTX.esc(shipInst.customName || (ship ? ship.name : '')) + '」'
+      + (shipInst.customName && ship ? '（' + CTX.esc(ship.name) + '）' : '')
+      + (Fl ? ' ' + Fl.label(shipInst.id) : '')
+      + '：Lv' + curL + ' → Lv' + (curL + 1) + '</div>';
+    if (prev) {
+      const cost = prev.cost || {};
+      const costHtml = Object.keys(cost).map(k => CTX.resIcon(k) + CTX.resName(k) + ' ×' + cost[k]).join(' ');
+      h += '<div class="wb-r2">成功率 <b>' + (prev.chance * 100).toFixed(1) + '%</b>（总装船坞驻舱'
+        + (prev.workerName ? '「' + CTX.esc(prev.workerName) + '」' : '无人，按基础 Lv1')
+        + ' · 制造 Lv' + prev.eng + '，舰船制造需求 Lv' + prev.req + '）</div>';
+      h += '<div class="wb-r2">单次成本：' + costHtml + '</div>';
+      h += '<div class="wb-note">失败照扣（每次尝试都扣料/星币/泰坦料）。材料随等级指数递增 N(L)=2^floor(L/5)。'
+        + '强化成功提升 HP 上限与武器伤害（每 5 级一档）。</div>';
     }
+    h += '<div class="wb-sec">连续强化次数（每次独立掷骰）</div>';
+    h += '<div class="wb-stepper">'
+      + '<button class="wb-step" data-act="workbench:count:-1">−</button>'
+      + '<div class="wb-count">' + CTX.fmt(cur.count) + '</div>'
+      + '<button class="wb-step" data-act="workbench:count:1">+</button>'
+      + '<span class="wb-chips">'
+      + '<span class="wb-chip" data-act="workbench:chip:1">×1</span>'
+      + '<span class="wb-chip" data-act="workbench:chip:5">×5</span>'
+      + '<span class="wb-chip" data-act="workbench:chip:20">×20</span>'
+      + '</span></div>';
+    const canAdd = prev ? Prod().canAfford(st.res, prev.cost) : false;
+    h += '<button class="wb-add' + (canAdd ? '' : ' off') + '" data-act="workbench:add"' + (canAdd ? '' : ' disabled') + '>'
+      + '强化 ' + CTX.fmt(cur.count) + ' 次 · ' + CTX.esc(shipInst.customName || (ship ? ship.name : shipId)) + (Fl ? ' ' + Fl.label(shipInst.id) : '') + '</button>';
+    h += '</div>';
     return h;
   }
 
@@ -1924,7 +1951,7 @@
 
   // 滚动位置的「快照 / 还原」：窄屏只有 .wb-panel 滚；PC 宽屏 panel 定高不滚，
   // 改由左栏、右侧配方区、研究详情三个容器各自滚。按选择器统一收一份，布局切换无需分支判断。
-  const SCROLL_SLOTS = [null, ".wb-col-left", ".wb-col-right > .wb-recipes, .wb-col-right > .wsc-grid", ".wb-study-detail"];
+  const SCROLL_SLOTS = [null, ".wb-col-left", ".wb-col-right > .wb-recipes, .wb-col-right > .wsc-grid", ".wb-study-detail", ".wb-col-right > .wb-rig-wrap, .wb-col-right > .wb-enh-wrap"];
   function captureScroll(panel) {
     return SCROLL_SLOTS.map(function (sel) {
       const el = sel ? panel.querySelector(sel) : panel;
@@ -2029,8 +2056,18 @@
     if (!(cur.type === "manufacture" && cur.tab === "enhance")) return;
     const add = panel.querySelector(".wb-add");
     if (!add) return;
-    const m = (state().members || []).find(x => x.id === cur.enhMember);
-    const txt = "强化 " + CTX.fmt(cur.count) + " 次 · " + (m ? m.name : "");
+    const st = state();
+    let tail = "";
+    if (cur.enhMode === "equip") {
+      const m = (st.members || []).find(x => x.id === cur.enhMember);
+      tail = m ? m.name : "";
+    } else {
+      const si = (st.ships || []).find(x => x && x.id === cur.enhShip);
+      const sh = si ? Data().Ships.shipById(si.shipId) : null;
+      const Fl = (window.NSK && window.NSK.Engine) ? window.NSK.Engine.Fleet : null;
+      tail = si ? ((si.customName || (sh ? sh.name : si.shipId)) + (Fl ? " " + Fl.label(si.id) : "")) : "";
+    }
+    const txt = "强化 " + CTX.fmt(cur.count) + " 次 · " + tail;
     if (add.textContent !== txt) add.textContent = txt;
   }
 
@@ -2264,12 +2301,14 @@
     else if (cur.type === "manufacture" && cur.tab === "ship") r = Prod().buildShip(st, cur.recipeId, cur.count, cur.slotId);
     else if (isModule()) r = Prod().enqueueModule(st, cur.recipeId, cur.count, cur.slotId);
     else if (cur.type === "manufacture" && cur.tab === "enhance") {
-      if (!cur.enhMember) { CTX.toast("请先选择成员"); return; }
       if (cur.enhMode === "equip") {
+        if (!cur.enhMember) { CTX.toast("请先选择成员"); return; }
         if (!cur.enhRef) { CTX.toast("请先选择装备"); return; }
         r = Prod().enhanceEquipment(st, cur.enhMember, cur.enhRef, cur.count, cur.slotId);
       } else {
-        r = Prod().enhanceShip(st, cur.enhMember, cur.count, cur.slotId);
+        const si = (st.ships || []).find(x => x && x.id === cur.enhShip);
+        if (!si) { CTX.toast("请先选择舰船"); return; }
+        r = Prod().enhanceShip(st, si.memberId || null, cur.count, cur.slotId, si.id);
       }
     }
     if (r && r.ok) CTX.toast(isEnh
@@ -2405,7 +2444,21 @@
       return;
     }
     else if (sub === "enhsel") { cur.enhMember = p.slice(2).join(":"); cur.enhRef = null; render("right"); return; }
-    else if (sub === "enhmode") { cur.enhMode = p[2] === "equip" ? "equip" : "ship"; cur.enhRef = null; render("right"); return; }
+    else if (sub === "enhship") {
+      cur.enhShip = p.slice(2).join(":");
+      const si = (state().ships || []).find(x => x && x.id === cur.enhShip);
+      cur.enhMember = (si && si.memberId) || null;   // 切到「强化装备」段时沿用该舰驾驶员
+      cur.enhRef = null; render("right"); return;
+    }
+    else if (sub === "enhmode") {
+      cur.enhMode = p[2] === "equip" ? "equip" : "ship";
+      if (cur.enhMode === "ship" && !cur.enhShip && cur.enhMember) {
+        const mem = (state().members || []).find(x => x.id === cur.enhMember);
+        const si = (mem && Data().Ships.shipInstanceOf) ? Data().Ships.shipInstanceOf(state(), mem) : null;
+        if (si) cur.enhShip = si.id;
+      }
+      cur.enhRef = null; render("right"); return;
+    }
     else if (sub === "enhref") { cur.enhRef = p.slice(2).join(":"); render("right"); return; }
     // 切分类（反应实验室 / 制造车间共用）：清空已选配方，避免「加入队列」仍指向看不见的另一分类配方
     else if (sub === "cat") {
