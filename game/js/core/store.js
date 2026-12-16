@@ -132,6 +132,8 @@
         s.ownedBlueprints = (EqData && EqData.FREE_BLUEPRINT_KEYS) ? EqData.FREE_BLUEPRINT_KEYS.slice() : [];
         s.shopMigrated = true;
       }
+      // ★ 2026-12-16 势力商店重做：每日补给共享次数（旧档无字段→补空；跨日清零；幂等）
+      if (FS && FS.ensureSupply) FS.ensureSupply(s);
     } catch (e) { /* 迁移失败不阻断读档（下一轮会重试） */ }
 
     // 舱段「势力进化」旧档清账（2026-12-05 引入，2026-12-12 改为 2 级舱段后作废）：
@@ -273,8 +275,7 @@
     if (s.base && s.base.squadTier !== undefined) delete s.base.squadTier;
 
     if (!Array.isArray(s.members)) return s;
-    // MVP 周六/周日新增字段兜底（旧档迁移）：精通点 / 待决事件 / 成员里程碑
-    if (!s.mastery || typeof s.mastery !== "object") s.mastery = { points: 0, earned: 0, spent: 0, nodes: {} };
+    // 待决事件 / 成员里程碑兜底（精通账本统一在函数末尾 Mastery.ensure 处理）
     if (!Array.isArray(s.pendingEvents)) s.pendingEvents = [];
     // 唯一组台账（2026-12-04）：{ groupId: true } ＝ 这一组唯一事件**已走到终点**，全团永久排除。
     //   ⚠️ 只记「通关」，不记「进行中」：进行中由 events.js 的 uniqueInFlight 查
@@ -501,6 +502,25 @@
     try {
       if (_EI && _EI.migrateFitted) _EI.migrateFitted(s);
     } catch (e) { /* fitted 迁移失败不阻断读档（下一轮重试） */ }
+
+    // 军团精通 v2（2026-12-16）：成员/成就/许可/势力/觉醒数据都已就位后统一核对迁移
+    //   幂等（旧档首次迁移发额外免费重置；新档空账本）；读档/导入/云档/离线补结算都走这里。
+    try {
+      const ME = (typeof window !== "undefined" && window.NSK && window.NSK.Engine)
+        ? window.NSK.Engine.Mastery : null;
+      if (ME && ME.ensure) ME.ensure(s, Date.now());
+      // 三防上限快照（缺省补记当前值，不改变 any hp；供 refreshHpCaps 区分精通改上限）
+      const ShipsD = (typeof window !== "undefined" && window.NSK && window.NSK.Data) ? window.NSK.Data.Ships : null;
+      if (ShipsD && ShipsD.maxHpOf && Array.isArray(s.members)) {
+        for (const m of s.members) {
+          if (!m || m.capSnap) continue;
+          const cap = ShipsD.maxHpOf(m, s);
+          const _cmN = (ME && ME.combatDefenseMult) ? ME.combatDefenseMult(s) : 1;
+          m.capSnap = { shield: cap.shield || 0, armor: cap.armor || 0, structure: cap.structure || 0,
+            cm: _cmN, full: { shield: cap.shield || 0, armor: cap.armor || 0, structure: cap.structure || 0 } };
+        }
+      }
+    } catch (e) { /* 精通迁移失败不阻断读档 */ }
     // 星系内部天体回填（旧档 node 可能无 bodies；ensureBodies 幂等，按 node.id 确定性生成）
     if (s.starMap && s.starMap.nodes && window.NSK.Data && window.NSK.Data.StarMap && window.NSK.Data.StarMap.ensureBodies) {
       window.NSK.Data.StarMap.ensureBodies(s.starMap, { protect: Object.keys(s.sites || {}) });
@@ -874,7 +894,7 @@
   function save(state) {
     if (!hasLocal()) return false;
     try {
-      if (state && typeof state === "object") state.lastSeen = Date.now();
+      // lastSeen 是结算游标。保存（包括失败重试）不能跳过尚未结算的时间。
       const val = encodeLocalSave(state);
       lastSaveBytes = val ? val.length : 0;   // base64url 全 ASCII，字符数≈字节数
       const S = _Storage();

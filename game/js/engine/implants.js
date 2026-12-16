@@ -36,7 +36,7 @@
   const DROP_INV_GAS = 691200;
   const DROP_REF_GAS = 20;
   // 考古成功（1 代 `archaeology:success` 事件监听，4 枚同池）
-  const DROP_ARCH_PER_SUCCESS = 0.0008;
+  const DROP_ARCH_PER_SUCCESS = 0.001;   // 考古宇宙奇珍基础概率 0.1%（军团精通·文明追寻者相对 ×1.50 ⇒ 0.15%）
   // 死亡空间 6/10 三处清场（1 代固定 5%）
   const DROP_DEATHSPACE = 0.05;
 

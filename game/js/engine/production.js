@@ -73,19 +73,29 @@
     return !R || !R.meta || !!R.meta(key);
   }
   // 把小配方的节材比例跨重复批次累计，再按整数原料扣费；避免 T1 弹药每批只有 4~5 份料而永远吃不到 1% 折扣。
-  function materialCostAtBatch(baseCost, rate, batchIndex) {
-    const base = baseCost && typeof baseCost === "object" ? baseCost : {};
-    const p = Math.max(-.1, Math.min(0.5, Number(rate) || 0));
+  // extraRate：军团精通·精密加工，仅对白名单材料（普通矿/气/精炼材/行星原料）叠加，不作用于其它键。
+  function materialCostAtBatch(baseCost, rate, batchIndex, extraRate) {
+    const base = baseCost && typeof baseCost === 'object' ? baseCost : {};
+    const baseRate = Math.max(-.1, Math.min(0.5, Number(rate) || 0));
+    const ex = Math.max(0, Math.min(0.5, Number(extraRate) || 0));
+    const Mg = ex ? _Mastery() : null;
+    const wlFn = (Mg && Mg.isWhitelistMaterial) ? Mg.isWhitelistMaterial : null;
     const idx = Math.max(0, Math.floor(Number(batchIndex) || 0));
     const out = {};
     for (const key in base) {
       const amount = Math.max(0, Number(base[key]) || 0);
-      if (!p || !isMaterialCostKey(key) || amount <= 0) { out[key] = base[key]; continue; }
+      if (amount <= 0 || !isMaterialCostKey(key)) { out[key] = base[key]; continue; }
+      const p = Math.max(-.1, Math.min(0.5, baseRate + (ex && wlFn && wlFn(key) ? ex : 0)));
+      if (!p) { out[key] = base[key]; continue; }
       const perBatch = amount * (1 - p);
       out[key] = Math.max(0, Math.min(Math.ceil(amount*1.1),
         Math.round(perBatch * (idx + 1)) - Math.round(perBatch * idx)));
     }
     return out;
+  }
+  function masteryPrecisionOf(state) {
+    const M = _Mastery();
+    return (M && M.precisionRate) ? M.precisionRate(state) : 0;
   }
   function operatorMods(state,type,slotId) {
     return Base?.stationWorker?.(state,type,slotId)?.member?.mods || {};
@@ -93,7 +103,8 @@
   function operatorPlan(state,base,type,slotId,equipment=false) {
     const mods=operatorMods(state,type,slotId);
     const rate=(mods.cut||0)+(equipment?mods.equipCut||0:0);
-    return {base,rate,first:materialCostAtBatch(base,rate,0)};
+    const mrate=masteryPrecisionOf(state);
+    return {base,rate,mrate,first:materialCostAtBatch(base,rate,0,mrate)};
   }
   function equipmentPlan(state,eq,slotId) {
     const base=Booster?.discountedCost ? Booster.discountedCost(state,eq.cost,"equip") : eq.cost;
@@ -103,10 +114,13 @@
     const T = _Tech();
     const base = Object.assign({}, baseCost || {});
     const rate = (operatorMods(state,category==="component"?"manufacture":category==="booster"?"booster":"equip",slotId).cut||0) + ((T && T.manufacturingMaterialDiscount) ? T.manufacturingMaterialDiscount(state, category) : 0) + (category==="component"?Data.Ships.hullBonus(state,"materials"):0);
-    return { base: base, rate: rate, first: materialCostAtBatch(base, rate, 0) };
+    const mrate = masteryPrecisionOf(state);
+    return { base: base, rate: rate, mrate: mrate, first: materialCostAtBatch(base, rate, 0, mrate) };
   }
-  function maxBatchesForCost(state, baseCost, rate) {
+  function maxBatchesForCost(state, baseCost, rate, extraRate) {
     const base = baseCost && typeof baseCost === "object" ? baseCost : {};
+    const ex = Math.max(0, Math.min(0.5, Number(extraRate) || 0));
+    const Mg = ex ? _Mastery() : null;
     let max = Infinity;
     for (const key in base) {
       const amount = Math.max(0, Number(base[key]) || 0);
@@ -114,9 +128,10 @@
       const have = key.indexOf("art:") === 0
         ? artQty(state, key.slice(4))
         : Math.max(0, Number((state && state.res && state.res[key]) || 0));
-      const discounted = (Number(rate) && isMaterialCostKey(key));
+      const pKey = Math.max(-.1, Math.min(0.5, (Number(rate) || 0) + (ex && Mg && Mg.isWhitelistMaterial && Mg.isWhitelistMaterial(key) ? ex : 0)));
+      const discounted = (pKey && isMaterialCostKey(key));
       if (!discounted) { max = Math.min(max, Math.floor(have / amount)); continue; }
-      const perBatch = amount * (1 - Math.max(-.1, Math.min(0.5, Number(rate) || 0)));
+      const perBatch = amount * (1 - pKey);
       let lo = 0, hi = Math.max(1, Math.ceil(have / Math.max(perBatch, 1e-9)) + 2);
       while (lo < hi) {
         const mid = Math.ceil((lo + hi) / 2);
@@ -126,6 +141,27 @@
       max = Math.min(max, lo);
     }
     return max === Infinity ? 0 : max;
+  }
+  // 批次付款快照：零损耗 / 超额资格 / 精密加工率（按付款时精通配置锁定；下一批重新取）
+  function _isRecycleType(queueType, it) {
+    return queueType === "smelt" || queueType === "manufacture" || queueType === "equip" || queueType === "booster";
+  }
+  function _isExtraType(queueType, it) {
+    if (!it) return false;
+    if (queueType === "smelt" || queueType === "booster") return true;
+    if (queueType === "manufacture") return !!(it.out && Data.Resources && Data.Resources.COMPONENT && Data.Resources.COMPONENT[it.out]);
+    if (queueType === "equip") {
+      if (it.outType === "fuel" || it.outType === "ammoStack") return true;
+      return !!(it.out && /^ammo_/.test(String(it.out)) && it.outType === "res");
+    }
+    return false;
+  }
+  function masterySnapBatch(state, queueType, it) {
+    const M = _Mastery();
+    if (!it) return;
+    it.inPrecision = masteryPrecisionOf(state);
+    it.paidRecycle = !!(M && M.recycleActive && M.recycleActive(state) && _isRecycleType(queueType, it));
+    it.paidExtra = !!(M && M.extraActive && M.extraActive(state) && _isExtraType(queueType, it));
   }
   function fuelCostPlan(state, recipeId,slotId) {
     const r = ((Data.Recipes && Data.Recipes.FUEL) || []).find(x => x.id === recipeId);
@@ -344,7 +380,8 @@
         recipeId: recipeId, dur: r.time * durationMult, out: r.itemId, qty: 1, outType: "res",
         in: cost, startedAt: Date.now(), repeat: repeat, done: 0,
       };
-      if (planCost && planCost.rate !== 0) { queueItem.inBase = planCost.base; queueItem.inMaterialDiscount = planCost.rate; }
+      if (planCost) { queueItem.inBase = planCost.base; queueItem.inMaterialDiscount = planCost.rate; }
+      masterySnapBatch(state, "booster", queueItem);
       queueItem.unitId = unit.id;
       state.base.industry.boosterQueue.push(queueItem);
       return { ok: true };
@@ -395,11 +432,12 @@
       in: inCost,
       startedAt: Date.now(), repeat: repeat, done: 0,
     };
-    if (inBase && materialDiscount !== 0) {
+    if (inBase != null) {
       queueItem.inBase = inBase;
       queueItem.inMaterialDiscount = materialDiscount;
     }
     if (queueType === "smelt") queueItem.smeltActive = unit.used === 0;
+    masterySnapBatch(state, queueType, queueItem);
     queueItem.unitId = unit.id;
     q.push(queueItem);
     return { ok: true };
@@ -430,7 +468,8 @@
       recipeId: recipeId, dur: r.dur * durationMult, out: "fuel", qty: r.qty, outType: "fuel",
       in: inCost, startedAt: Date.now(), repeat: repeat || 1, done: 0,
     };
-    if (plan && plan.rate !== 0) { queueItem.inBase = plan.base; queueItem.inMaterialDiscount = plan.rate; }
+    if (plan) { queueItem.inBase = plan.base; queueItem.inMaterialDiscount = plan.rate; }
+    masterySnapBatch(state, "equip", queueItem);
     queueItem.unitId = unit.id;
     eqQueue.push(queueItem);
     return { ok: true };
@@ -464,7 +503,8 @@
       outType: r.tier ? "ammoStack" : "res", tier: r.tier || null, weapon: r.weapon || null,
       in: inCost, startedAt: Date.now(), repeat: repeat || 1, done: 0,
     };
-    if (plan && plan.rate !== 0) { queueItem.inBase = plan.base; queueItem.inMaterialDiscount = plan.rate; }
+    if (plan) { queueItem.inBase = plan.base; queueItem.inMaterialDiscount = plan.rate; }
+    masterySnapBatch(state, "equip", queueItem);
     queueItem.unitId = unit.id;
     eqQueue.push(queueItem);
     return { ok: true };
@@ -620,7 +660,11 @@
     if (!local && !previewItem) return runLines(state,queueType,now,(q,id)=>processQueue(state,queueType,now,powerMult,null,q,id),onWork);
     const pm = (powerMult && powerMult > 0) ? powerMult : 1;
     const M = _Mastery();
-    const mm = (M && M.industryTimeMult) ? M.industryTimeMult(state) : 1;     // 精通点·工业调度（耗时乘区）
+    // 军团精通·工业速度：精炼/部件制造与装备/增强剂各自按对应节点换算为耗时除数（速度 +x% ⇒ 耗时 ÷(1+x)）
+    const mgSpeedKind = queueType === "smelt" ? "smelt" : queueType === "manufacture" ? "manufacture"
+      : queueType === "equip" ? "equip" : queueType === "booster" ? "booster" : null;
+    const mgSpeed = (M && M.industrySpeedMult && mgSpeedKind) ? M.industrySpeedMult(state, mgSpeedKind) : 1;
+    const mm = (mgSpeed > 0 ? 1 / mgSpeed : 1);
     const Tech = (typeof window !== "undefined" && window.NSK && window.NSK.Engine && window.NSK.Engine.Tech) ? window.NSK.Engine.Tech : null;
     const operator=operatorMods(state,queueType,slotId);
     const smeltYieldMult = (Tech && Tech.smeltYieldMult) ? Tech.smeltYieldMult(state) : 1;   // 科技树·精炼工艺（仅 smelt 产出）
@@ -865,6 +909,32 @@
           }
         }
         if (!isStudy) globalThis.window?.NSK?.Engine?.Achievements?.make(state,queueType,it.out,log[log.length-1]?.qty,it.outType);
+        // 军团精通·零损耗工艺 / 超额生产：按付款时快照判定；不发经验/成就/志向/教程
+        {
+          const MgB = _Mastery();
+          if (it.paidExtra && MgB && MgB.rollExtra && MgB.rollExtra(state, true, queueType + ":" + it.unitId)) {
+            const extraQty = it.qty || 0;
+            if (extraQty > 0) {
+              if (it.outType === "fuel") {
+                const curF = Number(state.base && state.base.fuel) || 0;
+                if (Base && Base.setFuel) Base.setFuel(state, curF + extraQty);
+                else gain(state.res, it.out, extraQty);
+              } else if (it.outType === "ammoStack") {
+                const ASx = (typeof window !== "undefined" && window.NSK && window.NSK.Core) ? window.NSK.Core.AmmoStacks : null;
+                const tyx = it.weapon || (it.out === "ammo_missile" ? "missile" : it.out === "ammo_cannon" ? "cannon" : "laser");
+                if (ASx && ASx.add) ASx.add(state, { type: tyx, tier: it.tier || "T1", qty: extraQty });
+                gain(state.res, it.out, extraQty);
+              } else {
+                gain(state.res, it.out, extraQty);
+              }
+              state.counters = state.counters || {};
+              state.counters.masteryExtraBatches = (state.counters.masteryExtraBatches || 0) + 1;
+            }
+          }
+          if (it.paidRecycle && MgB && MgB.recycleReturn) {
+            MgB.recycleReturn(state, it.in);
+          }
+        }
         it.done += 1;
         finishedAt = it.startedAt + d * 1000;   // 本批完成的虚拟时刻（接力给下一项起表）
         // ★ 2026-12-12：起表点必须**无条件**推进到本批完成时刻。原实现把它写在「跑满」判定之后，
@@ -890,13 +960,17 @@
         // 「矩阵循环」按确定性种子逐循环掷免耗（settleCycle 已把刚完成的这一循环计入 count，
         // 所以此刻 cycleIndexOf 读到的正是下一循环的序号）。别的产线仍用入队快照。
         let nextIn = it.in;
-        if (it.inBase && Number(it.inMaterialDiscount) !== 0) {
-          nextIn = materialCostAtBatch(it.inBase, it.inMaterialDiscount, it.done);
+        if (it.inBase) {
+          // 下一批按当前精通配置重新取精密加工率；本批已完成按付款快照结算
+          const curPrec = masteryPrecisionOf(state);
+          it.inPrecision = curPrec;
+          nextIn = materialCostAtBatch(it.inBase, Number(it.inMaterialDiscount) || 0, it.done, curPrec);
         }
         if (it.outType === "study" && _invMod && _invMod.nextCycleCost) {
           const c = _invMod.nextCycleCost(state, it.studyKey);
           if (c) nextIn = c;
         }
+        masterySnapBatch(state, queueType, it);
         if (it.outType === "equipment") {
           if (!nextIn || !canAffordWithArt(state, nextIn) || !canConsumeInputEquipment(state, it.inEquip)) { keep = false; break; }
           spendWithArt(state, nextIn);
@@ -931,7 +1005,14 @@
     const cost = Booster && Booster.discountedCost ? Booster.discountedCost(state, baseCost, "ship") : baseCost;
     const raw=shipId === "titan" ? titanMaterialCost(state, cost) : cost;
     const cut=Data.Ships.hullBonus(state,"materials")+(operatorMods(state,"build",slotId).cut||0);
-    return cut ? Object.fromEntries(Object.entries(raw).map(([k,v])=>[k,k==="credits"?v:Math.max(1,Math.round(v*(1-cut)))])) : raw;
+    const MgS = _Mastery();
+    const mpS = (MgS && MgS.precisionRate) ? MgS.precisionRate(state) : 0;
+    const wlS = (MgS && MgS.isWhitelistMaterial) ? MgS.isWhitelistMaterial : null;
+    return (cut || mpS) ? Object.fromEntries(Object.entries(raw).map(([k,v])=>{
+      if (k === "credits") return [k, v];
+      const c = cut + ((mpS && wlS && wlS(k)) ? mpS : 0);
+      return [k, Math.max(1, Math.round(v*(1-c)))];
+    })) : raw;
   }
   function buildShip(state, shipId, repeat, slotId) {
     const unit = unitStats(state, "manufacture", slotId);
@@ -1018,7 +1099,8 @@
     if (!q) return runLines(state,"module",now,(items,id)=>processModuleQueue(state,now,items,id),onWork);
     const pm = (Base && Base.powerMult) ? Base.powerMult(state) : 1;
     const M = _Mastery();
-    const mm = (M && M.industryTimeMult) ? M.industryTimeMult(state) : 1;
+    const _mgSp = (M && M.industrySpeedMult) ? M.industrySpeedMult(state, "build") : 1;
+    const mm = (_mgSp > 0 ? 1 / _mgSp : 1);
     const Tech = _Tech();
     const techManu = (Tech && Tech.manuSpeedFactor) ? Tech.manuSpeedFactor(state) : 1;
     const log = [];
@@ -1157,7 +1239,9 @@
     }
     const durationMult = Base && Base.queueDurationMultiplier ? Base.queueDurationMultiplier(state, "equip", unit.slotId) : 1;
     const q = state.base.industry.equipQueue || (state.base.industry.equipQueue = []);
-    q.push({ unitId: unit.id, recipeId: equipId, outType: "equipment", out: equipId, qty: 1, inBase:eqPlan.base,inMaterialDiscount:eqPlan.rate,in: eqCost, inEquip: inEq ? Object.assign({}, inEq) : null, dur: Eq.time * durationMult, startedAt: Date.now(), repeat: repeat || 1, done: 0 });
+    const eqItem = { unitId: unit.id, recipeId: equipId, outType: "equipment", out: equipId, qty: 1, inBase:eqPlan.base,inMaterialDiscount:eqPlan.rate,in: eqCost, inEquip: inEq ? Object.assign({}, inEq) : null, dur: Eq.time * durationMult, startedAt: Date.now(), repeat: repeat || 1, done: 0 };
+    masterySnapBatch(state, "equip", eqItem);
+    q.push(eqItem);
     return { ok: true, equip: Eq };
   }
 
@@ -1199,7 +1283,8 @@
       dur: Math.max(1, p.craft.time || 1) * durationMult,
       startedAt: Date.now(), repeat: repeat || 1, done: 0,
     };
-    if (plan && plan.rate !== 0) { queueItem.inBase = plan.base; queueItem.inMaterialDiscount = plan.rate; }
+    if (plan) { queueItem.inBase = plan.base; queueItem.inMaterialDiscount = plan.rate; }
+    masterySnapBatch(state, "equip", queueItem);
     queueItem.unitId = unit.id;
     q.push(queueItem);
     return { ok: true, probe: p };
@@ -1277,7 +1362,8 @@
     const B = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Booster : null;
     const bm = (B && B.getEffectState) ? B.getEffectState(state).shipSpeedMultiplier : 1; // 造船复用舰船工程增强剂
     const M = _Mastery();
-    const mm = (M && M.industryTimeMult) ? M.industryTimeMult(state) : 1;
+    const _mgBSp = (M && M.industrySpeedMult) ? M.industrySpeedMult(state, "build") : 1;
+    const mm = (_mgBSp > 0 ? 1 / _mgBSp : 1);
     // 植入体·舰船制造精通（1 代 shipMfgEff ×1.06）：造船队列全部是舰船，直接缩耗时。
     const ImpM2 = (typeof window !== "undefined" && window.NSK && window.NSK.Engine && window.NSK.Engine.Implants) ? window.NSK.Engine.Implants : null;
     const impShip = ImpM2 ? ImpM2.bonuses(state).shipMfgEff : 1;
@@ -1327,9 +1413,6 @@
         if (TmBuild && physicalClass === 3 && !ship.industrialClass
             && Data.Ships.shipNeedsBlueprint && Data.Ships.shipNeedsBlueprint(it.shipId)) TmBuild.record(state, "combatCruiser", 1);
         if (TmBuild && it.shipId === "dolphin") TmBuild.record(state, "industrialCommandCruiser", 1);
-        // 精通点：完成一艘总装 +3（离散发点，非 tick）
-        const M = _Mastery();
-        if (M && M.award) M.award(state, 3, "ship");
         // 整船制造经验：发给总装船坞驻舱者，走 manufacture 技能，用 ship.xp（1 代移植真值）。
         // ⚠️ 此前 processBuildQueue 完全没调 grantBatchXp → 造整船一直给 0 制造经验，本次一并补上。
         const Sx = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Settle : null;
@@ -1407,7 +1490,7 @@
     const B = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Booster : null;
     const bm = (B && B.getEffectState) ? B.getEffectState(state).shipSpeedMultiplier : 1;
     const M = _Mastery();
-    const mm = (M && M.industryTimeMult) ? M.industryTimeMult(state) : 1;
+    const mm = 1;
     // 1 代主树补完·工程统筹：build 科研乘子缩短建造/强化耗时。
     const TechB = (typeof window !== "undefined" && window.NSK && window.NSK.Engine && window.NSK.Engine.Tech) ? window.NSK.Engine.Tech : null;
     const buildF = (TechB && TechB.buildSpeedFactor) ? TechB.buildSpeedFactor(state) : 1;
@@ -1567,7 +1650,7 @@
     const B = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Booster : null;
     const bm = (B && B.getEffectState) ? B.getEffectState(state).shipSpeedMultiplier : 1;
     const M = _Mastery();
-    const mm = (M && M.industryTimeMult) ? M.industryTimeMult(state) : 1;
+    const mm = 1;
     // 1 代主树补完·工程统筹：build 科研乘子缩短建造/强化耗时。
     const TechB = (typeof window !== "undefined" && window.NSK && window.NSK.Engine && window.NSK.Engine.Tech) ? window.NSK.Engine.Tech : null;
     const buildF = (TechB && TechB.buildSpeedFactor) ? TechB.buildSpeedFactor(state) : 1;
@@ -1749,11 +1832,37 @@
     });
   }
 
+  // 军团精通确认/重置时：进行中队列项的时间锚按「已完成比例」重排。
+  //   oldSpeed/newSpeed 为各产线 mastery 速度乘区；未变化的产线比值为 1 自动跳过。
+  //   newStartedAt = now − (now − oldStartedAt) × (oldSpeed / newSpeed)
+  function rebaseMasteryProgress(state, now, oldSp, newSp) {
+    if (!state || !state.base || !state.base.industry || !oldSp || !newSp) return;
+    const ind = state.base.industry;
+    const map = [["smeltQueue","smelt"],["manufactureQueue","manufacture"],["equipQueue","equip"],
+      ["boosterQueue","booster"],["inventQueue","smelt_x"],["buildQueue","build"],["moduleQueue","build"]];
+    for (const [qk, kind] of map) {
+      const q = ind[qk];
+      if (!Array.isArray(q) || !q.length) continue;
+      const os = Number(oldSp[kind]), ns = Number(newSp[kind]);
+      if (!(os > 0) || !(ns > 0)) continue;
+      if (Math.abs(os - ns) < 1e-12) continue;
+      const ratio = os / ns;
+      for (const it of q) {
+        if (!it || typeof it.startedAt !== "number") continue;
+        if (it.startedAt >= now) continue;          // 尚未起表/排队项：等新配置下起表
+        it.startedAt = now - (now - it.startedAt) * ratio;
+        if (it.boostMarkAt != null) it.boostMarkAt = now - (now - it.boostMarkAt) * ratio;
+      }
+    }
+  }
+
   // 只折算本段经过的工作时间，保留已经完成的进度。
   function processWithFuel(state, now, seconds, onWork) {
     if (!Base || !Base.maintenance || !(seconds > 0)) return processAll(state, now);
     const ind = state.base.industry, log = [];
-    const rate = Base.maintenance(state).hourly / 3600000;
+    const _maint0 = Base.maintenance(state);
+    const rate = _maint0.hourly / 3600000;
+    const drySpeed = _maint0.drySpeed ?? 0.3;
     let cursor = now - seconds * 1000;
     const heads = ["smelt","manufacture","equip","invent","booster","build","module","enhance","equipEnhance"];
     // 超过离线结算上限的时间不产生免费工时。
@@ -1770,8 +1879,8 @@
     if (skip > 0) delayHeads(state.lastSeen, cursor, 1);
     while (cursor < now) {
       const fuel = Math.max(0, Number(state.base.fuel) || 0);
-      const speed = fuel > 0 ? 1 : 0.3;
-      const dryAt = cursor + fuel / rate;
+      const speed = fuel > 0 ? 1 : drySpeed;
+      const dryAt = rate > 0 ? cursor + fuel / rate : Infinity;
       let end = fuel > 0 ? Math.min(now, dryAt) : now;
       // 若期间可能断油，先在车间下一批完成时结算，覆盖前置排队和首次自产恢复。
       const q = ind.equipQueue;
@@ -1823,5 +1932,5 @@
     });
   }
 
-  return { unitStats, cancelJob, operatorPlan, equipmentPlan, shipBuildQuote, enqueue, cancelSmelt, enqueueFuel, enqueueAmmo, enqueueStudy, boosterSpeedFor, penaltySecOf, boostSecOf, applyStallOf, processWithFuel, processAll, processQueue, processBuildQueue, processModuleQueue, processEnhanceQueue, enhanceEquipment, processEquipEnhanceQueue, buildShip, enqueueModule, enhanceShip, buildEquipment, probeCostOf, fuelCostPlan, ammoCostPlan, componentCostPlan, boosterCostPlan, probeCostPlan, maxBatchesForCost, buildProbe, equipGateLevel, fitEquipment, fitInstance, unfitEquipment, buildStatus, manufactureUsed, queueStatus, canAfford, canAffordWithArt, spend, spendWithArt, gain, dismantleEquipment, dismantlePreview, recoverRate };
+  return { unitStats, cancelJob, operatorPlan, equipmentPlan, shipBuildQuote, enqueue, cancelSmelt, enqueueFuel, enqueueAmmo, enqueueStudy, boosterSpeedFor, penaltySecOf, boostSecOf, applyStallOf, processWithFuel, processAll, processQueue, processBuildQueue, processModuleQueue, processEnhanceQueue, enhanceEquipment, processEquipEnhanceQueue, buildShip, enqueueModule, enhanceShip, buildEquipment, probeCostOf, fuelCostPlan, ammoCostPlan, componentCostPlan, boosterCostPlan, probeCostPlan, maxBatchesForCost, rebaseMasteryProgress, buildProbe, equipGateLevel, fitEquipment, fitInstance, unfitEquipment, buildStatus, manufactureUsed, queueStatus, canAfford, canAffordWithArt, spend, spendWithArt, gain, dismantleEquipment, dismantlePreview, recoverRate };
 });

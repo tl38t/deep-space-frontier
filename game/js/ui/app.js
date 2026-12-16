@@ -2945,8 +2945,8 @@
     const p=m.profile,T=Engine.State.Traits;
     if(!p) return "";
     const idx=state.members.indexOf(m);
-    const free=Engine.Wage?.isFreeAt(idx<0?state.members.length:idx);
-    const pay=free?"免薪":"日薪 "+fmt(Engine.Wage.salary(m));
+    const free=Engine.Wage?.isFreeAt(idx<0?state.members.length:idx, state);
+    const pay=free?"免薪":"日薪 "+fmt(Engine.Wage.salary(m, state));
     const names=[...p.main,...p.nature,p.diplomacy].filter(id=>T.defs[id]).map(id=>
       '<button type="button" class="trait-name" data-trait="'+esc(id)+'" data-member-index="'+(candidate?-1:idx)+'" aria-haspopup="dialog">'+esc(T.defs[id].name)+'</button>');
     return '<section class="trait-panel rank-'+p.rank+'"><header><b>'+T.quality[p.rank]+'</b><span>'+T.careers[p.role][0]+'</span><small>'+pay+'</small></header>'+
@@ -4689,88 +4689,9 @@
   }
 
   function viewFactionShop() {
-    const FS = Engine.FactionShop;
-    if (!FS) return '<div class="fac-empty">势力商店未加载（js/engine/faction-shop.js 缺失）。</div>';
-    const cat = FS.catalog();
-    const row = cat.byId[shopFaction] || cat.list[0];
-    if (!row) return '<div class="fac-empty">当前没有可交易的势力节点。</div>';
-
-    const ownedN = (state.ownedBlueprints || []).length;
-    // 2026-12-15：28 型 2 级全是蓝图，分母直接取 catalog.total
-    const bpTotal = cat.total;
-    // 声望只做门槛（1 代「装备生产许可」等价物）；付账用功勋/星币，两本账互不干涉。
-    const curFac = (state.factions || []).find(f => f.id === shopFaction) || null;
-    const curRep = curFac ? (Number(curFac.rep) || 0) : 0;
-    const curTier = Data.Reputation ? Data.Reputation.tierOf(curRep) : null;
-    let html = '<div class="fac-overview shop-overview">'
-      + '<div><small>本势力声望</small><b>' + esc(curTier ? curTier.name : "中立") + ' · ' + fmt(curRep) + '</b></div>'
-      + '<div><small>功勋</small><b>' + fmt(Number(state.res.lp) || 0) + '</b></div>'
-      + '<div><small>星币</small><b>' + fmt(Number(state.res.credits) || 0) + '</b></div>'
-      + '<div><small>已解锁蓝图</small><b>' + ownedN + ' / ' + bpTotal + '</b></div>'
-      + '</div>';
-
-    // 势力切换条（每页显示该势力货架条目数）
-    html += '<div class="shop-factions">';
-    for (const f of cat.list) {
-      const n = f.items.length;
-      html += '<button type="button" class="shop-chip' + (f.id === row.id ? " on" : "")
-        + '" style="--fac-color:' + esc(f.color || "#4fc4d3") + '" data-act="shopFaction:' + esc(f.id) + '">'
-        + '<span>' + esc(f.name) + '</span>'
-        + '<b>' + (f.suspended ? "挂起" : n) + '</b></button>';
-    }
-    html += '</div>';
-
-    html += '<div class="shop-shelf" style="--fac-color:' + esc(row.color || "#4fc4d3") + '">'
-      + '<header><div><small>' + (row.tier === "major" ? "CORE FACTION" : "LOCAL FACTION") + '</small><b>' + esc(row.name) + '</b></div>'
-      + '<span>' + (row.suspended ? "SUSPENDED" : (row.items.length+row.hull.length) + " 件在售") + '</span></header>';
-    for (const h of row.hull) {
-      const status = Engine.Base.hullStatus(state,h), cells=Data.Ships.hullCells(h);
-      const cost = fmt(Engine.Base.hullPrice(state,h).credits)+" 星币 + "+fmt(Engine.Base.hullPrice(state,h).lp)+" 功勋";
-      html += '<div class="shop-group-head"><b>势力母舰</b><span>'+h.tier+' · 核心 Lv.'+(h.bodyLevelReq+1)+'</span></div>'
-        + '<div class="panel hull-offer"><div class="row"><b>'+esc(h.name)+'</b><span class="tag">'+(cells.length-1)+' 格 · 含 '+cells.filter(c=>c.special).length+' 特殊格</span></div>'
-        + '<div>'+esc(h.tagline)+'</div><div class="row"><span>'+Data.Reputation.tierName(h.relationReq)+' · '+cost+'</span>'
-        + '<button class="sm" data-act="hullPreview:'+h.id+'">查看布局</button>'
-        + (status.owned?'<span class="tag good">已拥有</span>':'<button class="sm" data-act="baseBlueprint:'+h.id+'"'+(status.available?'':' disabled')+'>'+esc(status.label)+'</button>')+'</div></div>';
-    }
-    if (row.suspended) {
-      html += '<div class="shop-note">该势力的 10 件装备蓝图与 4 艘舰船蓝图<b>暂不进商店</b>：当前不加门禁、不展示，'
-        + '改走战斗掉落通道（静默集群的船身会掉自己的图纸）。</div>';
-    } else if (row.items.length === 0) {
-      // ★ 2026-12-01：增强剂蓝图移出商店后，6 家中型势力（矿工公会 / 打捞工会 / 孤星 / 深渊学会 /
-      //   赏金联盟 / 拓殖者）的货架归零 —— 它们的职能是发布委托，本就不卖蓝图。
-      html += '<div class="shop-note">该势力<b>不出售蓝图</b>，可查看上方母舰或前往任务板。'
-        + '2 级舱段蓝图分布在：深空研究院（研习 6 型 + 迅捷科研舱）、拾荒者联合体（速炼环）、'
-        + '边陲矿业公会（富矿精炼环）、孤星商社（循环精炼环 / 丰产反应实验室 / 物流泊位）、'
-        + '联邦拓殖公社（迅捷总装船坞 / 迅捷反应实验室）、苍穹劫团（鸿运总装船坞）、赤誓教团（迅捷制造车间）、'
-        + '拓殖议会（聚变能源舱 + II 型 9 张蓝图）、联邦海军（指挥塔海军型）、悬赏者同盟（快修泊位）。</div>';
-    } else {
-      // ★ 2026-12-01：增强剂蓝图已移出商店（1 代本就不可购买 —— 24 张在考古 boosterBlueprints，
-      //   2 张在货柜掉落）。不再渲染该分组，避免恒空占位。
-      // ★ 2026-12-15：28 型 2 级全是蓝图（19 势力型 + 9 II 型），统一一个分组。
-      const groups = [["equip", "装备蓝图"], ["modulebp", "2 级舱段蓝图"], ["ship", "舰船蓝图"]];
-      for (const [k, label] of groups) {
-        const list = row[k];
-        html += '<div class="shop-group-head"><b>' + label + '</b><span>' + list.length + ' 件</span></div>';
-        html += list.length
-          ? '<div class="shop-grid">' + list.map(shopCard).join("") + '</div>'
-          : '<div class="shop-note dim">本势力无此类蓝图。</div>';
-      }
-
-
-
-
-
-    }
-    html += '</div>';
-
-    html += '<div class="shop-tips">'
-      + '<span>蓝图一次性买断，解锁后可在对应车间无限制造。</span>'
-      + '<span>装备蓝图受势力关系门槛约束；舰船蓝图受舰基核心等级约束。</span>'
-      + '<span>2 级舱段蓝图（19 型势力版）：1,500 功勋 + 500,000 星币，友善 600 + 母舰核心 Lv.2；买断后到总装船坞制造（1800s）。</span>'
-      + '<span>II 型蓝图 9 张（拓殖议会）：700 功勋 + 10,000 星币，造价 = 上表 ×0.7、1260s，只有通用效果。</span>'
-      + '<span>增强剂蓝图不在商店出售：24 张来自考古遗迹，2 张来自货柜掉落。</span>'
-      + '</div>';
-    return html;
+    const FSV = window.NSK && NSK.UI && NSK.UI.FactionShopView;
+    if (FSV && FSV.render) return FSV.render();
+    return '<div class="fac-empty">势力商店界面未加载（js/ui/faction-shop.js 缺失）。</div>';
   }
 
   function viewFactions() {
@@ -4913,6 +4834,15 @@
 
   let achGroup = 0, achStatus = 0;
   function viewAchievements() {
+    const MVv = (window.NSK && NSK.UI && NSK.UI.MasteryView) || null;
+    const achTabsHtml = MVv ? ('<div class="seg-tabs mv-tabs" role="tablist" aria-label="成就与军团精通">'
+      + '<button class="sm' + (MVv.active() ? " ghost" : "") + '" data-act="achTab:ach" aria-pressed="' + (!MVv.active()) + '">成就</button>'
+      + '<button class="sm' + (MVv.active() ? "" : " ghost") + '" data-act="achTab:mastery" aria-pressed="' + MVv.active() + '">军团精通</button>'
+      + '</div>') : '';
+    if (MVv && MVv.active()) return achTabsHtml + MVv.html(state);
+    const legacyBar = (state.mastery && state.mastery.legacyMigrated && !state.mastery.noticeSeen)
+      ? '<div class="mv-legacy panel"><strong>旧版军团精通已替换</strong><div>旧点数与旧节点仅保留为迁移摘要，不兑换新点；当前点数已按成就/核心/许可/势力崇拜/觉醒重新核定，并额外发放 1 张旧档免费重置权益（仅一次）。<button class="sm" data-act="achTab:mastery">查看军团精通与迁移说明 ›</button></div></div>'
+      : '';
     const rows = Data.Achievements, progress = Engine.Achievements.sync(state);
     const done = rows.filter(r => progress[r.id].done);
     const groups = ["全部分类", ...new Set(rows.map(r => r.group))];
@@ -4935,7 +4865,7 @@
     const list = rows.filter(r => filter(r) && (!achStatus || progress[r.id].done === (achStatus === 2)));
     const bar = (v,max) => '<span class="ach-track"><i style="width:'+100*v/max+'%"></i></span>';
     const hours = done.reduce((n,r)=>n+r.hours,0);
-    return `<div class="ach-head"><h2>成就</h2><span>累计获得 <strong>${hours}</strong> 小时科研工时</span><button class="sm" data-act="tab:tech">前往科技 ›</button></div>
+    return achTabsHtml + legacyBar + `<div class="ach-head"><h2>成就</h2><span>累计获得 <strong>${hours}</strong> 小时科研工时</span><button class="sm" data-act="tab:tech">前往科技 ›</button></div>
       <section class="ach-summary"><div class="ach-total"><div>总进度 <b>${done.length} / ${rows.length}</b></div>${bar(done.length,rows.length)}</div>
       ${tiers.map(t=>`<div class="ach-grade" data-tier="${t}">${medal(t)}<div>${t}级<b>${tally(done,r=>r.tier===t)} / ${tally(rows,r=>r.tier===t)}</b></div></div>`).join("")}</section>
       <div class="ach ach-groups">${buttons(groups,"achGroup",achGroup)}</div>
@@ -6428,7 +6358,7 @@
     const portraitUrl = npcPortraitUrl(m);
     // 薪资状态（2026-12-07）：前 3 名免费名额 > 欠薪 > 已付薪，三档口径只在 Engine.Wage 一处。
     const WageE = Engine.Wage;
-    const isFreeSlot = !!(WageE && WageE.isFreeAt && WageE.isFreeAt(state.members.indexOf(m)));
+    const isFreeSlot = !!(WageE && WageE.isFreeAt && WageE.isFreeAt(state.members.indexOf(m), state));
     const wageCls = isFreeSlot ? "wage-free" : (WageE && WageE.isOverdue(m) ? "wage-overdue" : "wage-paid");
     const wageText = isFreeSlot ? "免薪 · 军团前 3 名" : (WageE && WageE.isOverdue(m) ? "欠薪 · 产出减半" : "已付薪");
     const memberCode = String(m.id || "UNREGISTERED").replace(/^m_/, "").toUpperCase();
@@ -6746,8 +6676,14 @@
     _lastViewHtml = html;
     captureFolds();
     const groupScroll = tab === "achievements" ? $view.querySelector(".ach-groups")?.scrollLeft : 0;
+    const mvPathsScroll = tab === "achievements" ? ($view.querySelector(".mv-paths")?.scrollLeft || 0) : 0;
+    const mvDetail = tab === "achievements" ? (function () { const d = $view.querySelector(".mv-detail"); return d ? { top: d.scrollTop, left: d.scrollLeft } : null; })() : null;
     $view.innerHTML = html;
+    const FSVr = window.NSK && NSK.UI && NSK.UI.FactionShopView;
+    if (FSVr && FSVr.afterRender) FSVr.afterRender();
     if (groupScroll) $view.querySelector(".ach-groups").scrollLeft = groupScroll;
+    if (mvPathsScroll) { const mp = $view.querySelector(".mv-paths"); if (mp) mp.scrollLeft = mvPathsScroll; }
+    if (mvDetail) { const md = $view.querySelector(".mv-detail"); if (md) { md.scrollTop = mvDetail.top; md.scrollLeft = mvDetail.left; } }
     restoreFolds();
     if (rtScroll) {
       const box = document.getElementById("nsk-rt");
@@ -6779,6 +6715,10 @@
   // ---------- 交互 ----------
   function onAction(act, e) {
     hideNodeMenu();   // 任何操作先收起星图节点浮层
+    const FSVa = window.NSK && NSK.UI && NSK.UI.FactionShopView;
+    if (FSVa && FSVa.handleAction && FSVa.handleAction(act)) return;
+    const MVa = window.NSK && NSK.UI && NSK.UI.MasteryView;
+    if (MVa && MVa.handleAction && MVa.handleAction(act, e)) return;
     const [cmd, a, b] = act.split(":");
     // 星系视图缩放（2026-12-12）：只改 viewBox 就地重画，不整页重绘（不丢滚动、不闪）。
     if (cmd === "sysZoom") {
@@ -6861,12 +6801,12 @@
       return;
     }
     // ---- 势力商店（2026-11-28）：切换势力页 / 购买蓝图 ----
-    if (cmd === "shopFaction") { shopFaction = a || "federation"; renderView(); return; }
+    if (cmd === "shopFaction") { shopFaction = a || "federation"; const FSVf = window.NSK && NSK.UI && NSK.UI.FactionShopView; if (FSVf && FSVf.selectStore) FSVf.selectStore(shopFaction); renderView(); return; }
     if (cmd === "hullPreview" || cmd === "hullShop") {
       const h=Data.Ships.baseHullById(a); if(!h) return;
       pendingHullId=null; baseStockPick=null; baseFocus="core";
       Engine.Base.normalize(state);
-      if(cmd==="hullShop"){shopFaction=h.factionId;factionSubtab="shop";tab="factions";}
+      if(cmd==="hullShop"){shopFaction=h.factionId;factionSubtab="shop";tab="factions";const FSVh=window.NSK&&NSK.UI&&NSK.UI.FactionShopView;if(FSVh&&FSVh.openFaction)FSVh.openFaction(h.factionId,"hull");}
       else {baseViewHullId=a===state.base.hullId?null:a;tab="base";}
       window.NSK.UI.BaseInfo?.close();renderTabs();renderView();
       document.querySelector(cmd==="hullShop"?".hull-offer":".base-stage")?.scrollIntoView({block:"center"});return;
@@ -7633,12 +7573,6 @@
       try { if (Persistence) Persistence.save(state); else Core.save(state); } catch (e) { /* 落档失败不影响本次结算 */ }
       toast((r.success === false ? "失败 · " : r.success === true ? "成功 · " : "") + r.title);
     }
-    else if (cmd === "mastery") {
-      if (!Engine.Mastery) return;
-      const r = Engine.Mastery.spend(state, a);
-      if (r.ok) toast("已强化「" + ((Engine.Mastery.NODES.find(n => n.id === a) || {}).name || a) + "」→ Lv." + r.level);
-      else toast(r.err);
-    }
 
     Engine.Achievements.sync(state);
     // 立即结算一次 + 刷新，避免等待下一 tick
@@ -7839,6 +7773,12 @@
     document.addEventListener("pointerup", e => onBaseDragEnd(e, false));
     document.addEventListener("pointercancel", e => onBaseDragEnd(e, true));
 
+    // 势力商店重做（2026-12-16）：跨势力搜索输入（重绘后由 afterRender 恢复焦点与光标）
+    $view.addEventListener("input", e => {
+      if (!e.target || e.target.id !== "sr-search-input") return;
+      const FSVi = window.NSK && NSK.UI && NSK.UI.FactionShopView;
+      if (FSVi && FSVi.setQuery) { FSVi.setQuery(e.target.value); renderView(); }
+    });
     // 派遣任务选人 → 实时刷新预测成功率
     $view.addEventListener("change", e => {
       const sysSel = e.target.closest(".sys-sel");
@@ -8414,9 +8354,30 @@
       },
       refresh: () => { renderTabs(); renderView(); },
     });
+    // 军团精通界面（成就页并列标签）：首帧渲染前注入上下文
+    const MV0 = window.NSK && NSK.UI && NSK.UI.MasteryView;
+    if (MV0 && MV0.init) MV0.init({
+      getState: () => state, esc, fmt, toast, confirmBox, renderView, renderTabs, renderHUD,
+      save: () => { try { return Persistence ? Persistence.save(state) : Core.save(state); } catch (e) { return false; } },
+    });
+    // 势力商店重做界面（2026-12-16）：首帧渲染前注入上下文
+    const FSV0 = window.NSK && NSK.UI && NSK.UI.FactionShopView;
+    if (FSV0 && FSV0.init) FSV0.init({
+      getState: () => state, esc, fmt, toast, confirmBox,
+      renderView, renderTabs, renderHUD,
+      save: () => { try { return Persistence ? Persistence.save(state) : Core.save(state); } catch (e) { return false; } },
+      gotoFactionMissions: (fid) => { missionFaction = fid || missionFaction; factionSubtab = "missions"; tab = "factions"; renderTabs(); renderView(); },
+      gotoPermit: (which) => { questSub = "permit"; tab = "quest"; renderTabs(); renderView(); },
+    });
     curSystem = state.base.nodeId;
     const h = (location.hash || "").replace("#", "");
     if (TABS.some(t => t.id === h)) tab = h;   // 支持 #base / #members 等直达（调试/分享）
+    // 势力商店直达（2026-12-16）：#factions:shop[:势力ID[:分类]]（调试/截图）
+    if (h === "factions:shop" || h.indexOf("factions:shop:") === 0) {
+      tab = "factions"; factionSubtab = "shop";
+      const hp = h.split(":");
+      if (hp[2] && FSV0 && FSV0.openFaction) FSV0.openFaction(hp[2], hp[3] || "supply");
+    }
     else if (storyAuto && storyAuto.started) { tab = "quest"; questSub = "story"; }   // 开局无指定页时推到「任务 · 剧情回放」
     renderTabs(); renderHUD(); renderView();
     bind();
@@ -8436,6 +8397,8 @@
     setInterval(() => {
       if (Engine.Recruit) Engine.Recruit.refreshDue(state, Data, Date.now()); // 招募中心 4h 自然刷新（免费、清零手动次数）
       if (document.hidden) Engine.Achievements.resume(state);
+      const FSVt = window.NSK && NSK.UI && NSK.UI.FactionShopView;
+      if (FSVt && FSVt.tick) FSVt.tick();
       const sres = Engine.Settle.settle(state, Date.now());
       const ledger = state.tech?.hourAwards || {};
       const total = Object.keys(ledger).length;

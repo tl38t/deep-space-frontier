@@ -141,7 +141,7 @@
     function award(row) {
       const item = p[row.id];
       if (item.value >= item.target && !s.tech?.hourAwards?.[row.id]) {
-        if (E.Tech.grantAchievementHours(s,row.id,row.hours*3600)) s._dirty = true;
+        if (E.Tech.grantAchievementHours(s,row.id,row.hours*3600)) { s._dirty = true; s._achSrcDirty = true; }
       }
       item.done = !!s.tech?.hourAwards?.[row.id];
       if (item.done) item.value = item.target;
@@ -162,6 +162,12 @@
     const elapsed = now - last.get(s);
     if (elapsed >= 0 && elapsed < 1000) return;
     last.set(s,now); sync(s);
+    // 新成就授予科研工时后刷新军团精通来源（不每帧扫描 180 项）
+    if (s._achSrcDirty) {
+      s._achSrcDirty = false;
+      const MgA = E && E.Mastery;
+      if (MgA && MgA.refresh) { try { MgA.refresh(s); } catch (e) { /* ignore */ } }
+    }
   }
   E.Achievements = { resume, wasAway, tick, add, mark, mine, make, build, scan, raid, finish, sync };
 })(window.NSK);

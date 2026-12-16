@@ -400,7 +400,7 @@
   function maxBatches(cost, plan) {
     if (!cost) return 0;
     const st = state();
-    if (plan && Prod().maxBatchesForCost) return Prod().maxBatchesForCost(st, plan.base, plan.rate);
+    if (plan && Prod().maxBatchesForCost) return Prod().maxBatchesForCost(st, plan.base, plan.rate, plan.mrate);
     let m = Infinity;
     for (const k in cost) {
       const need = cost[k];

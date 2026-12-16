@@ -44,10 +44,24 @@
     return typeof n === "number" ? n : Date.now();
   }
 
-  // 免费名额恒为 paid：解雇后补位的人可能带着旧 overdue 状态顶上来，这里强制清账。
+  function _Mastery() {
+    return (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Mastery : null;
+  }
+  // 动态免薪名额：默认 3；军团管理·军团编制（management_staff）生效时 5
+  function freeSlotsOf(state) {
+    const M = _Mastery();
+    if (M && M.freeWageSlots) { try { return Math.max(0, M.freeWageSlots(state) | 0); } catch (e) { /* ignore */ } }
+    return FREE_SLOTS;
+  }
+
+  // 免费名额：不强制清掉旧 overdue（免薪不追溯免除旧欠款）。新档/正常免费成员本就 paid。
   function syncFreeSlots(state) {
     const list = (state && state.members) ? state.members : [];
-    for (let i = 0; i < list.length && i < FREE_SLOTS; i++) list[i].salaryState = "paid";
+    for (let i = 0; i < list.length; i++) {
+      const m = list[i];
+      if (!m) continue;
+      if (m.salaryState !== "paid" && m.salaryState !== "overdue") m.salaryState = "paid";
+    }
   }
 
   // 老档补字段：salaryState 缺省 paid（保留原成员，不重置其它字段）；锚点首次排程。
@@ -64,14 +78,23 @@
 
   function isOverdue(m) { return !!m && m.salaryState === "overdue"; }
 
-  // 免费名额判定：名册顺序前 FREE_SLOTS 名（下标 0..2）。UI 与结算共用这一处口径。
-  function isFreeAt(index) { return index >= 0 && index < FREE_SLOTS; }
+  // 免费名额判定：名册顺序前 freeSlotsOf(state) 名（默认 3；军团编制生效时 5）。
+  //   state 省略时退回静态 3（兼容旧探针）。
+  function isFreeAt(index, state) {
+    if (!(index >= 0)) return false;
+    return index < (state ? freeSlotsOf(state) : FREE_SLOTS);
+  }
 
-  // 应付薪成员（跳过免费名额）。返回数组保序，供结算与 UI 共用。
+  // 应付薪成员 = 非免费名额；另保留「曾欠薪的免费成员」以便偿还旧欠款
+  //   （免薪不追溯免除旧欠款：扩名额不会把已 overdue 的成员洗成 paid）。
   function payroll(state) {
     const list = (state && state.members) ? state.members : [];
     const out = [];
-    for (let i = 0; i < list.length; i++) if (!isFreeAt(i)) out.push(list[i]);
+    for (let i = 0; i < list.length; i++) {
+      const m = list[i];
+      if (!m) continue;
+      if (!isFreeAt(i, state) || m.salaryState === "overdue") out.push(m);
+    }
     return out;
   }
 
@@ -87,9 +110,14 @@
   function dropChanceMult(state) { return teamOverdue(state) ? DROP_MULT_OVERDUE : 1; }
 
   // 本期应付总额 = 应付薪人数 × 日薪（免费名额不计）。
-  function salary(m) { return Math.round(WAGE_PER_MEMBER * (1+(m?.mods?.wage||0))); }
+  //   军团管理·薪资管理：日薪 ×(1−3%×级)，与人物词条 wage 独立相乘。
+  function salary(m, state) {
+    const M = _Mastery();
+    const mg = (M && M.wageMult) ? M.wageMult(state) : 1;
+    return Math.max(0, Math.round(WAGE_PER_MEMBER * (1+(m?.mods?.wage||0)) * mg));
+  }
   function totalDue(state) {
-    return payroll(state).reduce((sum,m)=>sum+salary(m),0);
+    return payroll(state).reduce((sum,m)=>sum+salary(m, state),0);
   }
 
   // O(1) 离线结算：按到期周期数一次推进。周期数与离线时长线性，但每周期只做常数工作，
@@ -150,9 +178,10 @@
 
   function snapshot(state) {
     const now = Date.now();
+    const fs = state ? freeSlotsOf(state) : FREE_SLOTS;
     if (!state || !state.wage) {
       return { due: 0, nextAt: 0, overdue: false, paidCount: 0, overdueCount: 0,
-               payingCount: 0, freeCount: 0, freeSlots: FREE_SLOTS };
+               payingCount: 0, freeCount: 0, freeSlots: fs };
     }
     const members = state.members || [];
     const paying = payroll(state);
@@ -165,8 +194,8 @@
       paidCount: paidCount,
       overdueCount: overdueCount,
       payingCount: paying.length,
-      freeCount: Math.min(members.length, FREE_SLOTS),
-      freeSlots: FREE_SLOTS,
+      freeCount: Math.min(members.length, fs),
+      freeSlots: fs,
       periodMs: SETTLEMENT_MS,
       wagePerMember: WAGE_PER_MEMBER,
     };
@@ -174,7 +203,7 @@
 
   return {
     WAGE_PER_MEMBER, SETTLEMENT_MS, OUTPUT_MULT_OVERDUE, DROP_MULT_OVERDUE, FREE_SLOTS,
-    ensure, isOverdue, isFreeAt, payroll, teamOverdue, outputMult, dropChanceMult,
+    ensure, isOverdue, isFreeAt, freeSlotsOf, payroll, teamOverdue, outputMult, dropChanceMult,
     salary, totalDue, settle, payNow, snapshot,
   };
 });

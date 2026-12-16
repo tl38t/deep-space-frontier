@@ -95,16 +95,18 @@ console.log("[校验链]");
 function richRep(st, v) { for (const f of st.factions) f.rep = v; st.res.lp = 999999; }
 {
   const st = fresh({ res: Object.assign({}, Data.Resources.startingResources(), { credits: 0 }) });
-  // ⚠️ 不能取初始免费集那两件（raider_mining_laser / raider_gas_harvester）：它们开局就有，
-  //    否则命中的是「已拥有」分支而不是「余额不足」分支。
-  const it = all.find(x => x.kind === "equip" && x.relMin === 0 && x.price > 0 && Eq.FREE_BLUEPRINT_KEYS.indexOf(x.key) < 0);
+  // ⚠️ 2026-12-16 势力商店重做后全部装备蓝图都有势力门槛（原 relMin=0 的公社 6 张已补 600/3800），
+  //    夹具改为取任意一张非免费蓝图，并把所属势力声望抬到该图纸门槛，专测「功勋不足」分支。
+  const it = all.find(x => x.kind === "equip" && x.price > 0 && Eq.FREE_BLUEPRINT_KEYS.indexOf(x.key) < 0);
+  for (const f of st.factions) if (f.id === it.relFaction) f.rep = Math.max(Number(f.rep) || 0, it.relMin || 0);
   const r = FS.buy(st, "equip", it.id);
   ok("功勋 0 时买装备被拒（功勋不足）", r.ok === false && /不足/.test(r.err), r.err);
   ok("被拒后不写键", (st.ownedBlueprints || []).indexOf(it.key) < 0);
 }
 {
   const st = fresh({ res: Object.assign({}, Data.Resources.startingResources(), { credits: 0 }) });
-  const it = all.find(x => x.relMin === 600);           // 友善档
+  // 2026-12-16：公社 2 张采集蓝图改友善门槛且属于开局免费集，这里须跳过免费集取另一张友善装备蓝图
+  const it = all.find(x => x.kind === "equip" && x.relMin === 600 && Eq.FREE_BLUEPRINT_KEYS.indexOf(x.key) < 0);           // 友善档
   const r0 = FS.buy(st, "equip", it.id);
   ok("声望 0 买友善档件被拒", r0.ok === false && /声望不足/.test(r0.err), r0.err);
   const f = st.factions.find(x => x.id === it.relFaction);
@@ -169,7 +171,7 @@ console.log("[门禁翻转]");
   // 5.2 造装备（Production.buildEquipment）
   const st = fresh();
   richRep(st, 25200);
-  const it = all.find(x => x.kind === "equip" && x.relMin === 0 && Eq.FREE_BLUEPRINT_KEYS.indexOf(x.key) < 0);
+  const it = all.find(x => x.kind === "equip" && Eq.FREE_BLUEPRINT_KEYS.indexOf(x.key) < 0);
   const def = Eq.byId(it.id);
   for (const k in (def.cost || {})) st.res[k] = 1e9;
   if (it.reqMat) st.res[it.reqMat.key] = it.reqMat.qty;

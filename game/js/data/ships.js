@@ -704,15 +704,16 @@
   // ============================================================
   const SHIP_BLUEPRINT_DEFS = {
     // —— 苍穹劫团（angel）——
-    gale:          { shipId: "gale",          factionId: "angel",  price: 60,   currency: "lp",     bodyLevelReq: 0 },
-    thunder:       { shipId: "thunder",       factionId: "angel",  price: 100,  currency: "lp",     bodyLevelReq: 1 },
-    dawnbreaker:   { shipId: "dawnbreaker",   factionId: "angel",  price: 150,  currency: "lp",     bodyLevelReq: 2 },
-    starcrown:     { shipId: "starcrown",     factionId: "angel",  price: 1000, currency: "lp",     bodyLevelReq: 3 },
+    // 2026-12-16 势力商店重做：驱逐→超旗依次 友善600 / 尊敬3800 / 崇敬12600 / 崇拜25200（relMin）
+    gale:          { shipId: "gale",          factionId: "angel",  price: 60,   currency: "lp",     bodyLevelReq: 0, relMin: 600 },
+    thunder:       { shipId: "thunder",       factionId: "angel",  price: 100,  currency: "lp",     bodyLevelReq: 1, relMin: 3800 },
+    dawnbreaker:   { shipId: "dawnbreaker",   factionId: "angel",  price: 150,  currency: "lp",     bodyLevelReq: 2, relMin: 12600 },
+    starcrown:     { shipId: "starcrown",     factionId: "angel",  price: 1000, currency: "lp",     bodyLevelReq: 3, relMin: 25200 },
     // —— 赤誓教团（blood）——
-    bloodthorn:    { shipId: "bloodthorn",    factionId: "blood",  price: 60,   currency: "lp",     bodyLevelReq: 0 },
-    crimson:       { shipId: "crimson",       factionId: "blood",  price: 100,  currency: "lp",     bodyLevelReq: 1 },
-    crimson_bastion: { shipId: "crimson_bastion", factionId: "blood", price: 150, currency: "lp",    bodyLevelReq: 2 },
-    eternal_fortress: { shipId: "eternal_fortress", factionId: "blood", price: 1000, currency: "lp", bodyLevelReq: 3 },
+    bloodthorn:    { shipId: "bloodthorn",    factionId: "blood",  price: 60,   currency: "lp",     bodyLevelReq: 0, relMin: 600 },
+    crimson:       { shipId: "crimson",       factionId: "blood",  price: 100,  currency: "lp",     bodyLevelReq: 1, relMin: 3800 },
+    crimson_bastion: { shipId: "crimson_bastion", factionId: "blood", price: 150, currency: "lp",    bodyLevelReq: 2, relMin: 12600 },
+    eternal_fortress: { shipId: "eternal_fortress", factionId: "blood", price: 1000, currency: "lp", bodyLevelReq: 3, relMin: 25200 },
     // —— 中立（无势力归属，付星币；商店里挂在联邦拓殖公社页的「中立船坞」）——
     rifter:        { shipId: "rifter",        factionId: null,     price: 50000, currency: "credits", bodyLevelReq: 0 },
     kestrel:       { shipId: "kestrel",       factionId: null,     price: 50000, currency: "credits", bodyLevelReq: 0 },
@@ -844,8 +845,10 @@
       if (!I || !state) return null;
       return { shield: I.hpCapMult(state, "shield"), armor: I.hpCapMult(state, "armor"), structure: I.hpCapMult(state, "structure") };
     })(), researchCap);
+    const Mg = (state && eng && eng.Mastery) ? eng.Mastery : null;
+    const mDef = (Mg && Mg.combatDefenseMult) ? Mg.combatDefenseMult(state) : 1;   // 军团精通·防御矩阵：三防上限 +3%/级
     const hpBonus=(1+hullBonus(state,"hp"))*(1+(m.mods?.hp||0))*(1+(globalThis.window?.NSK?.Engine?.State?.Traits?.commandStats(state).hp||0))-1;
-    if(hpBonus) for(const key of ["shield","armor","structure"]) result[key]=Math.round(result[key]*(1+hpBonus));
+    if(hpBonus || mDef !== 1) for(const key of ["shield","armor","structure"]) result[key]=Math.round(result[key]*(1+hpBonus)*mDef);
     return result;
   }
   function upgradeCost(lv) {

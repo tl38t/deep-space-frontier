@@ -156,6 +156,8 @@
           p.currentStep = 5;
           p.unlocked = true;
           reportClearance(state);
+          { const _MgF = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Mastery : null;
+            if (_MgF && _MgF.refresh) { try { _MgF.refresh(state); } catch (e) {} } }
           advanced = true; changed = true;
         }
       }

@@ -135,7 +135,9 @@
     const difficulty = Data.Archaeology.difficultyFor(band) + (profile.difficultyMod || 0);
     const ss = scanStrength(m, preFit, state);
     const percentBonus = state ? successBonus(state) : 0;
-    return Math.max(0.05, Math.min(0.95, 0.50 + (ss - difficulty) * 0.01 + percentBonus + (m?.mods?.chance||0)));
+    const MgS = _Mastery();
+    const mgChance = (MgS && MgS.exploreSuccessAdd) ? MgS.exploreSuccessAdd(state) : 0;   // 军团精通·信号增强 +1pp/级
+    return Math.max(0.05, Math.min(0.95, 0.50 + (ss - difficulty) * 0.01 + percentBonus + (m?.mods?.chance||0) + mgChance));
   }
 
   // 对成员三防船体施加比例伤害（shield→armor→structure 顺序）。考古反噬不致死。
@@ -170,6 +172,7 @@
   // 植入体聚合（账号级被动，2026-11-29）。惰性取，Umd 注册顺序无关。
   function _Imp() { return (window.NSK && window.NSK.Engine) ? window.NSK.Engine.Implants : null; }
   function _Cargo() { return (window.NSK && window.NSK.Engine) ? window.NSK.Engine.Cargo : null; }
+  function _Mastery() { return (window.NSK && window.NSK.Engine) ? window.NSK.Engine.Mastery : null; }
   function ensureArch(state) {
     if (!state.archaeology || typeof state.archaeology !== "object") state.archaeology = {};
     const A = state.archaeology;
@@ -191,7 +194,11 @@
     const AC = _AC();
     const Tech = (window.NSK && window.NSK.Engine) ? window.NSK.Engine.Tech : null;
     const raw = (Tech && Tech.bonusSum) ? Tech.bonusSum(state, "probe") : 0;
-    const reduction = Math.max(0, Math.min(0.95, Number(raw) || 0));
+    let reduction = Math.max(0, Math.min(0.95, Number(raw) || 0));
+    // 军团精通·探针维护：预期消耗 ×(1−3%×级)（最低0.85）⇒ 等效节省率叠加后再夹既有上限
+    const MgP = _Mastery();
+    const mgProbe = (MgP && MgP.probeCostMult) ? MgP.probeCostMult(state) : 1;
+    if (mgProbe !== 1) reduction = Math.max(0, Math.min(0.95, 1 - (1 - reduction) * mgProbe));
     const A = ensureArch(state);
     const prev = Number(A.probeSavingRemainder);
     const previousRemainder = (isFinite(prev) && prev > 0) ? (prev - Math.floor(prev)) : 0;
@@ -397,7 +404,9 @@
     const IMP = _Imp();
     const impUnique = (IMP && state) ? (IMP.bonuses(state).archaeology.unique || 1) : 1;
     const techRareMult = 1 + Math.max(0, _techSum(state, "archRareChance"));
-    const rate = Math.min(0.99, loc.rareRate * (1+(member?.mods?.rare||0)) * decoderMul * rareShift * impUnique * techRareMult)
+    const MgR = _Mastery();
+    const mgRare = (MgR && MgR.exploreRareMult) ? MgR.exploreRareMult(state) : 1;   // 军团精通·文物鉴定（相对提高 ×）
+    const rate = Math.min(0.99, loc.rareRate * (1+(member?.mods?.rare||0)) * decoderMul * rareShift * impUnique * techRareMult * mgRare)
       * ((typeof dropFactor === "number") ? dropFactor : 1);   // ★ 12-07 欠薪：掉率概率 ×df
     if (!(rng() < rate)) return null;
     const rw = loc.rareWeights || {};
@@ -509,6 +518,32 @@
     return out;
   }
 
+  // 军团精通·二次解析（explore_second）：成功周期后 10% 概率额外抽一次「普通可重复资源/普通文物」。
+  //   用独立派生随机流（不影响既有掷骰序列）；只给普通可重复物——排除宇宙奇珍/unique/独占品/蓝图/LP/经验。
+  function resolveSecondParse(state, band, focusId, loc, fit, tier, archCounter) {
+    const AC = _AC();
+    if (!AC || !loc) return null;
+    const Mg = _Mastery();
+    if (!Mg || !Mg.secondParseActive || !Mg.secondParseActive(state)) return null;
+    const seed = (state.rngSeed ^ Math.imul(0x5EC0, (archCounter || 0) + 1) ^ 0x2D4F) >>> 0;
+    const rng = Core.makeRng(seed);
+    const chance = (typeof Mg.SECOND_PARSE_CHANCE === "number") ? Mg.SECOND_PARSE_CHANCE : 0.10;
+    if (!(rng() < chance)) return null;
+    const arts = AC.artifactsOfTier(tier).filter(a => a && a.category === "common_isk");
+    const pickArt = arts.length && rng() < 0.5;
+    if (pickArt) {
+      const a = arts[Math.floor(rng() * arts.length) % arts.length];
+      const A = ensureArch(state);
+      A.artifacts[a.id] = (A.artifacts[a.id] || 0) + 1;
+      return { kind: "artifact", id: a.id, name: a.name, category: "common_isk", second: true };
+    }
+    const pick = weightedPick(loc.cargoWeights || [], rng);
+    if (!pick) return null;
+    const resId = "cargo_" + pick.size;
+    state.res[resId] = (state.res[resId] || 0) + 1;
+    return { kind: "cargo", id: resId, size: pick.size, source: "second" };
+  }
+
   // 单次遗址周期结算。确定性 RNG 种子 = rngSeed ^ (0xA21C * archCounter)。
   // preFit：调用方在「成员装配不变」的循环外预计算的 fittedBonuses，避免每周期重复扫装备（离线大批量结算性能）。
   //   成功率仍每周期按当前技能重算（scanStrength 内 skillScore 读 m.skills.archaeology），保证 1 代保真。
@@ -568,6 +603,13 @@
         if (focusExtra) {
           if (focusExtra.kind === "artifact") drops.artifacts.push(focusExtra);
           else if (focusExtra.kind === "cargo") drops.cargo.push(focusExtra);
+        }
+        // 军团精通·二次解析：独立派生流，只抽普通可重复物；不记成功次数/经验/许可进度
+        const second = resolveSecondParse(state, band, focusId, loc, fit, tier, state.archCounter);
+        if (second) {
+          if (second.kind === "artifact") drops.artifacts.push(second);
+          else if (second.kind === "cargo") drops.cargo.push(second);
+          drops.second = second;
         }
 
         const artCounts = {};
@@ -640,7 +682,7 @@
     skillScore, fittedBonuses, scanStrength, cycleReduction, successChance, applyHullDamage, cycle,
     // ★ S3 考古复刻
     ensureArch, probeCostState, selectedProbeOf, chargeProbe,
-    resolveRegularYield, resolveSalvageCargo, resolveCalibration, resolveRare,
+    resolveRegularYield, resolveSalvageCargo, resolveCalibration, resolveRare, resolveSecondParse,
     voucherMult, recycleArtifact, recycleAll,
     // ★ S4 科技乘区
     archResearchMult, successBonus, backlashReduction, archExpMult,

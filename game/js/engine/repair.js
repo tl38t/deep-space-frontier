@@ -46,9 +46,12 @@
     const meFix = (ME && ME.dockRepairMult) ? ME.dockRepairMult(state) : 1;
     // ★ 2026-12-07：泊位改为双岗位，修船加速只认「维修整备」岗（而不是泊位上随便哪个人）。
     const w = (state && B && B.dockDutyOf) ? B.dockDutyOf(state, "maintain") : null;
-    if (!w) return base * meFix;
+    // 军团精通·快速维修：维修速度 +5%/级 ⇒ 耗时 ÷(1+5%×级)
+    const Mgr = (E && E.Mastery) || null;
+    const mgRep = (Mgr && Mgr.supportRepairMult) ? Mgr.supportRepairMult(state) : 1;
+    if (!w) return base * meFix / (mgRep > 0 ? mgRep : 1);
     const lv = B.memberSkillLv ? B.memberSkillLv(w, "manufacture", state) : 1;
-    return (base / (1 + lv * 0.02)) * meFix / (1+(w.mods?.service||0)+(w.mods?.work||0));
+    return (base / (1 + lv * 0.02)) * meFix / (1+(w.mods?.service||0)+(w.mods?.work||0)) / (mgRep > 0 ? mgRep : 1);
   }
 
   // 维修整备岗的燃料折减（2026-12-07 用户定案）：制造每级 −0.3%，L100 封顶 −30%。

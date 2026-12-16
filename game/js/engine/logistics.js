@@ -77,7 +77,9 @@
   //   再被科技树·航线优化减项进一步下压（两条独立减项，非重复逻辑）。
   function hopPenaltyOf(state) {
     const M = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Mastery : null;
-    let pen = (M && M.hopPenalty) ? M.hopPenalty(state) : HOP_PENALTY;
+    // 军团精通·航线优化：每级减 1 个百分点（保留既有每跳下限 5%）
+    let pen = HOP_PENALTY - ((M && M.supportRoutePenalty) ? M.supportRoutePenalty(state) : 0);
+    pen = Math.max(0.05, pen);
     const T = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Tech : null;
     if (T && T.hopReduce) pen = Math.max(0.05, pen - T.hopReduce(state));
     return pen;
@@ -89,10 +91,19 @@
   }
 
   // 给定作业节点，返回该作业受物流影响后的效率（含精通点强化后的距离惩罚）
+  //   军团精通·物流网络：已在补偿与距离之后，对「可达且正在作业」的远程岗位保底 60%。
+  //   hops<0（不可达）不套保底；未开放/停工由调用方门禁决定（本函数不绕过）。
   function jobEfficiency(state, nodeId) {
     ensure(state);
     const pen = hopPenaltyOf(state);
-    return Math.max(0, Math.min(1, 1 - pen * hopsTo(state, nodeId) + compensationOf(state) / 100));
+    const hops = hopsTo(state, nodeId);
+    let eff = Math.max(0, Math.min(1, 1 - pen * hops + compensationOf(state) / 100));
+    const M = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Mastery : null;
+    if (M && M.supportNetwork && M.supportNetwork(state) && hops >= 0 && nodeId) {
+      const node = (state.starMap && Data && Data.StarMap && Data.StarMap.nodeById) ? Data.StarMap.nodeById(state.starMap, nodeId) : null;
+      if (node) eff = Math.max(eff, 0.60);
+    }
+    return eff;
   }
 
   // 行星开发产出资源：由 planetType 映射 PLANET 资源 id（planet_lava…）

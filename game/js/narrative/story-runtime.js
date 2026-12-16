@@ -239,7 +239,11 @@
       if (a.type === "factionRep") {
         const fid = a.faction || "federation";
         const f = state.factions && state.factions.find(x => x.id === fid);
-        if (f) f.rep = (Number(f.rep) || 0) + (Number(a.amount) || 0);
+        if (f) {
+          f.rep = (Number(f.rep) || 0) + (Number(a.amount) || 0);
+          const _MgS = w && w.NSK && w.NSK.Engine && w.NSK.Engine.Mastery;
+          if (_MgS && _MgS.refresh) { try { _MgS.refresh(state); } catch (e) {} }
+        }
       } else if (a.type === "addMembers") {
         const n = Number(a.count) || 0;
         if (S && S.recruitMember && D && C) {

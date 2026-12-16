@@ -324,8 +324,11 @@
     for (let i = 0; i < list.length; i++) {
       const m = list[i]; if (!m || m.destroyed) continue;
       const s = ensureStats(m);
-      const free = i < 3;
-      if (free || m.salaryState === "paid") s.wageStreak += 1; else s.wageStreak = 0;
+      const Wg = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Wage : null;
+      const free = (Wg && Wg.isFreeAt) ? Wg.isFreeAt(i, state) : i < 3;
+      // 免薪成员（未被旧欠款拖累）或已支付均计连续按时；欠薪清零
+      if ((free && m.salaryState !== "overdue") || m.salaryState === "paid") s.wageStreak += 1;
+      else s.wageStreak = 0;
     }
   }
 
@@ -713,6 +716,7 @@
     const def = potentialDef(m);
     if (n >= 3 && def && m.potential && !m.potential.unlocked) {
       m.potential.unlocked = true;
+      m._awakenedNow = true;   // 供上层刷新精通来源（首名正式团员觉醒）
       const St = _St();
       if (St && St.Traits && St.Traits.applyProfile && m.profile) St.Traits.applyProfile(m, m.profile);
       else applyPotentialFallback(m);
@@ -731,8 +735,15 @@
     state.reports.unshift({ ts: Date.now(), title: "人生志向达成 · " + (m.name || "成员"), lines: lines });
     if (state.reports.length > 30) state.reports.length = 30;
   }
+  function _noteAwakened(state, list) {
+    let any = false;
+    for (const x of (list || [])) if (x && x._awakenedNow) { delete x._awakenedNow; any = true; }
+    if (!any) return;
+    const Mg = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Mastery : null;
+    if (Mg && Mg.refresh) { try { Mg.refresh(state); } catch (e) { /* ignore */ } }
+  }
   function refreshGoals(state, m, opts) {
-    if (!m || !Array.isArray(m.goals)) return [];
+    if (!m || !Array.isArray(m.goals)) { _noteAwakened(state, [m]); return []; }
     ensureStats(m);
     const newly = [];
     for (const g of m.goals) {
@@ -744,6 +755,7 @@
       if (!(opts && opts.silent)) reportGoals(state, m, newly);
       checkMilestones(state, m);
     }
+    _noteAwakened(state, [m]);
     return newly;
   }
   function refreshAll(state, opts) {
@@ -890,6 +902,7 @@
       for (const m of all) { if (m && m.profile) St.Traits.applyProfile(m, m.profile); }
     }
     for (const m of all) if (m) recomputeGoalXp(m);
+    _noteAwakened(state, all);
   }
 
   // ============================================================

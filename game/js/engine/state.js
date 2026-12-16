@@ -185,7 +185,7 @@
       ],             // [{ts, title, lines:[str]}] 最多 30
       logistics: { compensation: 0 },  // 物流补偿百分比，由 logistics 岗累积，软顶见 Logistics.COMP_CAP
       sites: {},                       // 行星采集设施（EVE 式收菜）：bodyId → {nodeId, level, buffer}，见 engine/sites.js
-      mastery: { points: 0, earned: 0, spent: 0, nodes: {} }, // 精通点与全局强化（见 engine/mastery.js）
+      mastery: null,                   // 军团精通 v2 账本（见 engine/mastery.js；defaultState 末尾初始化）
       pendingEvents: [],               // 待决事件（含 options / chain）→ 玩家在「日报」页决策
       scheduledEvents: [],             // 预约事件：[{uid,eventId,memberId,dueAt}]，到点转 pendingEvents（废弃海盗补给站-2）
       debuffs: [],                     // 临时减益：[{kind,memberId,mult,until}]，惰性判活，见 settle.debuffMultOf
@@ -230,6 +230,24 @@
         st.ships.push(ship);
         m.shipUid = ship.id;
         m.pendingHull = false;   // 已领舰（makeMember 默认待配船，见其字段注释）
+      }
+    }
+
+    // 军团精通 v2：新档初始化空白账本（不使用旧版 points/earned/spent 结构；不触发旧档迁移）
+    {
+      const MEng = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Mastery : null;
+      if (MEng && MEng.blankShape) { st.mastery = MEng.blankShape(); MEng.ensure(st, now); }
+      else st.mastery = { version: 2, nodes: {}, sources: { achCount: 0, corePts: 0, permitLow: false, permitZero: false, factions: {}, awakened: false },
+        titles: { unlocked: {}, equipped: null }, reset: { week: 0, weekFreeUsed: false, firstFreeUsed: false, legacyFree: 0, paidCount: 0 },
+        firstOrders: {}, remainders: { recycle: {}, companion: {} }, extraSeq: 0, legacyMigrated: false, legacySummary: null,
+        noticeSeen: false, anomaly: "", cache: { earned: 0, spent: 0, available: 0, levels: {}, pathSpent: {} } };
+      // 三防上限快照（用于刷新时区分「精通改上限 → 不回血」与「技能涨上限 → 满血层跟随」）
+      for (const m of st.members) {
+        if (!m || !Data.Ships || !Data.Ships.maxHpOf) continue;
+        const cap = Data.Ships.maxHpOf(m, st);
+        const _cm0 = (MEng && MEng.combatDefenseMult) ? MEng.combatDefenseMult(st) : 1;
+        m.capSnap = { shield: cap.shield || 0, armor: cap.armor || 0, structure: cap.structure || 0,
+          cm: _cm0, full: { shield: cap.shield || 0, armor: cap.armor || 0, structure: cap.structure || 0 } };
       }
     }
 
@@ -441,9 +459,9 @@
   const TRAIT_DEFS=Object.values(defs).map(trait=>({id:trait.id,title:trait.name,trait}));
   const groups=group=>Object.values(defs).filter(t=>t.group===group).map(t=>t.id);
   const excludes=[["diligent","lazy"],["outlaw","careful"],["perfect","rough"],["lazy","perfect"],["diligent","rough"]];
-  function rollProfile(rng,legacy) {
+  function rollProfile(rng,legacy,forceRank) {
     const pick=list=>list[Math.floor(rng()*list.length)];
-    const r=rng(),rank=r<.5?0:r<.8?1:r<.95?2:r<.99?3:4;
+    const r=rng(),rank=(forceRank!=null)?Math.max(0,Math.min(4,forceRank|0)):(r<.5?0:r<.8?1:r<.95?2:r<.99?3:4);
     const former=defs[legacy], keep=former && careers[former.group];
     const role=keep?former.group:pick(Object.keys(careers));
     const main=keep?[legacy]:[],nature=legacy==="fast_learner"?[legacy]:[];
@@ -527,7 +545,7 @@
       return Data.Equipment.byId(id)?.combat;
     }).filter(Boolean):[];
     const armed=fit.some(c=>c.kind==="weapon")||m.shipId==="titan";
-    const free=Engine.Wage.isFreeAt(state.members.indexOf(m));
+    const free=Engine.Wage.isFreeAt(state.members.indexOf(m), state);
     return {live,assigned,free,combat,armed,production,station,arch,repair,gas,mine,
       work:!!ore||arch||production||station==="invent"||repair||station==="habitat"&&!!a.trainSkill,
       matches:{
@@ -564,7 +582,7 @@
     return parts;
   }
   const Traits={traitContext,traitDisplay,quality,careers,defs,combatKeys,rollProfile,applyProfile,migrateProfiles,commander,commandStats};
-  function makeMember(Data, rng, nodeId, usedNames, state, fixedShipId, usedLines) {
+  function makeMember(Data, rng, nodeId, usedNames, state, fixedShipId, usedLines, opts) {
     // 先随机性别（用户 12-01 拍板）：名字池（Data.Names 的 *F）与立绘（v1/reveal=女，v2/v4=男）都据此挑选。
     const gender = rng() < 0.5 ? "female" : "male";
     const pid = Data.Names.PERSONALITIES[Math.floor(rng() * Data.Names.PERSONALITIES.length)].id;
@@ -573,7 +591,7 @@
     const passion = rollPassion(rng);
     // 抽经历（RimWorld 式 出身+经历 双槽）
     const bs = {childhood:BACKSTORY_DEFS[Math.floor(rng()*BACKSTORY_DEFS.length)]};
-    const profile=rollProfile(rng);
+    const profile=rollProfile(rng, undefined, opts && opts.rank != null ? opts.rank : undefined);
     const relevant=careers[profile.role][1];
     if(!relevant.some(k=>passion[k]==="major")) passion[relevant[Math.floor(rng()*relevant.length)]]="major";
     if (bs.childhood && bs.childhood.forcePassion) passion[bs.childhood.forcePassion] = "major";

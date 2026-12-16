@@ -141,7 +141,11 @@
     const ImpM = (typeof window !== "undefined" && window.NSK && window.NSK.Engine && window.NSK.Engine.Implants) || null;
     if (ImpM) { const sp = ImpM.bonuses(state).archaeology.speed; if (sp > 0) period /= sp; }
     if (Logistics) period /= Math.max(ARCH_HOP_FLOOR, Logistics.jobEfficiency(state, nodeId));
-    return period / (1 + Data.Ships.hullBonus(state,"arch")) / (1+(m.mods?.arch||0)+(m.mods?.work||0));
+    period = period / (1 + Data.Ships.hullBonus(state,"arch")) / (1+(m.mods?.arch||0)+(m.mods?.work||0));
+    // 军团精通·快速解析：考古速度 +3%/级 ⇒ 周期 ÷(1+3%×级)
+    const Mg = _Mastery();
+    if (Mg && Mg.exploreSpeedMult) period /= Mg.exploreSpeedMult(state);
+    return period;
   }
 
   // 战斗经验对回 1 代：按「齐射」发（1 代每齐射普通武器 +2 / defense +1，combat.js 真值）。
@@ -452,7 +456,7 @@
   }
   // 词条技能经验倍率（O(1) 查预聚合 mods）；再叠人生目的全局乘区 goalXp（⑤）；
   // 末接增强剂神经训练催化器乘区（Engine.Booster.skillXpMultiplierFor，按本作技能键读取，combat 桶已广播到战斗子键）。
-  function xpMultOf(state, m, key) {
+  function xpMultOf(state, m, key, training) {
     const base = (m && m.mods && m.mods.xpMult && m.mods.xpMult[key]) || 1;
     const goal = (m && m.mods && m.mods.goalXp) || 1;
     const Bm = (state && window.NSK && window.NSK.Engine && window.NSK.Engine.Booster) ? window.NSK.Engine.Booster : null;
@@ -462,7 +466,10 @@
     const ArchM = (window.NSK && window.NSK.Engine && window.NSK.Engine.Archaeology) ? window.NSK.Engine.Archaeology : null;
     const fit = (ArchM && ArchM.fittedBonuses && m) ? ArchM.fittedBonuses(m, state) : null;
     const rigXp = fit ? (1 + Math.max(0, fit.skillXpBonus || 0)) : 1;
-    return base * goal * bXp * rigXp;
+    // 军团管理：经验集中同一入口（training 仅演训/演训舱为真，集中演训只在 true 时生效）
+    const Mg = _Mastery();
+    const mgXp = (Mg && Mg.xpMult) ? Mg.xpMult(state, key, !!training) : 1;
+    return base * goal * bXp * rigXp * mgXp;
   }
 
   // ============================================================
@@ -493,7 +500,7 @@
     const ME = E && E.ModuleEvolution;
     if (a.type === "train") {
       const sk = (a.trainSkill && m.skills && m.skills[a.trainSkill] !== undefined) ? a.trainSkill : "combatLaser";
-      const rate = XP_RATE.train * passionMult(m, sk) * xpMultOf(state, m, sk);
+      const rate = XP_RATE.train * passionMult(m, sk) * xpMultOf(state, m, sk, true);
       return rate > 0 ? { key: sk, rate: rate } : null;
     }
     if (a.type === "logistics") {
@@ -524,7 +531,7 @@
         const meXp = (ME && ME.xpMultOfMember) ? ME.xpMultOfMember(state, m, sk) : 1;
         const meHabXp = (ME && ME.habitatXpMult) ? ME.habitatXpMult(state) : 1;
         const boost = (BaseM && BaseM.boost) ? BaseM.boost(state, "habitat", a.slotId) : 1;
-        const rate = XP_RATE.train * passionMult(m, sk) * xpMultOf(state, m, sk) * comboXp * meXp * meHabXp
+        const rate = XP_RATE.train * passionMult(m, sk) * xpMultOf(state, m, sk, true) * comboXp * meXp * meHabXp
           * (1 + (m.mods?.train || 0) + (m.mods?.work || 0)) * (boost || 1);
         return rate > 0 ? { key: sk, rate: rate } : null;
       }
@@ -880,19 +887,33 @@
   function refreshHpCaps(state) {
     const Ships = Data && Data.Ships;
     if (!Ships || !Ships.maxHpOf || !Ships.maxHp) return;
+    const Mg = _Mastery();
+    const cm = (Mg && Mg.combatDefenseMult) ? Mg.combatDefenseMult(state) : 1;
     for (const m of (state.members || [])) {
       if (!m || m.destroyed || !m.hp) continue;
-      const cap = Ships.maxHpOf(m, state);   // 含 rig 谐振容量（1 代 priority50 乘区）
+      const cap = Ships.maxHpOf(m, state);   // 含 rig 谐振容量 + 军团精通防御矩阵
       // 潜能解锁带来的上限增量不算「免费回血」：满血层只补到扣除潜能增量后的目标
       const capped = (Npc && Npc.noFillCap) ? Npc.noFillCap(m, state, cap) : cap;
-      const base = Ships.maxHp(m.shipId, Ships.enhLevelOf ? Ships.enhLevelOf(state, m) : 0);   // 不含技能容量的旧上限 = 满血判据
+      const prev = m.capSnap;
+      const cmChanged = !!(prev && prev.cm != null && Math.abs((Number(prev.cm) || 1) - cm) > 1e-9);
+      const nextFull = {};
       for (const k of ["shield", "armor", "structure"]) {
         const c = cap[k] || 0;
-        const b = base[k] || 0;
-        if (!(c > 0)) continue;
-        if (m.hp[k] >= b - 1e-6) m.hp[k] = (capped && capped[k] > 0) ? capped[k] : c;   // 满血层 → 跟随新上限
-        else if (m.hp[k] > c) m.hp[k] = c;      // 技能被削/换小船 → 夹回上限
+        if (!(c > 0)) { nextFull[k] = 0; continue; }
+        const target = (capped && capped[k] > 0) ? capped[k] : c;
+        if (cmChanged) {
+          // 精通改变三防上限（升级/重置）：保留当前绝对耐久并夹到新上限，不免费回血；
+          //   满血基准留在新上限 ⇒ 后续 tick 也不会用旧「基础满血」判据把新增上限补满。
+          if (m.hp[k] > c) m.hp[k] = c;
+          nextFull[k] = target;
+          continue;
+        }
+        const thr = (prev && prev.full && prev.full[k] != null) ? Number(prev.full[k]) : target;
+        if (m.hp[k] >= thr - 1e-6) m.hp[k] = target;   // 满血层 → 跟随技能/舱段新上限
+        else if (m.hp[k] > c) m.hp[k] = c;               // 技能被削/换小船 → 夹回上限
+        nextFull[k] = target;
       }
+      m.capSnap = { shield: cap.shield || 0, armor: cap.armor || 0, structure: cap.structure || 0, cm: cm, full: nextFull };
     }
   }
 
@@ -964,7 +985,9 @@
     const titanCapMult = Tech && Tech.titanCapFuelMult ? Tech.titanCapFuelMult(state) : 1;
     const R = Eng && Eng.Repair;
     const save = (R && R.fuelSaveOf) ? R.fuelSaveOf(state) : 0;
-    return baseFuel * (1-(m?.mods?.archFuel||0)) * ARCH_FUEL_MULT * eff * capMult * titanCapMult * (1 - save);
+    const Mg = _Mastery();
+    const mgFuel = (Mg && Mg.supportCombatFuelMult) ? Mg.supportCombatFuelMult(state) : 1;
+    return baseFuel * (1-(m?.mods?.archFuel||0)) * ARCH_FUEL_MULT * eff * capMult * titanCapMult * (1 - save) * mgFuel;
   }
 
   function settle(state, now) {
@@ -984,10 +1007,6 @@
     // 欠薪惩罚：全产出 ×0.5（采矿/采气/战斗星币/考古星币图纸功勋/货柜掉落）。
     //   物品掉率概率 ×0.5 单独在各掉率出口接（dropChanceMult），两者不重复。
     const wageOut = Wg ? Wg.outputMult(state) : 1;
-    // 精通点：本 tick 的工业批次发点（`M.award` 在下方批次结算后调用）
-    // ⚠️ 2026-11-01：原本这里还算过一个 masteryYield（combat 节点 +8% 赏金/级），
-    //    但从未被使用 → 已删。该节点目前**未接线**，属待决策项，不是已完成功能。
-    const M = _Mastery();
     // 植入体（账号级被动）：本 tick 的掉落与里程碑都走它
     const ImplantsRef = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Implants : null;
     // 脑突触加速（2026-11-30 广告系统）：本 tick 的全局乘区（采矿/采气/战斗技能经验）。
@@ -1044,8 +1063,12 @@
         if (dsRun) {
           const FnKill = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Faction : null;
           const dr = DS.advance(state, nid, dt, state.combatFocus === nid);
-          // 2026-12-01：副本肃清 LP → 功勋（1 代 currency:lp 原样），不再折星币
-          if (dr.rep) state.res.lp = (state.res.lp || 0) + dr.rep;
+          // 2026-12-01：副本肃清 LP → 功勋（1 代 currency:lp 原样），不再折星币；精通·功勋授予 +3%/级
+          if (dr.rep) {
+            const _MgL = _Mastery();
+            const _lm = (_MgL && _MgL.tradeLpMult) ? _MgL.tradeLpMult(state) : 1;
+            state.res.lp = (state.res.lp || 0) + dr.rep * _lm;
+          }
           writeAmmoUsage(state, dr.ammoUsed, dr.ammoTier2);
           if (dr.drops) for (const k in dr.drops) if (dr.drops[k] > 0) state.res[k] = (state.res[k] || 0) + dr.drops[k] * wageOut;
           let dsLayers = null;
@@ -1101,9 +1124,17 @@
           const permit = window.NSK && window.NSK.Engine && window.NSK.Engine.DeepSpacePermit;
           if (permit) permit.recordWaves(state, nid, r.band, r.waves);
         }
-        if (r.credits) state.res.credits += r.credits * wageOut;
-        // 2026-12-01：据点肃清 LP → 功勋（与星币分开两本账，1 代 currency:lp）
-        if (r.rep) state.res.lp = (state.res.lp || 0) + r.rep * wageOut;
+        if (r.credits) {
+          const _MgC = _Mastery();
+          const _bm = (_MgC && _MgC.tradeBountyMult) ? _MgC.tradeBountyMult(state) : 1;   // 赏金仅剿匪星币
+          state.res.credits += r.credits * wageOut * _bm;
+        }
+        // 2026-12-01：据点肃清 LP → 功勋（与星币分开两本账，1 代 currency:lp）；精通·功勋授予 +3%/级
+        if (r.rep) {
+          const _MgL2 = _Mastery();
+          const _lm2 = (_MgL2 && _MgL2.tradeLpMult) ? _MgL2.tradeLpMult(state) : 1;
+          state.res.lp = (state.res.lp || 0) + r.rep * wageOut * _lm2;
+        }
         // ★ 2026-12-01 击坠声望：打谁掉谁的声望、对面涨（矩阵在 Engine.Faction.KILL_MATRIX）。
         //   走 r.repPoints（Combat.advance 按 acc.kills × band 舰级分值算出，在线离线同口径）。
         const Fn0 = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Faction : null;
@@ -1393,9 +1424,17 @@
         //   每成员每 tick 一次、成员数十级 ⇒ O(成员²) 常数级，§14.5「与离线时长无关」不破。
         const auraB = (Data && Data.Ships && Data.Ships.starMiningAuraOf) ? Data.Ships.starMiningAuraOf(state, a.nodeId, mineKey) : null;
         const auraMult = 1 + ((auraB && auraB.bonus) || 0);
-        const y = BASE_MINE * (1+Data.Ships.hullBonus(state,isGas?"gas":"mine")) * skillBonusOf(state, m, mineKey) * abv * dt * ym * effLogi * fitEff * shipEff * bSpeed * (1 + bDouble + impDouble) * impCollect * techMining * moonMiningMult * adMult * debuffMult * auraMult * wageOut;
+        // 军团精通·资源开采：普通矿/气 +3%/级、勘测 +1%/级；月矿只吃深层开采 +4%/级；满级矿/气再乘富矿共鸣 1.10
+        const MgMine = _Mastery();
+        const mgKind = isMoonOre ? "moon" : (isGas ? "gas" : "ore");
+        const mgYield = (MgMine && MgMine.miningYieldMult) ? MgMine.miningYieldMult(state, mgKind) : 1;
+        const y = BASE_MINE * (1+Data.Ships.hullBonus(state,isGas?"gas":"mine")) * skillBonusOf(state, m, mineKey) * abv * dt * ym * effLogi * fitEff * shipEff * bSpeed * (1 + bDouble + impDouble) * impCollect * techMining * moonMiningMult * adMult * debuffMult * auraMult * wageOut * mgYield;
         state.res[ore] = (state.res[ore] || 0) + y;
         achievements?.mine(state,ore,y,isGas);
+        // 军团精通·伴生矿脉：普通矿石（非气/非月矿）最终主矿 8% 额外同阶映射矿（不扣主产、不递归、无经验/进度）
+        if (isAsteroidOre && MgMine && MgMine.companionActive && MgMine.companionActive(state)) {
+          MgMine.companionAdd(state, ore, y);
+        }
         if (y > 0) {
           const Tm = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Tutorial : null;
           if (Tm) {
@@ -1540,7 +1579,9 @@
                 let cosmicId = null;
                 if (ImplantsRef && ImplantsRef.missingOfSource && ImplantsRef.missingOfSource(state, "archaeology").length > 0) {
                   state.archImpCounter = (state.archImpCounter || 0) + 1;
-                  cosmicId = ImplantsRef.rollDrop(state, "archaeology", ImplantsRef.DROP_ARCH_PER_SUCCESS,
+                  const _MgCos = _Mastery();
+                  const _cosChance = ImplantsRef.DROP_ARCH_PER_SUCCESS * ((_MgCos && _MgCos.cosmicMult) ? _MgCos.cosmicMult(state) : 1);
+                  cosmicId = ImplantsRef.rollDrop(state, "archaeology", _cosChance,
                     deriveRng(state, 0x4152, state.archImpCounter));
                 }
                 // 人生志向归属（2026-12-15）：本次成功次数 / Band≥3 / 奇珍发现归本人
@@ -1588,7 +1629,7 @@
         // 门禁用「键真实存在于 m.skills（12 项）」而非 XP_RATE —— 采矿/采气经验已改查表，
         // 从 XP_RATE 移除后若仍用 XP_RATE 当门禁，演训舱选采矿/采气训练会静默落空（2026-11-03 回归）。
         const sk = (a.trainSkill && m.skills && m.skills[a.trainSkill] !== undefined) ? a.trainSkill : "combatLaser";
-        m.skills[sk] = (m.skills[sk] || 0) + XP_RATE.train * dt * passionMult(m, sk) * xpMultOf(state, m, sk);
+        m.skills[sk] = (m.skills[sk] || 0) + XP_RATE.train * dt * passionMult(m, sk) * xpMultOf(state, m, sk, true);
       } else if (a.type === "logistics") {
         // 物流岗：原地累积物流补偿（见 Logistics.accumulate），并训练「驾驶」技能——
         // 1 代 piloting 既降战斗受伤（闪避 +1/级）又统管物流效率，故双路涨经验（战斗块 + 本岗）。
@@ -1618,7 +1659,7 @@
           const meXp = (EX && EX.xpMultOfMember) ? EX.xpMultOfMember(state, m, sk) : 1;
           // 2026-12-14 v6：演训舱通用效果 —— 演训经验 +20%（与研习型 +15% 相乘）
           const meHabXp = (EX && EX.habitatXpMult) ? EX.habitatXpMult(state) : 1;
-          m.skills[sk] = (m.skills[sk] || 0) + XP_RATE.train * dt * passionMult(m, sk) * xpMultOf(state, m, sk) * comboXp * meXp * meHabXp * (1+(m.mods?.train||0)+(m.mods?.work||0)) * (globalThis.window?.NSK?.Engine?.Base?.boost?.(state,"habitat",a.slotId)||1);
+          m.skills[sk] = (m.skills[sk] || 0) + XP_RATE.train * dt * passionMult(m, sk) * xpMultOf(state, m, sk, true) * comboXp * meXp * meHabXp * (1+(m.mods?.train||0)+(m.mods?.work||0)) * (globalThis.window?.NSK?.Engine?.Base?.boost?.(state,"habitat",a.slotId)||1);
         }
       }
 
@@ -1674,8 +1715,7 @@
     const batchLog = Production.processWithFuel(state, now, dt, stationWork?.add);
     stationWork?.commit();
     produced.push(...batchLog);
-    // 精通点：完成 1 批工业/总装 +1（离散发点，非 tick；MAN 批次数已由 MAX_BATCHES 限流）
-    if (batchLog.length && M && M.award) M.award(state, batchLog.length, "industry");
+    // 精通点不再按工业批次发放（旧版 M.award 已移除；来源仅成就/核心/许可/崇拜/觉醒）
     // ★ 2026-11-30 一体化造船协议：工业批次结算后再推进一步作业（缺件制造→齐了总装）。
     //   放 processAll 之后，本 tick 到账的部件下一 tick 立即被重算为已齐，不会多吃一轮。
     const RP = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.ResearchProtocols : null;

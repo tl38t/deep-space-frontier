@@ -583,7 +583,8 @@
         ? (state.factions.find(x => x.id === (evInst && evInst.factionId))
             || state.factions[Math.floor(Math.random() * state.factions.length) % state.factions.length])
         : state.factions.find(x => x.id === payload.repFaction);
-      if (f) f.rep = (Number(f.rep) || 0) + payload.repAmount;
+      if (f) { f.rep = (Number(f.rep) || 0) + payload.repAmount;
+        const _MgR = _Mastery(); if (_MgR && _MgR.refresh) { try { _MgR.refresh(state); } catch (e) {} } }
     }
     // 「随机高级矿石 ×N」：二~四阶矿石等概率抽一种（bo/mx/no/zr/px）。
     if (payload.randomAdvancedOre) {
@@ -732,10 +733,6 @@
     // 方案 A：一笔到底——标题是事件名（payload.title 已含），正文首行记你的选择，后面是结果。
     if (opt.label) lines = ["你的选择：" + interpolate(opt.label, state, member, evInst)].concat(lines);
     pushReport(state, title, lines, { factionId: evInst && evInst.factionId, factionName: evInst && evInst.factionName, memberId: member && member.id });
-
-    // 精通点：完成一次事件决策 +1（离散发点，非 tick）
-    const M = _Mastery();
-    if (M && M.award) M.award(state, 1, "event");
 
     const delayed = !!(ev.kind === "chain" && ev.chain && ev.chain.delaySec);
     const next = (!delayed && ev.kind === "chain" && ev.chain && success) ? (ev.chain.next || null) : null;

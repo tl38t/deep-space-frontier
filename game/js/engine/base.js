@@ -94,7 +94,9 @@
     if (!state || !state.base) return state;
     const base = state.base;
     // 向后兼容：旧档缺精通点 / 待决事件 / 成员里程碑（MVP 周六新增）
-    if (!state.mastery || typeof state.mastery !== "object") state.mastery = { points: 0, earned: 0, spent: 0, nodes: {} };
+    const _M = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Mastery : null;
+    if (_M && _M.ensure) _M.ensure(state, Date.now());
+    else if (!state.mastery || typeof state.mastery !== "object") state.mastery = { points: 0, earned: 0, spent: 0, nodes: {} };
     if (!Array.isArray(state.pendingEvents)) state.pendingEvents = [];
     // 行星采集设施（EVE 式收菜，2026-10-27 方案 B）
     if (!state.sites || typeof state.sites !== "object") state.sites = {};
@@ -600,9 +602,12 @@
       const m = state.base.modules.owned.find(x => x.id === e.moduleId);
       if (m && m.type === "energy") generators += Ships.energyOutputOf(m) / 10;
     }
-    const hourly = (core + generators) * (1-Ships.hullBonus(state,"fuel"));
+    let hourly = (core + generators) * (1-Ships.hullBonus(state,"fuel"));
     const fuel = Math.max(0, Number(state.base.fuel) || 0);
-    return { core, generators, hourly, hours: fuel / hourly, speed: fuel > 0 ? 1 : 0.3 };
+    const M = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Mastery : null;
+    if (M && M.supportBaseFuelMult) hourly *= M.supportBaseFuelMult(state);
+    const drySpeed = (M && M.supportEmergency && M.supportEmergency(state)) ? 0.5 : 0.3;
+    return { core, generators, hourly, hours: hourly > 0 ? fuel / hourly : Infinity, drySpeed, speed: fuel > 0 ? 1 : drySpeed };
   }
   function powerReport(state) {
     const produced = energyBudget(state);
@@ -656,6 +661,8 @@
     if (!cost) return { ok: false, err: "本体已至终级" };
     if (!payBaseCost(state, cost)) return { ok: false, err: "资源不足" };
     state.base.bodyLevel = lv + 1;
+    const _MgU = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Mastery : null;
+    if (_MgU && _MgU.refresh) { try { _MgU.refresh(state); } catch (e) {} }
     return { ok: true, level: state.base.bodyLevel, plan: Ships.bodyLevelPlan(state.base.bodyLevel) };
   }
 

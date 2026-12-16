@@ -86,6 +86,8 @@
       f.rep = factionRep(f) + p * row[fid];
       out[fid] = p * row[fid];
     }
+    const Mg = masteryApi();
+    if (Mg && Mg.refresh) { try { Mg.refresh(state); } catch (e) { /* ignore */ } }
     return out;
   }
 
@@ -507,26 +509,57 @@
       lostProgress: lostProgress, cooldownMs: missionCdMs(state) };
   }
 
+  function masteryApi() {
+    if (typeof window !== "undefined" && window.NSK && window.NSK.Engine && window.NSK.Engine.Mastery) return window.NSK.Engine.Mastery;
+    if (typeof module !== "undefined" && module.exports && typeof require === "function") {
+      try { return require("./mastery.js"); } catch (e) { return null; }
+    }
+    return null;
+  }
   function commanderMods(state) {return globalThis.window?.NSK?.Engine?.State?.Traits?.commander(state)?.mods || {};}
-  function quoteReward(state,quest,repMult,creditMult) {
+  // firstRepMult：贸易·长期合作首单（激活时 1.5，否则 1）；精通普通同类加成先并入自身乘区，
+  //   再与人物亲和/外交科技/长期合作等既有独立乘区相乘。
+  function quoteReward(state,quest,repMult,creditMult,firstRepMult) {
     const mods=commanderMods(state);
     // 外交线（2026-12-04）：声望 / 星币两条真实乘区，和成员亲和（repMult/creditMult）连乘。
     //   两个访问器缺省 1，旧调用点行为不变。
     const Th = techApi();
     const dipRep = (Th && Th.dipRepMult) ? Th.dipRepMult(state) : 1;
     const dipCred = (Th && Th.dipCreditMult) ? Th.dipCreditMult(state) : 1;
-    const rep = Math.max(1, Math.round(quest.reward.rep * (repMult+(mods.rep||0)) * dipRep));
-    const credits = Math.max(0, Math.round(quest.reward.credits * (creditMult+(mods.credits||0)+(globalThis.window?.NSK?.Data?.Ships?.hullBonus?.(state,"questCredits") || 0)) * dipCred));
+    const Mg = masteryApi();
+    const mgRep = (Mg && Mg.tradeRepMult) ? Mg.tradeRepMult(state) : 1;
+    const mgCred = (Mg && Mg.tradeCreditMult) ? Mg.tradeCreditMult(state) : 1;
+    const fm = (firstRepMult > 0) ? firstRepMult : 1;
+    const rawRep = quest.reward.rep * (repMult+(mods.rep||0)) * dipRep * mgRep * fm;
+    // 连乘可能把 172.5 算成 172.49999999999997，仅补偿浮点舍入误差。
+    const rep = Math.max(1, Math.round(rawRep + Number.EPSILON * rawRep));
+    const credits = Math.max(0, Math.round(quest.reward.credits * (creditMult+(mods.credits||0)+(globalThis.window?.NSK?.Data?.Ships?.hullBonus?.(state,"questCredits") || 0)) * dipCred * mgCred));
     const lp = Math.round(rep * (globalThis.window?.NSK?.Data?.Ships?.hullBonus?.(state,"questLp") || 0));
     return {rep,credits,lp};
   }
   function previewReward(state,factionId,q,m) {
     if(!m && q.mode!=="dispatch") m=bestAffinityMember(state,factionId);
     const a=m?.factionAffinity===factionId?m.affinity:null;
-    return quoteReward(state,q,a?.repMult||1,a?.creditMult||1);
+    const Mg = masteryApi();
+    let firstMul = 1;
+    if (Mg && Mg.tradePartnerMult) {
+      const pm = Mg.tradePartnerMult(state);
+      if (pm > 1) {
+        const pending = Mg.isFirstOrderPending ? Mg.isFirstOrderPending(state, factionId, Date.now()) : true;
+        if (pending) firstMul = pm;
+      }
+    }
+    return quoteReward(state,q,a?.repMult||1,a?.creditMult||1,firstMul);
   }
   function grantAndRefresh(state,f,quest,repMult,creditMult) {
-    const {rep,credits,lp}=quoteReward(state,quest,repMult,creditMult);
+    const Mg = masteryApi();
+    let firstMul = 1;
+    if (Mg && Mg.claimFirstOrder) {
+      // 无论长期合作是否激活都记录当日该势力首单；失败不调用本函数故不消耗
+      const cl = Mg.claimFirstOrder(state, f.id, Date.now());
+      if (cl && cl.bonus && Mg.tradePartnerMult) firstMul = Mg.tradePartnerMult(state);
+    }
+    const {rep,credits,lp}=quoteReward(state,quest,repMult,creditMult,firstMul);
     if(lp) state.res.lp=(state.res.lp||0)+lp;
     f.rep = factionRep(f) + rep;
     state.res.credits += credits;
@@ -534,9 +567,8 @@
     const Tm = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Tutorial : null;
     if (Tm) Tm.record(state, "diplomacyMission", 1);
     f.quests = f.quests.filter(x => x.id !== quest.id);
-    // 精通点：完成一次势力任务 +2（离散发点，非 tick）
-    const M = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Mastery : null;
-    if (M && M.award) M.award(state, 2, "quest");
+    // 势力声望变化后刷新精通来源（首次崇拜等），不再发旧精通点
+    if (Mg && Mg.refresh) { try { Mg.refresh(state); } catch (e) { /* ignore */ } }
     // 人生志向（2026-12-15）：「指挥期间完成势力委托」归属驻守指挥塔者
     const NpcQ = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Npc : null;
     const TraitsQ = globalThis.window?.NSK?.Engine?.State?.Traits;

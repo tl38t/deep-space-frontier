@@ -89,14 +89,16 @@
     return t ? THRESHOLD[t.key] : 0;
   }
 
-  // 进度：当前档距下一档还差多少（满档返回 null）。
-  //   正向按「本档下界 → 下档下界」线性；中立跨零点，下界取 −200（警戒线）。
+  // 负档的配置值是该档上界。向上跨档时要比上一档上界多 1 点。
+  function entryRep(sign) {
+    return sign <= 0 && sign > -3 ? thresholdOf(sign - 1) + 1 : thresholdOf(sign);
+  }
   function progressOf(rep) {
     const r = Number(rep) || 0;
     const s = signOf(r);
     if (s >= 4) return null;
-    const cur = s === 0 ? THRESHOLD.wary : thresholdOf(s);
-    const next = thresholdOf(s + 1);
+    const cur = entryRep(s);
+    const next = entryRep(s + 1);
     const span = next - cur;
     const done = r - cur;
     return { sign: s, cur: cur, next: next, span: span, done: done, remain: Math.max(0, next - r), ratio: span > 0 ? Math.max(0, Math.min(1, done / span)) : 0 };
@@ -128,7 +130,7 @@
   return {
     TIERS, THRESHOLD, MISSION_REP, TIER_WEIGHTS, TIER_ORDER, MISSION_CD_MS,
     BOARD_CAP_BASE, BOARD_CAP_MAX, QUEST_REFRESH_DAILY,
-    signOf, tierOf, tierByKey, tierName, thresholdOf, progressOf,
+    signOf, tierOf, tierByKey, tierName, thresholdOf, entryRep, progressOf,
     rollTier, repOfTier, migrateRelation,
   };
 });

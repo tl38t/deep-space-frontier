@@ -154,6 +154,8 @@
     if (!p || p.step !== 5) return { ok: false, err: "许可审查费尚未开放" };
     if (credits < FEE) return { ok: false, err: "星币不足" };
     state.res.credits = credits - FEE; p.unlocked = true; p.step = 6; state._dirty = true;
+    { const _MgD = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Mastery : null;
+      if (_MgD && _MgD.refresh) { try { _MgD.refresh(state); } catch (e) {} } }
     if (!Array.isArray(state.reports)) state.reports = [];
     state.reports.unshift({ ts: Date.now(), title: "0.0 开拓许可已签发", lines: ["联邦拓殖公社已开放 0.0 星域航路。"] });
     if (state.reports.length > 30) state.reports.length = 30;

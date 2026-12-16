@@ -62,15 +62,24 @@
   function recruitSeqOf(state) {
     return ((state && state.members ? state.members.length : 0) + 1);
   }
+  function _Mastery() {
+    return (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Mastery : null;
+  }
   function priceOf(state, m) {
     const seq = recruitSeqOf(state);
     const free = seq <= RECRUIT_FREE_SLOTS;
-    const credits = free
+    const M = _Mastery();
+    const pm = (M && M.recruitPriceMult) ? M.recruitPriceMult(state) : 1;   // 军团管理·招募渠道（仅签约费；刷新不乘）
+    let credits = free
       ? 0
       : Math.round(RECRUIT_BASE_CREDITS * Math.pow(RECRUIT_GROWTH, seq - RECRUIT_FREE_SLOTS - 1));
-    const lp = seq < RECRUIT_LP_START_SEQ
+    let lp = seq < RECRUIT_LP_START_SEQ
       ? 0
       : Math.round(RECRUIT_LP_BASE * Math.pow(RECRUIT_LP_GROWTH, seq - RECRUIT_LP_START_SEQ));
+    if (pm !== 1) {
+      credits = credits > 0 ? Math.max(1, Math.round(credits * pm)) : 0;
+      lp = lp > 0 ? Math.max(1, Math.round(lp * pm)) : 0;
+    }
     return { credits: credits, lp: lp, seq: seq, free: free };
   }
 
@@ -140,11 +149,37 @@
   // 兼容旧调用点：单值签名默认走星币轨。
   function rerollCost(rerollCount) { return rerollCostCredits(rerollCount); }
 
+  // 军团管理·人才猎头：自然刷新追加 1 名候选（普通候选不减少）。品质 稀有85%/史诗13%/传奇2%
+  //   （rank 2/3/4）。仅由 refreshDue 调用；手动换批/首次生成/读档补候选不触发。
+  function generateHunterCandidate(state, Data) {
+    const St = _State();
+    if (!St || !St.makeMember) return null;
+    const used = (state.members || []).map(m => m.name);
+    const usedLines = [];
+    for (const m of state.members || []) if (m && m.lineId) usedLines.push(m.lineId);
+    if (state.recruit && Array.isArray(state.recruit.candidates)) {
+      for (const c of state.recruit.candidates) {
+        if (!c) continue;
+        if (c.name) used.push(c.name);
+        if (c.lineId) usedLines.push(c.lineId);
+      }
+    }
+    // 品质先摇（同一确定性序列，读档不重掷）
+    const qr = genRng(state)();
+    const rank = qr < 0.85 ? 2 : qr < 0.98 ? 3 : 4;
+    return St.makeMember(Data, genRng(state), state.base.nodeId, used, state, null, usedLines, { rank: rank });
+  }
+
   // 4 小时自然刷新：到期则重摇一批 + 清零两条轨道的次数 + 重排计时器。
   function refreshDue(state, Data, now) {
     const R = ensureRecruitState(state, Data, now);
     if (now >= R.nextFreeAt) {
       R.candidates = generateBatch(state, Data, BATCH);
+      const M = _Mastery();
+      if (M && M.hunterActive && M.hunterActive(state)) {
+        const extra = generateHunterCandidate(state, Data);
+        if (extra) R.candidates.push(extra);
+      }
       R.rerollCreditsCount = 0;
       R.rerollLpCount = 0;
       R.rerollCount = 0;
@@ -248,7 +283,7 @@
     REROLL_BASE_CREDITS, REROLL_BASE_LP, REROLL_GROWTH, REROLL_MAX_MULT,
     RECRUIT_BASE_CREDITS, RECRUIT_GROWTH, RECRUIT_FREE_SLOTS,
     RECRUIT_LP_BASE, RECRUIT_LP_GROWTH, RECRUIT_LP_START_SEQ,
-    ensureRecruitState, refreshDue, reroll, recruit, getState, generateBatch,
+    ensureRecruitState, refreshDue, reroll, recruit, getState, generateBatch, generateHunterCandidate,
     rerollCost, rerollCostCredits, rerollCostLp,
     recruitSeqOf, priceOf,
   };

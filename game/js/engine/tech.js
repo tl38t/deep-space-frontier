@@ -942,7 +942,9 @@
     const w = B.stationedOfType(state, "invent");
     const base = !w ? (B.UNMANNED_PENALTY || 1.4)
       : 1 / (1 + (B.memberSkillLv ? B.memberSkillLv(w, "research", state) : 1) * RESEARCH_SPEED_PER_LV);
-    return base * meFactor / (1+(w?.mods?.research||0)+(w?.mods?.work||0)) / (1+(globalThis.window?.NSK?.Data?.Ships?.hullBonus?.(state,"research") || 0)) / (B.boost?.(state,"invent")||1);
+    const Mgr = (E && E.Mastery) || null;
+    const mg = (Mgr && Mgr.researchSpeedMult) ? Mgr.researchSpeedMult(state) : 1;
+    return base * meFactor / (1+(w?.mods?.research||0)+(w?.mods?.work||0)) / (1+(globalThis.window?.NSK?.Data?.Ships?.hullBonus?.(state,"research") || 0)) / (B.boost?.(state,"invent")||1) / (mg > 0 ? mg : 1);
   }
 
   function start(state, id, now) {
@@ -971,12 +973,29 @@
       base: base,
       startedAt: t,
       endsAt: t + (needMs - usedMs),
+      speed: speed,
       hourCapSec: full / 2, appliedSec: 0,
     };
     return {
       ok: true, node: v.node, base: base, speedMult: speed, fullSec: full,
       endsAt: state.tech.active.endsAt, targetLevel: v.targetLevel, bankUsedMs: usedMs,
     };
+  }
+
+  // 军团精通确认/重置时：科研统筹速度变化只作用于剩余时间（保留已消耗工时/已完成比例）。
+  function rebaseResearchSpeed(state, now) {
+    const t0 = ensure(state);
+    const a = t0 && t0.active;
+    if (!a) return;
+    const nowMs = isFinite(now) ? now : Date.now();
+    const cur = researchSpeedMult(state);
+    const old = (Number(a.speed) > 0) ? Number(a.speed) : cur;
+    if (!(Math.abs(cur - old) > 1e-12)) { a.speed = cur; return; }
+    if (a.endsAt > nowMs) {
+      a.endsAt = nowMs + Math.max(0, a.endsAt - nowMs) * (cur / old);
+    }
+    a.speed = cur;
+    state._dirty = true;
   }
 
   // 科研工时入库（2026-11-30 广告系统）：1 代 `ResearchSystem.addResearchHours` 等价物。
@@ -1301,7 +1320,7 @@
   return {
     ensure, levelOf, isDone, squadCapacity, canStart, start, cancel, advance,
     titanResearchUnlocked, recordTitanAssembly, TITAN_RESEARCH_LOCK_TEXT, lineUnlockState,
-    progress, savedProgressOf, nodeView, list, reset, STATUS_CN, researchSpeedMult, secOf,
+    progress, savedProgressOf, nodeView, list, reset, STATUS_CN, researchSpeedMult, rebaseResearchSpeed, secOf,
     RESEARCH_SPEED_PER_LV,
     addResearchHours, hourBankOf, grantAchievementHours, reservedHoursSec, hourAllowance, applyHours,
     // 研究队列（2026-12-05）
