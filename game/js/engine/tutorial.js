@@ -35,6 +35,7 @@
     diplomacyRecruit: true, diplomacyMission: true, diplomacyFriendly: true, diplomacyBlueprint: true, logisticsRemote: true,
     advancedLab: true, boosterMade: true, boosterFullSlots: true, boosterRefinedMade: true, boosterLegendaryMade: true,
     combatDestroyer: true, combatDestroyerKit: true, combatCruiser: true, combatDeathspace: true,
+    shipEnhance: true, equipmentEnhance: true,
     archDestroyer: true, archDestroyerKit: true, archExplore: true, archSell: true, archBlueprint: true,
     industryDestroyer: true, industryDestroyerKit: true, industrialCommandCruiser: true, industrialAura: true,
   };

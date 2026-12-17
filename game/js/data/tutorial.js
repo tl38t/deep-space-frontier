@@ -86,7 +86,7 @@
           L("ai", "请您等待行星资源自动生产，"),
           L("task", "目标：布置采集基地 · 收取行星资源")
         ],
-        reward: { resources: { fe_alloy: 72, ni_alloy: 7, planet_lava: 9, planet_gas: 9 } },
+        reward: { resources: { fe_alloy: 82, ni_alloy: 13, planet_lava: 9, planet_gas: 9 } },
         steps: [
           { key: "base", label: "在行星上布置采集基地", max: 1 },
           { key: "collect", label: "手动收取行星资源", max: 1 }
@@ -121,7 +121,7 @@
         ]
       },
       {
-        id: "gas", title: "进阶探索：采气", icon: "☁", path: "星图 → 星系 → 气云 → 派遣",
+        id: "gas", title: "进阶探索：采气", icon: "☁", branchLabel: "探索", path: "星图 → 星系 → 气云 → 派遣",
         lines: [
           L("act", "[气云采集系统在星图上亮起。]"),
           L("ai", "燃料制造需要粗制富勒烯。请派遣一艘可采气的舰船前往气云，采集第一批气体。"),
@@ -131,7 +131,7 @@
         doneLines: [L("ai", "粗制富勒烯已经入库。现在可以为跃迁准备燃料。" )]
       },
       {
-        id: "fuel", title: "中级教程：探索·燃料准备", icon: "⛽", path: "舰基 → 制造车间 → 燃料",
+        id: "fuel", title: "进阶探索：燃料准备", icon: "⛽", branchLabel: "探索", path: "舰基 → 制造车间 → 燃料",
         lines: [
           L("act", "[星图在舰桥上展开，几条航线从母舰所在星系延伸出去。]"),
           L("ai", "指挥官，接下来我们开始中级探索训练。跃迁之前，先准备好燃料。"),
@@ -147,7 +147,7 @@
         ]
       },
       {
-        id: "warp", title: "中级教程：探索·星际跃迁", icon: "✦", path: "星图 → 相邻星系 → 跃迁",
+        id: "warp", title: "进阶探索：星际跃迁", icon: "✦", branchLabel: "探索", path: "星图 → 相邻星系 → 跃迁",
         lines: [
           L("act", "[星图上的数条航线逐渐亮起。]"),
           L("ai", "星图上与当前位置相连的节点代表可以直达的星系。未探明的星系也可以点开查看跃迁所需燃料；抵达之后，星系名称和详情才会解锁。"),
@@ -161,7 +161,7 @@
         ]
       },
       {
-        id: "logistics", title: "中级教程：探索·设置物流港", icon: "🚚", path: "舰基 → 舰队泊位 → 星际物流",
+        id: "logistics", title: "进阶探索：设置物流港", icon: "🚚", branchLabel: "探索", path: "舰基 → 舰队泊位 → 星际物流",
         lines: [
           L("act", "[舰基的物流网络界面亮起，远方的行星设施开始回传缓冲数据。]"),
           L("ai", "舰基不在行星所在星系时，您可以安排物流人员远程提取行星采集装置缓冲中的资源。"),
@@ -177,7 +177,7 @@
         ]
       },
       {
-        id: "survey", title: "中级教程：探索·星域勘察", icon: "⌖", path: "星图 → 高安 / 边境星系",
+        id: "survey", title: "进阶探索：星域勘察", icon: "⌖", branchLabel: "探索", path: "星图 → 高安 / 边境星系",
         lines: [
           L("act", "[星图上的高安与边境航区被分别标出。]"),
           L("ai", "星图中的安全等级代表不同的风险与资源环境。高安区域相对安全，边境区域的风险更高，也更接近危险航区。"),
@@ -196,7 +196,7 @@
         ]
       },
       {
-        id: "research", title: "中级教程：科技研究", icon: "⌬", path: "科技 → 科技树 → 研究队列",
+        id: "research", title: "科技研究", icon: "⌬", branchLabel: "科技", requires: [], path: "科技 → 科技树 → 研究队列",
         lines: [
           L("act", "[F.I.O.N.A调出一面布满节点与连线的科技树。]"),
           L("ai", "科技研究会为军团提供长期加成。每项科技都有前置要求、研究时间和星币费用；先选择一项前置已满足的科技。"),
@@ -211,7 +211,7 @@
         ]
       },
       {
-        id: "combatWeapon", title: "战斗入门·舰船武装", icon: "⚙", path: "舰基 → 制造车间 → 装备制造 / 舰队 → 装配",
+        id: "combatWeapon", title: "进阶战斗：舰船武装", icon: "⚙", branchLabel: "战斗", path: "舰基 → 制造车间 → 装备制造 / 舰队 → 装配",
         lines: [
           L("act", "[舰队名册中，一艘待命舰船的武器槽位亮起。]"),
           L("ai", "海盗作战前，舰船需要装配武器。请在舰基的「制造车间 → 装备制造」制作一件适合当前舰级的 T1 小型武器，再到「舰队」页为一艘已配属驾驶员的在役舰船装配，并放入高槽。"),
@@ -225,7 +225,7 @@
         ]
       },
       {
-        id: "combatDispatch", title: "战斗入门·首次出击", icon: "⚔", path: "星图 → 高安星系 → 海盗据点 → 派遣",
+        id: "combatDispatch", title: "进阶战斗：首次出击", icon: "⚔", branchLabel: "战斗", path: "星图 → 高安星系 → 海盗据点 → 派遣",
         lines: [
           L("act", "[星图上的海盗信号被标记，舰队进入待命状态。]"),
           L("ai", "星系中的海盗据点是常规战斗入口。第一次出击建议选择高安星系，并使用「普通」难度。"),
@@ -239,7 +239,7 @@
         ]
       },
       {
-        id: "combatWave", title: "战斗入门·击溃编队", icon: "✦", path: "星系 → 战斗观测",
+        id: "combatWave", title: "进阶战斗：击溃编队", icon: "✦", branchLabel: "战斗", path: "星系 → 战斗观测",
         lines: [
           L("act", "[敌方护盾、装甲与结构状态依次显示在战场上。]"),
           L("ai", "敌舰依次承受护盾、装甲和结构伤害。激光更擅长打击护盾，导弹针对装甲，射弹炮擅长拆解结构。"),
@@ -254,7 +254,7 @@
         ]
       },
       {
-        id: "advancedLab", title: "进阶制造·扩建反应实验室", icon: "⚗", path: "舰基 → 舱段建造 → 反应实验室",
+        id: "advancedLab", title: "进阶制造：建造反应实验室", icon: "⚗", branchLabel: "制造", path: "舰基 → 舱段建造 → 反应实验室",
         lines: [
           L("act", "[舰基施工图上，反应实验室的第二个舱段位置亮起。]"),
           L("ai", "舰基已有一座基础反应实验室。请在舱段建造中再制造一座新的「反应实验室」，建成后即可扩展增强剂生产能力，并开启后续制造方向。"),
@@ -265,6 +265,26 @@
           L("act", "[新的反应实验室通过验收，四条制造任务线已开放。]"),
           L("ai", "你可以先制造一瓶强化剂，也可以按兴趣打造战斗舰、考古舰或工业采矿舰。每条路线都有自己的后续任务。")
         ]
+      },
+      {
+        id: "shipEnhance", title: "进阶制造·船只强化", icon: "🛠", branchLabel: "船只强化", requires: ["advancedLab"], path: "舰基 → 舰船总装 → 强化舰船",
+        lines: [
+          L("act", "[总装船坞的强化工位接入舰船维护网络。]"),
+          L("ai", "对任意一艘已拥有的舰船完成一次强化，熟悉舰体升级流程。"),
+          L("task", "目标：完成一次舰船强化")
+        ],
+        steps: [{ key: "shipEnhance", label: "完成一次舰船强化", max: 1 }],
+        doneLines: [L("ai", "舰船强化完成，强化工位已纳入制造训练。")]
+      },
+      {
+        id: "equipmentEnhance", title: "进阶制造·装备强化", icon: "🔧", branchLabel: "装备强化", requires: ["advancedLab"], path: "舰基 → 装备制造 → 强化装备",
+        lines: [
+          L("act", "[装备工位的校准灯逐一亮起。]"),
+          L("ai", "对任意一件已拥有的装备完成一次强化，掌握装备升级流程。"),
+          L("task", "目标：完成一次装备强化")
+        ],
+        steps: [{ key: "equipmentEnhance", label: "完成一次装备强化", max: 1 }],
+        doneLines: [L("ai", "装备强化完成，后续装备研发方向已开放。")]
       },
       {
         id: "boosterManufacture", title: "进阶制造·生产强化剂", icon: "⚗", branchLabel: "强化剂", requires: ["advancedLab"], path: "舰基 → 反应实验室 → 增强剂制造",

@@ -8006,36 +8006,20 @@
     }
     else if (cmd === "evopt") {
       // 待决事件选项：uid + 选项下标
+      // 1D-D4/C1：唯一出口 settlePending —— 先摘卡+写凭据并落档，落档失败整笔回滚；
+      // 重复点击 / 旧弹窗携带的 uid 已结算时直接静默返回，绝不发第二份奖励。
       const N = (typeof window !== "undefined" && window.NSK.Narrative) || null;
-      const list = state.pendingEvents || [];
-      const p = list.find(x => x.uid === a);
-      if (!N || !p) return;
-      const ev = N.findById(p.eventId);
-      if (!ev) {
-        state.pendingEvents = list.filter(x => x.uid !== a);
-        if (Persistence) Persistence.save(state); else Core.save(state);
-        return;
-      }
+      if (!N || !N.settlePending) return;
       const idx = parseInt(b, 10);
-      const r = N.resolveOption(state, ev, idx, p.memberId, null, p);
+      const saveNow = (st) => {
+        try { return Persistence ? (Persistence.save(st) !== false) : (Core.save(st), true); }
+        catch (e) { return false; }
+      };
+      const r = N.settlePending(state, a, idx, saveNow, null);
       if (!r.ok) {
-        toast(r.err);
-        // 1B-D1/D3：死卡（全选项门槛不满足 / 执行人已离职）必须摘除并落档，否则永久占 5 个待决位。
-        if (r.deadlock) {
-          state.pendingEvents = list.filter(x => x.uid !== a);
-          try { if (Persistence) Persistence.save(state); else Core.save(state); } catch (e) {}
-        }
+        if (!r.duplicate) toast(r.err || "事件结算失败");
         return;
       }
-      state.pendingEvents = list.filter(x => x.uid !== a);
-      if (r.next) {
-        const nxt = N.findById(r.next);
-        if (nxt) Engine.Settle.enqueuePending(state, nxt, p.memberId, Date.now(), p);
-      }
-      // 事件结算立即落档（12-03）：选项会写入 debuff（如 smeltSpeed 停摆）与资源变动，
-      // 只靠自动存档的话，点完就关页面可能把这次结算整个丢掉（debuff 不落盘 = 停摆白给）。
-      // 存档失败不阻断 UI 反馈：结算已经在内存生效，下次自动存档会补上。
-      try { if (Persistence) Persistence.save(state); else Core.save(state); } catch (e) { /* 落档失败不影响本次结算 */ }
       toast((r.success === false ? "失败 · " : r.success === true ? "成功 · " : "") + r.title);
     }
 

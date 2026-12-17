@@ -1567,6 +1567,8 @@
             }
           }
           log.push({ memberId: m ? m.id : null, shipUid: shipInst.id, shipId: shipId, level: targetL, ok: true });
+          const TmEnh = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Tutorial : null;
+          if (TmEnh) TmEnh.record(state, "shipEnhance", 1);
         } else {
           log.push({ memberId: m ? m.id : null, shipUid: shipInst.id, shipId: shipId, level: curL, ok: false }); // 失败：等级不变、料已扣
         }
@@ -1697,6 +1699,8 @@
             if (w) Sx.grantBatchXp(state, w.member, w.skill, EE.successXp(it.itemId, curL) * (EM && EM.xpMultOfMember ? EM.xpMultOfMember(state, w.member, w.skill) : 1));
           }
           log.push({ memberId: m && m.id, uid: it.uid, itemId: it.itemId, level: curL + 1, ok: true });
+          const TmEqEnh = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Tutorial : null;
+          if (TmEqEnh) TmEqEnh.record(state, "equipmentEnhance", 1);
           globalThis.window?.NSK?.Engine?.Achievements?.mark(state,"D16");
         } else {
           log.push({ memberId: m && m.id, uid: it.uid, itemId: it.itemId, level: curL, ok: false });

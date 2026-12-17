@@ -155,7 +155,7 @@
         lines: [
           { who: "registrar", text: "登记完成。联邦拓殖公社已经记录了你的身份。" },
           { who: "registrar", text: "接下来能不能在边疆活下来，就看你自己的本事了。", choices: [
-            { label: "开始边疆生涯", effect: { delta: { credits: 300, fuel: 20 }, flag: "prologue_done" } }
+            { label: "开始边疆生涯", effect: { flag: "prologue_done" } }
           ] }
         ]
       },
