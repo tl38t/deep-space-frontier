@@ -66,6 +66,7 @@
   }
   let tab = "starmap";
   let factionSubtab = "factions";
+  let membersSubtab = "roster";
   let curSystem = null;      // 星系视图当前选中系统（独立 Tab）
   let baseFocus = "core";   // 舰基可视化当前选中的舱段
   let pendingHullId = null;  // 待装载母舰：在预览船体上点核心舱段才选中、需显式「装载母舰核心」确认
@@ -81,6 +82,10 @@
   let techQueueDrag = null;
   // 科技树原生横向滚动条拖动中也冻结整页重绘，避免每秒刷新时替换掉滚动区。
   let rtTreePointerId = null;
+  // 横向滚动条鼠标拖拽（2026-12-16）：.seg-tabs / 库存条 / 势力页签 / 商店分类等 overflow-x:auto
+  // 容器滚动条被隐藏，桌面端拖不动。非空期间 renderView 冻结，松手清空。
+  let hScrollDrag = null;
+  let hScrollSuppressAt = 0;
   // 舱段库触屏通道（2026-11-03）：先点库卡片选中，再点/拖到舱位放下。
   // 存的是 moduleId；null = 未选。渲染在 viewBase，点击在 baseinfo 分发前拦截。
   let baseStockPick = null;
@@ -88,7 +93,8 @@
   // 1Hz 重绘重设 innerHTML 会把玩家刚展开的面板关回去（与星图 scrollLeft 同一类坑）。
   // 用 data-fold 作键：重绘前 captureFolds() 抄状态，重绘后 restoreFolds() 复原。
   const foldOpen = Object.create(null);
-  let warehouseFilter = "all"; // 仓库页类别筛选（all/ore/gas/mineral/component/blueprint）
+  let warehouseFilter = "all"; // 仓库页顶层分段筛选（id 取 WH_CATS）
+  let warehouseSub = "";       // 仓库页三级小类筛选（subLabel；空=不筛选）
   let whShowEmpty = false;     // 仓库页是否显示空仓条目（默认只看有货的）
   // 星图平移/缩放状态（跨 1Hz 重渲染保持，避免每次重建丢视角）
   // 默认聚焦星图中部，避免整张图被缩成一团；仍可拖拽查看外围星域。
@@ -3057,7 +3063,9 @@
       + '<span class="members-kicker">CREW REGISTRY / 星疆人员档案</span>'
       + '<h2>成员档案 <span class="members-count">' + state.members.length + ' / 20 在册</span></h2>'
       + '<small>生物识别记录 · 服役状态 · 专业能力</small></div>'
-      + '<button class="sm members-recruit" data-act="recruit_hub">＋ 招募成员</button></div>';
+      + '<button class="sm members-recruit" data-act="recruit_hub">＋ 招募成员</button></div>'
+      + '<div class="seg-tabs" style="margin:10px 0"><button class="seg-tab' + (membersSubtab === "roster" ? " on" : "") + '" data-act="membersSub:roster">成员名册</button><button class="seg-tab' + (membersSubtab === "rental" ? " on" : "") + '" data-act="membersSub:rental">出租与借用</button></div>';
+    if (membersSubtab === "rental") return html + rentalPanelHtml();
     // 工资状态栏（2026-12-07）：日薪 10 万/人、24h 周期、前 3 名免费名额、全团一起发薪。
     if (Engine.Wage && state.members.length) {
       const ws = Engine.Wage.snapshot(state);
@@ -3153,6 +3161,17 @@
     }
     html += "</div>";
     return html;
+  }
+
+  function rentalPanelHtml() {
+    const R = Engine.Rental; R.ensure(state); R.expire(state, Date.now()); const r = state.rental;
+    const rented = state.rentedNpc && state.rentedNpc.expiresAt > Date.now() ? state.rentedNpc : null;
+    let h = '<section class="panel" style="padding:16px"><h3>出租与借用</h3><p class="dim">角色码有效 1 小时。每日前 3 次回执奖励 0.5 精通点，之后返还 10,000 星币。</p>';
+    h += '<div class="row" style="gap:8px;flex-wrap:wrap"><b>今日回执 ' + r.claims + ' / 3</b><button class="sm" data-act="rental:borrow">输入角色码借用</button><button class="sm" data-act="rental:redeem">输入回执码领奖</button></div>';
+    if (rented) h += '<div class="notice" style="margin-top:12px">当前借用：' + esc(rented.name) + ' · 剩余约 ' + Math.ceil((rented.expiresAt-Date.now())/60000) + ' 分钟</div>';
+    h += '<hr><h4>我的角色码</h4><div class="member-grid">';
+    for (const m of (state.members || [])) if (!m.destroyed) h += '<div class="row" style="justify-content:space-between;border-bottom:1px solid var(--line,#334);padding:8px 0"><span>' + esc(m.name) + ' · ' + esc((m.profile&&m.profile.role)||"成员") + '</span><button class="sm ghost" data-act="rental:issue:' + esc(m.id) + '">生成角色码</button></div>';
+    return h + '</div></section>';
   }
 
   // ---------- 据点派遣弹窗（点星图/星系里的 ⚔ 据点 → 选人 → 派）----------
@@ -5109,39 +5128,229 @@
   }
 
   // 仓库：物资库存总览。视觉语言对齐一代 cargo（分类色卡片 / 分段标签 / 顶层资源三卡）。
-  // 装备/脑插子区块随③接入后扩展。
-  // ⚠️ 这张表是仓库分段的**唯一登记处**：任何 Resources 里出现的 cat 都必须在此有条目，
-  // 否则整段在仓库里消失（2026-11-06 踩过：planet/ammo/tactic/booster 四类漏登记，
-  // 行星材料有库存却在仓库里找不到）。WH_ORDER 由它派生，不再另维护一份白名单。
-  // 顺序 = 页面分段顺序，按产出链：采 → 炼 → 行星 → 造 → 消耗 → 图纸。
+  // ⚠️ WH_CATS 是仓库顶层分段的**唯一登记处**；未登记的原始 cat 由 whCatOf 兜底进「其他」，
+  // 不会像 planet 那样整段消失（2026-11-06 踩过）。
+  // 2026-12-16（方案 C）：分类与排序全面对齐 1 代 computeCargoSortMeta 口径：
+  //   · 顶层顺序：矿石→矿物→行星产物→气体→月矿→特殊物资→消耗品→舰船装备→舰船组件→[2 代新增：宇宙奇珍/泰坦材料/图纸]→交易品；
+  //   · 弹药/增强剂/货柜/潜能芯片挂「消耗品」子类，战术材料挂「特殊物资」子类，暗质晶核归「特殊物资」；
+  //   · 战利品与考古文物合并为 1 代「交易品」单标签，统一一键回收；
+  //   · 组内排序：资源按档位（=采集等级）升序、装备按功能分组且组内等级降序、组件按 Lv1/15/35/55/80/90 分组；
+  //   · 二级小分类标题 + 三级筛选条（仅选中非「全部」页签时出现）。
   const WH_CATS = [
     { id: "all", name: "全部" },
     { id: "ore", name: "矿石" },
-    { id: "gas", name: "气体" },
-    { id: "mineral", name: "矿材" },
+    { id: "mineral", name: "矿物" },
     { id: "planet", name: "行星产物" },
+    { id: "gas", name: "气体" },
     { id: "moon_ore", name: "月矿" },
-    { id: "component", name: "部件" },
-    { id: "ammo", name: "弹药" },
-    { id: "tactic", name: "战术材料" },
-    { id: "booster", name: "增强剂" },
     { id: "special", name: "特殊物资" },
-    { id: "cosmic", name: "宇宙奇珍" },
     { id: "consumable", name: "消耗品" },
+    { id: "equip", name: "舰船装备" },
+    { id: "component", name: "舰船组件" },
+    { id: "cosmic", name: "宇宙奇珍" },
+    { id: "titan", name: "泰坦材料" },
     { id: "blueprint", name: "图纸" },
-    { id: "cargo", name: "货柜" },
-    { id: "loot", name: "战利品" },   // 货柜开出的具名战利品（state.cargoLoot），独立标签 + 一键回收
     { id: "trade", name: "交易品" },
     { id: "other", name: "其他" },
-    { id: "equip", name: "装备" },
   ];
   // 顶层资源在页首三卡展示，不重复进网格
   const WH_TOP = ["credits", "fuel", "lp"];
-  // 分段顺序从 WH_CATS 派生（剔除页首三卡与独立的装备段）
-  const WH_ORDER = WH_CATS.map(c => c.id)
-    .filter(id => id !== "all" && id !== "equip" && WH_TOP.indexOf(id) < 0);
+  // 分段顺序从 WH_CATS 派生
+  const WH_ORDER = WH_CATS.map(c => c.id).filter(id => id !== "all");
   // 分类标签查表（含 other 兜底）
   const WH_CAT_NAME = WH_CATS.reduce((a, c) => { a[c.id] = c.name; return a; }, {});
+  const WH_CAT_IDS = WH_CATS.reduce((a, c) => { a[c.id] = 1; return a; }, {});
+  // 详情卡徽标用原始 cat 名：1 代并入大标签后仍需显示子类自己的名字（弹药/战术材料/增强剂/货柜）
+  const WH_RAW_NAME = Object.assign({}, WH_CAT_NAME, {
+    ammo: "弹药", tactic: "战术材料", booster: "增强剂", cargo: "货柜",
+  });
+
+  // 原始 cat → 顶层分段：1 代把弹药/增强剂/货柜收进「消耗品」，战术材料收进「特殊物资」。
+  function whCatOf(key, meta) {
+    const raw = meta && meta.cat ? meta.cat : "other";
+    if (raw === "top" || raw === "equip") return null;          // 顶层走页首三卡；装备走 state.equipment
+    if (raw === "ammo" || raw === "booster" || raw === "cargo") return "consumable";
+    if (raw === "tactic") return "special";
+    if (key && key.indexOf("chip_") === 0) return "consumable";  // 1 代：潜能芯片族挂「消耗品 › 潜能芯片」
+    if (key === "morph_alloy") return "special";                 // 1 代：暗质晶核（莫尔石）归特殊物资
+    return WH_CAT_IDS[raw] ? raw : "other";
+  }
+
+  // 装备功能分组（1 代 getEquipmentFunctionGroup 同口径；2 代 bonus 键名补 *Percent/shieldRepair 变体）
+  const WH_EQUIP_GROUPS = ["武器", "维修", "采矿", "采气", "打捞", "考古", "改装件", "其他"];
+  const WH_EQUIP_RANK = WH_EQUIP_GROUPS.reduce((a, g, i) => { a[g] = i; return a; }, {});
+  function whEquipGroup(eq) {
+    if (!eq) return "其他";
+    if (eq.slot === "rig") return "改装件";
+    const c = eq.combat || {};
+    if (c.kind === "weapon") return "武器";
+    if (c.kind === "repair") return "维修";
+    const b = eq.bonuses || {};
+    if ("salvageEfficiency" in b) return "打捞";
+    if (eq.archaeology === true || "archaeologyScan" in b || "archaeologyStabilizer" in b
+      || "archaeologyDecoder" in b || "archaeologyCycleReduction" in b
+      || "archaeologyScanPercent" in b || "archaeologyCycleReductionPercent" in b
+      || "archaeologyInterferenceReduction" in b || "archaeologyNonFatalAvoid" in b
+      || "archaeologyCopyChance" in b) return "考古";
+    if ("miningEfficiency" in b || "miningLaserEfficiency" in b) return "采矿";
+    if ("gasEfficiency" in b || "gasLaserEfficiency" in b) return "采气";
+    if ("shieldCapacity" in b || "armorCapacity" in b || "structureCapacity" in b || "hullCapacity" in b
+      || "shieldCapacityPercent" in b || "armorCapacityPercent" in b || "structureCapacityPercent" in b
+      || "shieldRepair" in b || "armorRepair" in b) return "维修";
+    return "其他";
+  }
+
+  // 舰船组件等级档位（1 代 SHIP_COMPONENT_RECIPES.level：1/15/35/55/80/90，按舰级）
+  const WH_COMPONENT_LEVEL = { frigate: 1, destroyer: 15, cruiser: 35, battleship: 55, capital: 80, supercapital: 90 };
+  const WH_COMPONENT_CLASS = (function () {
+    const map = {};
+    const R = Data.Recipes;
+    if (R && R.COMPONENT && R.componentClassOf) {
+      R.COMPONENT.forEach(function (r) { if (r && r.out) map[r.out] = r.titan ? "titan" : R.componentClassOf(r); });
+    }
+    return map;
+  })();
+  // 资源注册序（同档位内稳定排序：1 代按采集等级唯一排序，2 代同 tier 用注册序保持 1 代同样的稳定顺序）
+  const WH_RES_INDEX = (function () {
+    const map = {};
+    const all = (Data.Resources && Data.Resources.ALL) || null;
+    if (all) Object.keys(all).forEach(function (k, i) { map[k] = i; });
+    return map;
+  })();
+  const WH_ROMAN = { I: 1, II: 2, III: 3, IV: 4, V: 5 };
+  function whRomanOf(s) { return WH_ROMAN[String(s || "").toUpperCase()] || 0; }
+
+  // 单个仓库条目的分层排序元数据（对应 1 代 computeCargoSortMeta 返回的 subRank/subLabel/primary/secondary）
+  function whSortMeta(it) {
+    const m = { subRank: 0, subLabel: null, primary: 0, secondary: "" };
+    const top = it.topCat, nm = it.name || "", key = it.key || "";
+    if (top === "ore" || top === "mineral" || top === "planet" || top === "gas" || top === "moon_ore") {
+      const tier = Number(it.tier) || 99;
+      m.primary = tier * 1000 + ((WH_RES_INDEX[key] || 0) % 1000);
+      return m;
+    }
+    if (top === "component") {
+      const cls = WH_COMPONENT_CLASS[key] || "frigate";
+      const lvl = WH_COMPONENT_LEVEL[cls] || 1;
+      m.subRank = lvl; m.subLabel = "Lv" + lvl + " 组件"; m.primary = lvl;
+      return m;
+    }
+    if (top === "equip") {
+      const grp = whEquipGroup(it.equip);
+      m.subRank = WH_EQUIP_RANK[grp] != null ? WH_EQUIP_RANK[grp] : 7;
+      m.subLabel = grp;
+      m.primary = -(it.equip && it.equip.level ? it.equip.level : 0);   // 组内等级降序（高等级在前）
+      return m;
+    }
+    if (top === "special") {
+      const AC = Data.ArchaeologyContent;
+      const art = (key.indexOf("art:") === 0 && AC && AC.artifactById) ? AC.artifactById(key.slice(4)) : null;
+      if (art && art.category === "calibration") {
+        m.subRank = 0; m.subLabel = "校准基体"; m.primary = whRomanOf(art.tier); m.secondary = nm;
+      } else if (/通行密钥|准入密钥/.test(nm)) {
+        m.subRank = 1; m.subLabel = "通行密钥"; m.secondary = nm;
+      } else if (key.indexOf("enc_") === 0 || /加密数据/.test(nm)) {
+        m.subRank = 2; m.subLabel = "势力密钥";
+        m.primary = /低/.test(nm) ? 0 : (/中/.test(nm) ? 1 : (/高/.test(nm) ? 2 : 0));
+        m.secondary = nm;
+      } else if (/协议/.test(nm)) {
+        m.subRank = 3; m.subLabel = "协议材料"; m.secondary = nm;
+      } else if (it.rawCat === "tactic" || key.indexOf("tactic:") === 0) {
+        m.subRank = 4; m.subLabel = "战术材料";
+        const tk = key.match(/tactic:t(\d+)/);
+        m.primary = tk ? Number(tk[1]) : 0; m.secondary = nm;
+      } else if (/核心/.test(nm)) {
+        m.subRank = 5; m.subLabel = "核心素材"; m.secondary = nm;
+      } else if (/生产许可/.test(nm)) {
+        m.subRank = 6; m.subLabel = "装备生产许可"; m.secondary = nm;
+      } else if (/神经植入体/.test(nm)) {
+        m.subRank = 7; m.subLabel = "神经植入体"; m.secondary = nm;
+      } else if (/数据/.test(nm)) {
+        m.subRank = 8; m.subLabel = "舰船数据"; m.secondary = nm;
+      } else {
+        m.subRank = 9; m.subLabel = "其他掉落"; m.secondary = nm;
+      }
+      return m;
+    }
+    if (top === "consumable") {
+      const raw = it.rawCat || "";
+      if (raw === "ammo" || key.indexOf("ammo_") === 0) {
+        m.subRank = 0; m.subLabel = "弹药"; m.secondary = nm;
+      } else if (/维修膏/.test(nm)) {
+        m.subRank = 11; m.subLabel = "维修耗材"; m.secondary = nm;
+      } else if (raw === "cargo" || key.indexOf("cargo_") === 0) {
+        const size = (nm.match(/(XL|S|M|L)\s*$/) || [, "M"])[1];
+        const order = { S: 0, M: 1, L: 2, XL: 3 };
+        m.subRank = 12; m.subLabel = "容器"; m.primary = order[size] != null ? order[size] : 1;
+      } else if (raw === "booster" || key.indexOf("booster:") === 0) {
+        m.subRank = 13; m.subLabel = "增强剂"; m.secondary = nm;
+      } else if (key.indexOf("probe:") === 0) {
+        m.subRank = 14; m.subLabel = "考古探针"; m.secondary = nm;
+      } else if (key.indexOf("chip_") === 0) {
+        m.subRank = 15; m.subLabel = "潜能芯片"; m.secondary = nm;
+      } else {
+        m.subRank = 99; m.subLabel = "其它"; m.secondary = nm;
+      }
+      return m;
+    }
+    return m;
+  }
+
+  function whSortCompare(a, b) {
+    const x = a._sort || (a._sort = whSortMeta(a));
+    const y = b._sort || (b._sort = whSortMeta(b));
+    if (x.subRank !== y.subRank) return x.subRank - y.subRank;
+    if (x.primary !== y.primary) return x.primary - y.primary;
+    if (x.secondary !== y.secondary) return x.secondary < y.secondary ? -1 : 1;
+    if (b.stock !== a.stock) return b.stock - a.stock;
+    return (a.name || "") < (b.name || "") ? -1 : 1;
+  }
+
+  function whCardHtml(e, cat) {
+    if (e.kind === "equip") {
+      const eq = e.equip;
+      const nm = eq ? eq.name : e.key;
+      const slotCN = eq ? ({ high: "高槽", mid: "中槽", low: "低槽", rig: "改装件" }[eq.slot] || eq.slot) : "";
+      const bonuses = eq ? Object.keys(eq.bonuses || {}).map(function (bk) { return Data.Equipment.BONUS_LABELS[bk] || bk; }).join("·") : "";
+      return '<div class="wh-item click" data-act="whinfo:equip:' + e.key + '" data-cat="' + cat + '" title="' + esc(nm + " · 持有 ×" + e.stock) + '">'
+        + '<div class="wh-top"><span class="wh-ic">🔧</span>'
+        + '<span class="wh-nm">' + esc(nm) + '</span></div>'
+        + '<div class="wh-q">×' + e.stock + ' <small>' + slotCN + (bonuses ? " · " + bonuses : "") + '</small></div></div>';
+    }
+    const m = e.meta;
+    const val = e.stock;
+    const empty = val <= 0;
+    const tier = m.tier ? '<span class="wh-tier t' + m.tier + '">T' + m.tier + "</span>" : "";
+    const tip = m.name + (m.tier ? " · T" + m.tier : "") + " · 持有 " + fmt(val);
+    return '<div class="wh-item click' + (empty ? " empty" : "") + '" data-act="whinfo:' + e.key + '" data-cat="' + cat + '" title="' + esc(tip) + '">'
+      + '<div class="wh-top"><span class="wh-ic">' + resIcon(e.key) + "</span>"
+      + '<span class="wh-nm">' + esc(m.name) + "</span>" + tier + "</div>"
+      + '<div class="wh-q">' + fmt(val) + "</div></div>";
+  }
+
+  // 排序后的条目 → 按 subLabel 分组输出（二级小分类标题 + 各自网格）；subLabel 为 null 时直接一个网格
+  function whGroupedHtml(list, cat, showEmpty) {
+    const visible = list.filter(function (e) { return e.stock > 0 || showEmpty; });
+    let html = "", curSub, gridOpen = false;
+    const closeGrid = function () { if (gridOpen) { html += "</div>"; gridOpen = false; } };
+    for (const e of visible) {
+      const sm = e._sort || (e._sort = whSortMeta(e));
+      const sub = sm.subLabel || null;
+      if (sub !== curSub) {
+        closeGrid();
+        curSub = sub;
+        if (sub) {
+          const cnt = visible.filter(function (x) { return (x._sort || whSortMeta(x)).subLabel === sub; }).length;
+          html += '<div class="wh-subhd"><span>' + esc(sub) + "</span><i>" + cnt + "</i></div>";
+        }
+        html += '<div class="wh-grid">';
+        gridOpen = true;
+      }
+      html += whCardHtml(e, cat);
+    }
+    closeGrid();
+    return html;
+  }
 
   // 考古池持有量（2026-11-27 S6）：文物/探针/凭证真值在 state.archaeology，
   // 不镜像进 state.res（避免双真值）；仓库用命名空间前缀键读取。
@@ -5174,51 +5383,107 @@
 
   function viewWarehouse() {
     const res = state.res || {};
-    const hudIdx = {};
-    Data.Resources.HUD_ORDER.forEach((k, i) => { hudIdx[k] = i; });
-
-    const KNOWN_CAT = WH_CAT_NAME;
-    const groups = {};
+    const stockOf = function (k) { return archStock(state, k) || (res[k] || 0); };
+    const catEntries = {};
     let totalKinds = 0, ownedKinds = 0;
     for (const k of Object.keys(res)) {
       const m = Data.Resources.meta(k);
       if (!m) continue;                       // 未注册键不进仓库，避免露出裸 id
-      const raw = m.cat || "other";
-      if (raw === "top" || raw === "equip") continue;  // 顶层走页首三卡；装备走 state.equipment
-      // 未登记分类并入「其他」而非丢弃：日后新增 cat 忘了上 WH_CATS 只会掉进兜底段，
-      // 绝不会像 planet 那样整段从仓库消失。
-      const cat = KNOWN_CAT[raw] ? raw : "other";
-      (groups[cat] = groups[cat] || []).push(k);
+      const cat = whCatOf(k, m);
+      if (!cat) continue;                     // 顶层走页首三卡；装备走 state.equipment
+      const stock = stockOf(k);
+      (catEntries[cat] = catEntries[cat] || []).push({
+        kind: "res", key: k, name: m.name, rawCat: m.cat || "other",
+        tier: m.tier || 0, stock: stock, meta: m, topCat: cat,
+      });
       totalKinds++;
-      if ((res[k] || 0) > 0) ownedKinds++;
+      if (stock > 0) ownedKinds++;
+    }
+    // 增强剂瓶身（booster:<id>）：不在 Resources.ALL 静态白名单里，新档 state.res 没有这些键；
+    // 这里按 BOOSTER_ITEMS 全量补登记（库存 0 也登记），与其他资源一致：
+    // 点开「消耗品」能看到「增强剂」二级分组及全部瓶身，开「显示空仓」也可见；已有库存的键不重复加。
+    if (typeof window !== "undefined" && window.BOOSTER_ITEMS) {
+      for (const bid of Object.keys(window.BOOSTER_ITEMS)) {
+        const bk = "booster:" + bid;
+        if (Object.prototype.hasOwnProperty.call(res, bk)) continue;
+        const bm = Data.Resources.meta(bk);
+        if (!bm) continue;
+        const bcat = whCatOf(bk, bm);
+        if (!bcat) continue;
+        (catEntries[bcat] = catEntries[bcat] || []).push({
+          kind: "res", key: bk, name: bm.name, rawCat: bm.cat || "other",
+          tier: bm.tier || 0, stock: 0, meta: bm, topCat: bcat,
+        });
+        totalKinds++;
+      }
     }
     // 考古池（S6）：文物/探针/凭证按 1 代口径并入仓库分段，数量读 state.archaeology。
     // 用命名空间前缀键避免与资源键冲突；meta() 动态返回显示名与分类。
-    const stockOf = (k) => archStock(state, k) || (res[k] || 0);
     const AC = Data.ArchaeologyContent;
     if (AC) {
-      const addArch = (key) => {
+      const addArch = function (key) {
         const m = Data.Resources.meta(key);
-        if (!m || m.cat === "top" || m.cat === "equip") return;
-        const raw = m.cat || "other";
-        const cat = KNOWN_CAT[raw] ? raw : "other";
-        (groups[cat] = groups[cat] || []).push(key);
+        if (!m) return;
+        const cat = whCatOf(key, m);
+        if (!cat) return;
+        (catEntries[cat] = catEntries[cat] || []).push({
+          kind: "res", key: key, name: m.name, rawCat: m.cat || "other",
+          tier: m.tier || 0, stock: stockOf(key), meta: m, topCat: cat,
+        });
       };
-      (AC.ARTIFACTS || []).forEach(a => addArch("art:" + a.id));
-      (AC.PROBES || []).forEach(p => addArch("probe:" + p.id));
-      Object.keys(AC.VOUCHERS || {}).forEach(id => addArch("voucher:" + id));
+      (AC.ARTIFACTS || []).forEach(function (a) { addArch("art:" + a.id); });
+      (AC.PROBES || []).forEach(function (p) { addArch("probe:" + p.id); });
+      Object.keys(AC.VOUCHERS || {}).forEach(function (id) { addArch("voucher:" + id); });
     }
-    // 类内：持有量降序，空仓尾随；同量按 HUD 顺序，保证排序稳定不跳动
-    for (const cat of Object.keys(groups)) {
-      groups[cat].sort((a, b) => stockOf(b) - stockOf(a) || (hudIdx[a] || 0) - (hudIdx[b] || 0));
+    // 装备库存（state.equipment 计数池）→ 独立分段「舰船装备」
+    const eqInv = Object.entries(state.equipment || {}).filter(function (kv) { return (kv[1] || 0) > 0; });
+    if (eqInv.length) {
+      catEntries.equip = eqInv.map(function (kv) {
+        const eq = Data.Equipment ? Data.Equipment.byId(kv[0]) : null;
+        return { kind: "equip", key: kv[0], name: eq ? eq.name : kv[0], rawCat: "equip", stock: kv[1], equip: eq, topCat: "equip" };
+      });
     }
-    // 装备库存（独立于资源，走 state.equipment；制造完成入库，成员装配时消耗）
-    const eqInv = Object.entries(state.equipment || {}).filter(([k, v]) => (v || 0) > 0);
+    // 战利品（state.cargoLoot）：与考古文物合并进「交易品」分段（1 代 getTradeGoodsDisplayState）
+    const Cg = Engine.Cargo;
+    const lootItems = [];
+    if (Array.isArray(state.cargoLoot)) {
+      for (const it of state.cargoLoot) {
+        if (!it || !(Number(it.value) > 0)) continue;
+        if (it.kind !== "isk" && it.kind !== "lp") continue;
+        lootItems.push(it);
+      }
+    }
+    const lootCount = lootItems.length;
+    // 类内排序：先按 whSortCompare 排好，并把 _sort 挂上供分组/子筛选复用
+    for (const cat of Object.keys(catEntries)) catEntries[cat].sort(whSortCompare);
+
+    // 交易品报价（1 代 renderTradeTab：预计回收 = 星币 + 功勋；报价与实际回收同口径）
+    const Arch = Engine.Archaeology;
+    const archArts = (state.archaeology && state.archaeology.artifacts) || {};
+    const vMult = function (effect) { return (Arch && Arch.voucherMult) ? Arch.voucherMult(state, effect) : 1; };
+    const tradeQuote = { credits: 0, lp: 0, stacks: lootCount, pieces: lootCount };
+    if (Cg && Cg.lootQuote) {
+      const q = Cg.lootQuote(state);
+      tradeQuote.credits += q.credits || 0; tradeQuote.lp += q.lp || 0;
+    }
+    if (AC) {
+      for (const a of (AC.ARTIFACTS || [])) {
+        if (a.category === "calibration") continue;
+        const n = archArts[a.id] || 0;
+        if (!(n > 0)) continue;
+        if (a.category === "lp") {
+          tradeQuote.lp += Math.round((a.lpValue || 0) * n * vMult("rep"));
+          tradeQuote.stacks++; tradeQuote.pieces += n;
+        } else if (a.category === "common_isk" || a.category === "unique") {
+          tradeQuote.credits += Math.round((a.iskValue || 0) * n * vMult("credits"));
+          tradeQuote.stacks++; tradeQuote.pieces += n;
+        }
+      }
+    }
 
     let html = '<div class="wh-head"><div><h2>仓库 · 物资库存</h2>'
       + '<div class="wh-desc">军团持有的全部物资；交付势力、排产、派遣产出实时同步。</div></div>'
       + '<div class="wh-head-r">'
-      + archRecycleBtn()
       + '<span class="wh-toggle' + (whShowEmpty ? " on" : "") + '" data-act="wh:toggle">显示空仓</span>'
       + '<div class="wh-tally"><b>' + ownedKinds + '</b><span>/ ' + totalKinds + ' 类在库</span></div>'
       + "</div></div>";
@@ -5234,96 +5499,114 @@
     }
     html += "</div>";
 
-    // 分段标签（带各类条目数）；tactic/booster/other 无存量时不占位，避免一排 0
-    // 战利品数量走 Cargo 真值（state.cargoLoot），不进 groups —— groups 只装 res/arch 资源
-    const lootCount = (Engine.Cargo && Engine.Cargo.lootCount) ? Engine.Cargo.lootCount(state) : 0;
-    const catCount = (id) => id === "all" ? totalKinds + eqInv.length + lootCount
-      : (id === "equip" ? eqInv.length : (id === "loot" ? lootCount : (groups[id] || []).length));
-    const WH_COND = { tactic: 1, booster: 1, special: 1, cosmic: 1, consumable: 1, trade: 1, other: 1, loot: 1 };
+    // 分段标签（带各类条目数）
+    const catCount = function (id) {
+      if (id === "all") return totalKinds + eqInv.length + lootCount;
+      if (id === "equip") return eqInv.length;
+      if (id === "trade") return ((catEntries.trade || []).length) + lootCount;
+      return (catEntries[id] || []).length;
+    };
     html += '<div class="seg-tabs">';
     for (const c of WH_CATS) {
       const n = catCount(c.id);
-      if (WH_COND[c.id] && n === 0 && !whShowEmpty) continue;
+      if (c.id === "other" && n === 0) continue;   // 兜底段无内容时不占位
       html += '<span class="seg-tab' + (warehouseFilter === c.id ? " on" : "") + '" data-act="wh:' + c.id + '">'
         + c.name + "<i>" + n + "</i></span>";
     }
     html += "</div>";
 
-    let shown = 0;
-    // 主动点了某个具体分类 = 明确想看这一类，此时忽略「显示空仓」开关
-    // （否则点开「行星产物」只会看到「暂无物资」，明明有 6 个条目）
+    // 三级小类筛选条（1 代 renderCargoSubtabs）：仅选中具体页签且存在小类时显示
     const forceShow = warehouseFilter !== "all";
+    let subFilters = [];
+    if (forceShow && warehouseFilter !== "trade") {
+      const list = (catEntries[warehouseFilter] || []).slice().sort(whSortCompare);
+      const map = new Map();
+      for (const e of list) {
+        // 已点开具体分类（forceShow）时正文会列出全部条目，小类筛选条也必须同步列出（含 0 库存子类）
+        if (!(e.stock > 0) && !whShowEmpty && !forceShow) continue;
+        const sm = e._sort || (e._sort = whSortMeta(e));
+        if (!sm.subLabel) continue;
+        const cur = map.get(sm.subLabel);
+        if (cur) cur.count++;
+        else map.set(sm.subLabel, { label: sm.subLabel, rank: sm.subRank, count: 1 });
+      }
+      subFilters = [...map.values()].sort(function (x, y) { return x.rank - y.rank; });
+    }
+    const activeSub = (warehouseSub && subFilters.some(function (s) { return s.label === warehouseSub; })) ? warehouseSub : "";
+    if (subFilters.length) {
+      html += '<div class="wh-subtabs">';
+      html += '<span class="wh-subtab' + (activeSub ? "" : " on") + '" data-act="whsub:">全部</span>';
+      for (const s of subFilters) {
+        html += '<span class="wh-subtab' + (activeSub === s.label ? " on" : "") + '" data-act="whsub:' + encodeURIComponent(s.label) + '">'
+          + esc(s.label) + "<i>" + s.count + "</i></span>";
+      }
+      html += "</div>";
+    }
+
+    let shown = 0;
     for (const cat of WH_ORDER) {
       if (warehouseFilter !== "all" && warehouseFilter !== cat) continue;
-      const keys = groups[cat]; if (!keys || !keys.length) continue;
-      const owned = keys.filter(k => stockOf(k) > 0).length;
-      if (!whShowEmpty && !forceShow && !owned) continue;
+      // ---- 交易品：1 代合并口径（货柜具名战利品 + 考古文物，统一一键回收）----
+      if (cat === "trade") {
+        const artEntries = catEntries.trade || [];
+        const artOwned = artEntries.filter(function (e) { return e.stock > 0; }).length;
+        if (!lootCount && !artEntries.length) {
+          if (warehouseFilter !== "trade") continue;
+        } else if (!forceShow && !whShowEmpty && !lootCount && !artOwned) {
+          continue;
+        }
+        shown++;
+        html += '<div class="wh-sec" data-cat="trade"><span class="nm">交易品</span>'
+          + '<span class="cnt">' + tradeQuote.pieces + ' 件在库</span><span class="ln"></span></div>';
+        html += '<div class="trade-toolbar">'
+          + '<button class="sm primary" data-act="tradeRecycleAll"' + (tradeQuote.stacks ? '' : ' disabled') + '>♻ 一键回收全部（' + tradeQuote.stacks + ' 件）</button>'
+          + '<div class="trade-quote">预计回收：💰 ' + fmt(tradeQuote.credits) + ' 星币 · 🎖 ' + fmt(tradeQuote.lp) + ' 功勋</div>'
+          + "</div>";
+        const visArt = artEntries.filter(function (e) { return e.stock > 0 || whShowEmpty || forceShow; });
+        if (visArt.length || lootCount) {
+          html += '<div class="wh-grid">';
+          for (const e of visArt) html += whCardHtml(e, "trade");
+          for (const it of lootItems) {
+            const isLp = it.kind === "lp";
+            const val = Math.max(0, Number(it.value) || 0);
+            const rate = isLp ? ("折算 " + fmt(val) + " 🎖/件")
+              : ("回收 " + fmt(Math.round(val / ((Cg && Cg.ISK_TO_CREDITS) || 46))) + " ⛁/件");
+            html += '<div class="wh-item" data-cat="trade">'
+              + '<div class="wh-top"><span class="wh-ic">' + (isLp ? "🎖" : "💰") + "</span>"
+              + '<span class="wh-nm">' + esc(it.name || (isLp ? "功勋战利品" : "星币战利品")) + "</span></div>"
+              + '<div class="wh-q">×1 <small>' + rate + "</small></div></div>";
+          }
+          html += "</div>";
+        } else if (warehouseFilter === "trade") {
+          html += '<div class="wh-note">暂无交易品。货柜开出的具名战利品、考古出产的星币/功勋文物会汇集于此，可一键回收。</div>';
+        }
+        continue;
+      }
+      const entries = catEntries[cat] || [];
+      // ---- 舰船装备：功能分组 + 组内等级降序 ----
+      if (cat === "equip") {
+        if (!forceShow && !whShowEmpty && !entries.length) continue;
+        let list = entries;
+        if (activeSub) list = list.filter(function (e) { return (e._sort || (e._sort = whSortMeta(e))).subLabel === activeSub; });
+        shown++;
+        const ownedEq = entries.filter(function (e) { return e.stock > 0; }).length;
+        html += '<div class="wh-sec" data-cat="equip"><span class="nm">舰船装备</span>'
+          + '<span class="cnt">' + ownedEq + " / " + entries.length + ' 种在库</span><span class="ln"></span></div>';
+        if (!list.length) html += '<div class="wh-note">暂无装备。前往「舰基」总装船坞制造。</div>';
+        else html += whGroupedHtml(list, "equip", whShowEmpty || forceShow);
+        continue;
+      }
+      if (!entries.length) continue;
+      const owned = entries.filter(function (e) { return e.stock > 0; }).length;
+      if (!forceShow && !whShowEmpty && !owned) continue;
+      let list = entries;
+      if (activeSub) list = list.filter(function (e) { return (e._sort || (e._sort = whSortMeta(e))).subLabel === activeSub; });
       shown++;
       const label = WH_CAT_NAME[cat] || cat;
       html += '<div class="wh-sec" data-cat="' + cat + '"><span class="nm">' + label + "</span>"
-        + '<span class="cnt">' + owned + " / " + keys.length + ' 种在库</span><span class="ln"></span></div>';
-      html += '<div class="wh-grid">';
-      for (const k of keys) {
-        const m = Data.Resources.meta(k);
-        const val = stockOf(k);
-        const empty = val <= 0;
-        if (empty && !whShowEmpty && !forceShow) continue;
-        const tier = m.tier ? '<span class="wh-tier t' + m.tier + '">T' + m.tier + "</span>" : "";
-        const tip = m.name + (m.tier ? " · T" + m.tier : "") + " · 持有 " + fmt(val);
-        html += '<div class="wh-item click' + (empty ? " empty" : "") + '" data-act="whinfo:' + k + '" data-cat="' + cat + '" title="' + esc(tip) + '">'
-          + '<div class="wh-top"><span class="wh-ic">' + resIcon(k) + "</span>"
-          + '<span class="wh-nm">' + esc(m.name) + "</span>" + tier + "</div>"
-          + '<div class="wh-q">' + fmt(val) + "</div></div>";
-      }
-      html += "</div>";
-      // ★ 2026-12-07：开箱入口照 1 代收回详情卡，列表页不再平铺「开 1 个 / 连开 N」。
-      //   点货柜卡片进详情卡开箱；具名战利品进「战利品」标签一键回收。
-    }
-    // 装备库存（state.equipment）：独立分类，不与资源同网格；仅在筛选「全部」或「装备」时显示
-    if (warehouseFilter === "all" || warehouseFilter === "equip") {
-      shown++;
-      html += '<div class="wh-sec" data-cat="equip"><span class="nm">装备</span>'
-        + '<span class="cnt">' + eqInv.length + ' 种在库</span><span class="ln"></span></div>';
-      html += '<div class="wh-grid">';
-      if (!eqInv.length) html += '<div class="wh-note">暂无装备。前往「舰基」总装船坞制造。</div>';
-      else for (const [k, v] of eqInv) {
-        const e = Data.Equipment ? Data.Equipment.byId(k) : null;
-        const nm = e ? e.name : k;
-        const slotCN = e ? ({ high: "高槽", mid: "中槽", low: "低槽", rig: "改装件" }[e.slot] || e.slot) : "";
-        const bonuses = e ? Object.keys(e.bonuses || {}).map(bk => (Data.Equipment.BONUS_LABELS[bk] || bk)).join("·") : "";
-        html += '<div class="wh-item click" data-act="whinfo:equip:' + k + '" title="' + esc(nm + " · 持有 ×" + v) + '">'
-          + '<div class="wh-top"><span class="wh-ic">🔧</span>'
-          + '<span class="wh-nm">' + esc(nm) + '</span></div>'
-          + '<div class="wh-q">×' + v + ' <small>' + slotCN + (bonuses ? " · " + bonuses : "") + '</small></div></div>';
-      }
-      html += '</div>';
-    }
-    // 战利品独立分段（照 1 代「交易品」子标签）：具名战利品来自货柜，顶部报价 + 一键回收。
-    // 只在「全部」或本标签显示；groups 不含战利品（真值在 state.cargoLoot）。
-    if (lootCount && (warehouseFilter === "all" || warehouseFilter === "loot")) {
-      shown++;
-      const Cg = Engine.Cargo;
-      const q = Cg.lootQuote ? Cg.lootQuote(state) : { count: lootCount, credits: 0, lp: 0 };
-      html += '<div class="wh-sec" data-cat="trade"><span class="nm">战利品</span>'
-        + '<span class="cnt">' + lootCount + ' 件在库</span><span class="ln"></span></div>';
-      html += '<div class="trade-toolbar">'
-        + '<button class="sm primary" data-act="cargoSell">♻ 一键回收全部（' + lootCount + ' 件）</button>'
-        + '<div class="trade-quote">预计回收：💰 ' + fmt(q.credits) + ' 星币 · 🎖 ' + fmt(q.lp) + ' 功勋</div>'
-        + "</div>";
-      html += '<div class="wh-grid">';
-      for (const it of (state.cargoLoot || [])) {
-        if (!it || !(Number(it.value) > 0)) continue;
-        if (it.kind !== "isk" && it.kind !== "lp") continue;   // 与 lootCount/lootQuote 口径一致
-        const isLp = it.kind === "lp";
-        const val = Math.max(0, Number(it.value) || 0);
-        const rate = isLp ? ("折算 " + fmt(val) + " 🎖/件")
-          : ("回收 " + fmt(Math.round(val / (Cg.ISK_TO_CREDITS || 46))) + " ⛁/件");
-        html += '<div class="wh-item" data-cat="trade">'
-          + '<div class="wh-top"><span class="wh-ic">' + (isLp ? "🎖" : "💰") + "</span>"
-          + '<span class="wh-nm">' + esc(it.name || (isLp ? "功勋战利品" : "星币战利品")) + "</span></div>"
-          + '<div class="wh-q">×1 <small>' + rate + "</small></div></div>";
-      }
-      html += "</div>";
+        + '<span class="cnt">' + owned + " / " + entries.length + ' 种在库</span><span class="ln"></span></div>';
+      if (!list.length) { html += '<div class="wh-note">该分类下暂无物资。</div>'; continue; }
+      html += whGroupedHtml(list, cat, whShowEmpty || forceShow);
     }
     if (!shown) html += '<div class="wh-note">该分类下暂无物资。</div>';
     html += '<div class="wh-note">宇宙奇珍收集后立即生效，不进入普通库存；收集进度见「科技 → 宇宙奇珍」。</div>';
@@ -5619,7 +5902,7 @@
       d.key = key;
       d.name = (!isStr && ref.name) ? ref.name : meta.name;
       d.icon = isStr ? resIcon(key) : (CARGO_KIND_ICON[kind] || resIcon(key));
-      d.catName = WH_CAT_NAME[meta.cat] || "物资";
+      d.catName = WH_RAW_NAME[meta.cat] || WH_CAT_NAME[meta.cat] || "物资";
       d.cat = meta.cat;
       d.desc = meta.desc || "";
       d.src = WI_SOURCE_OVERRIDE[key] || WI_SOURCE[meta.cat] || WI_SOURCE.special;
@@ -6769,7 +7052,7 @@
 
   function renderView() {
     // 正在拖动舱段/队列项时冻结重绘（1Hz 定时器会打断拖拽）。pointerup/cancel 必定清空这两个状态。
-    if (baseDragState || techQueueDrag || (tab === "tech" && rtTreePointerId !== null)) return;
+    if (baseDragState || techQueueDrag || (tab === "tech" && rtTreePointerId !== null) || hScrollDrag) return;
     // 舱段工作台弹窗：每秒随主视图刷新队列进度 / 槽位 / 计数（不重建配方网格，避免丢 hover/滚动）。
     const Wb = window.NSK.UI && NSK.UI.Workbench;
     if (Wb && Wb.isOpen && Wb.isOpen()) Wb.refresh();
@@ -6951,6 +7234,28 @@
     if (cmd === "workbench") { const Wb = window.NSK.UI && NSK.UI.Workbench; if (Wb && Wb.handle) Wb.handle(act); return; }
     if (cmd === "enhance_open") { const Wb = window.NSK.UI && NSK.UI.Workbench; if (Wb && Wb.openEnhance) { closeNpcDetail(); Wb.openEnhance(a); } else toast("工作台未加载（js/ui/workbench.js 缺失）"); return; }
     if (cmd === "tab") { closeNpcDetail(); closeWhDetail(); closeFleetPicker(); closeFleetFit(); closeBattleObserve(); const Wb2 = window.NSK.UI && NSK.UI.Workbench; if (Wb2) Wb2.close(); const Bi2 = window.NSK.UI && NSK.UI.BaseInfo; if (Bi2) Bi2.close(); tab = a; renderTabs(); renderView(); return; }
+    if (cmd === "membersSub") { membersSubtab = a === "rental" ? "rental" : "roster"; renderView(); return; }
+    if (cmd === "rental") {
+      const R = Engine.Rental;
+      if (!R) return;
+      if (a === "issue") {
+        const out = R.issue(state, b, Date.now());
+        if (!out.ok) { toast(out.err); return; }
+        try { navigator.clipboard && navigator.clipboard.writeText(out.code); } catch (_) {}
+        window.prompt("角色码已生成，可复制给其他玩家", out.code);
+      } else if (a === "borrow") {
+        const code = window.prompt("请输入角色码"); if (!code) return;
+        const out = R.borrow(state, code, Date.now()); toast(out.ok ? "借用成功，回执码已生成" : out.err);
+        if (out.ok) { try { navigator.clipboard && navigator.clipboard.writeText(out.receipt); } catch (_) {} window.prompt("请把回执码发回出租方", out.receipt); if (Persistence) Persistence.save(state); renderView(); }
+      } else if (a === "redeem") {
+        const code = window.prompt("请输入回执码"); if (!code) return;
+        const out = R.redeem(state, code, Date.now());
+        if (out.ok && state.mastery && Engine.Mastery) Engine.Mastery.refresh(state);
+        toast(out.ok ? (out.reward === "mastery" ? "获得 0.5 精通点" : "获得 10,000 星币") : out.err);
+        if (out.ok) { if (Persistence) Persistence.save(state); renderView(); }
+      }
+      return;
+    }
     if (cmd === "booster") {
       const parts = act.split(":");
       const sub = parts[1];
@@ -7017,7 +7322,27 @@
     }
     if (cmd === "wh") {
       if (a === "toggle") whShowEmpty = !whShowEmpty;
-      else warehouseFilter = a;
+      else { warehouseFilter = a; warehouseSub = ""; }
+      renderView(); return;
+    }
+    if (cmd === "whsub") {
+      warehouseSub = decodeURIComponent(act.slice(6));
+      renderView(); return;
+    }
+    // 交易品一键回收（1 代 renderTradeTab 口径）：货柜具名战利品 + 考古文物一起清
+    if (cmd === "tradeRecycleAll") {
+      const Cg = Engine.Cargo, Ar = Engine.Archaeology;
+      let count = 0, credits = 0, lp = 0;
+      const lr = (Cg && Cg.sellLoot) ? Cg.sellLoot(state) : { count: 0, credits: 0, lp: 0 };
+      count += lr.count || 0; credits += lr.credits || 0; lp += lr.lp || 0;
+      const ar = (Ar && Ar.recycleAll) ? Ar.recycleAll(state, "all") : { count: 0, credits: 0, lp: 0 };
+      count += ar.count || 0; credits += ar.credits || 0; lp += ar.lp || 0;
+      if (!count) { toast("没有可回收的交易品"); return; }
+      pushReport("仓库 · 交易品一键回收", [
+        "共回收 " + count + " 件（货柜具名战利品 + 考古文物）。",
+        "星币 +" + fmt(credits) + " ⛁，功勋 +" + fmt(lp) + " 🎖。",
+      ]);
+      toast("回收 " + count + " 件：+" + fmt(credits) + "⛁ / +" + fmt(lp) + "🎖");
       renderView(); return;
     }
     // 考古条目键自带冒号（art:xxx / probe:xxx / voucher:xxx），不能用 split()[1] 截断
@@ -7894,6 +8219,49 @@
     document.addEventListener("pointermove", onBaseDragMove);
     document.addEventListener("pointerup", e => onBaseDragEnd(e, false));
     document.addEventListener("pointercancel", e => onBaseDragEnd(e, true));
+
+    // 横向滚动容器的鼠标拖拽 + 滚轮横移（2026-12-16）：
+    // .seg-tabs / 库存条 / 势力页签 / 商店分类等隐藏了原生滚动条，桌面端拖不动也滚不了。
+    // 鼠标按下后位移 ≥6px 才进入拖拽并吞掉随后的 click（避免拖页签误切分类）；触屏走原生滑动。
+    const HSCROLL_SEL = ".seg-tabs, .base-inventory-strip, .fac-mission-tabs, .sr-cats, .sr-stores, .base-hull-cards";
+    document.addEventListener("pointerdown", e => {
+      if (e.pointerType !== "mouse" || e.button !== 0) return;
+      const box = e.target.closest && e.target.closest(HSCROLL_SEL);
+      if (!box || box.scrollWidth <= box.clientWidth + 1) return;
+      hScrollDrag = { el: box, id: e.pointerId, sx: e.clientX, sl: box.scrollLeft, moved: false };
+    });
+    window.addEventListener("pointermove", e => {
+      const d = hScrollDrag;
+      if (!d || e.pointerId !== d.id) return;
+      const dx = e.clientX - d.sx;
+      if (!d.moved) {
+        if (Math.abs(dx) < 6) return;
+        d.moved = true;
+        d.el.classList.add("hscroll-dragging");
+      }
+      d.el.scrollLeft = d.sl - dx;
+      e.preventDefault();
+    });
+    function endHScrollDrag(e) {
+      const d = hScrollDrag;
+      if (!d || (e && e.pointerId !== d.id)) return;
+      hScrollDrag = null;
+      d.el.classList.remove("hscroll-dragging");
+      if (d.moved) hScrollSuppressAt = Date.now() + 250;
+    }
+    window.addEventListener("pointerup", endHScrollDrag);
+    window.addEventListener("pointercancel", endHScrollDrag);
+    document.addEventListener("click", e => {
+      if (Date.now() < hScrollSuppressAt) { hScrollSuppressAt = 0; e.stopPropagation(); e.preventDefault(); }
+    }, true);
+    document.addEventListener("wheel", e => {
+      if (e.ctrlKey) return;
+      const box = e.target.closest && e.target.closest(HSCROLL_SEL);
+      if (!box || box.scrollWidth <= box.clientWidth + 1) return;
+      if (Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
+      e.preventDefault();
+      box.scrollLeft += e.deltaY;
+    }, { passive: false });
 
     // 势力商店重做（2026-12-16）：跨势力搜索输入（重绘后由 afterRender 恢复焦点与光标）
     $view.addEventListener("input", e => {
