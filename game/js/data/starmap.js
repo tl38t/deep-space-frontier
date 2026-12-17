@@ -215,9 +215,10 @@
   const MOON_BASE = 0.9;
   // 兼容导出：保留 MOON_SEC_ABUND 名字，值改为 BAND_YIELD 派生（外部若有引用不会拿到旧 25 倍表）
   const MOON_SEC_ABUND = Object.fromEntries([1, 2, 3, 4, 5].map(b => [b, +(MOON_BASE * BAND_YIELD[b]).toFixed(4)]));
-  // ★ 2026-12-17：稀有度差异已由 COLLECT_SEC 的 1 代 baseTime（90/180/315/540s）逐值表达，
-  //   此处再乘一次会二次压制（铷只剩 1/4.4）→ 全改 1.0，月矿统一 = 1 代基准 × 丰度 × band。
-  const MOON_ORE_MULT = { ga_moon: 1.0, pt_moon: 1.0, hf_moon: 1.0, os_moon: 1.0, pm_moon: 1.0, rb_moon: 1.0 };
+  // 月矿种丰度差异（镓/铂常见 → 铷最稀有）：与矿/气的分组丰度同性质，是「丰度」本身，保留。
+  // 2026-12-17：曾误当二次压制全改 1.0，实为删掉月矿丰度；已按用户指示恢复原值。
+  // 月矿产量 = 1代基准(COLLECT_SEC) × 此丰度 × band 系数 × 个体抖动，与矿/气同一算法。
+  const MOON_ORE_MULT = { ga_moon: 1.0, pt_moon: 1.0, hf_moon: 0.6, os_moon: 0.5, pm_moon: 0.35, rb_moon: 0.25 };
   // 月岩区轨道：贴宿主行星外侧 9px（行星间距 ≥40，不会与下一颗行星撞）
   const MOON_ORBIT_GAP = 9;
   // 无行星星系（207 个里有 6 个）的兜底轨道：落在小行星带(72)与最内行星(112+)之间的空档

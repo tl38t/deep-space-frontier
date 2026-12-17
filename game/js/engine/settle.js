@@ -1789,6 +1789,11 @@
       for (const a of intshipLog) produced.push({ out: a.action === "assembly" ? a.shipId : a.componentId, qty: 1, protocol: "intship" });
     }
 
+    // 3.5) 全局世界事件（Layer B）：独立世界时钟，不依赖成员在岗（2A 原型）
+    const WE = (typeof window !== "undefined" && window.NSK && window.NSK.Engine)
+      ? window.NSK.Engine.WorldEvents : null;
+    if (WE && WE.tick) WE.tick(state, now);
+
     // 4) 势力刷新（rng 内部派生，见 faction.js）
     Faction.refreshFactions(state, now);
 

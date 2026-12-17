@@ -191,6 +191,8 @@
       eventCooldowns: {},              // 1B：冷却台账 {eventId:{memberId: 到点 rollIndex}}，按判定次数计
       eventBudgetDay: null,            // 1B：每日事件总计账 {anchor,day,used}，见 settle.settle
       eventMemberBudget: {},           // 1B：逐成员日预算 {memberId:{day,used}}，在线/离线同源
+      eventResolved: {},               // 1D：待决事件结算凭据 {uid: 时间戳}，防重复发奖
+      worldClock: null,                // 2A：全局事件独立时钟 {nextAt,counter,fired}，见 engine/world-events.js
       debuffs: [],                     // 临时减益：[{kind,memberId,mult,until}]，惰性判活，见 settle.debuffMultOf
       counters: { builtShips: 2, doneJobs: 0, recruited: 3, delivered: 0 },
       // 蓝图所有权（1 代同义，见 data/equipment.js bpKey）："equipment:<id>" 为装备，

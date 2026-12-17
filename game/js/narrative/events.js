@@ -350,14 +350,21 @@
   // · kind 归一化优先级：chain > choice（有选项） > flavor（无选项）。
   // · unlock 沿用 checkRequire 的门槛 schema（trait/backstory/skill/res/shipType/baseSupport）。
   const COOLDOWN_BY_RARITY = { normal: 6 * 3600, rare: 12 * 3600, ultra: 24 * 3600 };
+  // 2B 全局事件规则：权重乘子沿用设计稿 common/rare/epic 的 1.0/0.15/0.05，
+  // 只映射到本作唯一 rarity 枚举（normal/rare/ultra），不引入第二套稀有度名。
+  const GLOBAL_RARITY_WEIGHT = { normal: 1.0, rare: 0.15, ultra: 0.05 };
+  // 冷却按设计稿 600/1800/3600s（约为 180–480s 触发间隔的 2–3 倍），活动事件仍用上面的 6/12/24h。
+  const GLOBAL_COOLDOWN_BY_RARITY = { normal: 600, rare: 1800, ultra: 3600 };
   function normalizeEvent(e) {
     if (!e || !e.id) return e;
+    if (e.scope === undefined) e.scope = "activity";   // 2A：全局事件显式写 scope:"global"
     if (e.tier !== undefined && e.rarity === undefined) e.rarity = e.tier;
     delete e.tier;                       // 统一到 rarity，杜绝两套真值
     let r = e.rarity || "normal";
     if (!COOLDOWN_BY_RARITY[r]) r = "normal";
     e.rarity = r;
-    if (e.cooldown == null) e.cooldown = e.chainOnly ? 0 : COOLDOWN_BY_RARITY[r];
+    const cdTable = (e.scope === "global") ? GLOBAL_COOLDOWN_BY_RARITY : COOLDOWN_BY_RARITY;
+    if (e.cooldown == null) e.cooldown = e.chainOnly ? 0 : cdTable[r];
     if (e.unlock === undefined) e.unlock = null;
     if (e.options === undefined) e.options = null;
     if (e.chain === undefined) e.chain = null;
@@ -369,20 +376,72 @@
   function memberRollIdx(member) {
     return (member && member.assignment && Number(member.assignment.rollIndex)) || 0;
   }
-  function cooldownLeftOf(state, id, member) {
+  function cooldownLeftOf(state, id, member, now) {
     const perMember = state && state.eventCooldowns && state.eventCooldowns[id];
-    const until = perMember && perMember[member && member.id];
+    if (!member) {
+      // 2A 全局事件无执行人：冷却按世界时钟的秒数计
+      const until = perMember && perMember.__global;
+      const t = (now == null) ? Date.now() : now;
+      return (until > t) ? (until - t) : 0;
+    }
+    const until = perMember && perMember[member.id];
     return (until > memberRollIdx(member)) ? (until - memberRollIdx(member)) : 0;
   }
-  function markFired(state, ev, member) {
-    if (!state || !ev || !(ev.cooldown > 0) || !member) return false;
+  function markFired(state, ev, member, now) {
+    if (!state || !ev || !(ev.cooldown > 0)) return false;
     if (!state.eventCooldowns || typeof state.eventCooldowns !== "object" || Array.isArray(state.eventCooldowns)) state.eventCooldowns = {};
     const byMember = state.eventCooldowns[ev.id] || (state.eventCooldowns[ev.id] = {});
-    byMember[member.id] = memberRollIdx(member) + Math.ceil(ev.cooldown / 3600);
+    if (!member) {
+      // 全局事件：日志里没有成员，用固定键记账；时钟基准由调用方传入（与 settle 的 now 同源）
+      byMember.__global = ((now == null) ? Date.now() : now) + ev.cooldown * 1000;
+    } else {
+      byMember[member.id] = memberRollIdx(member) + Math.ceil(ev.cooldown / 3600);
+    }
     return true;
   }
   function unlocked(state, member, ev) {
-    return !ev || !ev.unlock || checkRequire(state, member, ev.unlock).ok;
+    if (!ev || !ev.unlock) return true;
+    // 原有 require schema（trait/backstory/skill/res/shipType/baseSupport）
+    if (!checkRequire(state, member, ev.unlock).ok) return false;
+    const u = ev.unlock;
+    // 2B 全局门禁：flag / rep / tech / security。均只读 state，不改活动事件规则。
+    if (u.flag) {
+      const flags = state && state.story && state.story.flags;
+      let ok = !!(flags && flags[u.flag]);
+      // 2C：本作没有 state.story（2B 时只按设计稿写了 story.flags，实际恒为空）；
+      // 已知的世界进度旗标映射到真实字段，其余仍回落 story.flags。
+      if (!ok && state) {
+        if (u.flag === "mainline_done") ok = state.starMapDone === true;
+        else if (u.flag === "legion_formed") ok = !!(state.legion && state.legion.formed);
+      }
+      if (!ok) return false;
+    }
+    if (u.rep != null) {
+      const factions = state && state.factions;
+      const need = (typeof u.rep === "object") ? (u.rep.min || 0) : u.rep;
+      const fid = (typeof u.rep === "object") ? u.rep.id : null;
+      const hit = Array.isArray(factions) && factions.some(f => f && (!fid || f.id === fid) && (Number(f.rep) || 0) >= need);
+      if (!hit) return false;
+    }
+    if (u.tech != null) {
+      const levels = state && state.tech && state.tech.levels;
+      const need = (typeof u.tech === "object") ? (u.tech.min || 1) : u.tech;
+      const tid = (typeof u.tech === "object") ? u.tech.id : null;
+      if (!tid || !levels || !(Number(levels[tid]) >= need)) return false;
+    }
+    if (u.security != null) {
+      const D = (typeof window !== "undefined" && window.NSK && window.NSK.Data) ? window.NSK.Data : null;
+      const node = (D && D.StarMap && D.StarMap.nodeById && state && state.starMap && state.base)
+        ? D.StarMap.nodeById(state.starMap, state.base.nodeId) : null;
+      // ⚠️ 节点本身没有 secLevel，安等挂在 region 上（starmap.js:626）；
+      // 活动成员的安等也通过 node.region → state.starMap.regions[].secLevel 解析。
+      const region = (node && Array.isArray(state.starMap.regions))
+        ? state.starMap.regions.find(r => r && r.id === node.region) : null;
+      const sec = region && region.secLevel;
+      const allow = Array.isArray(u.security) ? u.security : [u.security];
+      if (!sec || allow.indexOf(sec) < 0) return false;
+    }
+    return true;
   }
   // 未声明 rarity 的旧事件按「普通」计；唯一事件一律按「罕见」计（写错档也要拉回来）。
   function tierOf(e) {
@@ -408,7 +467,14 @@
     if (!a || !a.nodeId || !state || !state.starMap) return null;
     const D = (typeof window !== "undefined" && window.NSK && window.NSK.Data) ? window.NSK.Data : null;
     const node = (D && D.StarMap && D.StarMap.nodeById) ? D.StarMap.nodeById(state.starMap, a.nodeId) : null;
-    return node ? node.secLevel : null;
+    // 星图节点只保存 region id，安等定义在 state.starMap.regions[].secLevel。
+    // 浏览器入口可用 Data.StarMap.nodeById，探针/Node 入口则直接查 state.starMap。
+    const rawNode = node || (Array.isArray(state.starMap.nodes)
+      ? state.starMap.nodes.find(n => n && n.id === a.nodeId) : null);
+    if (!rawNode) return null;
+    const region = Array.isArray(state.starMap.regions)
+      ? state.starMap.regions.find(r => r && r.id === rawNode.region) : null;
+    return (region && region.secLevel) || rawNode.secLevel || null;
   }
   // 按 activity 抽取（确定性 rng）。
   // · chainOnly 事件不进随机池（只由上一阶段成功接续）。
@@ -469,6 +535,28 @@
       if (r <= 0) return e;
     }
     return last;
+  }
+
+  // 2A/2B：全局事件池（Layer B）——只从 scope:"global" 抽，与活动池完全隔离。
+  // 2B：按 weight × GLOBAL_RARITY_WEIGHT[rarity] 加权；门禁与冷却在池过滤阶段生效。
+  function pickGlobal(rng, state, now) {
+    if (!rng) return null;
+    const t = (now == null) ? Date.now() : now;
+    const pool = EVENTS.filter(e => e.scope === "global" && !e.chainOnly
+      && !(e.unique && uniqueLocked(state, e.unique))
+      && !(e.cooldown > 0 && cooldownLeftOf(state, e.id, null, t) > 0)
+      && unlocked(state, null, e));
+    if (!pool.length) return null;
+    let total = 0;
+    const rows = [];
+    for (const e of pool) {
+      const w = Math.max(0, Number(e.weight)) * (GLOBAL_RARITY_WEIGHT[tierOf(e)] || 1);
+      if (w > 0) { rows.push({ e, w }); total += w; }
+    }
+    if (!(total > 0)) return pool[Math.floor(rng() * pool.length) % pool.length] || null;
+    let r = rng() * total;
+    for (const row of rows) { r -= row.w; if (r <= 0) return row.e; }
+    return rows[rows.length - 1].e;
   }
 
   // 门槛报错要把 id 翻成中文名（2026-12-02）：玩家不该在按钮提示里看到 vein_guide 这种内部键。
@@ -760,7 +848,11 @@
   // ---- 选项结算（玩家决策后调用）----
   // 返回 { ok, success?, next?, title, lines, err? }
   // evInst（可选）：来自 pendingEvents 的记录，携带入队时固化的 factionId/factionName。
-  function resolveOption(state, ev, optIdx, memberId, rng, evInst) {
+  function resolveOption(state, ev, optIdx, memberId, rng, evInst, committed) {
+    // 1D-D4：待决项带 uid 时查重；settlePending 两阶段提交已先写凭据并置 committed=true。
+    const uid = evInst && evInst.uid;
+    if (!committed && uid && state && state.eventResolved && state.eventResolved[uid])
+      return { ok: false, duplicate: true, err: "该事件已结算" };
     if (!ev || !Array.isArray(ev.options)) return { ok: false, err: "事件无选项" };
     const opt = ev.options[optIdx];
     if (!opt) return { ok: false, err: "选项不存在" };
@@ -839,7 +931,56 @@
 
     const delayed = !!(ev.kind === "chain" && ev.chain && ev.chain.delaySec);
     const next = (!delayed && ev.kind === "chain" && ev.chain && success) ? (ev.chain.next || null) : null;
+    if (uid && state) {
+      if (!state.eventResolved || typeof state.eventResolved !== "object" || Array.isArray(state.eventResolved)) state.eventResolved = {};
+      state.eventResolved[uid] = Date.now();
+    }
     return { ok: true, success: success, next: next, title: title, lines: lines };
+  }
+
+  // 1D-D4/C1：待决事件的唯一结算出口（UI 与探针都必须走这里）。
+  // 两阶段提交：先「摘卡 + 写已结算凭据」并落档，成功才发奖；落档失败整笔回滚，绝不重复发奖。
+  function settlePending(state, uid, optIdx, saveFn, rng) {
+    if (!state || !uid) return { ok: false, err: "参数错误" };
+    // 先查结算凭据：重复点击/旧弹窗即使卡已摘除也要明确识别为 duplicate
+    if (state.eventResolved && state.eventResolved[uid]) return { ok: false, duplicate: true, err: "该事件已结算" };
+    const list = Array.isArray(state.pendingEvents) ? state.pendingEvents : [];
+    const p = list.find(x => x && x.uid === uid);
+    if (!p) return { ok: false, err: "待决事件不存在" };
+    const ev = findById(p.eventId);
+    if (!ev) {
+      state.pendingEvents = list.filter(x => x.uid !== uid);
+      try { if (saveFn) saveFn(state); } catch (e) {}
+      return { ok: false, err: "事件定义不存在" };
+    }
+    // 2D：唯一组已通关时，即便旧档里遗留了同组待决卡也绝不再发一次唯一奖励。
+    if (ev.unique && state.uniqueDone && state.uniqueDone[ev.unique])
+      return { ok: false, duplicate: true, err: "该唯一事件已通关" };
+    const snapshot = list.slice();
+    if (!state.eventResolved || typeof state.eventResolved !== "object" || Array.isArray(state.eventResolved)) state.eventResolved = {};
+    state.eventResolved[uid] = Date.now();
+    state.pendingEvents = list.filter(x => x.uid !== uid);
+    let saved = true;
+    try { if (saveFn) saved = (saveFn(state) !== false); } catch (e) { saved = false; }
+    if (!saved) {
+      state.pendingEvents = snapshot;
+      delete state.eventResolved[uid];
+      return { ok: false, saveFailed: true, err: "存档失败，本次事件未结算" };
+    }
+    const r = resolveOption(state, ev, optIdx, p.memberId, rng, p, true);
+    if (!r.ok && !r.deadlock) {
+      // 未发奖的错误：连同凭据一起回滚，允许玩家重试；死卡则保持已摘除。
+      state.pendingEvents = snapshot;
+      delete state.eventResolved[uid];
+      return r;
+    }
+    if (r.ok && r.next) {
+      const nxt = findById(r.next);
+      const S = _Settle();
+      if (nxt && S && S.enqueuePending) S.enqueuePending(state, nxt, p.memberId, Date.now(), p);
+    }
+    if (r.ok) { try { if (saveFn) saveFn(state); } catch (e) {} }
+    return r;
   }
 
   // 后注册事件（如 2026-12-01 采矿专项）：只追加，不改动既有 id/权重。
@@ -861,10 +1002,11 @@
   auditTiers(EVENTS);
 
   return {
-    EVENTS, pick, applyEvent, resolveOption, applyDeltas, applySkill,
+    EVENTS, pick, pickGlobal, applyEvent, resolveOption, settlePending, applyDeltas, applySkill,
     checkRequire, findById, byActivity, countsByActivity,
     chanceOf, interpolate, registerEvents,
-    normalizeEvent, cooldownLeftOf, markFired, memberRollIdx, unlocked, COOLDOWN_BY_RARITY,
+    normalizeEvent, cooldownLeftOf, markFired, memberRollIdx, unlocked, checkUnlock: unlocked,
+    COOLDOWN_BY_RARITY, GLOBAL_RARITY_WEIGHT, GLOBAL_COOLDOWN_BY_RARITY,
     TIER_ORDER, TIER_SHARE, TIER_CN, tierOf, auditTiers,
   };
 });

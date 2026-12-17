@@ -151,25 +151,43 @@
   function reserveStacks(state, type) {
     return (state.ammo || []).filter(s => s && s.type === type && s.tier === "T1" && s.loaded === false);
   }
-  // res 已含栈数量，生产的散装 T1 只在 res 里。不能再加一遍栈数量。
+  // 可交付弹药（2026-12-17 修）：**res 总量 − T2 栈数量**。
+  // ⚠️ 旧口径 = res − (T2 栈 + 已装 T1 栈) → 货柜开出来的 T1、旧档迁移出来的 T1 全被整批减掉，
+  //   玩家仓库里明明有 587 发以上，势力委托的弹药交付进度却只显示 300，任务卡住交不了。
+  // 现在口径：res 是总量权威（战斗读点/UI/存档都读它），栈只是分档明细；
+  //   T1 与 T2 是两种商品（T2 = 聚焦相位激光弹），只有 T2 需要从 T1 交付量里剔出去。
   function deliverable(state, type) {
-    let free = Number(state.res?.[RES_OF[type]]) || 0;
+    const res = Number(state.res?.[RES_OF[type]]) || 0;
+    let t2 = 0;
     for (const s of state.ammo || []) {
-      if (s && s.type === type && (s.tier !== "T1" || s.loaded !== false)) free -= Math.max(0, Number(s.qty) || 0);
+      if (s && s.type === type && s.tier !== "T1") t2 += Math.max(0, Number(s.qty) || 0);
     }
-    return Math.max(0, Math.floor(free));
+    return Math.max(0, Math.floor(res - t2));
   }
+  // 交付扣减：res 是总量权威，直接扣 res；同时按「先削 T1 栈」的顺序削栈明细。
+  // ⚠️ 必须同步削 T1 栈：否则 Σ栈 > res，读档时 migrateFromRes 的「res ≤ 0 用栈上抬」会把
+  //   已交付的弹药复活（白送）。T2 栈不碰（交付的是 T1 货，T2 是另一种商品）。
   function spendReserve(state, type, qty) {
     if (!Number.isSafeInteger(qty) || qty <= 0 || qty > deliverable(state, type)) return false;
-    let left = qty;
-    for (const stack of reserveStacks(state, type)) {
-      const take = Math.min(left, stack.qty);
-      stack.qty -= take;
-      left -= take;
-      if (!left) break;
+    const resKey = RES_OF[type];
+    state.res[resKey] = Math.max(0, (Number(state.res[resKey]) || 0) - qty);
+    // 削 T1 栈明细，削到不再超过剩余总量（res ≥ Σ栈 是读档对齐的前提）
+    let t1Total = 0;
+    for (const s of state.ammo || []) if (s && s.type === type && s.tier === "T1") t1Total += Math.max(0, Number(s.qty) || 0);
+    let allTotal = 0;
+    for (const s of state.ammo || []) if (s && s.type === type) allTotal += Math.max(0, Number(s.qty) || 0);
+    let over = allTotal - state.res[resKey];
+    if (over > 0) {
+      const order = (state.ammo || []).filter(s => s && s.type === type && s.tier === "T1" && s.loaded === false)
+        .concat((state.ammo || []).filter(s => s && s.type === type && s.tier === "T1"));
+      for (const s of order) {
+        if (over <= 0) break;
+        const take = Math.min(over, Math.max(0, Number(s.qty) || 0));
+        s.qty -= take;
+        over -= take;
+      }
+      if (state.ammo) state.ammo = state.ammo.filter(s => !((Number(s.qty) || 0) <= 0));
     }
-    if (state.ammo) state.ammo = state.ammo.filter(s => !(s && s.type === type && s.tier === "T1" && s.loaded === false && !s.qty));
-    state.res[RES_OF[type]] -= qty;
     return true;
   }
 

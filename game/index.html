@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>深空星疆 · 商业与战争</title>
-<link rel="stylesheet" href="css/main.css?v=247">
+<link rel="stylesheet" href="css/main.css?v=248">
 <script type="importmap">{"imports":{"three":"js/vendor/three/three.module.js","three/addons/":"js/vendor/three/addons/"}}</script>
 </head>
 <body>
@@ -117,8 +117,8 @@
 <!-- 装备实例层（2026-11-28）：须先于 store.js 加载，normalize 迁移 fitted 时惰性取用 -->
 <script src="js/core/equip-instances.js?v=5"></script>
 <!-- 弹药实例栈（2026-11-28）：须先于 store.js 加载，normalize 迁移旧 res 三计数时使用 -->
-<script src="js/core/ammo-stacks.js?v=4"></script>
-<script src="js/core/store.js?v=82"></script>
+<script src="js/core/ammo-stacks.js?v=5"></script>
+<script src="js/core/store.js?v=84"></script>
 <!-- 星图瘦身（2026-12-04）：store.js 的编码/解码在运行时懒取本模块，故紧邻其后加载 -->
 <script src="js/core/starmap-slim.js?v=2"></script>
 <script src="js/core/save-envelope.js?v=2"></script>
@@ -128,7 +128,7 @@
 <script src="js/core/persistence.js?v=4"></script>
 <!-- Data 层 -->
 <script src="js/data/resources.js?v=61"></script>
-<script src="js/data/starmap.js?v=37"></script>
+<script src="js/data/starmap.js?v=38"></script>
 <script src="js/data/archaeology.js?v=4"></script>
 <script src="js/data/archaeology-content.js?v=6"></script>
 <script src="js/data/ships.js?v=88"></script>
@@ -176,7 +176,7 @@
 <script src="js/engine/tutorial.js?v=13"></script>
 <script src="js/engine/frontier-permit.js?v=7"></script>
 <script src="js/engine/deep-space-permit.js?v=8"></script>
-<script src="js/engine/state.js?v=49"></script>
+<script src="js/engine/state.js?v=51"></script>
 <script src="js/engine/wage.js?v=7"></script>
 <script src="js/engine/recruit.js?v=13"></script>
 <!-- 空间站核心（宇宙奇珍）效果出口（2026-12-13）：base.js 的 stationSpeedMult 惰性取，
@@ -207,12 +207,14 @@
   <script src="js/engine/logistics.js?v=15"></script>
   <script src="js/engine/sites.js?v=12"></script>
 <!-- Narrative 层（零 API，静态事件库，须先于 settle 加载） -->
-<script src="js/narrative/events.js?v=44"></script>
+<script src="js/narrative/events.js?v=50"></script>
 <script src="js/narrative/mining-events.js?v=30"></script>
+<script src="js/narrative/global-events.js?v=2"></script>
 <!-- 剧情：数据（story.js 由 story-editor.html 生成）+ 运行时（播放状态机/头像解析/分支） -->
 <script src="js/narrative/story.js?v=4"></script>
 <script src="js/narrative/story-runtime.js?v=4"></script>
-<script src="js/engine/settle.js?v=148"></script>
+<script src="js/engine/world-events.js?v=1"></script>
+<script src="js/engine/settle.js?v=149"></script>
 <script src="js/engine/ship-enhancement.js?v=9"></script>
 <script src="js/engine/enhancement-chance.js?v=4"></script>
 <!-- 装备等级强化：实例级 level + 成本/成功率/预览（1 代生效版口径） -->
@@ -232,7 +234,9 @@
 <script src="js/ui/portraits.js?v=4"></script>
 <script src="js/ui/fit-orbit.js?v=12"></script>
 <script src="js/ui/baseinfo.js?v=6"></script>
-<script src="js/ui/workbench.js?v=76"></script>
+<!-- 舰船 2.5D 动效渲染器（2026-12-17）：workbench 详情弹窗的 3D 预览按需挂载，须先于 workbench.js -->
+<script src="js/ui/ship-fx.js?v=1"></script>
+<script src="js/ui/workbench.js?v=77"></script>
 <script src="js/ui/ad-buff-widget.js?v=4"></script>
 <script src="js/ui/ship-preview.js?v=12"></script>
 <script src="js/data/achievements.js?v=4"></script>
@@ -245,7 +249,7 @@
 <script src="js/ui/mastery.js?v=1"></script>
 <script src="js/ui/mining-guild-contract.js?v=3"></script>
 <script src="js/ui/strategic-contract.js?v=1"></script>
-<script src="js/ui/app.js?v=353"></script>
+<script src="js/ui/app.js?v=354"></script>
 <script src="js/ui/ai-bot-browser.js?v=4"></script>
 </body>
 </html>

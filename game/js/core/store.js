@@ -298,6 +298,15 @@
     if (!s.eventCooldowns || typeof s.eventCooldowns !== "object" || Array.isArray(s.eventCooldowns)) s.eventCooldowns = {};
     if (!s.eventBudgetDay || typeof s.eventBudgetDay !== "object") s.eventBudgetDay = null;
     if (!s.eventMemberBudget || typeof s.eventMemberBudget !== "object" || Array.isArray(s.eventMemberBudget)) s.eventMemberBudget = {};
+    // 2A 全局事件独立时钟：纯 additive、幂等，旧档读入即补，不升 STATE_VERSION。
+    if (!s.worldClock || typeof s.worldClock !== "object" || Array.isArray(s.worldClock)) s.worldClock = null;
+    // 1D 结算凭据：纯 additive、幂等；旧档读入补空表，不升 STATE_VERSION。
+    // 上限 200 条（按插入顺序裁最旧），防长存档无限增长。
+    if (!s.eventResolved || typeof s.eventResolved !== "object" || Array.isArray(s.eventResolved)) s.eventResolved = {};
+    {
+      const rk = Object.keys(s.eventResolved);
+      if (rk.length > 200) for (const k of rk.slice(0, rk.length - 200)) delete s.eventResolved[k];
+    }
     if (!Array.isArray(s.debuffs)) s.debuffs = [];
     // 行星采集设施（EVE 式收菜，2026-10-27 方案 B）字段兜底
     if (!s.sites || typeof s.sites !== "object") s.sites = {};

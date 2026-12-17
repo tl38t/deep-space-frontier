@@ -177,9 +177,25 @@
     const all = t.chapters();
     const done = unlockedCount(state);
     const cur = activeId(state);
-    let h = '<div class="qx-s-head">培训会话 <small>' + done + " / " + all.length + "</small></div><div class=\"qx-s-list\">";
+    const groups = [];
+    const groupMap = {};
+    const defaultGroup = function (ch, i) {
+      if (ch.branchLabel) return ch.branchLabel;
+      if (i < 4) return "基础主线";
+      return "基础主线";
+    };
     for (let i = 0; i < all.length; i++) {
-      const ch = all[i], ok = isUnlocked(state, ch), fin = t.chapterDone(state, ch);
+      const key = defaultGroup(all[i], i);
+      if (!groupMap[key]) { groupMap[key] = []; groups.push(key); }
+      groupMap[key].push(all[i]);
+    }
+    let h = '<div class="qx-s-head">培训会话 <small>' + done + " / " + all.length + "</small></div><div class=\"qx-s-list\">";
+    for (let g = 0; g < groups.length; g++) {
+      const group = groups[g], items = groupMap[group];
+      const groupDone = items.filter(ch => t.chapterDone(state, ch)).length;
+      h += '<div class="qx-s-group"><div class="qx-s-group-head"><span>' + esc(group) + '</span><small>' + groupDone + ' / ' + items.length + '</small></div>';
+      for (let j = 0; j < items.length; j++) {
+      const ch = items[j], ok = isUnlocked(state, ch), fin = t.chapterDone(state, ch);
       const lines = ok ? t.chatOf(state, ch.id) : [];
       const last = lines.length ? lines[lines.length - 1].text : "";
       h += '<div class="qx-s-item' + (selected === ch.id ? " on" : "") + (ok ? "" : " lock") + '" data-act="quest:sel:' + esc(ch.id) + '">'
@@ -191,6 +207,8 @@
           : !ok ? '<span class="qx-badge">未解锁</span>'
             : '<span class="qx-badge on">' + (cur === ch.id ? "进行中" : "可查看") + "</span>")
         + "</div></div>";
+      }
+      h += '</div>';
     }
     return h + "</div>";
   }

@@ -22,6 +22,13 @@
   let CTX = null;            // { getState, renderView, toast, resIcon, resName, esc, fmt, openItemDetail }
   let cur = null;            // { slotId, type, tab, recipeId, count, overlay }
   let rdOverlay = null;      // 二级「配方详情」弹窗 DOM：盖在工作台之上，独立承载材料表+批量控制，解决右栏详情被挤没
+  // ★ 舰船 3D 动态预览（2026-12-17）：shipId → 贴图目录（color.jpg / maps.png / fallback.png）。
+  //   当前只有一套 T1 轻型护卫舰（启程级）素材；后续每艘新船素材到位后在表里加一行即可，
+  //   未列入映射的船仍显示原「3D 预览 · 待接入」占位。
+  const SHIP_FX_ASSETS = {
+    rookie_corvette: "assets/ships/fx/t1-frigate/"
+  };
+  let shipFx = null;         // 详情弹窗内唯一的 ShipFx 实例（按需挂载；重渲染/关闭弹窗即 destroy，释放 WebGL 上下文）
   const RD_PREFIX = "workbench:rd";
   const MAX_CONTINUOUS = 9999;
   // 工业舱段（点击弹出工作台）：精炼环 / 总装船坞 / 科研舱 / 反应实验室（增强剂制造）
@@ -660,6 +667,48 @@
       + (isStudy() ? "加入研究队列" : "加入队列") + ' · ' + CTX.esc(selName) + '</button>';
   }
 
+  // 销毁详情弹窗里的 ShipFx 实例（重渲染 / 关闭弹窗 / 主台关闭都走这里）。
+  function destroyShipFx() {
+    if (!shipFx) return;
+    try { shipFx.destroy(); } catch (e) { /* ignore */ }
+    shipFx = null;
+  }
+
+  // 详情弹窗 innerHTML 重写后调用：有素材映射的船按需挂载 1 个 ShipFx（漂浮态）。
+  // 缺模块 / 挂载失败时回退原「3D 预览 · 待接入」占位，不留下空框。
+  function mountShipFx(scope) {
+    destroyShipFx();
+    if (!scope) return;
+    const host = scope.querySelector("[data-ship-fx]");
+    if (!host) return;
+    const shipId = host.getAttribute("data-ship-fx");
+    const base = SHIP_FX_ASSETS[shipId];
+    const stage = host.querySelector(".wb-3d-stage");
+    const SF = window.NSK && window.NSK.UI && window.NSK.UI.ShipFx;
+    if (!base || !stage || !SF) {
+      host.className = "wb-3d-ph";
+      host.removeAttribute("data-ship-fx");
+      host.innerHTML = "3D 预览 · 待接入";
+      return;
+    }
+    try {
+      shipFx = SF.mount(stage, {
+        color: base + "color.jpg?v=1",
+        maps: base + "maps.png?v=1",
+        fallback: base + "fallback.png?v=1",
+        mode: "float",
+        pointerTilt: true,
+        tapShieldHit: true,
+        maxDpr: 2,
+        mobileMaxDpr: 1.5
+      });
+    } catch (e) {
+      host.className = "wb-3d-ph";
+      host.removeAttribute("data-ship-fx");
+      host.innerHTML = "3D 预览 · 待接入";
+    }
+  }
+
   // 右侧「配方明细面板」：产出 + 制造材料表(含库存持有量，缺料标红) + 耗时/最多制造批数 + 批量控制。
   // 未选中时给占位；这一段是 1 代式「原料库存只在选中后显示」的核心。
   function recipeDetailHtml() {
@@ -715,7 +764,11 @@
             }).join("") + '</div>'
           + '<div class="wb-ship-bonus">加成：' + CTX.esc(bonus.join(" · ") || "—") + '</div>'
           + '<div class="wb-sec">3D 预览</div>'
-          + '<div class="wb-3d-ph">3D 预览 · 待接入</div>';
+          + (SHIP_FX_ASSETS[sd.id]
+            ? '<div class="wb-3d-ph wb-3d-live" data-ship-fx="' + CTX.esc(sd.id) + '" aria-label="' + CTX.esc(sd.name) + ' 3D 预览">'
+              + '<span class="wb-3d-hud">漂浮动效 · 点击护盾受击</span>'
+              + '<div class="wb-3d-stage" data-fx-stage></div></div>'
+            : '<div class="wb-3d-ph">3D 预览 · 待接入</div>');
       }
     }
     // ★ 舰体固有特性（2026-11-30）：造船页签选中船时显示。
@@ -806,6 +859,7 @@
       + '<span class="wb-rd-close" data-act="workbench:rdclose" aria-label="关闭" title="关闭（Esc）">×</span></div>'
       + nav
       + '<div class="wb-rd-body">' + recipeDetailHtml() + '</div>';
+    mountShipFx(rp);   // 重写 innerHTML 后按需挂载（换配方时先销毁旧实例）
   }
 
   function openRecipeDetail() {
@@ -813,10 +867,13 @@
     ensureRdOverlay();
     renderRecipeDetail();
     rdOverlay.classList.add("active");
+    // 首次打开时挂载发生在 overlay 还是 display:none（容器尺寸 0），显式补一次 resize 再起 rAF 尺寸。
+    if (shipFx && shipFx.resize) shipFx.resize();
   }
 
   function closeRecipeDetail() {
     if (!rdOverlay) return;
+    destroyShipFx();   // 关闭即销毁 WebGL 实例（上下文 / rAF / 监听全释放）
     rdOverlay.classList.remove("active");
     // 关闭即清空内容：避免隐藏的详情弹窗残留旧配方按钮（data-act）污染全局 DOM 查询/事件命中。
     const panel = rdOverlay.querySelector(".wb-rd-panel");
