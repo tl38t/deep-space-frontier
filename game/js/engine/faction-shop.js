@@ -211,8 +211,9 @@
         relFaction: d.factionId, relMin: d.relMin || 0,
         bodyLevel: d.bodyLevelReq || 0,
         cap: d.cap || 1,
-        tag: "2 级舱段蓝图 · " + (sp.effect || "永久产能"),
-        desc: "解锁后可在总装船坞制造「" + sp.name + "」（一次性买断，每型 1 座）：" + (sp.effect || ""),
+        tag: "2 级舱段蓝图",
+        effect: (sp.effect || "永久产能"),
+        desc: "解锁后可在总装船坞制造「" + sp.name + "」（一次性买断，每型 1 座）",
         reqMat: (d.credits ? { key: "credits", qty: d.credits } : null),
       });
     }
@@ -239,8 +240,9 @@
         relFaction: d.factionId, relMin: d.relMin || 0,
         bodyLevel: d.bodyLevelReq || 0,
         cap: d.cap || 1,
-        tag: "2 级舱段蓝图 · " + (sp.effect || "通用效果"),
-        desc: "解锁后可在总装船坞制造「" + sp.name + "」（一次性买断，每型 1 座）：" + (sp.effect || ""),
+        tag: "2 级舱段蓝图",
+        effect: (sp.effect || "通用效果"),
+        desc: "解锁后可在总装船坞制造「" + sp.name + "」（一次性买断，每型 1 座）",
         reqMat: (d.credits ? { key: "credits", qty: d.credits } : null),
       });
     }

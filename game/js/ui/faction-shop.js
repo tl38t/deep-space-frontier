@@ -335,6 +335,8 @@
   }
 
   // ---------- 永久品（装备 / 舰船 / 舱段蓝图 / 母舰） ----------
+  // 2026-12-17 排版：名字独占标题行右侧只留短类别标签；效果单独一块、说明完整不截断；
+  //   价格行只放价格与附加材料（千分位走 fmt），门槛/状态/按钮放最下方一行。
   function permCard(it, state) {
     var F = FS();
     var r = F.check(state, it);
@@ -342,19 +344,22 @@
     var cur = F.curMeta(it.currency);
     var paid = F.priceOf ? F.priceOf(state, it) : it.price;
     var cut = paid < it.price;
-    var tip = it.name + "\n" + it.tag + "\n" + it.desc + "\n价格：" + paid + " " + cur.name
+    var matName = it.reqMat ? (F.matNameOf ? F.matNameOf(it.reqMat.key) : it.reqMat.key) : "";
+    var tip = it.name + "\n" + it.tag + "\n" + (it.effect ? it.effect + "\n" : "") + it.desc + "\n价格：" + paid + " " + cur.name
       + (cut ? "（原价 " + it.price + "，外交折扣 " + Math.round((1 - paid / it.price) * 100) + "%）" : "")
       + (it.relMin ? "\n声望门槛：" + (F.relText ? F.relText(it.relMin) : it.relMin) : "")
-      + (it.reqMat ? "\n另付：" + (F.matNameOf ? F.matNameOf(it.reqMat.key) : it.reqMat.key) + " ×" + it.reqMat.qty : "")
+      + (it.reqMat ? "\n另付：" + matName + " ×" + it.reqMat.qty : "")
       + "\n编号：" + (it.key || it.id);
     return '<article class="shop-card sr-perm-card' + (owned ? " owned" : "") + (r.tone === "lock" ? " locked" : "") + '" data-perm-key="' + esc(it.key || it.id) + '">'
       + '<div class="shop-card-head"><b>' + esc(it.name) + '</b><span class="shop-tag">' + esc(it.tag) + '</span></div>'
+      + (it.effect ? '<div class="shop-card-effect">' + esc(it.effect) + '</div>' : '')
       + '<p class="shop-card-desc" title="' + esc(tip) + '">' + esc(it.desc) + '</p>'
       + '<div class="shop-card-foot"><span class="shop-price">' + esc(cur.icon || "") + " " + fmt(paid)
       + (cut ? ' <s class="shop-price-old">' + fmt(it.price) + "</s>" : "")
       + ' <small>' + esc(cur.name) + '</small></span>'
-      + (it.reqMat ? '<span class="shop-reqmat">+' + esc(F.matNameOf ? F.matNameOf(it.reqMat.key) : it.reqMat.key)
-        + ' ×' + it.reqMat.qty + '</span>' : '')
+      + (it.reqMat ? '<span class="shop-reqmat">+ ' + esc(matName) + ' ×' + fmt(it.reqMat.qty) + '</span>' : '')
+      + '</div>'
+      + '<div class="shop-card-bar">'
       + (owned
         ? '<span class="shop-state ok">已拥有</span>'
         : (r.ok
