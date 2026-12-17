@@ -1429,7 +1429,125 @@
     }).join("");
   }
 
-  function battleObserveHtml(nodeId) {
+  // ---- 战场动效舞台（2026-12-17）：我方领舰的 2.5D 动效 ----
+  // 背景：refreshBattleObserve 原来每秒把 #bo-backdrop.innerHTML 整块重写，
+  //   挂进去的 <canvas> 会每秒被销毁重建（闪屏 + 反复建 WebGL 上下文 + 弹窗滚动回顶）。
+  //   现在改成「骨架只建一次、每秒只 patch 变了的子块」：舞台宿主 [data-bo-art] 不属于任何 patch 块，
+  //   常驻承载 ShipFx 实例；关闭弹窗 / 换领舰时 destroy()。
+  const BO_PATCH_KEYS = ["wave", "tele", "ctrl", "pTop", "pFleet", "pAmmo", "eLock", "eTop", "eCards", "foot"];
+  let boArt = null;   // { leadSig, fx, last, hud }
+
+  function boArtSig(lead) {
+    return lead ? (String(lead.id || "") + "|" + String(lead.shipId || "")) : "";
+  }
+  // 每秒对比用的战况差值快照：
+  //   · leadTotal：领舰三围合计（下降 → 我方受击 → hit()）
+  //   · enemyHp  ：敌方编队剩余三围合计（下降 → 我方火力命中 → fire()）
+  //   ⚠️ 不能拿 bt.hits / bt.misses 当「累计命中」来比大小：settle 每 tick 用 `b.hits = r.hits` 覆盖写，
+  //      那是最近一拍的命中数（多数采样拍读到的是 0），下一拍可能又从 0 变 3 / 从 4 变 2 →
+  //      cur > prev 会大量漏触发。敌方剩余总血是持久状态，下降才是我方真的打中。
+  function boArtSnapshot(d) {
+    const hp = (d.lead && d.lead.hp) || null;
+    let enemyHp = 0, enemyN = 0;
+    const es = (d.snap && d.snap.ships) || null;
+    if (es && es.length) {
+      enemyN = es.length;
+      for (let i = 0; i < es.length; i++) {
+        const e = es[i] && es[i].hp;
+        if (!e) continue;
+        enemyHp += (Number(e.shield) || 0) + (Number(e.armor) || 0) + (Number(e.structure) || 0);
+      }
+    }
+    return {
+      leadTotal: hp ? (Number(hp.shield) || 0) + (Number(hp.armor) || 0) + (Number(hp.structure) || 0) : 0,
+      enemyHp: enemyHp,
+      enemyN: enemyN,
+      ended: !!d.ended
+    };
+  }
+  function destroyBattleArt() {
+    if (!boArt) return;
+    const old = boArt;
+    boArt = null;
+    try { if (old.fx) old.fx.destroy(); } catch (e) { /* ignore */ }
+  }
+  function mountBattleArt(bd, d) {
+    destroyBattleArt();
+    const art = bd.querySelector("[data-bo-art]");
+    if (!art) return;
+    const lead = d.lead;
+    if (!lead) { art.classList.add("is-empty"); return; }
+    art.classList.remove("is-empty");
+    art.dataset.leadSig = boArtSig(lead);
+    const stage = art.querySelector("[data-bo-stage]");
+    const hud = art.querySelector("[data-bo-hud]");
+    function setHud(txt, warn) {
+      if (!hud) return;
+      hud.textContent = txt;
+      hud.classList.toggle("warn", !!warn);
+    }
+    const SFX = window.NSK && window.NSK.UI && window.NSK.UI.ShipFx;
+    const assets = (SFX && SFX.assetsFor) ? SFX.assetsFor(lead.shipId) : null;
+    if (!SFX || typeof SFX.mount !== "function" || !assets || !stage) {
+      setHud("动效模块未加载", true);
+      return;
+    }
+    const session = { leadSig: art.dataset.leadSig, fx: null, last: null, hud: hud };
+    boArt = session;
+    try {
+      session.fx = SFX.mount(stage, {
+        color: assets.color, maps: assets.maps, fallback: assets.fallback,
+        mode: "attack",               // 待机呼吸漂浮；齐射由 stepBattleArt 随战况 fire() 触发
+        pointerTilt: false,
+        tapShieldHit: false,
+        maxDpr: 1.25,                 // 舞台约 369×208 CSS 像素：1.25× 足够清晰，省逐片元 13 次采样开销
+        mobileMaxDpr: 1.0,
+        onReady: function () { if (boArt === session) setHud("战斗动效 · 自动齐射", false); },
+        onFallback: function () { if (boArt === session) setHud("降级 · 静态舰体", true); }
+      });
+      session.last = boArtSnapshot(d);
+      session.fx.resize();
+      requestAnimationFrame(function () { if (boArt === session && session.fx) session.fx.resize(); });
+    } catch (e) {
+      destroyBattleArt();
+      setHud("动效初始化失败", true);
+    }
+  }
+  // 战况差值 → 动作：命中/未中增加 ⇒ 我方齐射；领舰三围合计下降 ⇒ 护盾受击反馈。
+  // 引擎只在「星系页且该星系有仗在打」时逐轮真仿真（state.combatFocus），弹窗开着正好满足；
+  // 离开星系页 / 本场结束（d.ended）后不再触发，画面只剩待机漂浮，与数据一致。
+  function stepBattleArt(bd, d) {
+    const art = bd.querySelector("[data-bo-art]");
+    if (!art) return;
+    const lead = d.lead;
+    if (!lead) {
+      destroyBattleArt();
+      art.classList.add("is-empty");
+      delete art.dataset.leadSig;      // 清掉登记：同一条船重新当领舰时才会重新挂载
+      return;
+    }
+    const sig = boArtSig(lead);
+    if (!boArt) {
+      // 模块缺失/挂载失败时 dataset 已记下 sig：不每秒重试，等领舰变化再试
+      if (art.dataset.leadSig !== sig) mountBattleArt(bd, d);
+      return;
+    }
+    if (boArt.leadSig !== sig) { mountBattleArt(bd, d); return; }
+    const fx = boArt.fx;
+    const prev = boArt.last;
+    const cur = boArtSnapshot(d);
+    boArt.last = cur;
+    if (!fx || !prev) return;
+    if (cur.ended) return;
+    // 我方开火：敌方编队剩余总血下降（须是同一支编队；换波 / 清场重置血量那一拍不算）
+    if (cur.enemyN > 0 && cur.enemyN === prev.enemyN && cur.enemyHp < prev.enemyHp - 1e-6) fx.fire();
+    // 我方受击：领舰三围合计下降
+    if (cur.leadTotal < prev.leadTotal) fx.hit();
+  }
+
+  // 战场弹窗动态子块（重写 2026-12-17）：原来每秒整块重写 battleObserveHtml；
+  //   现在拆成「骨架（建一次）+ 10 个 data-bo 子块（每秒只 patch 变了的）」，文案/结构与原版一致。
+  function battleObserveParts(nodeId) {
     const d = boData(nodeId);
     const bt = d.bt, snap = d.snap, fighters = d.fighters;
     const lead = fighters[0] || null;
@@ -1441,106 +1559,125 @@
     const TMODES = (Engine.Combat && Engine.Combat.TARGET_MODES) || [];
     const FMODES = (Engine.Combat && Engine.Combat.FORMATION_MODES) || [];
     const SC = (state.stats && state.stats.combat) || {};
+    const target = snap && snap.ships && snap.ships.length ? snap.ships[snap.targetIdx] : null;
 
-    let html = '<div class="bo-modal"><div class="bo-head"><div><span class="bo-title">⚔ 战斗观测</span>'
-      + '<span class="bo-sub">' + esc(d.node ? d.node.name : nodeId) + ' · ' + esc(d.faction || "") + '</span></div>'
-      + '<button class="bo-close" data-act="battle:close" title="关闭">✕</button></div><div class="bo-body">';
-
-    html += '<div class="bo-wave">'
-      + '<span class="bo-tag good">第 ' + d.wave + ' / ' + d.MAXW + ' 波' + (d.curComp === "boss" ? ' · BOSS' : '') + '</span>'
-      + '<button class="bo-tag btn" data-act="battle:log">📜 战斗日志</button>'
-      + '<span class="bo-tele">我方 <b>' + fmt(Math.round(bt.squadDps || 0)) + '/s</b> · 敌方 <b>'
-      + (Math.round((bt.incomingDps || 0) * 10) / 10) + '/s</b> · 命中 ' + fmt(bt.hits || 0) + ' / 未中 ' + fmt(bt.misses || 0) + '</span></div>';
+    const wave = '<span class="bo-tag good">第 ' + d.wave + ' / ' + d.MAXW + ' 波' + (d.curComp === "boss" ? ' · BOSS' : '') + '</span>';
+    const tele = '我方 <b>' + fmt(Math.round(bt.squadDps || 0)) + '/s</b> · 敌方 <b>'
+      + (Math.round((bt.incomingDps || 0) * 10) / 10) + '/s</b> · 命中 ' + fmt(bt.hits || 0) + ' / 未中 ' + fmt(bt.misses || 0);
 
     // 战斗控件：索敌、阵型、打捞臂与弹药余量。
-    html += '<div class="bo-ctrl"><span>索敌</span>';
-    if (!d.tUnlocked) html += '<span class="bo-tag">顺序索敌 · 索敌理论 I 解锁更多策略</span>';
+    let ctrl = '<span>索敌</span>';
+    if (!d.tUnlocked) ctrl += '<span class="bo-tag">顺序索敌 · 索敌理论 I 解锁更多策略</span>';
     else for (const tm of TMODES) {
       const canTarget = Engine.Combat.targetModeUnlockedFor(state, nodeId, tm.id);
       const need = tm.level > 0 ? '索敌理论 Lv' + tm.level + ' 解锁' : (tm.desc || '');
-      html += '<button class="bo-tag btn"' + (canTarget ? '' : ' disabled') + ' data-act="tgt:' + esc(nodeId) + ':' + tm.id + '" title="' + esc(need) + '">'
+      ctrl += '<button class="bo-tag btn"' + (canTarget ? '' : ' disabled') + ' data-act="tgt:' + esc(nodeId) + ':' + tm.id + '" title="' + esc(need) + '">'
         + (tm.id === d.curMode ? '● ' : '') + esc(tm.name) + (canTarget ? '' : ' · 锁定') + '</button>';
     }
     const formationBase = Engine.Tech && Engine.Tech.levelOf ? Engine.Tech.levelOf(state, 'combat_formation') >= 1 : false;
-    html += '<span>阵型</span>';
-    if (!formationBase) html += '<span class="bo-tag">标准阵型 · 三人编制后解锁</span>';
+    ctrl += '<span>阵型</span>';
+    if (!formationBase) ctrl += '<span class="bo-tag">标准阵型 · 三人编制后解锁</span>';
     else for (const fm of FMODES) {
       const canUse = fm.id === 'standard' || (Engine.Tech && Engine.Tech.levelOf && Engine.Tech.levelOf(state, fm.tech) > 0);
       const tip = canUse ? (fm.desc || '') : ('研究「' + fm.name + '」后解锁');
-      html += '<button class="bo-tag btn"' + (canUse ? '' : ' disabled') + ' data-act="formation:' + esc(nodeId) + ':' + fm.id + '" title="' + esc(tip) + '">'
+      ctrl += '<button class="bo-tag btn"' + (canUse ? '' : ' disabled') + ' data-act="formation:' + esc(nodeId) + ':' + fm.id + '" title="' + esc(tip) + '">'
         + (fm.id === d.curFormation ? '● ' : '') + esc(fm.name) + (canUse ? '' : ' · 锁定') + '</button>';
     }
     const SV = (Engine.Salvage && Engine.Salvage.infoOf) ? Engine.Salvage.infoOf(state, nodeId) : null;
     if (SV && SV.arm) {
-      html += '<span class="bo-tag">打捞臂 +' + Math.round(SV.efficiency * 100) + '%</span>'
+      ctrl += '<span class="bo-tag">打捞臂 +' + Math.round(SV.efficiency * 100) + '%</span>'
         + '<button class="bo-tag btn" data-act="salvage:toggle">' + (SV.active ? '主动打捞 开' : '主动打捞 关') + '</button>';
     }
     const ammoTxt = prepAmmoText(nodeId);
-    if (ammoTxt) html += '<span>' + ammoTxt + '</span>';
-    html += '</div>';
+    if (ammoTxt) ctrl += '<span>' + ammoTxt + '</span>';
 
-    const target = snap && snap.ships && snap.ships.length ? snap.ships[snap.targetIdx] : null;
-    html += '<div class="bo-arena">';
     // 左：我方（环形取队长，条形列全部参战舰）
     // 2026-12-06 修：舰名只在「编队列表」出现一次并带「领舰」角标 —— 原来这里也写一遍舰名，
     // 单舰参战时同一艘船的舰名与三围会完整出现两遍（环形百分比 + 条形数值），看着像两艘不同的船。
     // 环形只负责「概览百分比」（1 代口径：环形不带绝对值），精读数值交给下面的条形。
-    html += '<div class="bo-side player"><div class="bo-kicker">PILOT VESSEL</div>';
-    if (!lead) html += '<div class="bo-name">我方已撤离</div>';
-    if (lead) {
-      html += '<div class="bo-ringwrap"><div class="bo-ring"><svg viewBox="0 0 120 120">' + boRing(lead.hp, max) + '</svg>'
+    const pTop = lead
+      ? ('<div class="bo-ringwrap"><div class="bo-ring"><svg viewBox="0 0 120 120">' + boRing(lead.hp, max) + '</svg>'
         + '<div class="bo-ringcore"><span class="ico">◈</span><span>WAVE ' + d.wave + '</span></div></div>'
         + '<div class="bo-legend"><span class="shield"><i></i>护盾 ' + boPct(lead.hp.shield, max.shield) + '%</span>'
         + '<span class="armor"><i></i>装甲 ' + boPct(lead.hp.armor, max.armor) + '%</span>'
-        + '<span class="hull"><i></i>结构 ' + boPct(lead.hp.structure, max.structure) + '%</span></div></div>';
-    }
+        + '<span class="hull"><i></i>结构 ' + boPct(lead.hp.structure, max.structure) + '%</span></div></div>')
+      : '<div class="bo-name">我方已撤离</div>';
+
+    let pFleet = '';
     for (const m of fighters) {
       const mx = Data.Ships.maxHpOf(m, state);
       const sh = Data.Ships.shipById(m.shipId);
       const pref = AS ? AS.prefOf(state, m.id) : true;
       const isLead = !!lead && m.id === lead.id;
-      html += '<div class="bo-fleetrow' + (isLead ? ' lead' : '') + '">'
+      pFleet += '<div class="bo-fleetrow' + (isLead ? ' lead' : '') + '">'
         + '<div class="bo-fleethead">'
         + (isLead ? '<span class="bo-leadtag">领舰</span>' : '')
         + '<span class="bo-fleetname">' + esc((sh && sh.name) || m.shipId) + ' · ' + esc(m.name) + '</span>'
         + '<span class="wh-toggle' + (pref ? ' on' : '') + '" data-act="ammoPref:' + esc(m.id) + '">高级弹</span>'
         + '</div>' + boBars(m.hp, mx) + '</div>';
     }
-    if (!fighters.length) html += '<div class="bo-empty">' + esc(d.ended ? boEndReasonText(d.endReason) : "本场舰船已撤离返港，以下是最后一战快照。") + '</div>';
-    // 图位留空（用户拍板：不拷 1 代敌舰图，先占位）
-    // 2026-12-06 修：原来这句用了 .bo-stats，与「战斗日志」弹窗的 .bo-stats（grid 网格）同名，
-    // 后写的 grid 规则把这一行拆成两列（「高级弹｜仅 T1」「· 导弹｜0」）。改独立类 .bo-ammoline。
-    // 同时「导弹」读的是 state.res.missile —— 该键在本作根本不存在（弹药真值是 res.ammo_laser /
-    // ammo_missile / ammo_cannon，战斗引擎全程走 Combat.AMMO_OF），所以恒显示 0，
-    // 而顶部「弹药 制导弹药 30」读的是正确键，两者打架。改为三型合计。
-    html += '<div class="bo-art"></div><div class="bo-ammoline">高级弹 <b>'
+    if (!fighters.length) pFleet += '<div class="bo-empty">' + esc(d.ended ? boEndReasonText(d.endReason) : "本场舰船已撤离返港，以下是最后一战快照。") + '</div>';
+
+    // 2026-12-06 修：弹药行原来误用 .bo-stats（与战斗日志的 grid 同名），改独立类 .bo-ammoline；
+    // 「导弹」原读不存在的 res.missile 恒为 0，改为三型合计。
+    const pAmmo = '高级弹 <b>'
       + (AS ? (AS.getSelectedHasT2 && Object.keys(Engine.Combat.AMMO_TYPES).some(function (t) { return AS.getSelectedHasT2(state, Engine.Combat.AMMO_TYPES[t]); }) ? 'T2 优先' : '仅 T1') : 'T2 优先')
-      + '</b> · 弹药 <b>' + fmt(ammoTotalOf(state)) + '</b></div></div>';
+      + '</b> · 弹药 <b>' + fmt(ammoTotalOf(state)) + '</b>';
 
-    html += '<div class="bo-lock"><div class="bo-reticle"><span></span></div><div class="bo-locktext">LOCKED<br>TARGET '
-      + (snap ? (snap.targetIdx + 1) : 0) + '/' + (snap ? snap.ships.length : 0) + '</div></div>';
-
-    html += '<div class="bo-side enemy"><div class="bo-kicker">HOSTILE FORMATION</div>'
-      + '<div class="bo-name">' + esc(target ? target.name : '扫描中…') + '</div>'
+    const eLock = 'LOCKED<br>TARGET ' + (snap ? (snap.targetIdx + 1) : 0) + '/' + (snap ? snap.ships.length : 0);
+    const eTop = '<div class="bo-name">' + esc(target ? target.name : '扫描中…') + '</div>'
       + (target ? '<div class="bo-type">' + esc(target.kindCn || "") + ' · 护盾/装甲/结构</div>'
-        + boBars({ shield: target.hp.shield, armor: target.hp.armor, structure: target.hp.structure }, target.maxHp) : '')
-      + '<div class="bo-art"></div><div class="bo-flabel">敌方编队</div><div class="bo-cards">';
+        + boBars({ shield: target.hp.shield, armor: target.hp.armor, structure: target.hp.structure }, target.maxHp) : '');
+
+    let eCards = '';
     if (snap) snap.ships.forEach(function (s, i) {
       const kind = s.kind === "boss" ? "BOSS" : s.kind === "elite" ? "精英" : "普通";
-      html += '<div class="bo-card ' + esc(s.kind || "normal") + (i === snap.targetIdx ? ' target' : '') + (s.cleared ? ' down' : '') + '">'
+      eCards += '<div class="bo-card ' + esc(s.kind || "normal") + (i === snap.targetIdx ? ' target' : '') + (s.cleared ? ' down' : '') + '">'
         + '<div class="bo-chead"><span class="bo-cname">' + esc(s.name) + '</span><span class="bo-ckind">' + kind + '</span></div>'
         + boMiniBars(s) + '</div>';
     });
-    else html += '<div class="bo-empty">正在扫描海盗信号…</div>';
-    html += '</div></div></div>';
+    else eCards += '<div class="bo-empty">正在扫描海盗信号…</div>';
 
-    html += '<div class="bo-foot"><span>本场累计 <b>' + fmt(bt.waves || 0) + '</b> 波'
+    const foot = '<span>本场累计 <b>' + fmt(bt.waves || 0) + '</b> 波'
       + (snap ? ' · 本轮清场 ' + snap.cleared + ' 艘' : '') + '</span>'
       + '<span>💠 <b>+' + fmt(Math.round(bt.credits || 0)) + '</b> · 🎖 <b>+' + fmt(Math.round(bt.rep || 0)) + '</b>'
       + (bt.cargo ? ' · 🎁 货柜 ×' + fmt(bt.cargo) : '') + (bt.parts ? ' · ⚙ 组件 ×' + fmt(bt.parts) : '') + '</span>'
       + '<span>生涯 最深 ' + (SC.maxWave || 0) + '/' + d.MAXW + ' · 累计 ' + fmt(SC.waves || 0)
-      + ' 波 · 精英 ' + fmt(SC.eliteKills || 0) + ' · 战败 ' + fmt(SC.defeats || 0) + '</span></div>';
-    return html + '</div></div>';
+      + ' 波 · 精英 ' + fmt(SC.eliteKills || 0) + ' · 战败 ' + fmt(SC.defeats || 0) + '</span>';
+
+    d.lead = lead; d.target = target;
+    return { d: d, wave: wave, tele: tele, ctrl: ctrl, pTop: pTop, pFleet: pFleet,
+      pAmmo: pAmmo, eLock: eLock, eTop: eTop, eCards: eCards, foot: foot };
+  }
+
+  function battleObserveHtml(nodeId, parts) {
+    parts = parts || battleObserveParts(nodeId);
+    const d = parts.d;
+    // 图位：[data-bo-art] 我方领舰动效舞台（16:9，常驻不 patch）；敌方 .bo-art-reserved 暂留空占位。
+    return '<div class="bo-modal"><div class="bo-head"><div><span class="bo-title">⚔ 战斗观测</span>'
+      + '<span class="bo-sub">' + esc(d.node ? d.node.name : nodeId) + ' · ' + esc(d.faction || "") + '</span></div>'
+      + '<button class="bo-close" data-act="battle:close" title="关闭">✕</button></div><div class="bo-body">'
+      + '<div class="bo-wave"><span data-bo="wave">' + parts.wave + '</span>'
+      + '<button class="bo-tag btn" data-act="battle:log">📜 战斗日志</button>'
+      + '<span class="bo-tele" data-bo="tele">' + parts.tele + '</span></div>'
+      + '<div class="bo-ctrl" data-bo="ctrl">' + parts.ctrl + '</div>'
+      + '<div class="bo-arena">'
+      + '<div class="bo-side player"><div class="bo-kicker">PILOT VESSEL</div>'
+      + '<div data-bo="pTop">' + parts.pTop + '</div>'
+      + '<div data-bo="pFleet">' + parts.pFleet + '</div>'
+      + '<div class="bo-art bo-art-live' + (d.lead ? '' : ' is-empty') + '" data-bo-art="player">'
+      + '<div class="bo-art-mirror" data-bo-stage></div>'
+      + '<span class="bo-art-hud" data-bo-hud>动效加载中…</span>'
+      + '<div class="bo-art-empty">本场已无领舰影像</div></div>'
+      + '<div class="bo-ammoline" data-bo="pAmmo">' + parts.pAmmo + '</div></div>'
+      + '<div class="bo-lock"><div class="bo-reticle"><span></span></div><div class="bo-locktext" data-bo="eLock">' + parts.eLock + '</div></div>'
+      + '<div class="bo-side enemy"><div class="bo-kicker">HOSTILE FORMATION</div>'
+      + '<div data-bo="eTop">' + parts.eTop + '</div>'
+      + '<div class="bo-art bo-art-reserved"><span class="bo-art-ph">敌方影像 · 待素材</span></div>'
+      + '<div class="bo-flabel">敌方编队</div><div class="bo-cards" data-bo="eCards">' + parts.eCards + '</div></div>'
+      + '</div>'
+      + '<div class="bo-foot" data-bo="foot">' + parts.foot + '</div>'
+      + '</div></div>';
   }
 
   // 弹药余量摘要（复用现有引擎数据，纯文本）
@@ -1628,13 +1765,17 @@
 
   function openBattleObserve(nodeId) {
     boNodeId = nodeId;
+    destroyBattleArt();
     const bd = boContainer("bo-backdrop", "bo-backdrop");
-    bd.innerHTML = battleObserveHtml(nodeId);
+    const parts = battleObserveParts(nodeId);
+    bd.innerHTML = battleObserveHtml(nodeId, parts);
     bd.classList.add("show");
+    mountBattleArt(bd, parts.d);
   }
   function closeBattleObserve() {
     if (boLogOpen) closeBattleLog();
     boNodeId = null;
+    destroyBattleArt();
     const bd = document.getElementById("bo-backdrop");
     if (bd) { bd.classList.remove("show"); bd.innerHTML = ""; }   // 销毁战场 DOM
   }
@@ -1642,12 +1783,32 @@
     if (!boNodeId) return;
     const bd = document.getElementById("bo-backdrop");
     if (!bd || !bd.classList.contains("show")) return;
-    bd.innerHTML = battleObserveHtml(boNodeId);                    // 随主视图 1Hz 刷新
+    // 2026-12-17 重写：不再每秒整块重写 innerHTML（会把舞台 canvas 销毁重建、滚动回顶）；
+    //   改为只 patch 内容变了的 [data-bo] 子块，[data-bo-art] 常驻承载 ShipFx。
+    if (!bd.querySelector("[data-bo-art]")) {                     // 弹窗 DOM 被外部清掉：整窗重挂
+      destroyBattleArt();
+      const p0 = battleObserveParts(boNodeId);
+      bd.innerHTML = battleObserveHtml(boNodeId, p0);
+      mountBattleArt(bd, p0.d);
+    } else {
+      const parts = battleObserveParts(boNodeId);
+      for (let i = 0; i < BO_PATCH_KEYS.length; i++) {
+        const el = bd.querySelector('[data-bo="' + BO_PATCH_KEYS[i] + '"]');
+        if (!el) continue;
+        const next = parts[BO_PATCH_KEYS[i]];
+        if (el.__boSig === next) continue;                        // 内容没变不碰 DOM，保住 hover/焦点
+        el.__boSig = next;
+        el.innerHTML = next;
+      }
+      stepBattleArt(bd, parts.d);
+    }
     if (boLogOpen) refreshBattleLog();
   }
   function openBattleLog() {
     if (!boNodeId) return;
     boLogOpen = true;
+    // 日志弹窗是不透明整屏层，盖住舞台期间停掉领舰动效 rAF（关掉日志再恢复）
+    if (boArt && boArt.fx) boArt.fx.setActive(false);
     const bd = boContainer("bo-logbd", "bo-logbd");
     bd.innerHTML = battleLogHtml(boNodeId);
     bd.classList.add("show");
@@ -1656,6 +1817,7 @@
     boLogOpen = false;
     const bd = document.getElementById("bo-logbd");
     if (bd) { bd.classList.remove("show"); bd.innerHTML = ""; }
+    if (boArt && boArt.fx) boArt.fx.setActive(true);
   }
   function refreshBattleLog() {
     if (!boLogOpen || !boNodeId) return;

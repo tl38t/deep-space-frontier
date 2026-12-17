@@ -3302,7 +3302,8 @@ div.fc-thumb.is-lost { cursor: default; border-color: rgba(150,86,86,.36); }
 .bo-entry .bo-caret { color: var(--dim); font-size: 12px; }
 .bo-note { padding: 8px 2px 2px; font-size: 11.5px; color: var(--dim); line-height: 1.5; }
 
-.bo-backdrop { position: fixed; inset: 0; background: rgba(3,6,12,.78); backdrop-filter: blur(4px);
+/* 2026-12-17：去掉全屏 backdrop-filter blur（软渲染下会把带动效舞台的战斗弹窗压到 20–24FPS），改为更实的纯色底 */
+.bo-backdrop { position: fixed; inset: 0; background: rgba(3,6,12,.88);
   display: none; align-items: center; justify-content: center; z-index: 9998; padding: 20px; }
 .bo-backdrop.show { display: flex; }
 .bo-modal { width: min(900px,97vw); max-height: 92vh; overflow: auto; color: var(--fg);
@@ -3373,6 +3374,18 @@ div.fc-thumb.is-lost { cursor: default; border-color: rgba(150,86,86,.36); }
 .bo-bar .fl.shield { background: var(--bo-shield); } .bo-bar .fl.armor { background: var(--bo-armor); } .bo-bar .fl.hull { background: var(--bo-hull); }
 .bo-bar .pv { text-align: right; color: var(--dim); font-variant-numeric: tabular-nums; }
 .bo-art { height: 76px; margin-top: 10px; border: 1px dashed #24344a; border-radius: 8px; background: #080e16; }
+/* 战场动效舞台（2026-12-17）：我方领舰 16:9 动态舞台；敌方暂时留空占位（.bo-art-reserved，沿用 76px 虚线框）。 */
+.bo-art-reserved { display: grid; place-items: center; }
+.bo-art-ph { font-size: 10.5px; letter-spacing: .14em; color: #3b5570; }
+.bo-art-live { position: relative; height: auto; aspect-ratio: 16 / 9; border-style: solid; border-color: #23405e;
+  overflow: hidden; background: radial-gradient(ellipse at 50% 46%, #0e2030 0%, #070d16 72%); }
+.bo-art-mirror { position: absolute; inset: 0; transform: scaleX(-1); }   /* 素材舰首朝左；放左栏镜像成朝右，齐射射向敌方 */
+.bo-art-hud { position: absolute; left: 8px; top: 8px; z-index: 3; pointer-events: none; font-size: 10px; line-height: 1;
+  padding: 4px 7px; border-radius: 5px; color: #9adbe6; background: rgba(4,12,20,.72); border: 1px solid rgba(79,196,211,.32); }
+.bo-art-hud.warn { color: var(--warn); border-color: rgba(226,189,104,.42); }
+.bo-art-empty { display: none; position: absolute; inset: 0; place-items: center; font-size: 11.5px; color: var(--dim); }
+.bo-art-live.is-empty .bo-art-empty { display: grid; }
+.bo-art-live.is-empty .bo-art-mirror, .bo-art-live.is-empty .bo-art-hud { display: none; }
 .bo-stats { font-size: 11px; color: var(--dim); margin-top: 8px; }
 .bo-stats b { color: var(--fg); }
 .bo-lock { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; }
@@ -3401,7 +3414,8 @@ div.fc-thumb.is-lost { cursor: default; border-color: rgba(150,86,86,.36); }
   border-top: 1px solid var(--line); font-size: 12px; color: var(--dim); }
 .bo-foot b { color: var(--warn); font-size: 14px; }
 
-.bo-logbd { position: fixed; inset: 0; background: rgba(3,6,12,.82); backdrop-filter: blur(5px);
+/* 同上：日志弹窗叠在动效战场之上，去掉 blur 避免整屏再算一遍背景模糊 */
+.bo-logbd { position: fixed; inset: 0; background: rgba(3,6,12,.92);
   display: none; align-items: center; justify-content: center; z-index: 9999; padding: 20px; }
 .bo-logbd.show { display: flex; }
 .bo-logmodal { width: min(780px,96vw); max-height: 86vh; overflow: auto; color: var(--fg); background: var(--panel);
