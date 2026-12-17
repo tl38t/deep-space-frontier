@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><title>tutorial selftest</title>
+<style>body{font:14px monospace;background:#101820;color:#d9edf5;padding:20px}#log{white-space:pre-wrap}</style>
+<pre id="log">running...</pre>
+<iframe id="fr" style="width:1280px;height:760px;position:absolute;left:-10000px"></iframe>
+<script>
+const out=[], log=s=>{out.push(s);document.querySelector('#log').textContent=out.join('\n')};
+const ok=(n,v,x)=>log((v?'[PASS] ':'[FAIL] ')+n+(x===undefined?'':' → '+x));
+const wait=ms=>new Promise(r=>setTimeout(r,ms));
+const fr=document.querySelector('#fr');
+(async()=>{
+  fr.src='../index.html';
+  for(let i=0;i<200 && !fr.contentWindow.NSK;i++) await wait(100);
+  const W=fr.contentWindow,D=fr.contentDocument;
+  ok('游戏启动完成',!!(W&&W.NSK));
+  const data=W.NSK.Data.Tutorial, eng=W.NSK.Engine.Tutorial;
+  ok('任务章节数量为 37',data.chapters.length===37,data.chapters.length);
+  const ids=new Set(data.chapters.map(x=>x.id));
+  ['mining','refine','planet','assembly','research','advancedLab','shipEnhance','equipmentEnhance','diplomacyRecruit','diplomacyMission','diplomacyFriendly','diplomacyBlueprint'].forEach(id=>ok('章节存在 '+id,ids.has(id)));
+  const s=W.NSK.Core.load(); eng.ensure(s);
+  ok('旧存档有 tutorial 结构',!!s.tutorial);
+  ok('mastery sources 可兼容',!!(s.mastery&&s.mastery.sources));
+  const groups=[...D.querySelectorAll('.qx-s-group-head')].map(x=>x.textContent.trim());
+  ok('任务面板存在树状分组',groups.length>0,groups.join(' / '));
+  ok('基础主线分组存在',groups.some(x=>x.includes('基础主线')));
+  ok('科技分组存在',groups.some(x=>x.includes('科技')));
+  ok('外交分组存在',groups.some(x=>x.includes('外交')));
+  log('\n======== RESULT ========');
+})().catch(e=>{log('[FAIL] 测试异常 '+e.stack)});
+</script>

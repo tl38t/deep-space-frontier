@@ -3056,22 +3056,29 @@ img.res-img { width: 1.15em; height: 1.15em; object-fit: contain; vertical-align
 .shop-group-head b { color: #b6d6da; font-size: 11px; letter-spacing: .04em; }
 .shop-group-head span { color: #6d8993; font-size: 9px; }
 .shop-grid { display: grid; grid-template-columns: repeat(auto-fill,minmax(min(100%,228px),1fr)); gap: 8px; }
-.shop-card { min-width: 0; padding: 9px 10px; border: 1px solid rgba(79,121,139,.24); border-radius: 3px; background: rgba(6,17,24,.55); }
+.shop-card { min-width: 0; display: flex; flex-direction: column; gap: 6px; padding: 10px 11px; border: 1px solid rgba(79,121,139,.24); border-radius: 3px; background: rgba(6,17,24,.55); }
 .shop-card.owned { border-color: rgba(98,213,175,.34); background: rgba(13,36,30,.5); }
 .shop-card.locked { opacity: .8; }
-.shop-card-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
-.shop-card-head b { min-width: 0; overflow: hidden; color: #e3f1f2; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
-.shop-tag { flex: 0 0 auto; color: #73919b; font: 600 8px/1.3 var(--font-tech); letter-spacing: .05em; }
-.shop-card-desc { display: -webkit-box; overflow: hidden; margin: 5px 0 8px; color: #8ba3ab; font-size: 10px;
-  line-height: 1.45; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
-.shop-card-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+/* 2026-12-17：名字独占标题行（允许换行不截断），类别标签紧跟其后按需换行 */
+.shop-card-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
+.shop-card-head b { min-width: 0; color: #e3f1f2; font-size: 12.5px; line-height: 1.4; overflow-wrap: anywhere; }
+.shop-tag { flex: 0 0 auto; color: #73919b; font: 600 9px/1.4 var(--font-tech); letter-spacing: .05em; }
+/* 2 级舱段效果：独立成块完整显示，不再和名字抢一行 */
+.shop-card-effect { color: #c2e0e4; font-size: 11px; line-height: 1.55; overflow-wrap: anywhere; }
+/* 说明文本完整显示（原 -webkit-line-clamp: 2 会把后半句吃掉） */
+.shop-card-desc { margin: 0; color: #8ba3ab; font-size: 10.5px; line-height: 1.55; overflow-wrap: anywhere; }
+.shop-card-foot { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
+/* 底栏只放门槛/状态与购买按钮，按钮或状态靠右；窄屏自动折行 */
+.shop-card-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-top: auto; }
+.shop-card-bar > :last-child { margin-left: auto; }
+.shop-card-bar .shop-state { white-space: normal; }
 .shop-price { color: #c2e9ec; font: 700 11px/1.2 var(--font-tech); white-space: nowrap; }
 .shop-price small { color: #7d9ba3; font-size: 9px; font-weight: 400; }
 /* 外交线「市场准入」折后价：原价划掉，折后价保持主色 */
 .shop-price-old { margin-left: 4px; color: #5f7683; font-size: 10px; font-weight: 400; }
 /* 蓝图解锁材料（12-12，1 代 LP_STORE_BLUEPRINTS.dataMaterial）：跟在价格后，紫调与资源卡区分 */
 .shop-reqmat { margin-left: 5px; color: #b79cf0; font: 600 9px/1.3 var(--font-tech); white-space: nowrap; }
-.shop-card-foot .sm { min-height: 28px; padding: 4px 10px; font-size: 10px; }
+.shop-card .sm { min-height: 28px; padding: 4px 10px; font-size: 10px; }
 .shop-state { padding: 3px 6px; border: 1px solid rgba(120,150,160,.35); border-radius: 2px;
   color: #8fa8b0; font: 600 9px/1.3 var(--font-tech); white-space: nowrap; }
 .shop-state.ok { border-color: rgba(98,213,175,.5); color: #7fe0b6; }
