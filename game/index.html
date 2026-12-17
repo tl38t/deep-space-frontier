@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>深空星疆 · 商业与战争</title>
-<link rel="stylesheet" href="css/main.css?v=249">
+<link rel="stylesheet" href="css/main.css?v=250">
 <script type="importmap">{"imports":{"three":"js/vendor/three/three.module.js","three/addons/":"js/vendor/three/addons/"}}</script>
 </head>
 <body>
@@ -234,9 +234,11 @@
 <script src="js/ui/portraits.js?v=4"></script>
 <script src="js/ui/fit-orbit.js?v=12"></script>
 <script src="js/ui/baseinfo.js?v=6"></script>
-<!-- 舰船 2.5D 动效渲染器（2026-12-17）：workbench 详情弹窗的 3D 预览按需挂载，须先于 workbench.js -->
-<script src="js/ui/ship-fx.js?v=1"></script>
-<script src="js/ui/workbench.js?v=77"></script>
+<!-- 舰船 2.5D 动效渲染器（2026-12-17）：workbench 详情预览 / 舰队卡片漂浮动效弹窗按需挂载，
+     须先于 workbench.js 与 app.js；素材登记表 SHIP_ASSET_BASES 在 ship-fx.js 里（单一真源） -->
+<script src="js/ui/ship-fx.js?v=2"></script>
+<script src="js/ui/fleet-fx.js?v=1"></script>
+<script src="js/ui/workbench.js?v=78"></script>
 <script src="js/ui/ad-buff-widget.js?v=4"></script>
 <script src="js/ui/ship-preview.js?v=12"></script>
 <script src="js/data/achievements.js?v=4"></script>
@@ -249,7 +251,7 @@
 <script src="js/ui/mastery.js?v=1"></script>
 <script src="js/ui/mining-guild-contract.js?v=3"></script>
 <script src="js/ui/strategic-contract.js?v=1"></script>
-<script src="js/ui/app.js?v=354"></script>
+<script src="js/ui/app.js?v=355"></script>
 <script src="js/ui/ai-bot-browser.js?v=4"></script>
 </body>
 </html>

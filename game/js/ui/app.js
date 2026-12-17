@@ -2744,6 +2744,25 @@
       + '</svg>';
   }
 
+  // 舰队卡片头部缩略图（2026-12-17 方案 B）：只显示静态海报 poster.webp（列表 0 个 WebGL 上下文），
+  // 点击缩略图才打开 FleetFx 漂浮动效弹窗（按需 1 个实例，关闭即销毁）。
+  // 素材地址统一走 NSK.UI.ShipFx.assetsFor(shipId)（暂无专属素材的船退回落位素材）；
+  // ShipFx 未加载时退回旧的俯视舰影 SVG。
+  function fleetThumbHtml(r, lost) {
+    const SFX = window.NSK && NSK.UI && NSK.UI.ShipFx;
+    const assets = (SFX && SFX.assetsFor) ? SFX.assetsFor(r.shipId) : null;
+    if (!assets || !assets.poster) return shipGlyph(r.tier);
+    const name = r.customName || (r.def ? r.def.name : r.name);
+    const nameAttr = esc(name).replace(/"/g, "&quot;");   // 自定义名可含引号，塞进属性前转义
+    const img = '<img class="fx-poster" src="' + esc(assets.poster) + '" alt="" draggable="false" width="960" height="540">';
+    if (lost) {
+      return '<div class="fc-thumb is-lost" aria-hidden="true" title="战损舰船不可预览">' + img + '</div>';
+    }
+    return '<button type="button" class="fc-thumb" data-act="fleetFx:' + esc(r.id) + '" data-fleet-fx="' + esc(r.id) + '"'
+      + ' aria-haspopup="dialog" aria-label="查看「' + nameAttr + '」漂浮动效" title="点击查看漂浮动效">'
+      + img + '<span class="fc-thumb-play" aria-hidden="true">&#9654;</span></button>';
+  }
+
   function fleetShipDamaged(r) {
     if (!r.owner || !r.hp || !r.max) return false;
     return r.hp.shield < r.max.shield || r.hp.armor < r.max.armor || r.hp.structure < r.max.structure;
@@ -2824,7 +2843,7 @@
       if (!lost && dmg) tag += '<span class="tag warn">受损</span>';
 
       html += '<article class="fleet-card t' + r.tier + (lost ? " lost" : "") + (dmg && !lost ? " dmg" : "") + '">'
-        + '<div class="fc-head">' + shipGlyph(r.tier)
+        + '<div class="fc-head">' + fleetThumbHtml(r, lost)
         + '<div class="fc-id"><b>' + esc(r.customName || (r.def ? r.def.name : r.name)) + '</b>'
         + '<small>' + esc(r.label) + (r.customName && r.def ? ' · ' + esc(r.def.name) : '') + ' · ' + esc(tierCn)
         + (r.enhancementLevel > 0 ? ' · <b class="fc-enh">+' + r.enhancementLevel + '</b>' : '')
@@ -2882,6 +2901,7 @@
     closeFleetPicker();
     closeFleetRename();
     closeFleetFit();   // 两个弹窗互斥，避免叠在同一屏
+    closeFleetFx();
     const F = Engine.Fleet;
     if (!F) return;
     const all = F.rows(state);
@@ -2940,6 +2960,7 @@
     closeFleetRename();
     closeFleetPicker();
     closeFleetFit();
+    closeFleetFx();
     const F = Engine.Fleet;
     if (!F || !F.setCustomName) { toast("舰队模块未就绪"); return; }
     const ship = F.rows(state).find(r => r.id === shipUid);
@@ -3006,12 +3027,43 @@
 
   function openFleetFit(shipUid) {
     closeFleetPicker();   // 与配属弹窗互斥
+    closeFleetFx();
     const row = fleetFitRow(shipUid);
     if (!row) return;
     if (!row.owner) { toast("该舰还没有驾驶者，先配属成员再装配"); return; }
     const FO = NSK.UI && NSK.UI.FitOrbit;
     if (!FO) { toast("装配界面未加载（js/ui/fit-orbit.js 缺失）"); return; }
     FO.open(row.owner.id);
+  }
+
+  // ---- 舰船漂浮动效弹窗（2026-12-17 方案 B）----
+  // 卡片列表只显示静态海报；点头部缩略图才按需挂载 1 个 ShipFx 实例（实现见 js/ui/fleet-fx.js），
+  // 弹窗挂在 body 上，不受 1Hz renderView() 重写 #view 影响；关闭 / 切页签即 destroy() 回 0 上下文。
+  function closeFleetFx() {
+    const Ffx = window.NSK && NSK.UI && NSK.UI.FleetFx;
+    if (Ffx && Ffx.isOpen && Ffx.isOpen()) Ffx.close();
+  }
+
+  function openFleetFx(shipUid) {
+    const Ffx = window.NSK && NSK.UI && NSK.UI.FleetFx;
+    if (!Ffx) { toast("舰船动效模块未加载"); return; }
+    const row = fleetFitRow(shipUid);
+    if (!row || row.status === "lost") return;
+    closeFleetPicker();
+    closeFleetRename();
+    closeFleetFit();
+    const tierCn = (Data.Ships.SHIP_CLASS_CN && Data.Ships.SHIP_CLASS_CN[row.tier]) || "舰船";
+    const sub = [row.label, tierCn,
+      row.enhancementLevel > 0 ? "强化 +" + row.enhancementLevel : "",
+      row.owner ? "驾驶者 " + row.owner.name : "未配属"
+    ].filter(Boolean).join(" · ");
+    Ffx.open({
+      uid: row.id,
+      shipId: row.shipId,
+      name: row.customName || (row.def ? row.def.name : row.name),
+      alias: row.customName && row.def ? row.def.name : "",
+      sub: sub
+    });
   }
 
   function traitPanel(m,candidate=false) {
@@ -7239,7 +7291,7 @@
     }
     if (cmd === "workbench") { const Wb = window.NSK.UI && NSK.UI.Workbench; if (Wb && Wb.handle) Wb.handle(act); return; }
     if (cmd === "enhance_open") { const Wb = window.NSK.UI && NSK.UI.Workbench; if (Wb && Wb.openEnhance) { closeNpcDetail(); Wb.openEnhance(a); } else toast("工作台未加载（js/ui/workbench.js 缺失）"); return; }
-    if (cmd === "tab") { closeNpcDetail(); closeWhDetail(); closeFleetPicker(); closeFleetFit(); closeBattleObserve(); const Wb2 = window.NSK.UI && NSK.UI.Workbench; if (Wb2) Wb2.close(); const Bi2 = window.NSK.UI && NSK.UI.BaseInfo; if (Bi2) Bi2.close(); tab = a; renderTabs(); renderView(); return; }
+    if (cmd === "tab") { closeNpcDetail(); closeWhDetail(); closeFleetPicker(); closeFleetFit(); closeFleetFx(); closeBattleObserve(); const Wb2 = window.NSK.UI && NSK.UI.Workbench; if (Wb2) Wb2.close(); const Bi2 = window.NSK.UI && NSK.UI.BaseInfo; if (Bi2) Bi2.close(); tab = a; renderTabs(); renderView(); return; }
     if (cmd === "membersSub") { membersSubtab = a === "rental" ? "rental" : "roster"; renderView(); return; }
     if (cmd === "rental") {
       const R = Engine.Rental;
@@ -7293,6 +7345,7 @@
       if (preview) preview.open(); else toast("舰影样机模块未加载");
       return;
     }
+    if (cmd === "fleetFx") { openFleetFx(a); return; }
     if (cmd === "fleetPick") { openFleetPicker(a); return; }
     if (cmd === "fleetRename") { openFleetRename(a); return; }
     if (cmd === "fleetAssign") {

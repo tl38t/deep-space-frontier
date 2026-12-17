@@ -23,11 +23,11 @@
   let cur = null;            // { slotId, type, tab, recipeId, count, overlay }
   let rdOverlay = null;      // 二级「配方详情」弹窗 DOM：盖在工作台之上，独立承载材料表+批量控制，解决右栏详情被挤没
   // ★ 舰船 3D 动态预览（2026-12-17）：shipId → 贴图目录（color.jpg / maps.png / fallback.png）。
+  //   登记表单一真源在 js/ui/ship-fx.js 的 SHIP_ASSET_BASES（舰队卡片 / 动效弹窗共用同一张表）；
   //   当前只有一套 T1 轻型护卫舰（启程级）素材；后续每艘新船素材到位后在表里加一行即可，
   //   未列入映射的船仍显示原「3D 预览 · 待接入」占位。
-  const SHIP_FX_ASSETS = {
-    rookie_corvette: "assets/ships/fx/t1-frigate/"
-  };
+  const SHIP_FX_ASSETS = (window.NSK && NSK.UI && NSK.UI.ShipFx && NSK.UI.ShipFx.SHIP_ASSET_BASES)
+    || { rookie_corvette: "assets/ships/fx/t1-frigate/" };
   let shipFx = null;         // 详情弹窗内唯一的 ShipFx 实例（按需挂载；重渲染/关闭弹窗即 destroy，释放 WebGL 上下文）
   const RD_PREFIX = "workbench:rd";
   const MAX_CONTINUOUS = 9999;

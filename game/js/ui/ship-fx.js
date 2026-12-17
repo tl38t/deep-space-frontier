@@ -1204,5 +1204,33 @@
     };
   }
 
-  root.UI.ShipFx = { mount: mount };
+  // ---- 舰船 3D 素材登记表（2026-12-17）----
+  // 单一真源：shipId → 素材目录（color.jpg / maps.png / fallback.png / poster.webp）。
+  // 每做一艘新船：素材放进 assets/ships/fx/<目录>/ 后，在这里加一行即可；
+  // 工作台配方详情预览（workbench.js）与舰队卡片缩略图 / 漂浮动效弹窗（fleet-fx.js）都读这张表。
+  var SHIP_ASSET_BASES = {
+    rookie_corvette: "assets/ships/fx/t1-frigate/"
+  };
+  // 还没有专属素材的船先借用占位素材（当前唯一一套：T1 轻型护卫舰）。
+  // 配上专属素材后自动改用专属目录，调用方可用 dedicated 区分「专属 / 占位」。
+  var PLACEHOLDER_SHIP_ID = "rookie_corvette";
+  function assetsFor(shipId) {
+    var dedicated = Object.prototype.hasOwnProperty.call(SHIP_ASSET_BASES, shipId);
+    var base = SHIP_ASSET_BASES[dedicated ? shipId : PLACEHOLDER_SHIP_ID];
+    if (!base) return null;
+    return {
+      base: base,
+      dedicated: dedicated,
+      color: base + "color.jpg?v=1",
+      maps: base + "maps.png?v=1",
+      fallback: base + "fallback.png?v=1",
+      poster: base + "poster.webp?v=1"
+    };
+  }
+
+  root.UI.ShipFx = {
+    mount: mount,
+    assetsFor: assetsFor,
+    SHIP_ASSET_BASES: SHIP_ASSET_BASES
+  };
 })();
