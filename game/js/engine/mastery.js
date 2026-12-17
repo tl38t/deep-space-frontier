@@ -119,7 +119,7 @@
     return {
       version: VERSION,
       nodes: {},
-      sources: { achCount: 0, corePts: 0, permitLow: false, permitZero: false, factions: {}, awakened: false, rentalPts: 0 },
+      sources: { achCount: 0, corePts: 0, permitLow: false, permitZero: false, factions: {}, awakened: false, rentalPts: 0, advancedTasks: 0 },
       titles: { unlocked: {}, equipped: null },
       reset: { week: 0, weekFreeUsed: false, firstFreeUsed: false, legacyFree: 0, paidCount: 0 },
       firstOrders: {},
@@ -147,6 +147,7 @@
     M.sources.factions = ensureObject(M.sources.factions);
     M.sources.awakened = M.sources.awakened === true;
     M.sources.rentalPts = Math.max(0, Number(M.sources.rentalPts) || 0);
+    M.sources.advancedTasks = Math.max(0, Math.floor(Number(M.sources.advancedTasks) || 0));
     if (!M.titles || typeof M.titles !== "object" || Array.isArray(M.titles)) M.titles = { unlocked: {}, equipped: null };
     M.titles.unlocked = ensureObject(M.titles.unlocked);
     if (M.titles.equipped != null && !M.titles.unlocked[M.titles.equipped]) M.titles.equipped = null;
@@ -235,7 +236,7 @@
     const cap = index().cfg.maxAchievementPoints; // 不硬夹 120；无此字段则按目录算
     const achCap = (typeof cap === "number" && cap > 0) ? Math.min(ach, cap) : ach;
     return achCap + (S.corePts || 0) + (S.permitLow ? PERMIT_LOW_PTS : 0) + (S.permitZero ? PERMIT_ZERO_PTS : 0)
-      + factionPointsOf(S) + (S.awakened ? AWAKEN_PTS : 0) + (Number(S.rentalPts) || 0);
+      + factionPointsOf(S) + (S.awakened ? AWAKEN_PTS : 0) + (Number(S.rentalPts) || 0) + (Number(S.advancedTasks) || 0);
   }
 
   function rebuild(state) {

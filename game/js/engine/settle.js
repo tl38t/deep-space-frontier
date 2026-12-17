@@ -85,7 +85,17 @@
     if (st.res) st.res.fuel = fuel;
     return fuel;
   }
-  const BASE_MINE = 0.5;         // 矿石基础速率 /秒（abundance=1, lv=0）
+  // ★ 2026-12-17 用户裁决：单人开船的「基准开采速度」逐值对齐 1 代 baseTime，丰度只作为独立乘区。
+  //   旧式 y = BASE_MINE(0.5) × 丰度；新式 y = dt / COLLECT_SEC[key] × 丰度 × 其余乘区。
+  //   矿 7 / 气 7 / 月矿 6 全部同源一张表（1 代 systems/production.js:2-8,950-956 与 data/archaeology.js 无关）。
+  //   月矿丰度已按同口径放大 45 倍（starmap.js MOON_BASE 0.02→0.9），产出不变但算法与矿/气完全一致。
+  const COLLECT_SEC = Object.freeze({
+    fe_ore: 15, ni_ore: 30, bo_ore: 52.5, mx_ore: 90, no_ore: 135, zr_ore: 195, px_ore: 285,
+    crude_fullerene: 22.5, he_gas: 45, stable_fullerene: 75, hy_gas: 112.5,
+    high_purity_fullerene: 165, poly_gas: 240, ultra_pure_poly_gas: 337.5,
+    ga_moon: 90, pt_moon: 90, hf_moon: 180, os_moon: 180, pm_moon: 315, rb_moon: 540
+  });
+  function collectSecOf(key) { return COLLECT_SEC[key] || COLLECT_SEC.fe_ore; }
   // ① 异地采集衰减（考古版）：远处遗址解析周期放大的下限。jobEfficiency 在远距可趋近 0，
   //   其倒数会发散，故用 max(FLOOR, je) 兜底；FLOOR=0.4 ⇒ 最远解析周期 ≤ 2.5×。
   // ★ 2026-12-07 10:53 用户裁决：考古基础周期按 1 代 30/60/120/180/300s **减半**。
@@ -268,7 +278,8 @@
     manufacture: "manufacture", equip: "manufacture", // 总装船坞 / 制造车间（equip 复用制造池）
     invent: "invent", booster: "invent",              // 科研舱 / 反应实验室（booster 复用发明池）
   };
-  const MAX_EVENTS_PER_SETTLE = 4;
+  const MAX_EVENTS_PER_SETTLE = 4;       // legacy：旧「按每次结算限流」常量，1B 起不再用于限流
+  const MAX_EVENTS_PER_MEMBER_PER_DAY = 1; // 1B：逐成员日上限，在线/离线同源（提议值待标定）
   const MAX_PENDING_EVENTS = 5;   // 待决事件（含选项/链式）上限：满了不再入队，防刷屏
   const MAX_OFFLINE_SECONDS = 24 * 3600; // 离线结算封顶 24h，超出不补（防数值爆炸 + 异常）
 
@@ -309,12 +320,20 @@
     if (!state || !Array.isArray(state.scheduledEvents) || !state.scheduledEvents.length) return 0;
     const due = state.scheduledEvents.filter(x => x && x.dueAt != null && x.dueAt <= now);
     if (!due.length) return 0;
-    state.scheduledEvents = state.scheduledEvents.filter(x => x && (x.dueAt == null || x.dueAt > now));
+    // 1B-D2：到期项先尝试入队，失败时**保留预约**（队列满则下次结算重试）。
+    // 只有「已重复存在」才丢弃——留着也永远塞不进去。
+    const dueSet = new Set(due);
+    const retry = [];
     let n = 0;
     for (const s of due) {
       const ev = Narrative && Narrative.findById ? Narrative.findById(s.eventId) : null;
-      if (ev && enqueuePending(state, ev, s.memberId, now, s)) n++;
+      if (!ev) continue;
+      const dup = (state.pendingEvents || []).some(p => p && p.eventId === ev.id && p.memberId === (s.memberId || null));
+      if (dup) continue;
+      if (enqueuePending(state, ev, s.memberId, now, s)) n++;
+      else retry.push(s);
     }
+    state.scheduledEvents = state.scheduledEvents.filter(x => x && !dueSet.has(x) || retry.indexOf(x) >= 0);
     if (n) pushReport(state, "事件后续", ["此前埋下的线索有了下文，前往「日报」页处理。"]);
     return n;
   }
@@ -1346,7 +1365,14 @@
     if (Sites && Sites.tick) Sites.tick(state, dt);
 
     // 2) 成员连续产出 + 经验 + 事件
-    let eventBudget = MAX_EVENTS_PER_SETTLE;
+    // 1B-D5/D6：事件预算从「每次结算」改为「每个自然日」（状态里记账，重启/离线/在线同源）。
+    // 掷骰次数不再受预算打断 —— 掷骰序号必须在线/离线同序，否则后续随机序列会分叉。
+    // 用「首次结算锚点 + 24h 段号」而不是自然日：24h 窗口必然跨一次零点，
+    // 自然日会让在线（逐分钟推进）与离线（一次推进）落在不同的预算日，再次破坏 parity。
+    if (!state.eventBudgetDay || typeof state.eventBudgetDay.anchor !== "number") state.eventBudgetDay = { anchor: now, day: 0, used: 0 };
+    const __dayIdx = Math.floor(Math.max(0, now - state.eventBudgetDay.anchor) / 86400000);
+    if (state.eventBudgetDay.day !== __dayIdx) { state.eventBudgetDay.day = __dayIdx; state.eventBudgetDay.used = 0; }
+    if (!state.eventMemberBudget || typeof state.eventMemberBudget !== "object") state.eventMemberBudget = {};
     const __dtBaseNow = now - dt * 1000;
     for (let mi = 0; mi < state.members.length; mi++) {
       const m = state.members[mi];
@@ -1443,7 +1469,9 @@
         const MgMine = _Mastery();
         const mgKind = isMoonOre ? "moon" : (isGas ? "gas" : "ore");
         const mgYield = (MgMine && MgMine.miningYieldMult) ? MgMine.miningYieldMult(state, mgKind) : 1;
-        const y = BASE_MINE * (1+Data.Ships.hullBonus(state,isGas?"gas":"mine")) * skillBonusOf(state, m, mineKey) * abv * dt * ym * effLogi * fitEff * shipEff * bSpeed * (1 + bDouble + impDouble) * impCollect * techMining * moonMiningMult * adMult * debuffMult * auraMult * wageOut * mgYield;
+        // 单人基准速度 = 1/COLLECT_SEC[ore]（1 代 baseTime 倒数，逐矿种/气种/月矿种对齐）；
+        // 丰度 abv 是独立乘区，不参与基准速度的定义。
+        const y = (1 / collectSecOf(ore)) * (1+Data.Ships.hullBonus(state,isGas?"gas":"mine")) * skillBonusOf(state, m, mineKey) * abv * dt * ym * effLogi * fitEff * shipEff * bSpeed * (1 + bDouble + impDouble) * impCollect * techMining * moonMiningMult * adMult * debuffMult * auraMult * wageOut * mgYield;
         state.res[ore] = (state.res[ore] || 0) + y;
         // 第五轮矿业公会专项委托（2026-12-16）：只认主矿实际入库这一行。
         //   grantMiningYield（事件奖励 N 分钟产量）不调用本钩子；伴生矿 / 气 / 月矿 / 购买 / 返料也不走这里。
@@ -1480,9 +1508,10 @@
         // 采集节拍（2026-12-08）：本作矿/气是连续产出，没有 1 代那种离散激光周期。
         // 这里维护一个 0→1 名义周期累加器，只给「成员动态」抽屉的进度条一个真实随作业推进的读数，
         // 不参与产出 / RNG / 经验任何计算（与 richProgress / impProgress 的掷骰累加器彻底分离）。
-        // 时长取矿 15s / 气 22.5s，与上方伴生矿名义周期同尺度；跨 tick / 离线都靠余数续攒。
+        // 2026-12-17：时长改为该资源 1 代 baseTime（COLLECT_SEC），与伴生矿名义周期同源；
+        // 跨 tick / 离线都靠余数续攒。
         {
-          const MINE_T = isGas ? 22.5 : 15;
+          const MINE_T = collectSecOf(ore);
           const accC = (a.mineCycleProgress || 0) + dt / MINE_T;
           a.mineCycleProgress = accC - Math.floor(accC);
         }
@@ -1502,20 +1531,21 @@
           : 0;
         const richChance = Math.max(0, Math.min(1, richGearChance + richTechChance + (isGas?0:m.mods?.rich||0)));
         if (richChance > 0) {
-          const RICH_T = isGas ? 22.5 : 15;   // 1 代基准区 baseTime（production.js:1001）
-          const acc = (a.richProgress || 0) + dt / RICH_T;
+          const RICH_SEC = collectSecOf(ore);  // 2026-12-17：1 代按当前区域 baseTime 掷骰（production.js:1001,1016）
+          const richQty = Math.max(1, Math.round(RICH_SEC / (isGas ? 22.5 : 15)));
+          const acc = (a.richProgress || 0) + dt / RICH_SEC;
           const n = Math.floor(acc);
           a.richProgress = acc - n;            // 保留余数，跨 tick 续攒
           if (n > 0) {
             const bonusRes = isGas ? "crude_fullerene" : "fe_ore";  // 基准矿（resources.js:32,43）
             if (n >= 2) {
               // 离线大步：期望一次发清，O(1)，与 dt 大小无关
-              state.res[bonusRes] = (state.res[bonusRes] || 0) + n * richChance;  // qty=1
+              state.res[bonusRes] = (state.res[bonusRes] || 0) + n * richQty * richChance;
             } else {
               // 在线小步：确定性掷骰，种子 = rngSeed ^ 语义盐 ^ richCounter++
               state.richCounter = (state.richCounter || 0) + 1;
               const rng = deriveRng(state, 0x518C, state.richCounter);
-              if (rng() < richChance) state.res[bonusRes] = (state.res[bonusRes] || 0) + 1;
+              if (rng() < richChance) state.res[bonusRes] = (state.res[bonusRes] || 0) + richQty;
             }
           }
         }
@@ -1689,7 +1719,13 @@
       processScheduledEvents(state, now);
 
       // 活动事件 roll（六类 MVP 工作 + 演训/行星开发/物流）
-      if (eventBudget > 0 && Narrative && Narrative.pick) {
+      // 1B-D5/D6：预算按「成员×日」计，不按调用次数；掷骰循环与预算解耦，
+      // 预算耗尽仍照常推进 rollIndex ⇒ 在线/离线命中同一批事件。
+      let memberBudgetUsed = 0;
+      if (Narrative && Narrative.pick) {
+        const mb = state.eventMemberBudget[m.id] || (state.eventMemberBudget[m.id] = { day: __dayIdx, used: 0 });
+        if (mb.day !== __dayIdx) { mb.day = __dayIdx; mb.used = 0; }
+        memberBudgetUsed = mb.used;
         a.eventRoll = a.eventRoll || 0; // 防御：assignment 未初始化时避免 NaN
         a.eventRoll += dt;
         let rolls = Math.floor(a.eventRoll / EVENT_INTERVAL);
@@ -1704,20 +1740,27 @@
             ? "gas"
             : (a.type === "station" ? (STATION_EVENT_POOL[a.slotType || a.slotId] || a.type) : a.type); // mine/gas / explore / combat / refine / manufacture / invent / train / develop / logistics
           let rollIdx = a.rollIndex || 0;
-          while (rolls-- > 0 && eventBudget > 0) {
+          while (rolls-- > 0) {
             const er = deriveRng(state, 0xA11E + mi, rollIdx++);
             if (er() >= EVENT_HIT_CHANCE) continue; // 3% 命中门（消耗一次 rng，保持确定性）
+            if (memberBudgetUsed >= MAX_EVENTS_PER_MEMBER_PER_DAY) continue; // 该成员今日已出事件：掷骰照常推进
             const ev = Narrative.pick(act, er, state, m);
             if (ev) {
-              // 有 options / chain 的事件不自动结算 → 入待决队列，等玩家在日报页选择
-              if (ev.options && ev.options.length) {
-                // 方案 A（12-01）：命中不写「待决事件」提示日志——那笔日志点不了，和日报页顶部卡片割裂。
-                // 事件只出现在待决卡片，玩家决策后由 resolveOption 一笔写入「事件 + 选择 + 结果」。
-                enqueuePending(state, ev, m.id, now);
-              } else {
+              // 1B：flavor（无选项）即时结算；choice/chain 入待决队列，等玩家在日报页选择。
+              // 只有真正发出/入队才扣预算、写冷却；入队失败（队列满）时不占预算，可下次重来。
+              let placed = false;
+              if (ev.kind === "flavor" || !(ev.options && ev.options.length)) {
                 Narrative.applyEvent(state, ev, m);
+                placed = true;
+              } else {
+                placed = enqueuePending(state, ev, m.id, now);
               }
-              events.push(ev); eventBudget--;
+              if (placed) {
+                if (Narrative.markFired) Narrative.markFired(state, ev, m);
+                state.eventMemberBudget[m.id].used = ++memberBudgetUsed;
+                state.eventBudgetDay.used = (Number(state.eventBudgetDay.used) || 0) + 1;
+                events.push(ev);
+              }
             }
           }
           a.rollIndex = rollIdx;
@@ -1862,7 +1905,7 @@
   }
 
   return {
-    settle, moveBase, levelOf, skillBonus, skillLvOf, skillBonusOf, skillBuffLv, xpForLevel, XP_RATE, BASE_MINE, LV_THRESHOLD, MAX_OFFLINE_SECONDS,
+    settle, moveBase, levelOf, skillBonus, skillLvOf, skillBonusOf, skillBuffLv, xpForLevel, XP_RATE, COLLECT_SEC, collectSecOf, LV_THRESHOLD, MAX_OFFLINE_SECONDS,
     defenseCapBonus, DEFENSE_CAP_PER_LEVEL, nextGoalCut,
     // ★ 12-06 导出：三防写回成员的唯一咽喉（探针要能对账「舰队合计 === 引擎 hpAfter」）
     applyCombatDamage, noteCombatEndReason,

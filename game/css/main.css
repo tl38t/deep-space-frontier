@@ -376,6 +376,8 @@ button:disabled { transform: none; }
 .seg-tabs { display: flex; gap: 4px; margin: 16px 0 0; overflow-x: auto; scrollbar-width: none;
   border-bottom: 1px solid #1a2535; padding-bottom: 0; }
 .seg-tabs::-webkit-scrollbar { display: none; }
+/* 鼠标横向拖拽滚动中（app.js 指针拖拽）：抓取光标 + 禁选文本 */
+.hscroll-dragging { cursor: grabbing !important; user-select: none; -webkit-user-select: none; }
 .seg-tab { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; gap: 7px;
   padding: 8px 17px; border: 1px solid #1a2535; border-bottom: 0; border-radius: 7px 7px 0 0;
   background: #141d29; color: var(--dim);
@@ -398,6 +400,33 @@ button:disabled { transform: none; }
 .wh-sec .nm { font-size: 14px; font-weight: 700; color: #eaf2ff; letter-spacing: .04em; }
 .wh-sec .cnt { font-size: 11px; color: var(--dim); }
 .wh-sec .ln { flex: 1; height: 1px; background: linear-gradient(90deg, var(--line), transparent); }
+
+/* 仓库分类色补充（2 代顶部分类 + 1 代归并后的综合标签） */
+.wh-item[data-cat="planet"], .wh-sec[data-cat="planet"]         { --cc: #c98b5b; }
+.wh-item[data-cat="moon_ore"], .wh-sec[data-cat="moon_ore"]     { --cc: #b0a0d8; }
+.wh-item[data-cat="special"], .wh-sec[data-cat="special"]       { --cc: #d47a95; }
+.wh-item[data-cat="consumable"], .wh-sec[data-cat="consumable"] { --cc: #e0b05a; }
+.wh-item[data-cat="equip"], .wh-sec[data-cat="equip"]           { --cc: #5fb7c9; }
+.wh-item[data-cat="trade"], .wh-sec[data-cat="trade"]           { --cc: #e8b45a; }
+.wh-item[data-cat="cosmic"], .wh-sec[data-cat="cosmic"]         { --cc: #c87ad4; }
+.wh-item[data-cat="titan"], .wh-sec[data-cat="titan"]           { --cc: #8fa8d4; }
+
+/* 三级小类筛选条（1 代 renderCargoSubtabs 的胶囊版）：仅选中具体页签时出现 */
+.wh-subtabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 0; }
+.wh-subtab { display: inline-flex; align-items: center; gap: 5px; padding: 4px 11px; border-radius: 999px;
+  border: 1px solid #22304a; background: #101a26; color: var(--dim); cursor: pointer; user-select: none;
+  font-size: 12px; line-height: 1.3; transition: color .15s, border-color .15s, background .15s; }
+.wh-subtab i { font-style: normal; font-size: 10px; opacity: .65; font-variant-numeric: tabular-nums; }
+.wh-subtab.on { color: #f0d999; border-color: #6a5522; background: #1c1a10; }
+.wh-subtab.on i { opacity: .95; }
+@media (hover: hover) { .wh-subtab:hover { color: #c4d0da; border-color: #35496a; } }
+.wh-subtab:active { filter: brightness(.92); }
+
+/* 二级小分类标题（分组内小标题，比 .wh-sec 低一级） */
+.wh-subhd { display: flex; align-items: center; gap: 7px; margin: 12px 2px 7px; font-size: 12px;
+  font-weight: 600; color: #9fb3c8; letter-spacing: .04em; }
+.wh-subhd i { font-style: normal; font-size: 10px; color: var(--dim); opacity: .8; font-variant-numeric: tabular-nums; }
+.wh-subhd::after { content: ""; flex: 1; height: 1px; background: linear-gradient(90deg, #1c2a3d, transparent); }
 
 /* 物资卡片：左侧分类色 3px + 图标方框 + 右下金色数量；空仓半透明 */
 .wh-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 10px; }

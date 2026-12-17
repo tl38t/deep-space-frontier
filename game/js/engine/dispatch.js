@@ -88,6 +88,8 @@
         nodeId: state.base.nodeId,
         startedAt: Date.now(),
         eventRoll: 0,
+        // 1B-D7：rollIndex 跨派遣延续，避免召回再派从头掷同一串骰子（rngSeed 固定）
+        rollIndex: (m.assignment && m.assignment.rollIndex) || 0,
       };
       // status 用 "stationed" 而不是 "dispatched"：人在舰基里，应照常参与 autorepair。
       m.status = "stationed";
@@ -141,6 +143,8 @@
         trainSkill: opts.trainSkill || "combatLaser",
         exploreProgress: 0,
         eventRoll: 0,
+        // 1B-D7：rollIndex 跨派遣延续，避免召回再派从头掷同一串骰子（rngSeed 固定）
+        rollIndex: (m.assignment && m.assignment.rollIndex) || 0,
         richProgress: 0,       // 伴生矿/气 rig 名义周期累加器（0→1，满则掷骰；见 settle.js）
         mineCycleProgress: 0,  // 采集节拍（0→1，纯 UI 进度条用；见 settle.js 的 mine 分支）
       };

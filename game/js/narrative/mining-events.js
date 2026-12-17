@@ -2,9 +2,9 @@
 // 深空星疆 —— Narrative.MiningEvents：NPC 采矿突发事件（2026-12-01 用户细化稿）
 // ----------------------------------------------------------------
 // 接入 Narrative.registerEvents，事件 schema 与 events.js 完全一致。
-// 分档：tier normal/rare/ultra → 抽取概率 60%/30%/10%，**档内按 weight 加权**（见 narrative/events.js TIER_SHARE）。
+// 分档：rarity normal/rare/ultra → 抽取概率 60%/30%/10%，**档内按 weight 加权**（见 narrative/events.js TIER_SHARE）。
 //   · 某档池内为空时，那份概率回落到普通，不摊给别的档（罕见永远只拿 10%）。
-//   · 唯一事件（unique）必须写 tier:"ultra" —— 只出现在罕见档，通关后永久不再出现。
+//   · 唯一事件（unique）必须写 rarity:"ultra" —— 只出现在罕见档，通关后永久不再出现。
 // 成功率：chanceFrom "miningEff" 走 p = 2t - t² 凹曲线，t = 采矿效率/门槛，门槛处精确 100%。
 // 门槛 400/600 按用户拍板保留（1 代采矿效率倍率可叠至数百上千）。
 // 资源口径：基础铁材 → fe_alloy（标准钛材）；随机驱逐舰组件 → 三种独立键等概率抽一种。
@@ -34,7 +34,7 @@
     // ---------------- 普通 60% ----------------
     // 采气专属（12-02）：activity:"gas" 由 settle.js 在目标矿种属于 Resources.GAS 时分池。
     {
-      id: "gas_dense_cluster", activity: "gas", tier: "normal", weight: 1,
+      id: "gas_dense_cluster", activity: "gas", rarity: "normal", weight: 1,
       title: "高密度气团",
       lines: [
         "[触发Npc名]在[所在星系名]的采气作业中，扫描仪捕捉到一团密度异常高的气团。",
@@ -76,7 +76,7 @@
       ],
     },
     {
-      id: "gas_cloud_drift", activity: "gas", tier: "normal", weight: 1,
+      id: "gas_cloud_drift", activity: "gas", rarity: "normal", weight: 1,
       title: "气云漂移",
       lines: [
         "[触发Npc名]正在[所在星系名]进行采气作业，突然发现采集设备的读数出现了持续变化。起初，[他/她]还以为是设备出了故障，但经过检查才发现，问题出在周围的气云上。",
@@ -115,7 +115,7 @@
       ],
     },
     {
-      id: "gas_anomalous_reading", activity: "gas", tier: "normal", weight: 1,
+      id: "gas_anomalous_reading", activity: "gas", rarity: "normal", weight: 1,
       title: "异常气体读数",
       lines: [
         "[触发Npc名]正在例行检查采集设备的运行记录，忽然注意到最近几轮采集到的气体样本存在一些奇怪的差异。起初，[他/她]以为只是采集设备的过滤系统出现了偏差，于是重新校准了分析仪，又将之前保存的样本拿出来进行比对。经过一番检查，最终确认这些异常读数并非设备故障，而是周围的气体环境确实发生了变化。一种不属于当前采集目标的气体成分，正在逐渐混入采集区域。",
@@ -167,7 +167,7 @@
       ],
     },
     {
-      id: "gas_distress_signal", activity: "gas", tier: "normal", weight: 1,
+      id: "gas_distress_signal", activity: "gas", rarity: "normal", weight: 1,
       title: "求救信号",
       lines: [
         "[触发Npc名]正在[所在星系名]进行采气作业，通讯频道里突然传来一段断断续续的求救信息。信号来自附近的一艘小型采集船，对方似乎遇到了麻烦，反复请求附近的船只提供帮助。",
@@ -212,7 +212,7 @@
     },
     // 采气版海盗/补给站（12-03）：由 mine 版改写，结构/数值/门槛全复用，仅题材改采气 + 反击技能键 mining→gas。
     {
-      id: "gas_pirates", activity: "gas", tier: "normal", weight: 1,
+      id: "gas_pirates", activity: "gas", rarity: "normal", weight: 1,
       title: "宇宙海盗",
       lines: [
         "当[触发Npc名]在[所在星系名]进行采气作业的时候，三艘驱逐舰组成的宇宙海盗自一团高密度气云后出现，飞快地朝正在作业的[触发Npc名]逼近过来。",
@@ -232,7 +232,7 @@
       ],
     },
     {
-      id: "gas_pirates_lowsec", activity: "gas", tier: "rare", weight: 1, secLevels: ["0.4-0.3"],
+      id: "gas_pirates_lowsec", activity: "gas", rarity: "rare", weight: 1, secLevels: ["0.4-0.3"],
       title: "宇宙海盗 · 低安",
       lines: [
         "当[触发Npc名]在[所在星系名]进行采气作业的时候，三艘巡洋舰与数艘驱逐舰组成的宇宙海盗自一团高密度气云后出现，飞快地朝正在作业的[触发Npc名]逼近过来。",
@@ -252,7 +252,7 @@
       ],
     },
     {
-      id: "gas_pirates_null", activity: "gas", tier: "ultra", weight: 1, secLevels: ["0.2-0.1", "0.0"],
+      id: "gas_pirates_null", activity: "gas", rarity: "ultra", weight: 1, secLevels: ["0.2-0.1", "0.0"],
       title: "宇宙海盗 · 00区",
       lines: [
         "当[触发Npc名]在[所在星系名]进行采气作业的时候，三艘战列舰与数艘辅助舰船组成的宇宙海盗自一团高密度气云后出现，飞快地朝正在作业的[触发Npc名]逼近过来。",
@@ -269,7 +269,7 @@
       ],
     },
     {
-      id: "gas_pirate_depot", activity: "gas", tier: "ultra", weight: 1,
+      id: "gas_pirate_depot", activity: "gas", rarity: "ultra", weight: 1,
       kind: "chain", chain: { next: "gas_pirate_depot_2a", delaySec: 3600 },
       title: "废弃海盗补给站",
       lines: [
@@ -285,7 +285,7 @@
       ],
     },
     {
-      id: "gas_pirate_depot_2a", activity: "gas", tier: "ultra", chainOnly: true, weight: 0,
+      id: "gas_pirate_depot_2a", activity: "gas", rarity: "ultra", chainOnly: true, weight: 0,
       title: "废弃海盗补给站 · 二",
       lines: [
         "[触发Npc名]穿着太空服，拿着一柄防身用的气泵射钉枪，关闭背包的喷射器，缓缓飘进了破旧的空间站。",
@@ -299,7 +299,7 @@
       ],
     },
     {
-      id: "gas_abandoned_probe", activity: "gas", tier: "normal", weight: 1,
+      id: "gas_abandoned_probe", activity: "gas", rarity: "normal", weight: 1,
       title: "废弃的科研浮标",
       lines: [
         "[触发Npc名]在[所在星系名]进行采气作业时，发现远处漂浮着一个形状奇特的物体。起初，[他/她]以为那只是某艘船遗弃的设备残骸，但靠近之后才发现，那实际上是一枚已经停止工作的科研浮标。",
@@ -344,7 +344,7 @@
       ],
     },
     {
-      id: "gas_toxic_drift", activity: "gas", tier: "normal", weight: 1,
+      id: "gas_toxic_drift", activity: "gas", rarity: "normal", weight: 1,
       title: "有毒漂流物",
       lines: [
         "[触发Npc名]正在[所在星系名]进行采气作业，突然发现采集区域内出现了一片颜色异常的漂浮物。那些物质看起来像是某种工业废料，在气体云中缓慢扩散，已经有一部分附着在采集设备的外部。",
@@ -367,8 +367,7 @@
       ],
     },
     {
-      // ⚠️ 不标 tier：refine 池其余 3 条老事件（ref_eff w6 / ref_slag w4 / ref_temp_choice w5）都没有 tier，
-      //    pick() 是「池内只要有一条带 tier 就整池切分档模式」，标了会让 weight 全部失效、变成等概率。
+      // ⚠️ 不标 rarity：与 refine 池其余老事件一样留在普通档，weight 5 为档内权重。
       id: "ref_furnace_overheat", activity: "refine", weight: 5,
       title: "炉温失控",
       lines: [
@@ -399,7 +398,7 @@
       ],
     },
     {
-      // 同上：refine 池全部事件都不带 tier，避免把整池切成分档模式（见上方说明）。
+      // 同上：不标 rarity，留在普通档按 weight 抽取。
       id: "ref_slag_blockage", activity: "refine", weight: 5,
       title: "炉渣堆积",
       lines: [
@@ -422,7 +421,7 @@
       ],
     },
     {
-      // 同上：不带 tier，refine 池保持权重模式。
+      // 同上：不标 rarity，留在普通档。
       id: "ref_scrap_business", activity: "refine", weight: 5,
       title: "垃圾也是钱",
       lines: [
@@ -487,13 +486,13 @@
     },
     {
       // 宇宙奇珍 · 全游戏唯一一次性事件（2026-12-03 用户拍板；12-04 改 unique 标签 + 罕见档）。
-      //   · tier:"ultra" = 罕见档，触发概率 10%（12-04 用户拍板的三档制）。唯一事件**必须**在罕见档，
+      //   · rarity:"ultra" = 罕见档，触发概率 10%（12-04 用户拍板的三档制）。唯一事件**必须**在罕见档，
       //     写错档会被 tierOf() 强制拉回 ultra 并在控制台告警。
       //   · weight=3 是**档内**权重（对照同档「不可能的配方」w1），不再是全池权重。
       //   · unique: "metal_crystal_core" = 唯一组：触发即全团排他，拿到母核（终点成功）后永久封死。
       //     本事件只有「完整取出结晶」一个选项、必然成功，所以等价于「触发后就不会再出现」。
       //   · 报酬走 deltas（Resources.ALL 注册的 metal_crystal_core），精炼环 +5% 在 production.js 读该键。
-      id: "ref_crystal_growth", activity: "refine", tier: "ultra", weight: 3,
+      id: "ref_crystal_growth", activity: "refine", rarity: "ultra", weight: 3,
       unique: "metal_crystal_core",
       title: "金属里的结晶",
       lines: [
@@ -517,7 +516,7 @@
       //   · 收益刻意避开池内已有的 credits / randomCargo / randomAlloy / refine 经验 / smeltSpeed 停摆，
       //     改走两条零先例的出口：fuelDelta（舱段加热要烧燃料，后勤批餐点配额会连带批燃料额度）
       //     与 randomAdvancedOre（结算时文案里的「随机高级矿石」自动换成抽到的具体矿名，见 events.js:612）。
-      //   · 不标 tier：refine 池全部事件都没 tier，标了会把整池切成 60/30/10、weight 全失效。
+      //   · 不标 rarity：留在普通档，weight 5 为档内权重。
       //   · weight 5 = 普通档：两个选项都是零风险的纯收益，够不上 w3 的罕见档（w3 只留给宇宙奇珍）。
       id: "ref_crew_kitchen", activity: "refine", weight: 5,
       title: "环舱段的私房菜",
@@ -545,8 +544,7 @@
     {
       // ============================================================
       // 不可能的配方（12-04）：refine 池第一条三段链，唯一产出宇宙奇珍「恒星锻核」。
-      //   · **不标 tier**：池内只有一条带 tier 就会把整池切成 60/30/10（档内等概率、weight 全废），
-      //     原本 1/(48+1)≈2% 会被抬到 12.7%。稀有度只能靠 weight。
+      //   · 不标 rarity：留在普通档按 weight 抽取；这三段靠 unique 排他 + 段间 chain 推进。
       //   · unique 口径（12-04 用户拍板「唯一标签」）：三段都写 `unique: "stellar_forge_core"`。
       //     语义＝**触发即全团占用**（pending/scheduled 里有本组事件就没人再抽到同组）；
       //     **任一步失败 → 队列清空 → 自动释放回池、可再抽**；**走到第三段成功 → 写 state.uniqueDone，
@@ -558,7 +556,7 @@
       // ============================================================
       id: "ref_impossible_recipe_1",
       activity: "refine",
-      tier: "ultra",
+      rarity: "ultra",
       weight: 1,
       unique: "stellar_forge_core",
       kind: "chain",
@@ -599,7 +597,7 @@
     {
       id: "ref_impossible_recipe_2",
       activity: "refine",
-      tier: "ultra",
+      rarity: "ultra",
       weight: 1,
       chainOnly: true,
       unique: "stellar_forge_core",
@@ -664,7 +662,7 @@
     {
       id: "ref_impossible_recipe_3",
       activity: "refine",
-      tier: "ultra",
+      rarity: "ultra",
       weight: 1,
       chainOnly: true,
       // 末段：没有 chain.next → resolveOption 判定为「终点」，成功时写 state.uniqueDone
@@ -707,7 +705,7 @@
       ],
     },
     {
-      id: "mine_rich_asteroid", activity: "mine", tier: "normal", weight: 1,
+      id: "mine_rich_asteroid", activity: "mine", rarity: "normal", weight: 1,
       title: "富矿小行星",
       lines: [
         "[触发Npc名]在采矿的过程中发现了一颗富矿小行星！",
@@ -724,7 +722,7 @@
       ],
     },
     {
-      id: "mine_rubble_shower", activity: "mine", tier: "normal", weight: 1,
+      id: "mine_rubble_shower", activity: "mine", rarity: "normal", weight: 1,
       title: "碎石雨",
       lines: [
         "当[触发Npc名]在[所在星系名]采矿的时候，附近的两颗小行星在尾流的扰动下发生了碰撞！",
@@ -743,7 +741,7 @@
       ],
     },
     {
-      id: "mine_dust_storm", activity: "mine", tier: "rare", weight: 1,
+      id: "mine_dust_storm", activity: "mine", rarity: "rare", weight: 1,
       title: "尘埃静电风暴",
       lines: [
         "[触发Npc名]在[所在星系名]的小行星带中发现了一颗富矿矿脉显于表面的特大号小行星，只需要用矿船上的扫描仪简单一扫，就能发现其矿石纯度能达到普通矿石的140%左右——矿石纯度高，矿脉体积大，就意味着不仅收入不菲，还可以锚在原地一整天都不用挪窝。",
@@ -756,7 +754,7 @@
       ],
     },
     {
-      id: "mine_pirates", activity: "mine", tier: "normal", weight: 1,
+      id: "mine_pirates", activity: "mine", rarity: "normal", weight: 1,
       title: "宇宙海盗",
       lines: [
         "当[触发Npc名]在[所在星系名]采矿的时候，三艘驱逐舰组成的宇宙海盗自一颗大型小行星后出现，飞快地朝已经下锚的[触发Npc名]逼近过来。",
@@ -776,7 +774,7 @@
       ],
     },
     {
-      id: "mine_old_prospector", activity: "mine", tier: "normal", weight: 1,
+      id: "mine_old_prospector", activity: "mine", rarity: "normal", weight: 1,
       title: "老矿工的遗物",
       lines: [
         "在[所在星系名]的小行星带里，[触发Npc名]正驾驶着[他/她]的[当前绑定船名]寻觅着合适的采矿位置。只可惜今天运气不怎么好，这附近的小行星都有明显被开采过的痕迹，或许应该做一次短跃迁，跳到环带的另一边去，但这又要花掉不少燃料……",
@@ -794,7 +792,7 @@
 
     // ---------------- 稀有 30% ----------------
     {
-      id: "mine_high_purity_asteroid", activity: "mine", tier: "rare", weight: 1,
+      id: "mine_high_purity_asteroid", activity: "mine", rarity: "rare", weight: 1,
       title: "高纯富矿小行星",
       lines: [
         "[触发Npc名]在采矿的过程中发现了一颗高纯富矿小行星！",
@@ -809,7 +807,7 @@
       ],
     },
     {
-      id: "mine_pirates_lowsec", activity: "mine", tier: "rare", weight: 1, secLevels: ["0.4-0.3"],
+      id: "mine_pirates_lowsec", activity: "mine", rarity: "rare", weight: 1, secLevels: ["0.4-0.3"],
       title: "宇宙海盗 · 低安",
       lines: [
         "当[触发Npc名]在[所在星系名]采矿的时候，三艘巡洋舰与数艘驱逐舰组成的宇宙海盗自一颗大型小行星后出现，飞快地朝已经下锚的[触发Npc名]逼近过来。",
@@ -831,7 +829,7 @@
 
     // ---------------- 罕见 10% ----------------
     {
-      id: "mine_pirates_null", activity: "mine", tier: "ultra", weight: 1, secLevels: ["0.2-0.1", "0.0"],
+      id: "mine_pirates_null", activity: "mine", rarity: "ultra", weight: 1, secLevels: ["0.2-0.1", "0.0"],
       title: "宇宙海盗 · 00区",
       lines: [
         "当[触发Npc名]在[所在星系名]采矿的时候，三艘战列舰与数艘辅助舰船组成的宇宙海盗自一颗大型小行星后出现，飞快地朝已经下锚的[触发Npc名]逼近过来。",
@@ -848,7 +846,7 @@
       ],
     },
     {
-      id: "mine_pirate_depot", activity: "mine", tier: "ultra", weight: 1,
+      id: "mine_pirate_depot", activity: "mine", rarity: "ultra", weight: 1,
       kind: "chain", chain: { next: "mine_pirate_depot_2a", delaySec: 3600 },
       title: "废弃海盗补给站",
       lines: [
@@ -864,7 +862,7 @@
       ],
     },
     {
-      id: "mine_pirate_depot_2a", activity: "mine", tier: "ultra", chainOnly: true, weight: 0,
+      id: "mine_pirate_depot_2a", activity: "mine", rarity: "ultra", chainOnly: true, weight: 0,
       title: "废弃海盗补给站 · 二",
       lines: [
         "[触发Npc名]穿着太空服，拿着一柄防身用的气泵射钉枪，关闭背包的喷射器，缓缓飘进了破旧的建筑物。",

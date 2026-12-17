@@ -188,6 +188,9 @@
       mastery: null,                   // 军团精通 v2 账本（见 engine/mastery.js；defaultState 末尾初始化）
       pendingEvents: [],               // 待决事件（含 options / chain）→ 玩家在「日报」页决策
       scheduledEvents: [],             // 预约事件：[{uid,eventId,memberId,dueAt}]，到点转 pendingEvents（废弃海盗补给站-2）
+      eventCooldowns: {},              // 1B：冷却台账 {eventId:{memberId: 到点 rollIndex}}，按判定次数计
+      eventBudgetDay: null,            // 1B：每日事件总计账 {anchor,day,used}，见 settle.settle
+      eventMemberBudget: {},           // 1B：逐成员日预算 {memberId:{day,used}}，在线/离线同源
       debuffs: [],                     // 临时减益：[{kind,memberId,mult,until}]，惰性判活，见 settle.debuffMultOf
       counters: { builtShips: 2, doneJobs: 0, recruited: 3, delivered: 0 },
       // 蓝图所有权（1 代同义，见 data/equipment.js bpKey）："equipment:<id>" 为装备，

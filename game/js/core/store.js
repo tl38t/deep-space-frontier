@@ -294,6 +294,10 @@
     if (s.eventOnce !== undefined) delete s.eventOnce;
     // NPC 采矿事件（2026-12-01）：预约链 + 临时减益。纯 additive，旧档读入即补齐，幂等。
     if (!Array.isArray(s.scheduledEvents)) s.scheduledEvents = [];
+    // 1B 事件冷却 / 每日预算：纯 additive、幂等，旧档读入即补空表，不升 STATE_VERSION。
+    if (!s.eventCooldowns || typeof s.eventCooldowns !== "object" || Array.isArray(s.eventCooldowns)) s.eventCooldowns = {};
+    if (!s.eventBudgetDay || typeof s.eventBudgetDay !== "object") s.eventBudgetDay = null;
+    if (!s.eventMemberBudget || typeof s.eventMemberBudget !== "object" || Array.isArray(s.eventMemberBudget)) s.eventMemberBudget = {};
     if (!Array.isArray(s.debuffs)) s.debuffs = [];
     // 行星采集设施（EVE 式收菜，2026-10-27 方案 B）字段兜底
     if (!s.sites || typeof s.sites !== "object") s.sites = {};

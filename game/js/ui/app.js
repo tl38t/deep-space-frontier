@@ -624,14 +624,15 @@
   // ---------- 星系视图（独立 Tab）：SVG 显示当前星系的天体，点天体派遣 ----------
   function kindCN(k) { return { star: "主星", belt: "小行星带", gas: "气云", moon: "月岩区", planet: "行星", derelict: "残骸场", station: "空间站" }[k] || k; }
   function kindColor(k) { return { star: "#ffd27a", belt: "#caa46a", gas: "#9be8ff", moon: "#cfd9e8", planet: "#5fb8ff", derelict: "#e879a8", station: "#5ad1a0" }[k] || "#889"; }
-  // 月岩区富集度 → 每小时产量。hourly = BASE_MINE × abundance × 3600（单人、技能 Lv1、未计装配/增强剂乘区）。
-  // ⚠️ BASE_MINE 从 Engine.Settle 取，不在这里写第二份 0.5 —— 否则改标定会两处不同步。
-  function moonHourly(abv) {
-    const base = (Engine && Engine.Settle && Engine.Settle.BASE_MINE) ? Engine.Settle.BASE_MINE : 0.5;
-    return base * (Number(abv) || 0) * 3600;
+  // 月岩区富集度 → 每小时产量。2026-12-17 起与矿/气同一算法：hourly = (1 / COLLECT_SEC[ore]) × 丰度 × 3600。
+  // ⚠️ 基准秒数从 Engine.Settle.collectSecOf 取，不在 UI 写第二份表。
+  function moonHourly(ore, abv) {
+    const S = Engine && Engine.Settle;
+    const sec = S && S.collectSecOf ? S.collectSecOf(ore) : 90;
+    return (Number(abv) || 0) * 3600 / sec;
   }
-  function moonAbTxt(abv) {
-    const h = moonHourly(abv);
+  function moonAbTxt(ore, abv) {
+    const h = moonHourly(ore, abv);
     return (h >= 100 ? Math.round(h) : h >= 10 ? h.toFixed(0) : h.toFixed(1)) + "/时";
   }
   // 科技加成只提高普通矿石的丰度；气云、月矿维持各自的采集数值口径。
@@ -1175,9 +1176,9 @@
         const shown = oreAbundanceOf(o, v);
         return '<span class="tag ' + (shown > 1 ? "good" : "") + '">' + resIcon(o) + resName(o) + " " + oreAbundanceTxt(o, v) + "</span>";
       }).join("");
-      // 月岩区：富集度是个位数百分比级，×0.005 这种写法对玩家没意义 → 直接换算成「每小时产量」
+      // 月岩区：丰度已按倍率口径（2026-12-17），与矿/气同算法 → 直接换算成「每小时产量」
       else if (b.kind === "moon") sub = '<span class="tag warn">' + moonBandTxt(b.band) + "</span>" + Object.entries(b.abundance || {}).map(([o, v]) =>
-        '<span class="tag">' + resIcon(o) + resName(o) + " " + moonAbTxt(v) + "</span>").join("");
+        '<span class="tag">' + resIcon(o) + resName(o) + " " + moonAbTxt(o, v) + "</span>").join("");
       else if (b.kind === "station") sub = "冶炼 / 制造锚点";
       else if (b.kind === "derelict") sub = '<span class="tag">' + ((Data.Archaeology && Data.Archaeology.tierLabel(b.band)) || "遗址") + '</span> ' + esc(b.name) + " · 自选考古焦点";
       else if (b.kind === "planet") sub = "行星 · " + planetTypeName(b.planetType) + "型" + (planetProductName(b.planetType) ? " → " + planetProductName(b.planetType) : "") + (planetAbTxt(b.abundance) ? ' <span class="tag">丰度 ' + planetAbTxt(b.abundance) + "</span>" : "");
@@ -1729,7 +1730,7 @@
       const ores = Object.entries(body.abundance || {}).sort((x, y) => y[1] - x[1]);
       html += '<div><b>' + moonBandTxt(body.band) + "</b> · 采集区内 6 种月矿同采（按稀有度递减）</div>";
       html += '<div>可采月矿：' + ores.map(([o, v]) =>
-        '<span class="tag">' + resIcon(o) + resName(o) + " " + moonAbTxt(v) + "</span>").join("") + "</div>";
+        '<span class="tag">' + resIcon(o) + resName(o) + " " + moonAbTxt(o, v) + "</span>").join("") + "</div>";
       html += '<div class="dim">派采矿成员在此持续产出，无需设施、无采掘周期。产量随星系安等提高 —— 高安极低，深空/0.0 最丰。月矿是 Lv55 以上装备的材料。</div>';
     }
     else if (body.kind === "station") html += '<div class="dim">势力 / 工业锚点：冶炼、制造将在此接入。</div>';
@@ -1821,7 +1822,7 @@
         let oreSel = "";
         if ((body.kind === "belt" || body.kind === "moon" || body.kind === "gas") && body.abundance) {
           const isMoon = body.kind === "moon";
-          const valTxt = (ore, v) => isMoon ? moonAbTxt(v) : oreAbundanceTxt(ore, v);
+          const valTxt = (ore, v) => isMoon ? moonAbTxt(ore, v) : oreAbundanceTxt(ore, v);
           const ores = Object.entries(body.abundance).filter(([, v]) => v > 0).sort((x, y) =>
             oreAbundanceOf(y[0], y[1]) - oreAbundanceOf(x[0], x[1]));
           if (ores.length) oreSel = '<div class="row"><select id="body-ore" class="mbr-sel"><option value="">自动（最丰富 ' +
@@ -5086,6 +5087,7 @@
         const last = (c.index + 1) >= c.total;
         html += '<div class="dlg-bar">'
           + '<button class="sm" data-act="story:next">' + (last ? "结束 ›" : "下一句 ›") + "</button>"
+          + (!last && /^prologue_/.test(c.scene.id) ? '<button class="sm ghost" data-act="story:skip">跳到关键选择</button>' : '')
           + '<span class="dlg-prog">' + (c.index + 1) + " / " + c.total + "</span>"
           + '<span class="dim">' + esc(c.scene.title || c.scene.id) + "</span>"
           + "</div>";
@@ -7053,6 +7055,8 @@
   function renderView() {
     // 正在拖动舱段/队列项时冻结重绘（1Hz 定时器会打断拖拽）。pointerup/cancel 必定清空这两个状态。
     if (baseDragState || techQueueDrag || (tab === "tech" && rtTreePointerId !== null) || hScrollDrag) return;
+    const introStory = storyRuntime();
+    if (introStory && introStory.hasActive(state)) { tab = "quest"; questSub = "story"; }
     // 舱段工作台弹窗：每秒随主视图刷新队列进度 / 槽位 / 计数（不重建配方网格，避免丢 hover/滚动）。
     const Wb = window.NSK.UI && NSK.UI.Workbench;
     if (Wb && Wb.isOpen && Wb.isOpen()) Wb.refresh();
@@ -7113,6 +7117,8 @@
   // ---------- 交互 ----------
   function onAction(act, e) {
     hideNodeMenu();   // 任何操作先收起星图节点浮层
+    const introStory = storyRuntime();
+    if (introStory && introStory.hasActive(state) && String(act).split(":")[0] !== "story") { toast("请先完成开场剧情"); return; }
     const FSVa = window.NSK && NSK.UI && NSK.UI.FactionShopView;
     if (FSVa && FSVa.handleAction && FSVa.handleAction(act)) return;
     const MVa = window.NSK && NSK.UI && NSK.UI.MasteryView;
@@ -7310,6 +7316,9 @@
         const g = storyEffText(r.effect);
         if (g) toast(g);
         else if (r.done) toast("章节结束");
+      } else if (a === "skip") {
+        const r = S.skipToChoice(state);
+        if (!r.ok) toast(r.err);
       } else if (a === "start") {
         const r = S.start(state, b);
         if (!r.ok) { toast(r.err); return; }
@@ -7902,6 +7911,7 @@
       if (!Engine.Recruit) return;
       const r = Engine.Recruit.recruit(state, a);
       if (r.ok) {
+        if (Engine.Tutorial) Engine.Tutorial.record(state, "diplomacyRecruit", 1);
         toast("已招募 " + r.member.name + " · " + (r.price.free
           ? "免费签约"
           : "支付 ◆" + fmt(r.price.credits) + (r.price.lp > 0 ? " + " + fmt(r.price.lp) + " 功勋" : "")) + " · 未配舰船");
@@ -8008,7 +8018,15 @@
       }
       const idx = parseInt(b, 10);
       const r = N.resolveOption(state, ev, idx, p.memberId, null, p);
-      if (!r.ok) { toast(r.err); return; }
+      if (!r.ok) {
+        toast(r.err);
+        // 1B-D1/D3：死卡（全选项门槛不满足 / 执行人已离职）必须摘除并落档，否则永久占 5 个待决位。
+        if (r.deadlock) {
+          state.pendingEvents = list.filter(x => x.uid !== a);
+          try { if (Persistence) Persistence.save(state); else Core.save(state); } catch (e) {}
+        }
+        return;
+      }
       state.pendingEvents = list.filter(x => x.uid !== a);
       if (r.next) {
         const nxt = N.findById(r.next);

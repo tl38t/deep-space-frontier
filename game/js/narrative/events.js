@@ -100,6 +100,16 @@
           dels: { deltas: { bp: 1 }, skillKey: "archaeology", skill: 80, lines: ["熟门熟路地拆走核心数据模块，提取出一枚解析矩阵。"] } },
       ],
     },
+    {
+      id: "exp_cache_choice", activity: "explore", weight: 4, title: "遗物箱 · 开与封",
+      lines: ["废墟角落里锁着一只未标注的容器，封条还完好。"],
+      options: [
+        { label: "强行开封", chance: 0.55,
+          success: { deltas: { bp: 1, credits: 200 }, skillKey: "archaeology", skill: 60, title: "遗物箱 · 内有乾坤", lines: ["锁扣崩开，里面是一枚解析矩阵和一小笔货款。"] },
+          fail: { skillKey: "archaeology", skill: 20, title: "遗物箱 · 徒劳", lines: ["封条下的机括早已锈死，只留下一手划痕。"] } },
+        { label: "封存上交（无风险）", dels: { deltas: { credits: 120 }, skillKey: "archaeology", skill: 30, lines: ["按规程封存上报，换了一笔登记费。"] } },
+      ],
+    },
 
     // ================= 战斗 combat =================
     { id: "com_win", activity: "combat", weight: 10, title: "巡逻交火", lines: ["小队清剿了一股走私武装，缴获战利品。"], deltas: { credits: 600, lp: 3 } },
@@ -197,6 +207,17 @@
           dels: { deltas: { mx_alloy: 6, power_core: 3 }, skillKey: "manufacture", skill: 60, lines: ["闭眼装配，又快又准。"] } },
       ],
     },
+    { id: "mfg_calibration", activity: "manufacture", weight: 4, title: "量具校准", lines: ["把卡尺重新对了一遍零，后续几批件都顺手了。"], skillKey: "manufacture", skill: 45 },
+    {
+      id: "mfg_overtime_choice", activity: "manufacture", weight: 4, title: "产线 · 加班与保养",
+      lines: ["交期还有余量，是趁热多赶一批，还是停机做一次保养？"],
+      options: [
+        { label: "加班多赶一批", chance: 0.6,
+          success: { deltas: { credits: 350, mx_alloy: 2 }, skillKey: "manufacture", skill: 50, title: "产线 · 超额交付", lines: ["多出的一批件被立刻收走，账面很好看。"] },
+          fail: { skillKey: "manufacture", skill: 20, title: "产线 · 返工", lines: ["夜班公差飘了，返工吃掉大半收益。"] } },
+        { label: "停机保养（无风险）", dels: { deltas: { power_core: 1 }, skillKey: "manufacture", skill: 30, lines: ["换掉磨损件，顺手回收了一枚还能用的电源核心。"] } },
+      ],
+    },
 
     // ================= 发明 invent =================
     { id: "inv_insight", activity: "invent", weight: 6, title: "逆向顿悟", lines: ["拆解样机时提取出一枚解析矩阵，捕捉到关键工艺节点。"], deltas: { bp: 1 } },
@@ -211,6 +232,17 @@
         { label: "稳妥复刻现有矩阵（无风险）", dels: { deltas: { bp: 1 }, skillKey: "research", skill: 25, lines: ["按现有解析矩阵复刻一枚，稳妥推进。"] } },
       ],
     },
+    { id: "inv_notes", activity: "invent", weight: 4, title: "旧图纸批注", lines: ["在样机夹层里找到前人的手写批注，少走了不少弯路。"], skillKey: "research", skill: 45 },
+    {
+      id: "inv_prototype_choice", activity: "invent", weight: 4, title: "原型机 · 通电与复查",
+      lines: ["样机已经装好，通电验证可能出成果，也可能烧掉保险。"],
+      options: [
+        { label: "通电验证", chance: 0.5,
+          success: { deltas: { bp: 1 }, skillKey: "research", skill: 70, title: "原型机 · 一次点亮", lines: ["读数稳住了，从中提取出一枚解析矩阵。"] },
+          fail: { skillKey: "research", skill: 20, title: "原型机 · 保险丝", lines: ["电流窜了，样机黑屏，只留下焦糊味。"] } },
+        { label: "对照图纸复查（无风险）", dels: { deltas: { credits: 150 }, skillKey: "research", skill: 30, lines: ["逐项复核后把勘误卖给了研究所。"] } },
+      ],
+    },
 
     // ================= 演训 train =================
     { id: "trn_drill", activity: "train", weight: 6, title: "例行演训", lines: ["按课表完成一轮战术演练。"], skillKey: "missile", skill: 40 },
@@ -223,6 +255,17 @@
           success: { skillKey: "combatLaser", skill: 60, lines: ["高强度对练，手感提升明显。"] },
           fail: { skillKey: "defense", skill: 40, title: "对练 · 吃了点亏", lines: ["被对手抓住破绽，倒是把防御练明白了。"] } },
         { label: "按标准课表练（无风险）", dels: { skillKey: "missile", skill: 40, lines: ["标准课表走完，稳稳积累。"] } },
+      ],
+    },
+    { id: "trn_endurance", activity: "train", weight: 4, title: "长航演训", lines: ["连续值守一个换班周期，偏差修正的手感稳了下来。"], skillKey: "defense", skill: 45 },
+    {
+      id: "trn_duel_choice", activity: "train", weight: 4, title: "对抗演练 · 全力与收手",
+      lines: ["陪练愿意再上一轮，强度可以自己定。"],
+      options: [
+        { label: "全力对抗", chance: 0.65,
+          success: { skillKey: "combatLaser", skill: 60, title: "对抗演练 · 压制", lines: ["把陪练压在第二轮，射击节奏彻底顺了。"] },
+          fail: { skillKey: "defense", skill: 30, title: "对抗演练 · 被压制", lines: ["被全场压制，倒是把闪避时机摸清了。"] } },
+        { label: "按课表收手（无风险）", dels: { skillKey: "piloting", skill: 40, lines: ["按课表走完，操作更稳。"] } },
       ],
     },
 
@@ -240,6 +283,17 @@
           success: { deltas: { credits: 200 }, skillKey: "missile", skill: 40, title: "调度 · 绕行顺利", lines: ["绕行路线通畅，按期送达。"] },
           fail: { skillKey: "missile", skill: 20, title: "调度 · 绕行遇阻", lines: ["远航道也不好走，耽搁了半程。"] } },
         { label: "排队等放行（无风险）", dels: { deltas: { credits: 80 }, skillKey: "missile", skill: 30, lines: ["老老实实排队，损失了一点时效。"] } },
+      ],
+    },
+    { id: "log_manifest", activity: "logistics", weight: 4, title: "货单复核", lines: ["逐票核对货单，少了一次返工，路上也熟了。"], skillKey: "piloting", skill: 45 },
+    {
+      id: "log_detour_choice", activity: "logistics", weight: 4, title: "调度 · 临时改道",
+      lines: ["前方航道临时限流，是绕行还是按原计划等？"],
+      options: [
+        { label: "绕行", chance: 0.6,
+          success: { deltas: { credits: 250 }, skillKey: "piloting", skill: 50, title: "调度 · 绕行顺利", lines: ["外圈航线通畅，货物按时送到。"] },
+          fail: { skillKey: "piloting", skill: 20, title: "调度 · 绕行遇阻", lines: ["外圈也不好走，白耗了半程。"] } },
+        { label: "按原航线等（无风险）", dels: { deltas: { credits: 80 }, skillKey: "piloting", skill: 30, lines: ["排队等放行，损失了一点时效。"] } },
       ],
     },
   ];
@@ -289,21 +343,62 @@
   const TIER_ORDER = ["normal", "rare", "ultra"];
   const TIER_SHARE = { normal: 0.60, rare: 0.30, ultra: 0.10 };
   const TIER_CN = { normal: "普通", rare: "稀有", ultra: "罕见" };
-  // 未声明 tier 的旧事件按「普通」计；唯一事件一律按「罕见」计（写错档也要拉回来）。
+
+  // ---- 1B 事件可选结构 ----------------------------------------------------
+  // rarity 是唯一档位字段；冷却值为提议值待标定，只拦「同一事件短期内重复出现」。
+  // · chainOnly 段不进随机池，给 0；其余按档位给 6h / 12h / 24h。
+  // · kind 归一化优先级：chain > choice（有选项） > flavor（无选项）。
+  // · unlock 沿用 checkRequire 的门槛 schema（trait/backstory/skill/res/shipType/baseSupport）。
+  const COOLDOWN_BY_RARITY = { normal: 6 * 3600, rare: 12 * 3600, ultra: 24 * 3600 };
+  function normalizeEvent(e) {
+    if (!e || !e.id) return e;
+    if (e.tier !== undefined && e.rarity === undefined) e.rarity = e.tier;
+    delete e.tier;                       // 统一到 rarity，杜绝两套真值
+    let r = e.rarity || "normal";
+    if (!COOLDOWN_BY_RARITY[r]) r = "normal";
+    e.rarity = r;
+    if (e.cooldown == null) e.cooldown = e.chainOnly ? 0 : COOLDOWN_BY_RARITY[r];
+    if (e.unlock === undefined) e.unlock = null;
+    if (e.options === undefined) e.options = null;
+    if (e.chain === undefined) e.chain = null;
+    if (!e.kind) e.kind = e.chain ? "chain" : ((e.options && e.options.length) ? "choice" : "flavor");
+    return e;
+  }
+  // 冷却按「该成员的判定次数」计（1 次 = 连续工作 1 小时），不用墙上时钟：
+  // 离线一次结算里所有虚拟小时共享同一个 now，用墙钟会让离线比在线少出事件。
+  function memberRollIdx(member) {
+    return (member && member.assignment && Number(member.assignment.rollIndex)) || 0;
+  }
+  function cooldownLeftOf(state, id, member) {
+    const perMember = state && state.eventCooldowns && state.eventCooldowns[id];
+    const until = perMember && perMember[member && member.id];
+    return (until > memberRollIdx(member)) ? (until - memberRollIdx(member)) : 0;
+  }
+  function markFired(state, ev, member) {
+    if (!state || !ev || !(ev.cooldown > 0) || !member) return false;
+    if (!state.eventCooldowns || typeof state.eventCooldowns !== "object" || Array.isArray(state.eventCooldowns)) state.eventCooldowns = {};
+    const byMember = state.eventCooldowns[ev.id] || (state.eventCooldowns[ev.id] = {});
+    byMember[member.id] = memberRollIdx(member) + Math.ceil(ev.cooldown / 3600);
+    return true;
+  }
+  function unlocked(state, member, ev) {
+    return !ev || !ev.unlock || checkRequire(state, member, ev.unlock).ok;
+  }
+  // 未声明 rarity 的旧事件按「普通」计；唯一事件一律按「罕见」计（写错档也要拉回来）。
   function tierOf(e) {
     if (!e) return "normal";
     if (e.unique) return "ultra";
-    return e.tier || "normal";
+    return e.rarity || e.tier || "normal";
   }
   // 唯一事件写成非 ultra 是数据错误：强制按罕见处理，但要在控制台喊一声，别让它静默通过。
   function auditTiers(list) {
     if (typeof console === "undefined" || !console.warn) return 0;
     let n = 0;
     for (const e of (list || [])) {
-      if (e && e.unique && e.tier !== "ultra") {
+      if (e && e.unique && e.rarity !== "ultra") {
         n++;
-        console.warn("[Narrative] 唯一事件必须写 tier:\"ultra\"，已按罕见处理：" + e.id
-          + "（当前 tier=" + (e.tier || "未声明") + "）");
+        console.warn("[Narrative] 唯一事件必须写 rarity:\"ultra\"，已按罕见处理：" + e.id
+          + "（当前 rarity=" + (e.rarity || "未声明") + "）");
       }
     }
     return n;
@@ -330,7 +425,9 @@
     //   本身就是失效的（物品在链尾才给 → 链根可无限重抽 → 能刷出第二枚唯一物品）。
     let pool = EVENTS.filter(e => e.activity === activity && !e.chainOnly
       && (!e.secLevels || (sec && e.secLevels.indexOf(sec) >= 0))
-      && !(e.unique && uniqueLocked(state, e.unique)));
+      && !(e.unique && uniqueLocked(state, e.unique))
+      && !(e.cooldown > 0 && cooldownLeftOf(state, e.id, member) > 0)
+      && unlocked(state, member, e));
     if (!pool.length) return null;
 
     // 先分桶。唯一事件都在 ultra，rare 档可能为空 —— 空档见下方回落逻辑。
@@ -668,7 +765,13 @@
     const opt = ev.options[optIdx];
     if (!opt) return { ok: false, err: "选项不存在" };
     const member = memberId ? (state.members || []).find(m => m.id === memberId) : null;
-    if (memberId && !member) return { ok: false, err: "执行成员不在名册" };
+    // 1B-D3：执行人已离职 → 这张卡永远点不动，标记为死卡让 UI 摘除
+    if (memberId && !member) return { ok: false, err: "执行成员不在名册", deadlock: true };
+    // 1B-D1：全部选项都带门槛且当前全不满足 → 无路可走，标记为死卡让 UI 摘除。
+    // 只判「结构全门槛」的事件，混合事件仍允许玩家等条件满足后再点。
+    const allGated = ev.options.length > 0 && ev.options.every(o => o.require && Object.keys(o.require).length);
+    if (allGated && !ev.options.some(o => checkRequire(state, member, o.require).ok))
+      return { ok: false, err: "当前成员不满足任何选项条件，已放弃该事件", deadlock: true };
     const rq = checkRequire(state, member, opt.require);
     if (!rq.ok) return { ok: false, err: rq.err };
 
@@ -745,19 +848,23 @@
     let n = 0;
     for (const e of list) {
       if (!e || !e.id || BY_ID[e.id]) continue;
+      normalizeEvent(e);
       EVENTS.push(e); BY_ID[e.id] = e; n++;
     }
     if (n) auditTiers(list);
     return n;
   }
 
-  // 启动自检：events.js 自带的那批事件里若把 unique 写成非罕见，先喊一声（mining-events 注册时另查）。
+  // 启动归一化：把 events.js 自带的 31 条补齐 1B 结构；后注册事件走 registerEvents。
+  for (const e of EVENTS) normalizeEvent(e);
+  // 启动自检：若把 unique 写成非罕见，先喊一声（mining-events 注册时另查）。
   auditTiers(EVENTS);
 
   return {
     EVENTS, pick, applyEvent, resolveOption, applyDeltas, applySkill,
     checkRequire, findById, byActivity, countsByActivity,
     chanceOf, interpolate, registerEvents,
+    normalizeEvent, cooldownLeftOf, markFired, memberRollIdx, unlocked, COOLDOWN_BY_RARITY,
     TIER_ORDER, TIER_SHARE, TIER_CN, tierOf, auditTiers,
   };
 });

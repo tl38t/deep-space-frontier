@@ -199,6 +199,18 @@
     return { ok: true, done: true, ended: c.scene.id };
   }
 
+  function skipToChoice(state) {
+    const c = current(state);
+    if (!c) return { ok: false, err: "没有正在播放的剧情" };
+    for (let i = c.index + 1; i < c.scene.lines.length; i++) {
+      if (Array.isArray(c.scene.lines[i].choices) && c.scene.lines[i].choices.length) {
+        ensure(state).cur.i = i;
+        return { ok: true, index: i };
+      }
+    }
+    return { ok: false, err: "当前段落没有可跳到的选择" };
+  }
+
   // ---------------- 效果结算 ----------------
   function applyEffect(state, ef) {
     if (!ef || !state) return;
@@ -325,7 +337,7 @@
     PORTRAIT_ROOT,
     ensure, data, scenes, byId, speakers, speakerOf,
     resolveAvatar, clearAvatarCache, avatarOf,
-    start, current, advance, choose, finish, markSeen, applyEffect,
+    start, current, advance, skipToChoice, choose, finish, markSeen, applyEffect,
     autoStart, list, hasActive, resetProgress,
   };
 });

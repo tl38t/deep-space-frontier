@@ -49,6 +49,7 @@
           L("ai", "点击星系中的小行星带，点击{ore}，填选采集次数，即可开始采集。")
         ],
         steps: [{ key: "ore", label: "采集 10 个{ore}", max: 10 }],
+        reward: { resources: { fe_ore: 20 } },
         doneLines: [
           L("act", "[F.I.O.N.A朝你微微欠身致意。]"),
           L("ai", "恭喜您完成了拓殖的第一步，接下来我们进入冶炼相关培训。")
@@ -65,6 +66,7 @@
           L("ai", "您可以在精炼环中将之前的{ore}冶炼为{alloy}，在冶炼过程中，被指派到该舱段的军团成员也将获得冶炼经验。"),
           L("task", "目标：指定操作人 · 冶炼 10 个{ore}")
         ],
+        reward: { resources: { fe_alloy: 20 } },
         steps: [
           { key: "operator", label: "为精炼环指定一名操作人", max: 1 },
           { key: "smelt", label: "冶炼 10 个{ore}", max: 10 }
@@ -84,6 +86,7 @@
           L("ai", "请您等待行星资源自动生产，"),
           L("task", "目标：布置采集基地 · 收取行星资源")
         ],
+        reward: { resources: { fe_alloy: 72, ni_alloy: 7, planet_lava: 9, planet_gas: 9 } },
         steps: [
           { key: "base", label: "在行星上布置采集基地", max: 1 },
           { key: "collect", label: "手动收取行星资源", max: 1 }
@@ -106,6 +109,7 @@
           L("ai", "请您完成一艘启程级船只的建造。"),
           L("task", "目标：矿材 → 组件 → 组装一艘启程级船只")
         ],
+        reward: { resources: { credits: 20000, fuel: 500 } },
         steps: [
           { key: "component", label: "把矿材制造为船只组件", max: 1 },
           { key: "ship", label: "完成一艘启程级船只的建造", max: 1 }
@@ -115,6 +119,16 @@
           L("ai", "接下来我们进入中级探索训练：先准备燃料，再进行跃迁、设置物流港，最后熟悉高安与边境星系。"),
           L("ai", "当然，我们也推荐您与其他势力进行适度的交流与合作……。")
         ]
+      },
+      {
+        id: "gas", title: "进阶探索：采气", icon: "☁", path: "星图 → 星系 → 气云 → 派遣",
+        lines: [
+          L("act", "[气云采集系统在星图上亮起。]"),
+          L("ai", "燃料制造需要粗制富勒烯。请派遣一艘可采气的舰船前往气云，采集第一批气体。"),
+          L("task", "目标：采集 10 个粗制富勒烯")
+        ],
+        steps: [{ key: "industrygas1", label: "采集 10 个粗制富勒烯", max: 10 }],
+        doneLines: [L("ai", "粗制富勒烯已经入库。现在可以为跃迁准备燃料。" )]
       },
       {
         id: "fuel", title: "中级教程：探索·燃料准备", icon: "⛽", path: "舰基 → 制造车间 → 燃料",
@@ -419,7 +433,13 @@
         doneLines: [L("ai", "工业光环已支援采集作业，工业指挥训练完成。")]
       },
       {
-        id: "diplomacyMission", title: "外交入门·完成势力任务", icon: "🤝", branchLabel: "外交", requires: ["assembly"], path: "势力 → 任务板 → 领取悬赏",
+        id: "diplomacyRecruit", title: "进阶外交·招募团员", icon: "👥", branchLabel: "外交", requires: ["assembly"], path: "成员 → 招募中心",
+        lines: [L("ai", "打开招募中心，从候选名单中签约一名新团员。新团员不会自动配发舰船。"), L("task", "目标：招募一名团员")],
+        steps: [{ key: "diplomacyRecruit", label: "招募一名团员", max: 1 }],
+        doneLines: [L("ai", "新团员已经加入名册。接下来可以与边疆势力建立关系。" )]
+      },
+      {
+        id: "diplomacyMission", title: "进阶外交·完成势力任务", icon: "🤝", branchLabel: "外交", requires: ["assembly"], path: "势力 → 任务板 → 领取悬赏",
         lines: [
           L("ai", "势力任务会发放星币并提升对应势力声望。前往势力任务板，选择一项物资交付、击杀悬赏或派遣任务并成功完成。派遣任务需要选择成员，交付任务则需先备齐目标物资。"),
           L("task", "目标：成功完成一项势力任务")
@@ -431,13 +451,16 @@
         ]
       },
       {
-        id: "diplomacyBlueprint", title: "外交入门·购买蓝图", icon: "📜", branchLabel: "外交", requires: ["diplomacyMission"], path: "势力 → 势力商店 → 购买蓝图",
-        lines: [
-          L("ai", "在势力商店查看每张蓝图的货币、价格与解锁条件，选择一张当前买得起且已满足条件的装备或舰船蓝图。装备和势力舰船蓝图使用功勋；中立舰船蓝图使用星币，售价为50,000星币。"),
-          L("task", "目标：在势力商店购买一张蓝图")
-        ],
-        steps: [{ key: "diplomacyBlueprint", label: "购买一张势力商店蓝图", max: 1 }],
-        doneLines: [L("ai", "蓝图已解锁，可以在对应制造设施查看可生产的装备或舰船。外交入门完成。")]
+        id: "diplomacyFriendly", title: "进阶外交·建立友善关系", icon: "🤝", branchLabel: "外交", requires: ["diplomacyMission"], path: "势力 → 声望",
+        lines: [L("ai", "继续完成任意势力任务，直到一个势力达到友善。"), L("task", "目标：任意势力达到友善")],
+        steps: [{ key: "diplomacyFriendly", label: "任意势力达到友善", max: 1 }],
+        doneLines: [L("ai", "你已经获得一个势力的友善关系。现在可以进入势力商店购买物品。")]
+      },
+      {
+        id: "diplomacyBlueprint", title: "进阶外交·购买势力物品", icon: "📜", branchLabel: "外交", requires: ["diplomacyFriendly"], path: "势力 → 势力商店 → 购买物品",
+        lines: [L("ai", "在任意势力商店购买一件当前可购买的物品或蓝图。"), L("task", "目标：在势力商店购买任意物品")],
+        steps: [{ key: "diplomacyBlueprint", label: "购买任意势力商店物品", max: 1 }],
+        doneLines: [L("ai", "势力商店购买完成，外交训练结束。")]
       },
       {
         id: "logisticsRemote", title: "探索进阶·远程提取", icon: "🚚", branchLabel: "探索 / 物流", requires: ["logistics"], path: "舰队泊位 → 星际物流 / 星系 → 行星 → 远程提取",

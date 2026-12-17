@@ -4,7 +4,7 @@ const T=Date.UTC(2026,11,16,2),H=3600000,B=E.Base,P=E.Production,A=C.AmmoStacks,
 // 白昼尽头，Band 2 苍穹据点。每个场景均从同一份隔离存档开始。
 let clock=T;
 sandbox.Date=class extends Date {static now(){return clock}};
-sandbox.Math=Object.assign(Object.create(Math),{random:C.makeRng(11)});
+sandbox.Math.random=C.makeRng(11);
 const base=E.State.defaultState(T,D);
 const id="node_3";
 function fresh(){
@@ -120,7 +120,7 @@ function fleetRun(level,lean=false,hours=1,requeue=true){
   if(i<hours&&requeue)enqueue();
  }
  }finally{E.Combat.advance=fn}
- if(hours>1)return;
+ if(hours>1){console.log("long-final",level,s.members.length,stocks().map(x=>Math.round(x)),s.res.credits,s.res.lp);return;}
  const change=stocks().map((v,i)=>v-start[i]);
  const delta=change.map(Math.round);
  const queues=[s.base.industry.smeltQueue,s.base.industry.equipQueue].map(q=>q.map(v=>[v.recipeId,v.done,v.repeat]));
@@ -134,4 +134,6 @@ function fleetRun(level,lean=false,hours=1,requeue=true){
  assert.ok(!E.Wage.teamOverdue(s));
 }
 if(process.argv.includes("--long")){fleetRun(35,true,6);fleetRun(35,true,6,false)}else{fleetRun(35);fleetRun(35,true);}
+
+
 

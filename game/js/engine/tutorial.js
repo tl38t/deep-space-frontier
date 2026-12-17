@@ -32,7 +32,7 @@
     operator: true, base: true, collect: true, component: true, ship: true,
     fuel: true, warp: true, logistics: true, research: true,
     combatWeapon: true, combatDispatch: true, combatWave: true,
-    diplomacyMission: true, diplomacyBlueprint: true, logisticsRemote: true,
+    diplomacyRecruit: true, diplomacyMission: true, diplomacyFriendly: true, diplomacyBlueprint: true, logisticsRemote: true,
     advancedLab: true, boosterMade: true, boosterFullSlots: true, boosterRefinedMade: true, boosterLegendaryMade: true,
     combatDestroyer: true, combatDestroyerKit: true, combatCruiser: true, combatDeathspace: true,
     archDestroyer: true, archDestroyerKit: true, archExplore: true, archSell: true, archBlueprint: true,
@@ -272,6 +272,10 @@
     for (const id in resources) {
       const qty = Math.floor(Number(resources[id]) || 0);
       if (qty <= 0 || (R && R.meta && !R.meta(id))) continue;
+      if (id === "fuel") {
+        const Base = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Base : null;
+        if (Base && Base.grantFuel) { Base.grantFuel(state, qty); granted.push({ id: id, qty: qty }); continue; }
+      }
       state.res[id] = (Number(state.res[id]) || 0) + qty;
       granted.push({ id: id, qty: qty });
     }
@@ -286,6 +290,18 @@
       }
     }
     t.rewarded.push(ch.id);
+    // 科技研究任务奖励 2 小时科研工时。
+    if (ch.id === "research") {
+      const Tech = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Tech : null;
+      if (Tech && Tech.addResearchHours) Tech.addResearchHours(state, 2 * 3600, "tutorial_research");
+    }
+    // 船只总装之后的所有进阶任务首次完成奖励 1 精通点。
+    const basic = { mining: true, refine: true, planet: true, assembly: true, research: true };
+    if (!basic[ch.id] && state.mastery && state.mastery.sources) {
+      state.mastery.sources.advancedTasks = (Number(state.mastery.sources.advancedTasks) || 0) + 1;
+      const Mastery = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Mastery : null;
+      if (Mastery && Mastery.refresh) Mastery.refresh(state);
+    }
     return granted;
   }
 
@@ -359,6 +375,8 @@
     const t = ensure(state);
     if (!t) return { changed: false, completed: out };
     const before = t.done.length;
+    // 任意势力达到友善即完成外交线的声望节点。
+    if (state.factions && state.factions.some(f => f && Number(f.rep) >= 600)) t.progress.diplomacyFriendly = true;
     for (let i = 0; i < chapters().length; i++) {
       const ch = chapters()[i];
       if (chapterDone(state, ch)) continue;
