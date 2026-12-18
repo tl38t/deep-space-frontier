@@ -2362,11 +2362,27 @@
     const stockShips = (state.ships || []).filter(s => !s.memberId && s.status !== "lost").length;
     const shortDesc = { energy: "能源输出", smelt: "矿石 → 矿材", manufacture: "部件 / 舰船", equip: "装备 / 改装件", invent: "图纸研发", dock: stockShips + " 艘待配属", command: "小队管理", habitat: "技能演训", booster: "增强剂瓶身" };
     let label = installed ? "在线" : "待装配";
-    let progress = 0;
-    if (installed && t === "smelt") { const q = baseQueueState("smelt", Data.Recipes.SMELT, slot.id); label = q.count ? q.label : "精炼待命"; progress = q.progress; }
-    if (installed && t === "manufacture") { const q = baseQueueState("manufacture", Data.Recipes.COMPONENT, slot.id); label = q.count ? q.label : "总装待命"; progress = q.progress; }
-    if (installed && t === "invent") { const q = baseQueueState("invent", Data.Recipes.INVENT, slot.id); label = plan.invent <= 0 ? "核心 Lv.2 解锁" : q.count ? q.label : "研发待命"; progress = q.progress; }
-    if (installed && t === "equip") { const q = baseQueueState("equip", null, slot.id); label = q.count ? q.label : "制造待命"; progress = q.progress; }
+    let progress = null;
+    const idle = {smelt:"精炼待命", manufacture:"总装待命", invent:"研发待命", equip:"制造待命"};
+    if (installed && idle[t]) {
+      const recipes = {smelt:Data.Recipes.SMELT, manufacture:Data.Recipes.COMPONENT, invent:Data.Recipes.INVENT};
+      const q = baseQueueState(t, recipes[t], slot.id);
+      label = t === "invent" && plan.invent <= 0 ? "核心 Lv.2 解锁" : q.count ? q.label : idle[t];
+      if (q.count) progress = q.progress;
+    }
+    let mobileProgress = progress;
+    if (t === "booster" || t === "manufacture") {
+      const unit = Engine.Production.unitStats(state, t, slot.id);
+      const keys = t === "booster" ? [t] : [t, "build", "module", "enhance", "equipEnhance"];
+      const jobs = keys.flatMap(key => (state.base.industry[key + "Queue"] || [])
+        .filter(it => unit.id && it.unitId === unit.id).map(it => ({key, it})));
+      const active = jobs.sort((a,b) => a.it.startedAt - b.it.startedAt)[0];
+      if (active) {
+        const now = Date.now();
+        const dur = Engine.Production.liveDurOf(state, active.key, active.it, now, slot.id) || active.it.dur;
+        if (dur > 0) mobileProgress = Core.clamp((now - active.it.startedAt) / 1000 / dur, 0, 1);
+      }
+    }
     if (installed && t === "dock") label = "待配属 " + stockShips + " 艘";
     if (installed && t === "command") label = "小队容量 " + Engine.Combat.squadCapacity(state);
     const special = slot.special ? " special" : "";
@@ -2376,7 +2392,8 @@
       + (slot.special ? '<i class="base-special-mark" title="' + esc(slot.special.effect) + '">✦</i>' : "")
       + '<span class="base-module-icon">' + def.icon + '</span><b>' + (installed ? esc(def.name) : (slot.special ? slot.special.name.slice(0,2) : "空位")) + '</b>'
       + '<small>' + esc(installed ? (shortDesc[t] || "") : (slot.special ? esc(slot.special.name) : "拖动舱段至此")) + '</small>'
-      + '<span class="base-module-status">' + esc(label) + (progress ? " · " + Math.round(progress * 100) + "%" : "") + '</span></button>';
+      + '<span class="base-module-status">' + esc(label) + (progress ? " · " + Math.round(progress * 100) + "%" : "") + '</span>'
+      + (mobileProgress == null ? "" : '<span class="deck-progress" aria-label="本批进度 ' + Math.round(mobileProgress*100) + '%"><span style="width:' + mobileProgress*100 + '%"></span></span>') + '</button>';
   }
 
   function baseFocusPanel(plan, hull, vOther) {
@@ -2637,18 +2654,13 @@
     if (vOther) {
       html += '<button class="sm ghost" data-act="baseHullView:' + esc(activeHull.id) + '">返回「' + esc(activeHull.name) + '」</button>';
     } else if (up) {
-      const can = Engine.Base.coreUpgradeAffordable(state, up);
-      html += '<button class="sm base-upgrade" data-act="upgrade"' + (can ? "" : " disabled") + '">母舰核心升级 · Lv.' + (plan.lv + 1) + '</button>';
+      html += '<button class="sm base-upgrade" data-act="upgrade">母舰核心升级 · Lv.' + (plan.lv + 1) + '</button>';
     } else html += '<span class="tag good">已达终级</span>';
     html += '</div>';
     if (!vOther) html += '<div class="' + (upkeep.speed < 1 ? 'warn' : 'dim') + '">母舰维护 ' + upkeep.hourly +
       ' 燃料/小时（核心 ' + upkeep.core + ' · 能源舱 ' + upkeep.generators + '） · ' +
       (upkeep.speed < 1 ? '燃料耗尽，工业速度 30% · 可在制造车间生产燃料' :
         '仅计维护可用 ' + fmtSpan(Math.ceil(upkeep.hours * 3600)) + ' · 断油后工业速度 30%') + '</div>';
-    if (!vOther && up) html += '<div class="base-inventory-strip">' + Object.entries(up).map(([k, v]) => {
-      const have = k === "fuel" ? fuelOf(state) : (state.res[k] || 0);
-      return '<span class="base-stock' + (have < v ? " warn" : "") + '">' + resIcon(k) + '<b>' + fmt(have) + ' / ' + fmt(v) + '</b><em>' + esc(resName(k)) + '</em></span>';
-    }).join("") + '</div>';
     const deck = Data.Ships.hullCells(hull);
     html += baseDragHint() + baseHullSelector() + '<div class="panel hull-spec"><div class="row"><b>'+hull.tier+' · '+esc(hull.name)+'</b><span class="tag">'+(deck.length-1)+' 可用格 · 含 '+deck.filter(c=>c.special).length+' 特殊格</span>'
       + (!state.base.ownedHullBlueprints.includes(hull.id)?'<button class="sm" data-act="hullShop:'+hull.id+'">前往势力商店</button>':'')
@@ -4807,10 +4819,11 @@
         + '</ul>' : '')
       + '<div class="cfm-acts">'
       + '<button class="sm" data-cfmclose="1">取消</button>'
-      + '<button class="sm primary" data-cfmok="1">' + esc(o.okText || "确认") + '</button>'
+      + '<button class="sm primary" data-cfmok="1"' + (o.okDisabled ? ' disabled' : '') + '>' + esc(o.okText || "确认") + '</button>'
       + '</div></div>';
     el.addEventListener("click", function (ev) {
       if (ev.target.closest("[data-cfmok]")) {
+        if (o.okDisabled) return;
         closeConfirm();
         if (typeof o.onOk === "function") o.onOk();
         return;
@@ -4822,7 +4835,8 @@
     document.body.appendChild(el);
     confirmEl = el;
     const okBtn = el.querySelector("[data-cfmok]");
-    if (okBtn) okBtn.focus();
+    if (o.okDisabled) el.querySelector("[data-cfmclose]").focus();
+    else if (okBtn) okBtn.focus();
   }
 
   // 「放弃」按钮（三类委托共用）：已完成待领取的悬赏不允许放弃，避免误点丢奖励。
@@ -7996,7 +8010,28 @@
       renderView();
     }
     else if (cmd === "upgrade") {
+      const level = state.base.bodyLevel;
+      const cost = Data.Ships.upgradeCost(level);
+      if (!cost) return;
+      const can = Engine.Base.coreUpgradeAffordable(state, cost);
+      const num = n => Math.floor(n).toLocaleString("zh-CN");
+      confirmBox({
+        kicker: "母舰核心升级",
+        title: "Lv." + (level + 1) + " → Lv." + (level + 2),
+        lines: Object.entries(cost).map(([k, need]) => {
+          const have = k === "fuel" ? fuelOf(state) : (state.res[k] || 0);
+          return {html: '<div class="core-cost">' + resIcon(k) + '<span>' + esc(resName(k)) +
+            '</span><b>' + num(have) + ' / ' + num(need) + '</b>' +
+            (have < need ? '<span class="warn">还缺 ' + num(Math.ceil(need - have)) + '</span>' : '') + '</div>'};
+        }),
+        okDisabled: !can, okText: can ? "确认升级" : "资源不足",
+        onOk: () => onAction("upgradeConfirm:" + level)
+      });
+      return;
+    } else if (cmd === "upgradeConfirm") {
+      if (String(state.base.bodyLevel) !== a) return toast("核心等级已变化，请重新查看");
       const r = Engine.Base.upgradeCore(state);
+      if (!r.ok) return toast(r.err);
       if (r.ok) pushReport("母舰核心升级 · Lv." + r.plan.lv,
         ["核心升至 Lv." + r.plan.lv + "（" + r.plan.name + "）。",
          "核心基础电网预算 " + r.plan.energy + "，工业槽 精炼 " + r.plan.smelt + " / 制造 " + r.plan.manufacture + " / 发明 " + r.plan.invent + "。"]);

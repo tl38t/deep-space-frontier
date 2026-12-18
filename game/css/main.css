@@ -575,6 +575,14 @@ button:disabled { transform: none; }
 @media (max-width: 420px) { .wi-result-grid { grid-template-columns: 1fr; } }
 /* ===== 通用二次确认弹窗（2026-12-03）：复用 .wh-detail-mask / .wh-detail 皮 ===== */
 .cfm-box { width: min(400px, 92vw); }
+.wh-detail-mask:has(.core-cost) { z-index: 2147483646; }
+.cfm-lines:has(.core-cost) { max-height: 52dvh; overflow-y: auto; }
+.cfm-lines li:has(.core-cost) { padding-left: 0; }
+.cfm-lines li:has(.core-cost)::before { content: none; }
+.core-cost { display: grid; grid-template-columns: 20px 1fr auto; align-items: center; column-gap: 6px; font-variant-numeric: tabular-nums; }
+.core-cost img { width: 18px; height: 18px; }
+.core-cost .warn { grid-column: 2 / -1; text-align: right; }
+.cfm-lines .core-cost:has(> .warn) > :is(span, b) { color: #ff8585; }
 .cfm-head { margin: 0 26px 12px 0; }
 .cfm-kicker { display: block; margin-bottom: 8px; color: var(--dim); font: 11px/1 var(--font-tech); letter-spacing: .16em; }
 .cfm-head h3 { margin: 0; font-size: 17px; line-height: 1.35; color: #fff; }
@@ -2131,8 +2139,17 @@ div.fc-thumb.is-lost { cursor: default; border-color: rgba(150,86,86,.36); }
   .wb-overlay .wb-panel > *, .wb-overlay .wb-col-left > *, .wb-overlay .wb-col-right > * { flex: 0 0 auto; }
   .wb-overlay .wb-col-left > .wb-detail { order: 1; }
   .wb-overlay .wb-col-right > * { order: 5; }
-  .wb-overlay .wb-col-left > .wb-queue-sec, .wb-overlay .wb-col-left > .wb-queue { order: 100; }
+  .wb-overlay .wb-queue-dock { order: 100; }
 }
+.wb-overlay .wb-queue-dock:has(.wb-job) {
+  position: sticky; bottom: 0; z-index: 4; background: #0b151e;
+  border-top: 1px solid #284655; box-shadow: 0 -5px 12px #060e1680; padding: 6px 0;
+}
+.wb-overlay .wb-queue-dock:has(.wb-job) .wb-queue-sec { margin: 0 0 5px; }
+.wb-overlay .wb-queue:has(.wb-job) {
+  max-height: min(28dvh, 185px); overflow-y: auto; scrollbar-width: thin;
+}
+.wb-overlay .wb-queue .wb-job { flex: none; }
 @media (min-width: 900px) {
   .wb-overlay { padding: 24px; }
   .wb-overlay .wb-panel { width: min(1180px, calc(100vw - 48px)); max-width: none;
@@ -3718,6 +3735,16 @@ div.fc-thumb.is-lost { cursor: default; border-color: rgba(150,86,86,.36); }
 .base-layout .base-empty.special b,.base-layout .base-empty.special .base-module-icon{color:var(--special-color)}
 .base-layout .base-empty:not(.special) b{font-weight:400;color:var(--dim)}
 .base-stage .base-layout .base-module.special{box-shadow:inset 0 0 0 1px var(--special-color)}
+.deck-progress{display:none}
+@media(max-width:760px){
+  .base-stage .base-module:has(.deck-progress){padding:0 1px 9px;gap:0}
+  .base-stage .base-module:has(.deck-progress) .base-module-icon{font-size:12px}
+  .base-module .deck-progress{display:block;position:absolute;inset:auto 4px 3px;height:3px;border-radius:3px;overflow:hidden;background:#304859;pointer-events:none}
+  .deck-progress>span{display:block;height:100%;background:var(--cyan)}
+}
+@media(max-width:380px){
+  .base-stage .base-module:has(.deck-progress) .base-module-icon{display:none}
+}
 .base-layout .base-module:not(.base-empty) small{display:none}
 
 @media(max-width:760px){body:has(.base-stage) #nsk-quest-float{display:none!important}.base-stage .base-module b{line-height:1.15}.base-stage .base-layout .base-core b{font-size:10px}}

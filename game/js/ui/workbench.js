@@ -1890,8 +1890,8 @@
       if (dh) detail = '<div class="wb-detail base-focus-panel">' + dh + '</div>';
     }
     return detail
-      + '<div class="wb-sec wb-queue-sec">队列 · ' + hs.used + ' / ' + hs.total + (full ? ' <span class="wb-full">已满</span>' : '') + '</div>'
-      + '<div class="wb-queue">' + queueRows() + '</div>';
+      + '<div class="wb-queue-dock"><div class="wb-sec wb-queue-sec">队列 · ' + hs.used + ' / ' + hs.total + (full ? ' <span class="wb-full">已满</span>' : '') + '</div>'
+      + '<div class="wb-queue">' + queueRows() + '</div></div>';
   }
 
   // 右栏：页签 + 分类条 + 配方卡 + 提示 + 主按钮。切页签 / 换分类 / 换研究档位时只重建这一段。
