@@ -151,14 +151,57 @@
     return '<span class="tag">编队等级 ' + (lo === hi ? lo : lo + "–" + hi) + "</span>";
   }
 
+  // 弹药 T1/T2 仓库分档（2026-12-18）：三型弹药各出两张卡——
+  //   T1 = res − ΣT2栈（与 Faction.questStockOf/deliverable 同口径，势力委托只收这一档）；
+  //   T2 = ΣT2栈（实例栈明细）。虚拟键 ammo_<type>@t2 只在 UI 层存在，不写进 state.res / Resources.ALL。
+  const AMMO_T2_IMG = {
+    ammo_laser:   "assets/icons/ammunition/聚焦相位激光弹-focused-phase-laser-ammo.webp",
+    ammo_missile: "assets/icons/ammunition/高爆制导导弹-high-explosive-guided-missile.webp",
+    ammo_cannon:  "assets/icons/ammunition/重型轨道弹药-heavy-orbital-ammunition.webp",
+  };
+  const AMMO_T2_ORDER = { ammo_laser: 0, ammo_missile: 1, ammo_cannon: 2 };
+  function ammoBaseOf(key) {
+    const m = /^(ammo_(?:laser|missile|cannon))(?:@t2)?$/.exec(key || "");
+    return m ? m[1] : null;
+  }
+  function ammoT2Total(st, base) {
+    const AS = NSK.Core && NSK.Core.AmmoStacks;
+    if (!AS || !AS.getAmmoStacks) return 0;
+    let n = 0;
+    for (const s of AS.getAmmoStacks(st || state, base.slice(5))) {
+      if (s && s.tier === "T2") n += Math.max(0, Number(s.qty) || 0);
+    }
+    return n;
+  }
+  function ammoStockOf(st, key) {
+    const base = ammoBaseOf(key);
+    if (!base) return null;
+    if (String(key).indexOf("@t2") > 0) return ammoT2Total(st, base);
+    return Math.max(0, (Number(((st || state).res || {})[base]) || 0) - ammoT2Total(st, base));
+  }
+  function ammoMetaOf(key) {
+    const base = ammoBaseOf(key);
+    if (!base) return null;
+    const bm = Data.Resources.meta(base) || {};
+    const t2 = String(key || "").indexOf("@t2") > 0;
+    const AS = NSK.Core && NSK.Core.AmmoStacks;
+    return {
+      base: base, cat: "ammo", tier: t2 ? 2 : 1,
+      // T2 名走实例栈唯一真源 ammoDisplayName(type,"T2")，与制造车间/弹药栈一致
+      name: t2 ? ((AS && AS.ammoDisplayName) ? AS.ammoDisplayName(base.slice(5), "T2") : "T2 弹药") : bm.name,
+      img: t2 ? AMMO_T2_IMG[base] : bm.img,
+      icon: bm.icon || "💥",
+      desc: (bm.desc || "") + (t2 ? " T2 为高级分档，有独立伤害与命中乘区；势力委托只收 T1。" : " 势力委托交付的是 T1 档。"),
+    };
+  }
   function resName(id) { const m = Data.Resources.meta(id); return m ? m.name : id; }
   // 富文本图标：注册了 WebP 图标的资源（矿石/矿材）用 <img>，其余回退 emoji
   function resIcon(id) {
-    const m = Data.Resources.meta(id); if (!m) return "•";
+    const m = ammoMetaOf(id) || Data.Resources.meta(id); if (!m) return "•";
     return m.img ? '<img class="res-img" src="' + m.img + '" alt="' + esc(m.name) + '" draggable="false">' : m.icon;
   }
   // 纯文本图标（<option> 内只能放文字，用 emoji）
-  function resIconTxt(id) { const m = Data.Resources.meta(id); return m ? m.icon : "•"; }
+  function resIconTxt(id) { const m = ammoMetaOf(id) || Data.Resources.meta(id); return m ? m.icon : "•"; }
   // 追加一条日报（标题 + 行），封顶 30 条，新的在前
   function pushReport(title, lines) {
     if (!state.reports) state.reports = [];
@@ -5491,6 +5534,9 @@
       const raw = it.rawCat || "";
       if (raw === "ammo" || key.indexOf("ammo_") === 0) {
         m.subRank = 0; m.subLabel = "弹药"; m.secondary = nm;
+        // 三型各 T1→T2 相邻：弹种序（laser/missile/cannon）×10 + 档位
+        const ab = ammoBaseOf(key);
+        m.primary = (AMMO_T2_ORDER[ab] != null ? AMMO_T2_ORDER[ab] : 9) * 10 + (key.indexOf("@t2") > 0 ? 1 : 0);
       } else if (/维修膏/.test(nm)) {
         m.subRank = 11; m.subLabel = "维修耗材"; m.secondary = nm;
       } else if (raw === "cargo" || key.indexOf("cargo_") === 0) {
@@ -5606,6 +5652,26 @@
       if (!m) continue;                       // 未注册键不进仓库，避免露出裸 id
       const cat = whCatOf(k, m);
       if (!cat) continue;                     // 顶层走页首三卡；装备走 state.equipment
+      // 弹药三型（2026-12-18）：T1/T2 分两张卡。T1 用可交付口径（res−ΣT2栈），
+      // 让仓库数字与势力委托进度同源；T2 用实例栈合计，避免两档混成一张卡。
+      if (ammoBaseOf(k)) {
+        const t1 = ammoStockOf(state, k);
+        const t2 = ammoStockOf(state, k + "@t2");
+        const t1m = ammoMetaOf(k), t2m = ammoMetaOf(k + "@t2");
+        (catEntries[cat] = catEntries[cat] || []).push({
+          kind: "res", key: k, name: t1m.name, rawCat: "ammo",
+          tier: 1, stock: t1, meta: t1m, topCat: cat,
+        });
+        totalKinds++;
+        if (t1 > 0) ownedKinds++;
+        (catEntries[cat] = catEntries[cat] || []).push({
+          kind: "res", key: k + "@t2", name: t2m.name, rawCat: "ammo",
+          tier: 2, stock: t2, meta: t2m, topCat: cat,
+        });
+        totalKinds++;
+        if (t2 > 0) ownedKinds++;
+        continue;
+      }
       const stock = stockOf(k);
       (catEntries[cat] = catEntries[cat] || []).push({
         kind: "res", key: k, name: m.name, rawCat: m.cat || "other",
@@ -6043,6 +6109,8 @@
   //   {equipId}                   库存装备 / 组件（state.equipment 计数池）
   function qtyOf(key) {
     if (key === "fuel") return fuelOf(state);
+    const aq = ammoStockOf(state, key);
+    if (aq != null) return aq;
     return archStock(state, key) || ((state.res && state.res[key]) || 0);
   }
   function itemOf(ref) {
@@ -6110,8 +6178,9 @@
     }
 
     // C. 本作资源键（仓库卡直接传字符串；货柜条目先经 ID_MAP 换键）
+    //     弹药 T2 虚拟键 ammo_<type>@t2 也走这里：meta 由 ammoMetaOf 合成，数量由 qtyOf 读栈。
     const key = isStr ? rawId : (ID_MAP[rawId] || null);
-    const meta = key ? Data.Resources.meta(key) : null;
+    const meta = key ? (ammoMetaOf(key) || Data.Resources.meta(key)) : null;
     const kind = (!isStr && ref.kind) || "resource";
     if (key && meta) {
       d.key = key;
