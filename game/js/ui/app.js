@@ -1531,14 +1531,16 @@
     }
     const SFX = window.NSK && window.NSK.UI && window.NSK.UI.ShipFx;
     const assets = (SFX && SFX.assetsFor) ? SFX.assetsFor(lead.shipId) : null;
-    if (!SFX || typeof SFX.mount !== "function" || !assets || !stage) {
+    // 按素材风格选渲染模块：laser=ShipFx，missile=ShipFxMissile
+    const FX = (assets && assets.style === "missile") ? (window.NSK.UI && window.NSK.UI.ShipFxMissile) : SFX;
+    if (!FX || typeof FX.mount !== "function" || !assets || !stage) {
       setHud("动效模块未加载", true);
       return;
     }
     const session = { leadSig: art.dataset.leadSig, fx: null, last: null, hud: hud };
     boArt = session;
     try {
-      session.fx = SFX.mount(stage, Object.assign({}, assets.fxOptions, {
+      session.fx = FX.mount(stage, Object.assign({}, assets.fxOptions, {
         mode: "attack",               // 待机呼吸漂浮；齐射由 stepBattleArt 随战况 fire() 触发
         pointerTilt: false,
         tapShieldHit: false,

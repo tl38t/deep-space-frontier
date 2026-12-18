@@ -47,6 +47,14 @@
     // 2026-12-18：护盾椭圆半径（相对舞台高度 h）与悬浮起伏改为逐船几何，随素材登记在 ASSET_GEOMETRY，缺省 = T1 值
     shieldRadius: { rx: 0.460, ry: 0.335 },
     bob: { xFreq: 1.75, xAmp: 0.0055, yFreq: 2.55, yAmp: 0.0125 },
+    // 2026-12-18：T3/T4 甲板炮塔近防炮（CIWS）；空数组 = T1/T2 不绘制
+    ciws: [],
+    // 2026-12-18：T5/T6 旗舰专属特效；null = T1-T4 不绘制
+    sovereign: null,
+    beamLen: { core: 560, normal: 480 },
+    coreW: { core: 5.6, normal: 3.2 },
+    beamWide: false,
+    goldGlow: 0.24,
     bowGlowCenter: { x: 0.420, y: 0.655 },
     fireDir: { x: -0.837, y: 0.547 },
     // —— 交互开关 ——
@@ -251,6 +259,12 @@
       shieldCenter: opt.shieldCenter,
       shieldRadius: opt.shieldRadius,
       bob: opt.bob,
+      ciws: opt.ciws || [],
+      sovereign: opt.sovereign,
+      beamLen: opt.beamLen,
+      coreW: opt.coreW,
+      beamWide: !!opt.beamWide,
+      goldGlow: opt.goldGlow,
       bowGlowCenter: opt.bowGlowCenter,
       fireDir: opt.fireDir
     };
@@ -328,6 +342,140 @@
       }
     }
     resetSparks();
+
+    // ---- T3/T4 甲板炮塔近防炮（CIWS）：每实例独立弹池，随齐射窗口开火 ----
+    var ciwsBullets = [];
+    var ciwsFlashes = [];
+    var ciwsSmoke = [];
+    var ciwsTimers = cfg.ciws.map(function (t) { return (t.phase || 0) * 0.12; });
+    var lastCiwsTime = 0;
+
+    // ---- T5/T6 旗舰特效状态 ----
+    var capMissiles = [];
+    var capMissileTimer = 0;
+    var lastCapTime = 0;
+    var escorts = cfg.sovereign ? (cfg.sovereign.escorts || []) : [];
+    var escortImgs = {};
+    for (var ei = 0; ei < escorts.length; ei++) {
+      var et = escorts[ei].type;
+      if (escortImgs[et]) continue;
+      var im = new Image();
+      im.src = cfg.sovereign.escortSrc[et];
+      escortImgs[et] = im;
+    }
+
+    function spawnCiwsShot(t, origin, power, isSalvo, scaleRef) {
+      var sweepAngle = Math.sin(S.time * (t.heavy ? 1.8 : 4.2) + (t.phase || 0) * 10.0) * t.sweep;
+      var spread = (Math.random() - 0.5) * (t.heavy ? 0.045 : 0.11);
+      var ang = fireAngleScreen + (t.angleBias || 0) + sweepAngle + spread;
+      var dirX = Math.cos(ang), dirY = Math.sin(ang);
+      var sideOffset = (Math.random() < 0.5 ? -1 : 1) * (t.heavy ? 3.8 : 2.1) * scaleRef;
+      var mx = origin.x - dirY * sideOffset;
+      var my = origin.y + dirX * sideOffset;
+      var speed = (t.heavy ? 1050 : 1220) * (0.92 + Math.random() * 0.18) * scaleRef;
+      var len = (t.heavy ? 44 : 28) * (0.85 + 0.35 * power) * scaleRef;
+      ciwsBullets.push({
+        x: mx, y: my, vx: dirX * speed, vy: dirY * speed, len: len, life: 0,
+        maxLife: (t.heavy ? 0.56 : 0.42) + Math.random() * 0.12,
+        heavy: !!t.heavy, power: Math.min(1.4, power * (isSalvo ? 1.15 : 1.0))
+      });
+      ciwsFlashes.push({
+        x: mx, y: my, ang: ang, life: 0,
+        maxLife: t.heavy ? 0.085 : 0.06,
+        size: (t.heavy ? 16 : 10) * (0.8 + 0.35 * power) * scaleRef,
+        heavy: !!t.heavy
+      });
+      if (Math.random() < (t.heavy ? 0.65 : 0.35)) {
+        ciwsSmoke.push({
+          x: mx + dirX * 4 * scaleRef, y: my + dirY * 4 * scaleRef,
+          vx: dirX * 42 * scaleRef + (Math.random() - 0.5) * 26 * scaleRef,
+          vy: dirY * 42 * scaleRef + (Math.random() - 0.5) * 26 * scaleRef - 10 * scaleRef,
+          r: (t.heavy ? 4.5 : 2.8) * scaleRef, life: 0, maxLife: 0.34 + Math.random() * 0.2
+        });
+      }
+    }
+
+    function updateAndDrawCiws(ctx, w, h, kin, scaleRef) {
+      if (!cfg.ciws.length) return;
+      var dt = Math.min(0.05, Math.max(0.001, S.time - lastCiwsTime));
+      lastCiwsTime = S.time;
+      var power = S.settings.laser;
+      var salvoAge = S.time - S.fireStartT;
+      // 样机按 attack 模式持续开火；接入游戏后改为「一轮 fire() 齐射窗口内」开火，与激光一致
+      var isSalvo = S.firing && salvoAge >= 0 && salvoAge < (cycleT2 - cycleT1);
+      var firingNow = S.firing && power > 0.03;
+      if (firingNow) {
+        var rateMul = (isSalvo ? 1.55 : 1.0) * (0.55 + power * 0.65);
+        for (var i = 0; i < cfg.ciws.length; i++) {
+          var t = cfg.ciws[i];
+          ciwsTimers[i] -= dt * rateMul;
+          if (ciwsTimers[i] <= 0) {
+            ciwsTimers[i] = 1.0 / (t.rate || 8);
+            var origin = transformShipUV(t.x, t.y, w, h, kin.bobX, kin.bobY, kin.roll, kin.pitch, S.smoothX, S.smoothY);
+            spawnCiwsShot(t, origin, power, isSalvo, scaleRef);
+          }
+        }
+      }
+      // 1. 炮口硝烟
+      ctx.save();
+      for (var s = ciwsSmoke.length - 1; s >= 0; s--) {
+        var sm = ciwsSmoke[s];
+        sm.life += dt;
+        if (sm.life >= sm.maxLife) { ciwsSmoke.splice(s, 1); continue; }
+        sm.x += sm.vx * dt; sm.y += sm.vy * dt;
+        var k = 1 - sm.life / sm.maxLife;
+        ctx.fillStyle = "rgba(214,224,238," + (0.18 * k * k).toFixed(4) + ")";
+        ctx.beginPath(); ctx.arc(sm.x, sm.y, sm.r * (1 + (1 - k) * 2.2), 0, TAU); ctx.fill();
+      }
+      ctx.restore();
+      // 2. 曳光弹道（暖金拖尾 + 白热弹芯）
+      ctx.save(); ctx.globalCompositeOperation = "lighter"; ctx.lineCap = "round";
+      for (var j = ciwsBullets.length - 1; j >= 0; j--) {
+        var b = ciwsBullets[j];
+        b.life += dt;
+        if (b.life >= b.maxLife) { ciwsBullets.splice(j, 1); continue; }
+        b.x += b.vx * dt; b.y += b.vy * dt;
+        var spd = Math.sqrt(b.vx * b.vx + b.vy * b.vy) || 1;
+        var dx = b.vx / spd, dy = b.vy / spd;
+        var fade = Math.min(1, (1 - b.life / b.maxLife) * 2);
+        var x1 = b.x, y1 = b.y, x0 = b.x - dx * b.len, y0 = b.y - dy * b.len;
+        var gOuter = ctx.createLinearGradient(x0, y0, x1, y1);
+        gOuter.addColorStop(0, "rgba(249,115,22,0)");
+        gOuter.addColorStop(0.55, "rgba(251,191,36," + (0.48 * fade * b.power).toFixed(4) + ")");
+        gOuter.addColorStop(1, "rgba(255,247,214," + (0.90 * fade * b.power).toFixed(4) + ")");
+        ctx.strokeStyle = gOuter; ctx.lineWidth = (b.heavy ? 6 : 3.8) * scaleRef;
+        ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
+        var gCore = ctx.createLinearGradient(x0 + dx * b.len * 0.35, y0 + dy * b.len * 0.35, x1, y1);
+        gCore.addColorStop(0, "rgba(255,237,213,0)");
+        gCore.addColorStop(1, "rgba(255,255,255," + (0.98 * fade * b.power).toFixed(4) + ")");
+        ctx.strokeStyle = gCore; ctx.lineWidth = (b.heavy ? 2.4 : 1.5) * scaleRef;
+        ctx.beginPath(); ctx.moveTo(x0 + dx * b.len * 0.35, y0 + dy * b.len * 0.35); ctx.lineTo(x1, y1); ctx.stroke();
+      }
+      ctx.restore();
+      // 3. 炮口十字星焰
+      ctx.save(); ctx.globalCompositeOperation = "lighter";
+      for (var q = ciwsFlashes.length - 1; q >= 0; q--) {
+        var f = ciwsFlashes[q];
+        f.life += dt;
+        if (f.life >= f.maxLife) { ciwsFlashes.splice(q, 1); continue; }
+        var fk = 1 - f.life / f.maxLife;
+        ctx.save(); ctx.translate(f.x, f.y); ctx.rotate(f.ang);
+        var rg = ctx.createRadialGradient(0, 0, 0.5, 0, 0, f.size * fk);
+        rg.addColorStop(0, "rgba(255,255,255," + (0.98 * fk).toFixed(4) + ")");
+        rg.addColorStop(0.35, "rgba(253,224,71," + (0.78 * fk).toFixed(4) + ")");
+        rg.addColorStop(1, "rgba(249,115,22,0)");
+        ctx.fillStyle = rg; ctx.beginPath(); ctx.arc(0, 0, f.size * fk, 0, TAU); ctx.fill();
+        ctx.fillStyle = "rgba(255,247,214," + (0.85 * fk).toFixed(4) + ")";
+        ctx.beginPath();
+        ctx.moveTo(f.size * 1.45 * fk, 0);
+        ctx.lineTo(0, -f.size * 0.24 * fk);
+        ctx.lineTo(-f.size * 0.35 * fk, 0);
+        ctx.lineTo(0, f.size * 0.24 * fk);
+        ctx.closePath(); ctx.fill();
+        ctx.restore();
+      }
+      ctx.restore();
+    }
 
     // ---- WebGL 资源 ----
     var gl = null;
@@ -601,6 +749,40 @@
       ctx.ellipse(0, -ry * 0.08, rx * 0.86, ry * 0.78, 0, -Math.PI * 0.82, -Math.PI * 0.32);
       ctx.stroke();
 
+      // T5/T6 旗舰：旋转金青虚线相位环（T6 多一层反向环）+ 边缘等离子电弧
+      if (cfg.sovereign) {
+        var fs = cfg.sovereign;
+        var ringA = S.time * (fs.flagship ? 0.42 : 0.30);
+        var ringAlpha = (fs.flagship ? 0.52 : 0.38) * baseAlpha * (0.85 + 0.35 * combatBoost);
+        ctx.setLineDash([Math.max(12, rx * 0.14), Math.max(8, rx * 0.08)]);
+        ctx.lineDashOffset = -S.time * 48;
+        ctx.strokeStyle = "rgba(251, 191, 36, " + ringAlpha.toFixed(4) + ")";
+        ctx.lineWidth = Math.max(1.4, w * 0.0018);
+        ctx.beginPath(); ctx.ellipse(0, 0, rx * 0.96, ry * 0.94, 0, 0, TAU); ctx.stroke();
+        if (fs.flagship) {
+          ctx.setLineDash([Math.max(18, rx * 0.18), Math.max(12, rx * 0.11)]);
+          ctx.lineDashOffset = S.time * 62;
+          ctx.strokeStyle = "rgba(125, 211, 252, " + (ringAlpha * 1.15).toFixed(4) + ")";
+          ctx.lineWidth = Math.max(1.5, w * 0.0020);
+          ctx.beginPath(); ctx.ellipse(0, 0, rx * 1.035, ry * 1.035, Math.sin(ringA * 0.35) * 0.06, 0, TAU); ctx.stroke();
+        }
+        ctx.setLineDash([]);
+        var arcCount = (combatBoost > 0.08 || hitBoost > 0.08) ? (fs.flagship ? 4 : 2) : (fs.flagship ? 2 : 0);
+        for (var a = 0; a < arcCount; a++) {
+          var baseAng = S.time * (1.2 + a * 0.65) + a * 2.1;
+          ctx.strokeStyle = "rgba(186, 244, 255, " + ((0.55 + 0.4 * combatBoost) * baseAlpha).toFixed(4) + ")";
+          ctx.lineWidth = Math.max(1.2, w * 0.0016);
+          ctx.beginPath();
+          for (var st = 0; st <= 6; st++) {
+            var ang = baseAng + st * 0.085;
+            var jit = 1 + Math.sin(S.time * 38 + st * 5.2 + a * 3.1) * 0.032;
+            var ax = Math.cos(ang) * rx * jit, ay = Math.sin(ang) * ry * jit;
+            if (st === 0) ctx.moveTo(ax, ay); else ctx.lineTo(ax, ay);
+          }
+          ctx.stroke();
+        }
+      }
+
       ctx.restore();
     }
 
@@ -632,65 +814,253 @@
       }
 
       if (p > 0.02) {
-        var beamLen = scaleRef * (isCore ? 560 : 480);
+        var beamLen = scaleRef * (isCore ? cfg.beamLen.core : cfg.beamLen.normal);
         var endX = origin.x + cfg.fireDir.x * beamLen;
         var endY = origin.y + cfg.fireDir.y * beamLen;
-        var coreW = (isCore ? 5.6 : 3.2) * scaleRef * (0.68 + 0.52 * p);
+        var coreW = (isCore ? cfg.coreW.core : cfg.coreW.normal) * scaleRef * ((cfg.beamWide ? 0.72 : 0.68) + 0.52 * p);
 
         ctx.lineCap = "round";
+        // T5/T6 旗舰：最外层金青辉光晕
+        if (isCore && cfg.beamWide) {
+          ctx.strokeStyle = "rgba(251, 191, 36, " + (cfg.goldGlow * p).toFixed(4) + ")";
+          ctx.lineWidth = coreW * 5.2;
+          ctx.beginPath(); ctx.moveTo(origin.x, origin.y); ctx.lineTo(endX, endY); ctx.stroke();
+        }
         // 外层青蓝扩散辉光
-        ctx.strokeStyle = "rgba(14, 165, 233, " + (0.42 * p).toFixed(4) + ")";
-        ctx.lineWidth = coreW * 4.0;
+        ctx.strokeStyle = "rgba(14, 165, 233, " + (cfg.beamWide ? 0.48 : 0.42) * p + ")";
+        ctx.lineWidth = coreW * (cfg.beamWide ? 3.8 : 4.0);
         ctx.beginPath();
         ctx.moveTo(origin.x, origin.y);
         ctx.lineTo(endX, endY);
         ctx.stroke();
 
         // 中层高亮青色光束
-        ctx.strokeStyle = "rgba(56, 224, 255, " + (0.78 * p).toFixed(4) + ")";
-        ctx.lineWidth = coreW * 1.9;
+        ctx.strokeStyle = "rgba(56, 224, 255, " + (cfg.beamWide ? 0.84 : 0.78) * p + ")";
+        ctx.lineWidth = coreW * (cfg.beamWide ? 2.0 : 1.9);
         ctx.beginPath();
         ctx.moveTo(origin.x, origin.y);
         ctx.lineTo(endX, endY);
         ctx.stroke();
 
         // 内层白热核心线
-        ctx.strokeStyle = "rgba(255, 255, 255, " + (0.98 * p).toFixed(4) + ")";
-        ctx.lineWidth = coreW * 0.72;
+        ctx.strokeStyle = "rgba(255, 255, 255, " + (cfg.beamWide ? 0.99 : 0.98) * p + ")";
+        ctx.lineWidth = coreW * (isCore && cfg.beamWide ? 0.88 : 0.72);
         ctx.beginPath();
         ctx.moveTo(origin.x, origin.y);
         ctx.lineTo(endX, endY);
         ctx.stroke();
 
         // 炮口爆发耀斑
-        var flareR = coreW * 3.6;
+        var flareR = coreW * (cfg.beamWide ? 4.2 : 3.6);
         var fg = ctx.createRadialGradient(origin.x, origin.y, 1, origin.x, origin.y, flareR);
-        fg.addColorStop(0, "rgba(255, 255, 255, " + (0.98 * p).toFixed(4) + ")");
-        fg.addColorStop(0.28, "rgba(125, 235, 255, " + (0.78 * p).toFixed(4) + ")");
+        fg.addColorStop(0, "rgba(255, 255, 255, " + (cfg.beamWide ? 0.99 : 0.98) * p + ")");
+        fg.addColorStop(0.28, "rgba(125, 235, 255, " + (cfg.beamWide ? 0.82 : 0.78) * p + ")");
+        if (cfg.beamWide) fg.addColorStop(0.58, isCore ? "rgba(251, 191, 36, " + (0.46 * p) + ")" : "rgba(56, 189, 248, " + (0.40 * p) + ")");
         fg.addColorStop(1, "rgba(14, 165, 233, 0)");
         ctx.fillStyle = fg;
         ctx.beginPath();
         ctx.arc(origin.x, origin.y, flareR, 0, TAU);
         ctx.fill();
 
-        // 沿光束飞溅的高速脉冲粒子
+        // 沿光束飞溅的高速脉冲粒子（旗舰：金青交替、更密更长）
         if (isCore) {
-          for (var i = 0; i < 6; i++) {
-            var prog = (S.time * 5.6 + i * 0.165) % 1;
-            var spread = Math.sin(S.time * 38 + i * 11) * coreW * 2.5;
+          var pn = cfg.beamWide ? 10 : 6;
+          for (var i = 0; i < pn; i++) {
+            var prog = (S.time * 5.6 + i * (1 / pn)) % 1;
+            var spread = Math.sin(S.time * 38 + i * 11) * coreW * (cfg.beamWide ? 2.1 : 2.5);
             var px = origin.x + cfg.fireDir.x * beamLen * prog - cfg.fireDir.y * spread;
             var py = origin.y + cfg.fireDir.y * beamLen * prog + cfg.fireDir.x * spread;
             var fade = (1 - prog) * p;
-            ctx.strokeStyle = "rgba(186, 244, 255, " + (fade * 0.92).toFixed(4) + ")";
-            ctx.lineWidth = 1.5 * scaleRef;
+            ctx.strokeStyle = (cfg.beamWide && i % 3 === 0)
+              ? "rgba(253, 224, 71, " + (fade * 0.90).toFixed(4) + ")"
+              : "rgba(186, 244, 255, " + (fade * 0.92).toFixed(4) + ")";
+            ctx.lineWidth = (isCore && cfg.beamWide ? 1.8 : 1.5) * scaleRef;
             ctx.beginPath();
             ctx.moveTo(px, py);
-            ctx.lineTo(px - cfg.fireDir.x * 14 * scaleRef, py - cfg.fireDir.y * 14 * scaleRef);
+            ctx.lineTo(px - cfg.fireDir.x * (cfg.beamWide ? 18 : 14) * scaleRef, py - cfg.fireDir.y * (cfg.beamWide ? 18 : 14) * scaleRef);
             ctx.stroke();
           }
         }
       }
 
+      ctx.restore();
+    }
+
+    function drawSovereignFX(ctx, w, h, kin, scaleRef) {
+      var fs = cfg.sovereign;
+      if (!fs) return;
+      var dt = Math.min(0.05, Math.max(0.001, S.time - lastCapTime));
+      lastCapTime = S.time;
+      var combat = kin.combat;
+      var isAttack = S.firing;
+      var beamPow = Math.max(combat.fireCore, combat.fireLeft * 0.85, combat.fireRight * 0.85) * S.settings.laser;
+      var charge = combat.charge * S.settings.laser;
+      var bowRing = transformShipUV(fs.bowRing.x, fs.bowRing.y, w, h, kin.bobX, kin.bobY, kin.roll, kin.pitch, S.smoothX, S.smoothY);
+
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+
+      // A. 舰背能量线圈充能跑马灯
+      if (fs.spineCoils.length > 0 && (charge > 0.04 || beamPow > 0.05)) {
+        var pulsePos = (S.time * (isAttack ? 4.2 : 1.4)) % (fs.spineCoils.length + 1.5);
+        for (var i = 0; i < fs.spineCoils.length; i++) {
+          var pt = transformShipUV(fs.spineCoils[i][0], fs.spineCoils[i][1], w, h, kin.bobX, kin.bobY, kin.roll, kin.pitch, S.smoothX, S.smoothY);
+          var dist = Math.abs(pulsePos - i);
+          var glow = Math.exp(-dist * dist * 1.6) * (isAttack ? 0.95 : 0.35);
+          if (glow < 0.04) continue;
+          var r = (isAttack ? 14 : 9) * scaleRef;
+          var cg = ctx.createRadialGradient(pt.x, pt.y, 1, pt.x, pt.y, r);
+          cg.addColorStop(0, "rgba(255, 255, 255, " + (glow * 0.9).toFixed(4) + ")");
+          cg.addColorStop(0.45, "rgba(56, 189, 248, " + (glow * 0.72).toFixed(4) + ")");
+          cg.addColorStop(1, "rgba(14, 165, 233, 0)");
+          ctx.fillStyle = cg; ctx.beginPath(); ctx.arc(pt.x, pt.y, r, 0, TAU); ctx.fill();
+        }
+      }
+
+      // B. 舰艏加速环：蓄能收缩 + 开火冲击波
+      if (charge > 0.05) {
+        var cr = (52 - charge * 26) * scaleRef;
+        ctx.strokeStyle = "rgba(186, 244, 255, " + (charge * 0.85).toFixed(4) + ")";
+        ctx.lineWidth = Math.max(1.8, 3.2 * scaleRef * charge);
+        ctx.beginPath(); ctx.ellipse(bowRing.x, bowRing.y, cr * 0.62, cr, fireAngleScreen + Math.PI * 0.5 + kin.roll, 0, TAU); ctx.stroke();
+      }
+      if (beamPow > 0.06) {
+        var shock = (S.time * 2.8) % 1;
+        var sr = (26 + shock * fs.shockSpan) * scaleRef;
+        var sa = (1 - shock) * beamPow * 0.85;
+        ctx.strokeStyle = "rgba(251, 191, 36, " + (sa * 0.65).toFixed(4) + ")";
+        ctx.lineWidth = Math.max(2.0, 3.5 * scaleRef * (1 - shock));
+        ctx.beginPath(); ctx.ellipse(bowRing.x, bowRing.y, sr * 0.55, sr, fireAngleScreen + Math.PI * 0.5 + kin.roll, 0, TAU); ctx.stroke();
+        ctx.strokeStyle = "rgba(165, 243, 252, " + sa.toFixed(4) + ")";
+        ctx.lineWidth = Math.max(1.5, 2.2 * scaleRef * (1 - shock));
+        ctx.beginPath(); ctx.ellipse(bowRing.x, bowRing.y, sr * 0.48, sr * 0.88, fireAngleScreen + Math.PI * 0.5 + kin.roll, 0, TAU); ctx.stroke();
+      }
+
+      // C. 歼星主束螺旋能量环 + 纵向电弧
+      if (beamPow > 0.08) {
+        var origin = transformShipUV(cfg.hardpoints.bowSlot.x, cfg.hardpoints.bowSlot.y, w, h, kin.bobX, kin.bobY, kin.roll, kin.pitch, S.smoothX, S.smoothY);
+        var beamLen = fs.spiralLen * scaleRef;
+        for (var k = 0; k < fs.ringCount; k++) {
+          var t = ((S.time * 2.4 + k / fs.ringCount) % 1);
+          var bx = origin.x + cfg.fireDir.x * beamLen * t;
+          var by = origin.y + cfg.fireDir.y * beamLen * t;
+          var rr = (16 + t * fs.ringGrow) * scaleRef;
+          var al = Math.sin(t * Math.PI) * beamPow * 0.82;
+          ctx.strokeStyle = k % 2 === 0 ? "rgba(186, 244, 255, " + al.toFixed(4) + ")" : "rgba(251, 191, 36, " + (al * 0.72).toFixed(4) + ")";
+          ctx.lineWidth = Math.max(1.4, 2.6 * scaleRef * (1 - t * 0.4));
+          ctx.beginPath(); ctx.ellipse(bx, by, rr * 0.42, rr, fireAngleScreen + Math.PI * 0.5, 0, TAU); ctx.stroke();
+        }
+        ctx.strokeStyle = "rgba(224, 242, 254, " + (beamPow * 0.78).toFixed(4) + ")";
+        ctx.lineWidth = Math.max(1.2, 1.9 * scaleRef);
+        ctx.beginPath(); ctx.moveTo(origin.x, origin.y);
+        for (var si = 1; si <= 12; si++) {
+          var frac = si / 12;
+          var perp = Math.sin(S.time * 42 + si * 3.7) * fs.arcAmp * scaleRef * Math.sin(frac * Math.PI);
+          ctx.lineTo(origin.x + cfg.fireDir.x * beamLen * frac - cfg.fireDir.y * perp,
+                     origin.y + cfg.fireDir.y * beamLen * frac + cfg.fireDir.x * perp);
+        }
+        ctx.stroke();
+      }
+
+      // D. T6 旗舰：弧形鱼雷齐射 + 3 艘伴飞护航机
+      if (fs.torpedoes) {
+        if (isAttack && S.settings.laser > 0.1) {
+          capMissileTimer -= dt;
+          if (capMissileTimer <= 0) {
+            capMissileTimer = 0.48;
+            var side = Math.random() < 0.5 ? -1 : 1;
+            var muv = side < 0 ? { x: 0.432, y: 0.4 } : { x: 0.632, y: 0.52 };
+            var mp = transformShipUV(muv.x, muv.y, w, h, kin.bobX, kin.bobY, kin.roll, kin.pitch, S.smoothX, S.smoothY);
+            var ca = fireAngleScreen + side * 0.92;
+            capMissiles.push({ x: mp.x, y: mp.y, vx: Math.cos(ca) * 260 * scaleRef, vy: Math.sin(ca) * 260 * scaleRef,
+              life: 0, maxLife: 1.05, trail: [{ x: mp.x, y: mp.y }] });
+          }
+        }
+        for (var mi = capMissiles.length - 1; mi >= 0; mi--) {
+          var m = capMissiles[mi];
+          m.life += dt;
+          if (m.life >= m.maxLife) { capMissiles.splice(mi, 1); continue; }
+          var steer = 2.6 * dt;
+          m.vx += (cfg.fireDir.x * 680 * scaleRef - m.vx) * steer;
+          m.vy += (cfg.fireDir.y * 680 * scaleRef - m.vy) * steer;
+          m.x += m.vx * dt; m.y += m.vy * dt;
+          m.trail.push({ x: m.x, y: m.y }); if (m.trail.length > 16) m.trail.shift();
+          var mf = 1 - m.life / m.maxLife;
+          ctx.strokeStyle = "rgba(125, 211, 252, " + (0.68 * mf).toFixed(4) + ")";
+          ctx.lineWidth = Math.max(1.5, 2.8 * scaleRef);
+          ctx.beginPath();
+          for (var tj = 0; tj < m.trail.length; tj++) { if (!tj) ctx.moveTo(m.trail[tj].x, m.trail[tj].y); else ctx.lineTo(m.trail[tj].x, m.trail[tj].y); }
+          ctx.stroke();
+          ctx.fillStyle = "rgba(255, 251, 235, " + (0.95 * mf).toFixed(4) + ")";
+          ctx.beginPath(); ctx.arc(m.x, m.y, Math.max(2, 3.2 * scaleRef), 0, TAU); ctx.fill();
+        }
+
+        var perpX = -cfg.fireDir.y, perpY = cfg.fireDir.x;
+        for (var d = 0; d < escorts.length; d++) {
+          var esc = escorts[d];
+          var isT3 = esc.type === "t3";
+          var ef = Math.max(combat[esc.fireKey] || 0, combat.fireCore * 0.75) * S.settings.laser;
+          var ec = combat.charge * S.settings.laser;
+          var driftF = Math.sin(S.time * (isT3 ? 0.95 : 1.15) + esc.phase) * (isT3 ? 6.5 : 7.5) * scaleRef - ef * (isT3 ? 4.8 : 5.5) * scaleRef;
+          var driftP = Math.cos(S.time * (isT3 ? 0.75 : 0.85) + esc.phase * 1.3) * 4.5 * scaleRef;
+          var bp = transformShipUV(esc.u, esc.v, w, h, kin.bobX, kin.bobY, kin.roll, kin.pitch, S.smoothX, S.smoothY);
+          var ex = bp.x + cfg.fireDir.x * driftF + perpX * driftP;
+          var ey = bp.y + cfg.fireDir.y * driftF + perpY * driftP;
+          var sz = esc.size * scaleRef;
+          var eRoll = kin.roll * 0.85 + Math.sin(S.time * (isT3 ? 1.05 : 1.3) + esc.phase) * 0.022;
+          var heading = fireAngleScreen + eRoll;
+          var fx2 = Math.cos(heading), fy2 = Math.sin(heading);
+
+          ctx.save(); ctx.translate(ex, ey);
+          // 尾部离子尾焰
+          ctx.save(); ctx.rotate(heading); ctx.globalCompositeOperation = "lighter";
+          var tail = sz * (0.42 + 0.12 * Math.sin(S.time * 24 + esc.phase)) * (1 + S.settings.speed * 0.35 + ef * 0.35);
+          var tg = ctx.createLinearGradient(-sz * 0.28, 0, -sz * 0.28 - tail, 0);
+          tg.addColorStop(0, "rgba(224, 248, 255, 0.90)"); tg.addColorStop(0.35, "rgba(56, 205, 255, 0.65)"); tg.addColorStop(1, "rgba(14, 165, 233, 0)");
+          ctx.strokeStyle = tg; ctx.lineWidth = Math.max(2.2, sz * (isT3 ? 0.085 : 0.075)); ctx.lineCap = "round";
+          ctx.beginPath(); ctx.moveTo(-sz * 0.28, 0); ctx.lineTo(-sz * 0.28 - tail, 0); ctx.stroke();
+          ctx.restore();
+          // 透明精抠舰体
+          var img = escortImgs[esc.type];
+          if (img && img.complete && img.naturalWidth > 0) {
+            ctx.save(); ctx.globalCompositeOperation = "source-over"; ctx.rotate(heading - (esc.baseAngle || 0));
+            var asp = img.naturalWidth / img.naturalHeight;
+            var dw = asp >= 1 ? sz : sz * asp, dh = asp >= 1 ? sz / asp : sz;
+            ctx.shadowColor = ef > 0.1 ? "rgba(125, 211, 252, 0.72)" : "rgba(56, 189, 248, 0.40)";
+            ctx.shadowBlur = (ef > 0.1 ? 12 : 7) * scaleRef;
+            ctx.drawImage(img, -dw * 0.5, -dh * 0.5, dw, dh);
+            ctx.restore();
+          }
+          ctx.restore();
+          // 协同开火
+          if (ec > 0.05 || ef > 0.04) {
+            var mx = ex + fx2 * sz * (isT3 ? 0.39 : 0.36), my = ey + fy2 * sz * (isT3 ? 0.39 : 0.36);
+            ctx.save(); ctx.globalCompositeOperation = "lighter";
+            var gr = ((isT3 ? 13 : 10) + ec * 12 + ef * (isT3 ? 20 : 16)) * scaleRef;
+            var mg = ctx.createRadialGradient(mx, my, 0.5, mx, my, gr);
+            mg.addColorStop(0, "rgba(255, 255, 255, " + Math.min(1, ec * 0.6 + ef * 0.95).toFixed(4) + ")");
+            mg.addColorStop(0.42, "rgba(56, 205, 255, " + Math.min(0.85, ec * 0.45 + ef * 0.75).toFixed(4) + ")");
+            mg.addColorStop(1, "rgba(14, 165, 233, 0)");
+            ctx.fillStyle = mg; ctx.beginPath(); ctx.arc(mx, my, gr, 0, TAU); ctx.fill();
+            if (ef > 0.04) {
+              var bl = ((isT3 ? 400 : 340) + esc.size * 0.9) * scaleRef * (0.85 + 0.15 * ef);
+              var eex = mx + cfg.fireDir.x * bl, eey = my + cfg.fireDir.y * bl;
+              var cw = Math.max(1.8, ((isT3 ? 3.2 : 2.4) + ef * (isT3 ? 2.8 : 2.2)) * scaleRef);
+              var og = ctx.createLinearGradient(mx, my, eex, eey);
+              og.addColorStop(0, "rgba(56, 205, 255, " + (0.72 * ef).toFixed(4) + ")"); og.addColorStop(0.55, "rgba(14, 165, 233, " + (0.42 * ef).toFixed(4) + ")"); og.addColorStop(1, "rgba(14, 165, 233, 0)");
+              ctx.strokeStyle = og; ctx.lineWidth = cw * 3.4; ctx.lineCap = "round";
+              ctx.beginPath(); ctx.moveTo(mx, my); ctx.lineTo(eex, eey); ctx.stroke();
+              var mgd = ctx.createLinearGradient(mx, my, eex, eey);
+              mgd.addColorStop(0, "rgba(224, 248, 255, " + (0.92 * ef).toFixed(4) + ")"); mgd.addColorStop(0.65, "rgba(125, 211, 252, " + (0.58 * ef).toFixed(4) + ")"); mgd.addColorStop(1, "rgba(56, 189, 248, 0)");
+              ctx.strokeStyle = mgd; ctx.lineWidth = cw * 1.65; ctx.beginPath(); ctx.moveTo(mx, my); ctx.lineTo(eex, eey); ctx.stroke();
+              var cg2 = ctx.createLinearGradient(mx, my, eex, eey);
+              cg2.addColorStop(0, "rgba(255, 255, 255, " + (0.98 * ef).toFixed(4) + ")"); cg2.addColorStop(0.7, "rgba(224, 248, 255, " + (0.72 * ef).toFixed(4) + ")"); cg2.addColorStop(1, "rgba(255, 255, 255, 0)");
+              ctx.strokeStyle = cg2; ctx.lineWidth = cw * 0.72; ctx.beginPath(); ctx.moveTo(mx, my); ctx.lineTo(eex, eey); ctx.stroke();
+            }
+            ctx.restore();
+          }
+        }
+      }
       ctx.restore();
     }
 
@@ -750,6 +1120,11 @@
       drawLaserBeam(fxCtx, pL, combat.fireLeft, false, combat.charge * 0.72, scaleRef);
       drawLaserBeam(fxCtx, pR, combat.fireRight, false, combat.charge * 0.72, scaleRef);
       drawLaserBeam(fxCtx, pC, combat.fireCore, true, combat.charge, scaleRef);
+
+      // 4. T3/T4 甲板炮塔近防炮齐射（T1/T2 的 ciws 为空数组，直接返回）
+      updateAndDrawCiws(fxCtx, w, h, kin, scaleRef);
+      // 5. T5/T6 旗舰专属特效（线圈/加速环/歼星主束/鱼雷/护航机）
+      drawSovereignFX(fxCtx, w, h, kin, scaleRef);
     }
 
     function step(dt) {
@@ -1191,6 +1566,12 @@
         phase: S.phase,
         firing: S.firing,
         mode: opt.mode,
+        ciwsTurrets: cfg.ciws.length,
+        ciwsBullets: ciwsBullets.length,
+        sovereign: !!cfg.sovereign,
+        flagship: !!(cfg.sovereign && cfg.sovereign.flagship),
+        escorts: escorts.length,
+        capMissiles: capMissiles.length,
         reducedMotion: motionReduced()
       };
     }
@@ -1209,20 +1590,47 @@
     };
   }
 
-  // ---- 舰船 3D 素材登记表（2026-12-17；2026-12-18 加按系共用 + 逐素材几何）----
-  // 单一真源：shipId / 舰船系别 → 素材目录（color.jpg / maps.png / fallback.png / poster.webp）。
-  // 解析优先级：① SHIP_ASSET_BASES[shipId] 单舰专属 → ② SHIP_LINE_ASSETS[系 id] 整系共用
-  //   → ③ 占位素材（当前唯一一套 T1 轻型护卫舰）。
-  // 系 id 取自 Data.Ships.shipLineOf(shipId)（archaeology/industrial/shield_laser/armor_missile/
-  // structure_cannon/special），不在这里手写舰名 —— 同系新增船自动归入。
-  // 每做一艘新船：素材放进 assets/ships/fx/<目录>/，在 ASSET_GEOMETRY 登记该套素材的几何参数，
-  // 再把目录写进 SHIP_ASSET_BASES（单舰）或 SHIP_LINE_ASSETS（整系）。
+  // ---- 舰船 3D 素材登记表（2026-12-17；2026-12-18 改为「系 + 舰级」双条件）----
+  // 单一真源：舰船系别 + 舰级 → 素材目录（color.jpg / maps.png / fallback.png / poster.webp）。
+  // 2026-12-18 用户拍板：只给「护盾激光系」(shield_laser) 配动效；其它系 assetsFor 返回 null
+  // （调用方留空：卡片退回原舰影 SVG / 详情显示「3D 预览 · 待接入」/ 战斗舞台不挂载）。
+  // 解析优先级：① 系必须是 SHIP_LINE_ASSETS 的 key ② SHIP_ASSET_BASES[shipId] 单舰专属
+  //   ③ SHIP_LINE_ASSETS[系][舰级] 按级共用 ④ 以上都没有 → null（不再借占位素材）。
+  // 舰级取自 Data.Ships.shipClassOf：1=护卫舰(t1) 2=驱逐舰(t2) 3=轻巡(t3) 4=重巡(t4)
+  // 5=战巡(t5) 6=超级旗舰(t6)。每做一艘新船：素材放进 assets/ships/fx/<目录>/，
+  // 在 ASSET_GEOMETRY 登记该套几何，再把目录写进 SHIP_ASSET_BASES（单舰）或系表（整级）。
   var SHIP_ASSET_BASES = {
     rookie_corvette: "assets/ships/fx/t1-frigate/"
   };
-  // 按系共用素材：护盾激光系 → T2 驱逐舰素材（2026-12-18 起，系内尚未做专属素材的船共用）
+  // 系 + 舰级 → 素材目录。当前只配护盾激光系，其它系保持空（用户要求「暂时留空」）。
   var SHIP_LINE_ASSETS = {
-    shield_laser: "assets/ships/fx/t2-destroyer/"
+    shield_laser: {
+      1: "assets/ships/fx/t1-frigate/",
+      2: "assets/ships/fx/t2-destroyer/",
+      3: "assets/ships/fx/t3-light-cruiser/",
+      4: "assets/ships/fx/t4-heavy-cruiser/",
+      5: "assets/ships/fx/t5-battlecruiser/",
+      6: "assets/ships/fx/t6-flagship/"
+    },
+    // 导弹装甲系（2026-12-18）：全新渲染器 NSK.UI.ShipFxMissile，color 为 webp、CFG 另登记
+    armor_missile: {
+      1: "assets/ships/fx/ma-t1-missileboat/",
+      2: "assets/ships/fx/ma-t2-destroyer/",
+      3: "assets/ships/fx/ma-t3-cruiser/",
+      4: "assets/ships/fx/ma-t4-battleship/",
+      5: "assets/ships/fx/ma-t5-battlecruiser/",
+      6: "assets/ships/fx/ma-t6-flagship/"
+    }
+  };
+  // 导弹装甲系逐舰级渲染参数（来自 t1_3d(1)~t6_3d(2) 样机的 CFG 行 / 常量块）。
+  // 只有 style==="missile" 的船读取；T1-T5 同构，T6 多护航机。
+  var MISSILE_CFG = {
+    "assets/ships/fx/ma-t1-missileboat/": {"drums":[{"x":0.34,"y":0.505,"ru":0.036,"rv":0.068,"tubes":12,"name":"main","defaultSide":-1}],"vls":[],"ciws":[{"x":0.52,"y":0.69,"burstCount":3,"aimOffset":-0.1},{"x":0.558,"y":0.715,"burstCount":3,"aimOffset":0.08}],"thrusters":[{"x":0.578,"y":0.28,"size":1.05},{"x":0.742,"y":0.435,"size":1.2}],"eraZones":[{"x":0.53,"y":0.61,"nx":-0.82,"ny":0.57},{"x":0.575,"y":0.65,"nx":-0.55,"ny":0.83},{"x":0.415,"y":0.44,"nx":-0.78,"ny":-0.62}],"thermalSeams":[[[0.515,0.595],[0.555,0.56],[0.605,0.525]],[[0.445,0.515],[0.505,0.465],[0.565,0.42]]],"flares":[],"missileInterval":0.28,"heavyInterval":0,"incomingInterval":2.4,"bobAmp":5.0,"missileScale":0.78},
+    "assets/ships/fx/ma-t2-destroyer/": {"drums":[{"x":0.492,"y":0.692,"ru":0.025,"rv":0.046,"tubes":12,"name":"port","defaultSide":1}],"vls":[],"ciws":[{"x":0.398,"y":0.46,"burstCount":4,"aimOffset":-0.14}],"thrusters":[{"x":0.592,"y":0.382,"size":0.9},{"x":0.738,"y":0.468,"size":1.25}],"eraZones":[{"x":0.325,"y":0.605,"nx":-0.86,"ny":0.5},{"x":0.355,"y":0.675,"nx":-0.6,"ny":0.8},{"x":0.41,"y":0.545,"nx":-0.82,"ny":-0.55}],"thermalSeams":[[[0.315,0.585],[0.358,0.535],[0.42,0.492]],[[0.455,0.435],[0.51,0.415],[0.555,0.388]]],"flares":[{"x":0.61,"y":0.415,"dx":0.48,"dy":-0.87}],"missileInterval":0.23,"heavyInterval":0,"incomingInterval":2.2,"bobAmp":4.4,"missileScale":0.86},
+    "assets/ships/fx/ma-t3-cruiser/": {"drums":[{"x":0.478,"y":0.695,"ru":0.026,"rv":0.048,"tubes":12,"name":"port","defaultSide":1}],"vls":[],"ciws":[{"x":0.325,"y":0.49,"burstCount":4,"aimOffset":-0.18},{"x":0.435,"y":0.505,"burstCount":4,"aimOffset":0.14}],"thrusters":[{"x":0.625,"y":0.312,"size":0.95},{"x":0.785,"y":0.44,"size":1.3},{"x":0.788,"y":0.482,"size":1.25}],"eraZones":[{"x":0.285,"y":0.62,"nx":-0.86,"ny":0.5},{"x":0.318,"y":0.695,"nx":-0.68,"ny":0.73},{"x":0.385,"y":0.64,"nx":-0.5,"ny":0.86},{"x":0.46,"y":0.445,"nx":-0.58,"ny":-0.81}],"thermalSeams":[[[0.275,0.595],[0.322,0.545],[0.395,0.495]],[[0.482,0.392],[0.54,0.372],[0.585,0.34]],[[0.685,0.465],[0.725,0.44],[0.755,0.468]]],"flares":[{"x":0.605,"y":0.34,"dx":0.45,"dy":-0.89},{"x":0.715,"y":0.56,"dx":0.72,"dy":0.69}],"missileInterval":0.2,"heavyInterval":3.6,"incomingInterval":2.0,"bobAmp":4.0,"missileScale":0.92},
+    "assets/ships/fx/ma-t4-battleship/": {"drums":[{"x":0.452,"y":0.712,"ru":0.026,"rv":0.048,"tubes":12,"name":"port","defaultSide":1}],"vls":[{"x":0.345,"y":0.555},{"x":0.385,"y":0.525},{"x":0.422,"y":0.495},{"x":0.375,"y":0.585}],"ciws":[{"x":0.34,"y":0.495,"burstCount":5,"aimOffset":-0.2},{"x":0.455,"y":0.54,"burstCount":4,"aimOffset":0.16}],"thrusters":[{"x":0.648,"y":0.295,"size":1.0},{"x":0.796,"y":0.415,"size":1.35},{"x":0.8,"y":0.46,"size":1.35}],"eraZones":[{"x":0.27,"y":0.645,"nx":-0.88,"ny":0.48},{"x":0.305,"y":0.72,"nx":-0.68,"ny":0.73},{"x":0.365,"y":0.67,"nx":-0.5,"ny":0.86},{"x":0.515,"y":0.42,"nx":-0.55,"ny":-0.83},{"x":0.735,"y":0.475,"nx":0.45,"ny":-0.89}],"thermalSeams":[[[0.262,0.625],[0.315,0.568],[0.405,0.495]],[[0.5,0.382],[0.555,0.365],[0.605,0.33]],[[0.7,0.448],[0.74,0.422],[0.772,0.452]]],"flares":[{"x":0.625,"y":0.32,"dx":0.45,"dy":-0.89},{"x":0.72,"y":0.555,"dx":0.72,"dy":0.69}],"missileInterval":0.18,"heavyInterval":2.9,"incomingInterval":1.85,"bobAmp":3.8,"missileScale":0.96},
+    "assets/ships/fx/ma-t5-battlecruiser/": {"drums":[{"x":0.52,"y":0.61,"ru":0.024,"rv":0.042,"tubes":12,"name":"upper","defaultSide":-1},{"x":0.502,"y":0.728,"ru":0.024,"rv":0.042,"tubes":12,"name":"lower","defaultSide":1},{"x":0.312,"y":0.515,"ru":0.017,"rv":0.03,"tubes":8,"name":"starboard","defaultSide":-1}],"vls":[],"ciws":[{"x":0.398,"y":0.515,"burstCount":5,"aimOffset":-0.22},{"x":0.435,"y":0.472,"burstCount":5,"aimOffset":0.16}],"thrusters":[{"x":0.635,"y":0.285,"size":1.05},{"x":0.772,"y":0.402,"size":1.4},{"x":0.775,"y":0.448,"size":1.35}],"eraZones":[{"x":0.312,"y":0.64,"nx":-0.86,"ny":0.5},{"x":0.342,"y":0.725,"nx":-0.66,"ny":0.75},{"x":0.405,"y":0.675,"nx":-0.5,"ny":0.86},{"x":0.478,"y":0.42,"nx":-0.55,"ny":-0.83},{"x":0.708,"y":0.44,"nx":0.42,"ny":-0.9}],"thermalSeams":[[[0.295,0.618],[0.348,0.562],[0.425,0.5]],[[0.475,0.385],[0.535,0.365],[0.585,0.328]],[[0.672,0.435],[0.715,0.41],[0.748,0.438]]],"flares":[{"x":0.615,"y":0.31,"dx":0.45,"dy":-0.89},{"x":0.68,"y":0.61,"dx":0.72,"dy":0.69}],"missileInterval":0.16,"heavyInterval":2.4,"incomingInterval":1.7,"bobAmp":3.6,"missileScale":1.0},
+    "assets/ships/fx/ma-t6-flagship/": {"drums":[{"x":0.538,"y":0.606,"ru":0.022,"rv":0.038,"tubes":12,"name":"upper","defaultSide":-1},{"x":0.539,"y":0.72,"ru":0.021,"rv":0.037,"tubes":12,"name":"lower","defaultSide":1},{"x":0.352,"y":0.466,"ru":0.015,"rv":0.026,"tubes":8,"name":"starboard","defaultSide":-1}],"vls":[],"ciws":[{"x":0.41,"y":0.468,"burstCount":5,"aimOffset":-0.22},{"x":0.448,"y":0.578,"burstCount":4,"aimOffset":0.2},{"x":0.312,"y":0.512,"burstCount":5,"aimOffset":-0.08}],"thrusters":[{"x":0.618,"y":0.292,"size":0.95},{"x":0.752,"y":0.398,"size":1.35},{"x":0.761,"y":0.436,"size":1.5},{"x":0.752,"y":0.478,"size":1.18}],"eraZones":[{"x":0.332,"y":0.612,"nx":-0.86,"ny":0.5},{"x":0.316,"y":0.69,"nx":-0.78,"ny":0.62},{"x":0.376,"y":0.724,"nx":-0.46,"ny":0.88},{"x":0.422,"y":0.648,"nx":-0.52,"ny":0.85},{"x":0.365,"y":0.532,"nx":-0.88,"ny":0.46},{"x":0.475,"y":0.395,"nx":-0.56,"ny":-0.82}],"thermalSeams":[[[0.305,0.628],[0.34,0.578],[0.398,0.522]],[[0.322,0.735],[0.352,0.675],[0.415,0.635]],[[0.46,0.392],[0.515,0.382],[0.562,0.348]],[[0.648,0.438],[0.682,0.412],[0.715,0.442]]],"flares":[{"x":0.605,"y":0.315,"dx":0.45,"dy":-0.89},{"x":0.668,"y":0.628,"dx":0.72,"dy":0.69}],"missileInterval":0.16,"heavyInterval":2.2,"incomingInterval":1.65,"bobAmp":4.2,"missileScale":1.0,"escortSrc":{"t2":"assets/ships/fx/ma-t6-flagship/esc-t2.webp?v=1","t3":"assets/ships/fx/ma-t6-flagship/esc-t3.webp?v=1"},"escorts":[{"u":0.175,"v":0.255,"size":108,"phase":0.0,"type":"t2","drumOffX":0.04,"drumOffY":0.24},{"u":0.815,"v":0.81,"size":146,"phase":2.0,"type":"t3","drumOffX":0.02,"drumOffY":0.24},{"u":0.32,"v":0.13,"size":92,"phase":4.1,"type":"t2","drumOffX":0.04,"drumOffY":0.24}]}
   };
   // 逐素材目录的渲染几何（跟随贴图 UV；缺省字段走 DEFAULTS = T1 值）
   var ASSET_GEOMETRY = {
@@ -1238,11 +1646,110 @@
       shieldRadius: { rx: 0.478, ry: 0.368 },
       fireDir: { x: -0.703, y: 0.711 },
       bob: { xFreq: 1.75, xAmp: 0.0055, yFreq: 2.15, yAmp: 0.0105 }
+    },
+    "assets/ships/fx/t3-light-cruiser/": {
+      hardpoints: {
+        prongLeft: { x: 0.278, y: 0.770 },
+        prongRight: { x: 0.292, y: 0.785 },
+        bowSlot: { x: 0.262, y: 0.785 },
+        nozzle: { x: 0.680, y: 0.305 }
+      },
+      shieldCenter: { x: 0.502, y: 0.495 },
+      shieldRadius: { rx: 0.495, ry: 0.348 },
+      fireDir: { x: -0.788, y: 0.616 },
+      bob: { xFreq: 1.75, xAmp: 0.0055, yFreq: 1.85, yAmp: 0.0085 },
+      ciws: [
+        { x: 0.365, y: 0.628, angleBias: 0.00, sweep: 0.07, heavy: true, rate: 7.8, phase: 0.00 },
+        { x: 0.455, y: 0.495, angleBias: -0.01, sweep: 0.07, heavy: true, rate: 6.8, phase: 0.16 },
+        { x: 0.375, y: 0.405, angleBias: -0.14, sweep: 0.18, heavy: false, rate: 12.0, phase: 0.08 },
+        { x: 0.515, y: 0.545, angleBias: 0.16, sweep: 0.20, heavy: false, rate: 12.5, phase: 0.24 }
+      ]
+    },
+    "assets/ships/fx/t4-heavy-cruiser/": {
+      hardpoints: {
+        prongLeft: { x: 0.285, y: 0.752 },
+        prongRight: { x: 0.328, y: 0.790 },
+        bowSlot: { x: 0.308, y: 0.772 },
+        nozzle: { x: 0.648, y: 0.295 }
+      },
+      shieldCenter: { x: 0.502, y: 0.492 },
+      shieldRadius: { rx: 0.488, ry: 0.372 },
+      fireDir: { x: -0.709, y: 0.705 },
+      bob: { xFreq: 1.75, xAmp: 0.0055, yFreq: 1.85, yAmp: 0.0085 },
+      ciws: [
+        { x: 0.362, y: 0.652, angleBias: 0.00, sweep: 0.09, heavy: true, rate: 7.5, phase: 0.00 },
+        { x: 0.422, y: 0.545, angleBias: -0.02, sweep: 0.08, heavy: true, rate: 6.5, phase: 0.14 },
+        { x: 0.354, y: 0.525, angleBias: -0.22, sweep: 0.24, heavy: false, rate: 13.0, phase: 0.05 },
+        { x: 0.456, y: 0.585, angleBias: 0.20, sweep: 0.22, heavy: false, rate: 13.5, phase: 0.21 },
+        { x: 0.486, y: 0.542, angleBias: 0.32, sweep: 0.26, heavy: false, rate: 12.0, phase: 0.33 }
+      ]
+    },
+    "assets/ships/fx/t5-battlecruiser/": {
+      hardpoints: {
+        prongLeft: { x: 0.253, y: 0.733 },
+        prongRight: { x: 0.302, y: 0.790 },
+        bowSlot: { x: 0.322, y: 0.692 },
+        nozzle: { x: 0.692, y: 0.300 }
+      },
+      shieldCenter: { x: 0.492, y: 0.516 },
+      shieldRadius: { rx: 0.665, ry: 0.393 },
+      fireDir: { x: -0.777, y: 0.629 },
+      bob: { xFreq: 1.75, xAmp: 0.0055, yFreq: 1.55, yAmp: 0.0068 },
+      ciws: [
+        { x: 0.371, y: 0.332, angleBias: -0.05, sweep: 0.08, heavy: true, rate: 7.0, phase: 0.00 },
+        { x: 0.695, y: 0.610, angleBias: 0.04, sweep: 0.08, heavy: true, rate: 7.0, phase: 0.14 },
+        { x: 0.458, y: 0.371, angleBias: -0.14, sweep: 0.16, heavy: false, rate: 12.0, phase: 0.05 },
+        { x: 0.569, y: 0.463, angleBias: 0.14, sweep: 0.16, heavy: false, rate: 12.0, phase: 0.19 },
+        { x: 0.490, y: 0.606, angleBias: 0.22, sweep: 0.20, heavy: false, rate: 13.0, phase: 0.09 },
+        { x: 0.520, y: 0.586, angleBias: 0.28, sweep: 0.22, heavy: false, rate: 13.0, phase: 0.26 }
+      ],
+      beamLen: { core: 590, normal: 495 },
+      coreW: { core: 8.2, normal: 4.0 },
+      beamWide: true,
+      goldGlow: 0.24,
+      sovereign: {
+        bowRing: { x: 0.398, y: 0.627 },
+        spineCoils: [[0.493, 0.488], [0.466, 0.516], [0.439, 0.545], [0.414, 0.574]],
+        flagship: false, torpedoes: false, escorts: [], escortSrc: {},
+        shockSpan: 52, spiralLen: 440, ringCount: 3, ringGrow: 18, arcAmp: 11
+      }
+    },
+    "assets/ships/fx/t6-flagship/": {
+      hardpoints: {
+        prongLeft: { x: 0.239, y: 0.729 },
+        prongRight: { x: 0.290, y: 0.793 },
+        bowSlot: { x: 0.344, y: 0.656 },
+        nozzle: { x: 0.729, y: 0.328 }
+      },
+      shieldCenter: { x: 0.510, y: 0.554 },
+      shieldRadius: { rx: 0.638, ry: 0.381 },
+      fireDir: { x: -0.816, y: 0.577 },
+      bob: { xFreq: 1.75, xAmp: 0.0055, yFreq: 1.25, yAmp: 0.0052 },
+      ciws: [
+        { x: 0.538, y: 0.584, angleBias: 0.18, sweep: 0.20, heavy: false, rate: 13.5, phase: 0.00 },
+        { x: 0.563, y: 0.568, angleBias: 0.24, sweep: 0.22, heavy: false, rate: 13.5, phase: 0.12 },
+        { x: 0.587, y: 0.552, angleBias: 0.30, sweep: 0.24, heavy: false, rate: 13.0, phase: 0.24 },
+        { x: 0.432, y: 0.400, angleBias: -0.10, sweep: 0.14, heavy: true, rate: 7.5, phase: 0.08 },
+        { x: 0.651, y: 0.512, angleBias: 0.12, sweep: 0.14, heavy: true, rate: 7.5, phase: 0.20 }
+      ],
+      beamLen: { core: 640, normal: 520 },
+      coreW: { core: 10.5, normal: 4.6 },
+      beamWide: true,
+      goldGlow: 0.34,
+      sovereign: {
+        bowRing: { x: 0.416, y: 0.624 },
+        spineCoils: [[0.464, 0.548], [0.424, 0.588], [0.384, 0.624]],
+        flagship: true, torpedoes: true,
+        escortSrc: { t2: "assets/ships/fx/t6-flagship/esc-t2.webp?v=1", t3: "assets/ships/fx/t6-flagship/esc-t3.webp?v=1" },
+        escorts: [
+          { u: 0.23, v: 0.25, size: 84, phase: 0.0, fireKey: "fireLeft", type: "t2", baseAngle: Math.atan2(0.711, -0.703) },
+          { u: 0.77, v: 0.79, size: 112, phase: 2.1, fireKey: "fireRight", type: "t3", baseAngle: Math.atan2(0.616, -0.788) },
+          { u: 0.41, v: 0.13, size: 72, phase: 4.2, fireKey: "fireCore", type: "t2", baseAngle: Math.atan2(0.711, -0.703) }
+        ],
+        shockSpan: 72, spiralLen: 560, ringCount: 5, ringGrow: 28, arcAmp: 18
+      }
     }
   };
-  // 还没有匹配素材的船借用占位素材（当前唯一一套：T1 轻型护卫舰）。
-  var PLACEHOLDER_SHIP_ID = "rookie_corvette";
-
   function normBase(v) {
     if (!v) return "";
     return typeof v === "string" ? v : (v.base || "");
@@ -1255,6 +1762,13 @@
     return out;
   }
   function pointCopy(p) { return { x: p.x, y: p.y }; }
+  function shipClassOfSafe(shipId) {
+    try {
+      var Ships = root.Data && root.Data.Ships;
+      if (Ships && typeof Ships.shipClassOf === "function") return Ships.shipClassOf(shipId) || 0;
+    } catch (e) { /* 数据模块未加载时按无级处理 */ }
+    return 0;
+  }
   function shipLineOfSafe(shipId) {
     try {
       var Ships = root.Data && root.Data.Ships;
@@ -1263,17 +1777,18 @@
     return "";
   }
   function assetsFor(shipId) {
+    // 系是第一道门：未列入 SHIP_LINE_ASSETS 的系（装甲导弹/结构火炮/工业/考古/特殊）一律留空
+    var line = shipLineOfSafe(shipId);
+    var lineTable = SHIP_LINE_ASSETS[line];
+    if (!lineTable) return null;
+    var cls = shipClassOfSafe(shipId);
     var base = normBase(SHIP_ASSET_BASES[shipId]);
     var source = base ? "ship" : "";
     if (!base) {
-      var line = shipLineOfSafe(shipId);
-      base = normBase(line && SHIP_LINE_ASSETS[line]);
-      if (base) source = "line";
+      base = normBase(cls && lineTable[cls]);
+      if (base) source = "class";
     }
-    if (!base) {
-      base = normBase(SHIP_ASSET_BASES[PLACEHOLDER_SHIP_ID]) || "assets/ships/fx/t1-frigate/";
-      source = "placeholder";
-    }
+    if (!base) return null;   // 系内但该舰级暂无素材 → 留空，不再借占位
     var g = ASSET_GEOMETRY[base] || {};
     var geom = {
       hardpoints: mergeNested(DEFAULTS.hardpoints, g.hardpoints),
@@ -1281,16 +1796,29 @@
       shieldRadius: mergeNested(DEFAULTS.shieldRadius, g.shieldRadius),
       bowGlowCenter: pointCopy(g.bowGlowCenter || DEFAULTS.bowGlowCenter),
       fireDir: pointCopy(g.fireDir || DEFAULTS.fireDir),
-      bob: mergeNested(DEFAULTS.bob, g.bob)
+      bob: mergeNested(DEFAULTS.bob, g.bob),
+      ciws: (g.ciws || []).slice(),
+      sovereign: g.sovereign || null,
+      beamLen: mergeNested(DEFAULTS.beamLen, g.beamLen),
+      coreW: mergeNested(DEFAULTS.coreW, g.coreW),
+      beamWide: !!g.beamWide,
+      goldGlow: isFinite(g.goldGlow) ? g.goldGlow : DEFAULTS.goldGlow
     };
-    var color = base + "color.jpg?v=1";
+    // 导弹装甲系用 color.webp + 独立渲染器；护盾激光系用 color.jpg
+    var isMissile = line === "armor_missile";
+    var style = isMissile ? "missile" : "laser";
+    var color = base + (isMissile ? "color.webp?v=1" : "color.jpg?v=1");
     var maps = base + "maps.png?v=1";
     var fallback = base + "fallback.png?v=1";
+    var mc = isMissile ? (MISSILE_CFG[base] || null) : null;
     return {
       base: base,
-      dedicated: source !== "placeholder",   // 单舰专属或按系共用都算「有专属素材」
-      source: source,                         // "ship" | "line" | "placeholder"
-      line: shipLineOfSafe(shipId),
+      dedicated: true,                        // 走到这里都算有专属素材（单舰或本系本舰级）
+      source: source,                         // "ship" | "class"
+      line: line,
+      shipClass: cls,
+      style: style,                           // "laser" | "missile" → 挂载点据此选渲染模块
+      missileCfg: mc,
       color: color,
       maps: maps,
       fallback: fallback,
@@ -1307,7 +1835,14 @@
         shieldRadius: geom.shieldRadius,
         bowGlowCenter: geom.bowGlowCenter,
         fireDir: geom.fireDir,
-        bob: geom.bob
+        bob: geom.bob,
+        ciws: geom.ciws,
+        sovereign: geom.sovereign,
+        beamLen: geom.beamLen,
+        coreW: geom.coreW,
+        beamWide: geom.beamWide,
+        goldGlow: geom.goldGlow,
+        missileCfg: mc
       }
     };
   }
@@ -1317,6 +1852,7 @@
     assetsFor: assetsFor,
     SHIP_ASSET_BASES: SHIP_ASSET_BASES,
     SHIP_LINE_ASSETS: SHIP_LINE_ASSETS,
+    SHIP_MISSILE_CFG: MISSILE_CFG,
     ASSET_GEOMETRY: ASSET_GEOMETRY
   };
 })();

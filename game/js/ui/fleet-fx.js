@@ -107,11 +107,13 @@
       note.textContent = reason || "动效不可用，已显示静态海报。";
     }
 
-    if (!SFX || typeof SFX.mount !== "function") {
+    // 按素材风格选渲染模块：laser=ShipFx，missile=ShipFxMissile
+    const FX = (assets.style === "missile") ? root.UI.ShipFxMissile : SFX;
+    if (!FX || typeof FX.mount !== "function") {
       showStatic("动效模块未加载，已显示静态海报。");
     } else {
       try {
-        session.fx = SFX.mount(stage, Object.assign({}, assets.fxOptions, {
+        session.fx = FX.mount(stage, Object.assign({}, assets.fxOptions, {
           mode: "float",
           pointerTilt: true,
           tapShieldHit: true,

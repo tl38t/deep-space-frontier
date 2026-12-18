@@ -23,7 +23,7 @@
   let cur = null;            // { slotId, type, tab, recipeId, count, overlay }
   let rdOverlay = null;      // 二级「配方详情」弹窗 DOM：盖在工作台之上，独立承载材料表+批量控制，解决右栏详情被挤没
   // ★ 舰船 3D 动态预览（2026-12-17；2026-12-18 改走 assetsFor，支持按系共用素材 + 逐素材几何）：
-  //   素材登记表单一真源在 js/ui/ship-fx.js（SHIP_ASSET_BASES / SHIP_LINE_ASSETS），
+  //   素材登记表单一真源在 js/ui/ship-fx.js（SHIP_LINE_ASSETS / SHIP_ASSET_BASES），
   //   工作台详情、舰队卡片缩略图 / 动效弹窗、战斗观测共用同一套解析；
   //   没有任何匹配素材的船仍显示原「3D 预览 · 待接入」占位。
   function shipFxAssets(shipId) {
@@ -686,7 +686,9 @@
     const shipId = host.getAttribute("data-ship-fx");
     const assets = shipFxAssets(shipId);
     const stage = host.querySelector(".wb-3d-stage");
-    const SF = window.NSK && window.NSK.UI && window.NSK.UI.ShipFx;
+    const UI = window.NSK && window.NSK.UI;
+    // 按素材风格选渲染模块：laser=ShipFx（默认），missile=ShipFxMissile
+    const SF = (assets && assets.style === "missile") ? (UI && UI.ShipFxMissile) : (UI && UI.ShipFx);
     if (!assets || !stage || !SF) {
       host.className = "wb-3d-ph";
       host.removeAttribute("data-ship-fx");
