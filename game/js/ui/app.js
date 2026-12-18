@@ -2192,7 +2192,15 @@
     if (!it) return { count: 0, label: "待命", progress: 0, detail: "暂无排产" };
     // 精炼停摆期间进度条自动冻结：停摆秒数已由 Production.applyStallOf 剪进 it.startedAt，
     // 这里直接读 startedAt 就是「作业时钟」，不需要再额外扣。
-    const p = Core.clamp((Date.now() - it.startedAt) / 1000 / it.dur, 0, 1);
+    // 2026-12-18：分母改用「当前真实单批耗时」（Production.liveDurOf，与结算 effDur 同源），
+    // 断油/欠薪/无人驻舱等运行时减速下进度条不再假满格；断油造成的时间后移已写进 startedAt。
+    const P2 = Engine.Production;
+    let liveDur = it.dur;
+    if (P2 && P2.liveDurOf) {
+      try { liveDur = P2.liveDurOf(state, type, it, Date.now(), slotId) || it.dur; } catch (e) { liveDur = it.dur; }
+    }
+    if (!(liveDur > 0)) liveDur = it.dur || 1;
+    const p = Core.clamp((Date.now() - it.startedAt) / 1000 / liveDur, 0, 1);
     // 制造车间（equip）队列项存的是装备 id / 探针 id / 燃料配方 id，没有 Recipes 通用表，逐一查对应数据表
     let label;
     if (type === "equip") {
@@ -5123,8 +5131,10 @@
       if (!ev) continue;
       const m = p.memberId ? state.members.find(x => x.id === p.memberId) : null;
       const ip = (x) => styledEventText(N.interpolate ? N.interpolate(x, state, m, p) : x, p, m);
-      html += '<div class="pe-card"><div class="pe-head"><b>' + esc(ev.title) + '</b>'
+      const rarityClass = ev.scope === "global" ? " pe-global pe-rarity-" + esc(ev.rarity || "normal") : "";
+      html += '<div class="pe-card' + rarityClass + '"><div class="pe-head"><b>' + esc(ev.title) + '</b>'
         + (m ? '<span class="tag ghost pe-actor">' + esc(m.name) + '</span>' : "")
+        + (ev.scope === "global" ? '<span class="tag pe-global-tag">全局事件</span>' : "")
         + (ev.kind === "chain" ? '<span class="tag good">任务链</span>' : "") + "</div>";
       html += (ev.lines || []).map(l => '<div class="dim">' + ip(l) + "</div>").join("");
       html += '<div class="pe-opts">';
@@ -9087,8 +9097,15 @@
     // 存储预载：TapTap 沙盒的 getStorage 是异步的，而 Core.load() 是同步的 →
     // 启动时先把存档读进内存镜像，之后同步读才拿得到（浏览器 localStorage 下是空操作）。
     const Storage = (NSK.Core && NSK.Core.Storage) || null;
+    let storageReadFailed = false;
     if (!botMode && Storage && Storage.preload && Core && Core.SAVE_KEY) {
-      try { await Storage.preload(Core.SAVE_KEY); } catch (e) { /* 存储不可用则走新档 */ }
+      try {
+        const keys = [Core.SAVE_KEY, "nsk_device_id", "nsk_sync_meta_v1"];
+        for (const key of keys) {
+          const preload = await Storage.preload(key);
+          if (preload && preload.status === "error") storageReadFailed = true;
+        }
+      } catch (e) { storageReadFailed = true; }
     }
     const portraits = NSK.UI && NSK.UI.Portraits;
     const portraitsReady = portraits ? portraits.loadManifest().catch(() => null) : Promise.resolve(null);
@@ -9105,7 +9122,22 @@
     if (state) Engine.Achievements.resume(state);
     document.addEventListener("visibilitychange", () => {
       if (state) Engine.Achievements.resume(state);
+      if (state && document.hidden && !botMode) {
+        try { if (Persistence) Persistence.save(state); else Core.save(state); } catch (_) {}
+        try { if (Storage && Storage.flush) Storage.flush(); } catch (_) {}
+      }
     });
+    window.addEventListener("pagehide", () => {
+      if (!state || botMode) return;
+      try { if (Persistence) Persistence.save(state); else Core.save(state); } catch (_) {}
+      try { if (Storage && Storage.flush) Storage.flush(); } catch (_) {}
+    });
+    if (!state && storageReadFailed) {
+      console.error("[存档] TapTap 本地存档读取失败，已阻止自动创建新档以避免覆盖旧进度", Storage && Storage.status ? Storage.status() : null);
+      const bootError = document.getElementById("nsk-boot-error");
+      if (bootError) { bootError.textContent = "存档读取失败，请重试。为保护进度，本次没有创建新存档。"; bootError.style.display = "block"; }
+      return;
+    }
     if (!state) {
       state = Engine.State.defaultState(Date.now(), Data);
       if (!botMode) { if (Persistence) Persistence.save(state); else Core.save(state); }

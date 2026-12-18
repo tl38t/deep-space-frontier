@@ -653,11 +653,14 @@
     return 1;
   }
 
-  // 结算某队列（推进批次）。powerMult：电网棕化系数（§1.5 运行时降速，正常为 1）；
-  //   boosterMult：增强剂整舱加速倍率（>=1，production 已在等效耗时中除以它）。返回产出日志 [{out, qty}]
-  function processQueue(state, queueType, now, powerMult, previewItem, local, slotId, onWork) {
-    if (previewItem) slotId = units(state,queueType).find(e=>e.moduleId===previewItem.unitId)?.slotId;
-    if (!local && !previewItem) return runLines(state,queueType,now,(q,id)=>processQueue(state,queueType,now,powerMult,null,q,id),onWork);
+  // ===== 运行时耗时乘区（2026-12-18）：结算与 UI 进度条共用同一份算式 =====
+  // 背景：入队时烘进 it.dur 的只有静态布局乘区；电网棕化/增强剂/精通/科技/驻舱/欠薪/研究加速/
+  //   植入体/泰坦工艺都是「运行时算」。UI 过去直接用 it.dur 算进度和剩余时间，被这些乘区拖慢时
+  //   （断油×3.33 + 欠薪×2 + 无人驻舱×1.4 ≈ 9.3 倍）20s 就把进度条走满并定格在「剩余 ≈ 20s」，
+  //   看起来像卡死。这里把 processQueue 的 effDur 原式整体提出，processQueue 与 liveDurOf 同调。
+  // ⚠️ 断油不在这里：断油减速由 processWithFuel 后移 startedAt 实现（速度 = maintenance.speed），
+  //   若这里再乘 1/drySpeed 会双重扣减；UI 同样读 startedAt，天然吃到断油的拖慢。
+  function durContext(state, queueType, now, powerMult, slotId) {
     const pm = (powerMult && powerMult > 0) ? powerMult : 1;
     const M = _Mastery();
     // 军团精通·工业速度：精炼/部件制造与装备/增强剂各自按对应节点换算为耗时除数（速度 +x% ⇒ 耗时 ÷(1+x)）
@@ -666,14 +669,6 @@
     const mgSpeed = (M && M.industrySpeedMult && mgSpeedKind) ? M.industrySpeedMult(state, mgSpeedKind) : 1;
     const mm = (mgSpeed > 0 ? 1 / mgSpeed : 1);
     const Tech = (typeof window !== "undefined" && window.NSK && window.NSK.Engine && window.NSK.Engine.Tech) ? window.NSK.Engine.Tech : null;
-    const operator=operatorMods(state,queueType,slotId);
-    const smeltYieldMult = (Tech && Tech.smeltYieldMult) ? Tech.smeltYieldMult(state) : 1;   // 科技树·精炼工艺（仅 smelt 产出）
-    // 2 级舱段「势力加成」：富矿精炼环产出倍率 + 研习型经验倍率（2026-12-12 起改读已装舱段的 tier/branch）。
-    // 两者都只读已安装实例（库存里没装上的不生效），同类取最高、不连乘。
-    const _ME = (typeof window !== "undefined" && window.NSK && window.NSK.Engine)
-      ? window.NSK.Engine.ModuleEvolution : null;
-    const meYield = (queueType === "smelt" && _ME && _ME.refineYieldMult) ? _ME.refineYieldMult(Base.unitEffects(state,slotId)) : 1;
-    const meXp = (_ME && _ME.xpMultOfMember) ? _ME.xpMultOfMember : null;
     const techManu = (Tech && Tech.manuSpeedFactor) ? Tech.manuSpeedFactor(state) : 1;       // 科技树·柔性产线（仅 manufacture 耗时）
     // 制造研究分队列：材料科学与循环工业作用于全部制造；三条 1 代专精只作用于各自产线。
     const allMfg = (Tech && Tech.allMfgMult) ? Tech.allMfgMult(state) : 1;
@@ -745,6 +740,95 @@
       const mfgTech = mfgQueues[queueType] ? allMfg * specificMfg : 1;
       return (it.dur / (pm * boosterSpeedFor(state, queueType, it) * adMult) * mm / (1 + smeltFit) * sf * labFit(it) / (mfgTech > 0 ? mfgTech : 1) * ((queueType === "manufacture" || queueType === "equip") ? techManu : 1) * ((queueType === "manufacture" && it && it.outType === "ship") ? impShipFit : 1) * titanForge) * wageTime;
     }; // 棕化(pm<1)拉长；增强剂(逐队列项乘区)缩短；精通(mm<1)缩短；精炼泵缩短；驻舱技能缩短/无人拉长；研究加速缩短；材料科学与对应生产专精缩短；科技树·柔性产线缩短装备/部件制造；植入体·舰船制造精通缩短；泰坦制造工艺缩短；欠薪(×2)拉长
+    return { effDur, impB, pm, mm, smeltFit, sf, impShipFit };
+  }
+
+  // 任意产线队列项的「当前真实单批耗时(秒)」：与各结算函数 effDur 逐项同源。
+  //   processQueue 族（smelt / manufacture / equip / invent / booster）→ durContext
+  //   build / module / enhance / equipEnhance → 照抄各自 process* 的 effDur 原式
+  //   ⚠️ 不含断油（同 durContext 注释：断油由 startedAt 后移体现，UI 读 startedAt 已自动吃到）。
+  function liveDurOf(state, queueType, it, nowMs, slotId) {
+    if (!state || !it) return 0;
+    const now = (typeof nowMs === "number" && isFinite(nowMs)) ? nowMs : Date.now();
+    const pm = (Base && Base.powerMult) ? Base.powerMult(state) : 1;
+    const ImpM = (typeof window !== "undefined" && window.NSK && window.NSK.Engine && window.NSK.Engine.Implants) ? window.NSK.Engine.Implants : null;
+    const Tech = (typeof window !== "undefined" && window.NSK && window.NSK.Engine && window.NSK.Engine.Tech) ? window.NSK.Engine.Tech : null;
+    const Bo = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Booster : null;
+    const bmShip = (Bo && Bo.getEffectState) ? Bo.getEffectState(state).shipSpeedMultiplier : 1;
+    if (queueType === "build") {
+      // 与 processBuildQueue 的 effDur 同式
+      const M = _Mastery();
+      const _mgBSp = (M && M.industrySpeedMult) ? M.industrySpeedMult(state, "build") : 1;
+      const mm = (_mgBSp > 0 ? 1 / _mgBSp : 1);
+      const impShip = ImpM ? ImpM.bonuses(state).shipMfgEff : 1;
+      const buildF = (Tech && Tech.buildSpeedFactor) ? Tech.buildSpeedFactor(state) : 1;
+      const allMfg = (Tech && Tech.allMfgMult) ? Tech.allMfgMult(state) : 1;
+      const shipAsm = (Tech && Tech.shipAsmMfgMult) ? Tech.shipAsmMfgMult(state) : 1;
+      const titanForge = it.shipId === "titan" && Tech && Tech.titanForgeTimeFactor ? Tech.titanForgeTimeFactor(state) : 1;
+      const op = operatorMods(state, "build", slotId);
+      return it.dur / (1 + (op.build || 0) + (op.industry || 0) + (op.work || 0)) / (pm * bmShip * allMfg * shipAsm) * mm * buildF * titanForge / (impShip > 0 ? impShip : 1);
+    }
+    if (queueType === "module") {
+      // 与 processModuleQueue 的 effDur 同式
+      const M = _Mastery();
+      const _mgSp = (M && M.industrySpeedMult) ? M.industrySpeedMult(state, "build") : 1;
+      const mm = (_mgSp > 0 ? 1 / _mgSp : 1);
+      const techManu = (Tech && Tech.manuSpeedFactor) ? Tech.manuSpeedFactor(state) : 1;
+      const buildFm = (Tech && Tech.buildSpeedFactor) ? Tech.buildSpeedFactor(state) : 1;
+      return it.dur / pm * mm * buildFm * techManu;
+    }
+    if (queueType === "enhance" || queueType === "equipEnhance") {
+      // 与 processEnhanceQueue / processEquipEnhanceQueue 的 effDur 同式
+      const buildF = (Tech && Tech.buildSpeedFactor) ? Tech.buildSpeedFactor(state) : 1;
+      return it.dur / (pm * bmShip) * buildF;
+    }
+    return durContext(state, queueType, now, pm, slotId).effDur(it);
+  }
+
+  // 当前生效的「减速原因」清单（UI 在活跃队列行直示；与 liveDurOf / 各结算函数同源，只报真生效的）：
+  //   fuel     断油：processWithFuel 按 maintenance.speed 后移起表点（全部 9 条队列）
+  //   grid     电网棕化：Base.powerMult < 1（全部队列）
+  //   unmanned 无人驻舱：仅 processQueue 族（build/module/enhance/equipEnhance 的 effDur 不含 sf）
+  //   overdue  欠薪：仅 processQueue 族（其余队列的 effDur 未接 wageTime）
+  // 返回 [{ key, mult }]，mult > 1 为耗时放大倍数。
+  function slowdownsOf(state, queueType, slotId) {
+    const out = [];
+    if (!state) return out;
+    const maint = (Base && Base.maintenance) ? Base.maintenance(state) : null;
+    if (maint && maint.speed > 0 && maint.speed < 1) out.push({ key: "fuel", mult: 1 / maint.speed });
+    const pm = (Base && Base.powerMult) ? Base.powerMult(state) : 1;
+    if (pm > 0 && pm < 1) out.push({ key: "grid", mult: 1 / pm });
+    const PQ = { smelt: 1, manufacture: 1, equip: 1, invent: 1, booster: 1 };
+    if (PQ[queueType]) {
+      if (Base && Base.stationWorker && !Base.stationWorker(state, queueType, slotId))
+        out.push({ key: "unmanned", mult: (Base.UNMANNED_PENALTY || 1.4) });
+      const Wg = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Wage : null;
+      if (Wg && Wg.teamOverdue && Wg.teamOverdue(state))
+        out.push({ key: "overdue", mult: 1 / (Wg.OUTPUT_MULT_OVERDUE || 0.5) });
+    }
+    return out;
+  }
+
+  // 结算某队列（推进批次）。powerMult：电网棕化系数（§1.5 运行时降速，正常为 1）；
+  //   boosterMult：增强剂整舱加速倍率（>=1，production 已在等效耗时中除以它）。返回产出日志 [{out, qty}]
+  function processQueue(state, queueType, now, powerMult, previewItem, local, slotId, onWork) {
+    if (previewItem) slotId = units(state,queueType).find(e=>e.moduleId===previewItem.unitId)?.slotId;
+    if (!local && !previewItem) return runLines(state,queueType,now,(q,id)=>processQueue(state,queueType,now,powerMult,null,q,id),onWork);
+    const pm = (powerMult && powerMult > 0) ? powerMult : 1;
+    const Tech = (typeof window !== "undefined" && window.NSK && window.NSK.Engine && window.NSK.Engine.Tech) ? window.NSK.Engine.Tech : null;
+    const operator=operatorMods(state,queueType,slotId);
+    const smeltYieldMult = (Tech && Tech.smeltYieldMult) ? Tech.smeltYieldMult(state) : 1;   // 科技树·精炼工艺（仅 smelt 产出）
+    // 2 级舱段「势力加成」：富矿精炼环产出倍率 + 研习型经验倍率（2026-12-12 起改读已装舱段的 tier/branch）。
+    // 两者都只读已安装实例（库存里没装上的不生效），同类取最高、不连乘。
+    const _ME = (typeof window !== "undefined" && window.NSK && window.NSK.Engine)
+      ? window.NSK.Engine.ModuleEvolution : null;
+    const meYield = (queueType === "smelt" && _ME && _ME.refineYieldMult) ? _ME.refineYieldMult(Base.unitEffects(state,slotId)) : 1;
+    const meXp = (_ME && _ME.xpMultOfMember) ? _ME.xpMultOfMember : null;
+    // 耗时运行时乘区（电网/增强剂/精通/科技/驻舱/欠薪/研究加速/植入体/泰坦工艺）整体来自 durContext，
+    // 与 UI 进度条的 liveDurOf / slowdownsOf 同一份算式；impB 也从那里取，避免重复遍历植入体。
+    const _dc = durContext(state, queueType, now, powerMult, slotId);
+    const impB = _dc.impB;
+    const effDur = _dc.effDur;
     if (previewItem) return effDur(previewItem);
     // 双倍产出（精炼环、制造车间燃料/弹药/探针、增强剂）：逐批确定性掷骰，保证在线/离线一致。
     const eff = (Booster && Booster.getEffectState) ? Booster.getEffectState(state) : null;
@@ -1943,5 +2027,5 @@
     });
   }
 
-  return { unitStats, cancelJob, operatorPlan, equipmentPlan, shipBuildQuote, enqueue, cancelSmelt, enqueueFuel, enqueueAmmo, enqueueStudy, boosterSpeedFor, penaltySecOf, boostSecOf, applyStallOf, processWithFuel, processAll, processQueue, processBuildQueue, processModuleQueue, processEnhanceQueue, enhanceEquipment, processEquipEnhanceQueue, buildShip, enqueueModule, enhanceShip, buildEquipment, probeCostOf, fuelCostPlan, ammoCostPlan, componentCostPlan, boosterCostPlan, probeCostPlan, maxBatchesForCost, rebaseMasteryProgress, buildProbe, equipGateLevel, fitEquipment, fitInstance, unfitEquipment, buildStatus, manufactureUsed, queueStatus, canAfford, canAffordWithArt, spend, spendWithArt, gain, dismantleEquipment, dismantlePreview, recoverRate };
+  return { unitStats, cancelJob, operatorPlan, equipmentPlan, shipBuildQuote, enqueue, cancelSmelt, enqueueFuel, enqueueAmmo, enqueueStudy, boosterSpeedFor, liveDurOf, slowdownsOf, penaltySecOf, boostSecOf, applyStallOf, processWithFuel, processAll, processQueue, processBuildQueue, processModuleQueue, processEnhanceQueue, enhanceEquipment, processEquipEnhanceQueue, buildShip, enqueueModule, enhanceShip, buildEquipment, probeCostOf, fuelCostPlan, ammoCostPlan, componentCostPlan, boosterCostPlan, probeCostPlan, maxBatchesForCost, rebaseMasteryProgress, buildProbe, equipGateLevel, fitEquipment, fitInstance, unfitEquipment, buildStatus, manufactureUsed, queueStatus, canAfford, canAffordWithArt, spend, spendWithArt, gain, dismantleEquipment, dismantlePreview, recoverRate };
 });

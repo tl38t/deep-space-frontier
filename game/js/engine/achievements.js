@@ -119,6 +119,9 @@
     }
     set("G07",active,5); set("G09",a.G09,1e6); set("G10",active,8);
     set("H04",Math.max(0,...sites.map(x=>x.level || 1)),3);
+    set("H05",s.base?.bodyLevel,3);
+    set("H06",s.base?.ownedHullBlueprints?.length,3);
+    set("H07",s.base?.modules?.installed?.length,8);
     [1e6,1e8,1e9].forEach((n,i) => set(key("I",i+1),res.credits,n));
     alloys.forEach((x,i) => set(key("I",i+4),res[x+"_alloy"],1000));
     set("I11",["ga","pt","hf","os","pm","rb"].filter(x => res[x+"_moon"]>=1).length,6);

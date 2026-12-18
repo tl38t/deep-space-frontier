@@ -300,14 +300,14 @@ try {
   {
     const st = fresh();
     acceptAt(st, T);
-    // 已装填 T1 500 + 储备 T2 1000 不参与：总量 21500 时可用 20000
+    // 总量 21500 减去未装填 T2 1000，当前可交付 T1 为 20500；已装填 T1 不再重复扣除。
     st.res.ammo_laser = 21500;
     st.base.fuel = 500; st.res.fuel = 500;
     st.ammo = [];
     st.ammo.push({ id: "st_load", type: "laser", tier: "T1", qty: 500, loaded: true });
     st.ammo.push({ id: "st_t2", type: "laser", tier: "T2", qty: 1000, loaded: false });
     const p1 = SC.stagePlan(st, T, st.strategicContract.active.id);
-    ok("阶段一:可用弹药仅计未装填 T1（20,000）", p1.ok && p1.demands[0].item === "ammo_laser" && p1.demands[0].have === 20000 && p1.allOk, p1.demands && p1.demands[0]);
+    ok("阶段一:可用弹药扣除未装填高阶弹药（20,500）", p1.ok && p1.demands[0].item === "ammo_laser" && p1.demands[0].have === 20500 && p1.allOk, p1.demands && p1.demands[0]);
     const del = tx(st, "deliver", T, { instanceId: st.strategicContract.active.id, planToken: p1.signature });
     ok("阶段一:扣除后已装填/T2 保留、燃料归零", del.ok && st.strategicContract.active.stage === 2
       && st.res.ammo_laser === 1500 && st.res.fuel === 0 && st.base.fuel === 0

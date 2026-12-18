@@ -1801,9 +1801,22 @@
     }).join("");
   }
 
+  // 减速原因文案（2026-12-18）：key 来自 Production.slowdownsOf，mult = 耗时放大倍数。
+  const SLOW_TXT = {
+    fuel: function (m) { return "断油（没燃料）：耗时 ×" + fmtMult(m); },
+    unmanned: function (m) { return "无人驻舱：耗时 ×" + fmtMult(m); },
+    overdue: function (m) { return "欠薪：耗时 ×" + fmtMult(m); },
+    grid: function (m) { return "电网供电不足：耗时 ×" + fmtMult(m); },
+  };
+  function fmtMult(m) {
+    const n = Math.round((Number(m) || 1) * 100) / 100;
+    return String(n);
+  }
+
   function queueRows() {
     const now = Date.now();
-    const unit = Prod().unitStats(state(),cur.type,cur.slotId);
+    const st = state();
+    const unit = Prod().unitStats(st, cur.type, cur.slotId);
     const list = jobs().filter(job=>job.it.unitId===unit.id);
     const counts = {};
     if (!list.length) return '<div class="wb-empty">队列为空。选择配方后点「加入队列」。</div>';
@@ -1812,10 +1825,32 @@
       const position = counts[job.qk] || 0;
       counts[job.qk] = position + 1;
       const queued = position > 0;
+      // 进度与剩余时间按「当前真实单批耗时」算（2026-12-18）：过去直接用静态 it.dur，
+      // 被运行时减速（断油/欠薪/无人驻舱等）拖慢时进度条 20s 走满并定格在「剩余 ≈ 20s」，看着像卡死。
+      // liveDurOf 与结算 effDur 同源；断油把起表点 startedAt 后移，这里读它已自动生效。
+      const qt = String(job.qk || "").replace(/Queue$/, "");
+      let liveDur = it.dur;
+      if (!queued && Prod().liveDurOf) {
+        try { liveDur = Prod().liveDurOf(st, qt, it, now, unit.slotId) || it.dur; } catch (e) { liveDur = it.dur; }
+      }
+      if (!(liveDur > 0)) liveDur = it.dur || 1;
+      // 减速原因直示（断油 / 无人驻舱 / 欠薪 / 电网）：只报真生效的，且只挂在活跃队首行
+      let slows = [];
+      if (!queued && Prod().slowdownsOf) {
+        try { slows = Prod().slowdownsOf(st, qt, unit.slotId) || []; } catch (e) { slows = []; }
+      }
+      // 断油不在 liveDur 里（它靠 processWithFuel 后移 startedAt 减速）：进度 p 读 startedAt 已正确，
+      // 但「剩余」是等效工时，换算回真实墙钟还要乘 1/drySpeed；其余减速已含在 liveDur 内，不重复乘。
+      const fuelSlow = slows.find(function (s) { return s.key === "fuel"; });
+      const wallMult = fuelSlow ? fuelSlow.mult : 1;
       // 精炼停摆期间进度与剩余时间自动冻结：停摆秒数已剪进 it.startedAt（Production.applyStallOf）
-      const p = queued ? 0 : Math.max(0, Math.min(1, (now - it.startedAt) / 1000 / it.dur));
-      const remain = queued ? 0 : Math.max(0, (it.repeat - it.done - p) * it.dur);
+      const p = queued ? 0 : Math.max(0, Math.min(1, (now - it.startedAt) / 1000 / liveDur));
+      const remain = queued ? 0 : Math.max(0, (it.repeat - it.done - p) * liveDur * wallMult);
       const remainTxt = queued ? (job.qk === "smeltQueue" ? '等待精炼环空闲' : '等待前 ' + position + ' 项完成') : durFmt(remain);
+      const slowHtml = slows.length ? '<div class="wb-job-slow">⚠ ' + slows.map(function (s) {
+        const f = SLOW_TXT[s.key];
+        return f ? f(s.mult) : (s.key + "：耗时 ×" + fmtMult(s.mult));
+      }).join(" · ") + '</div>' : "";
       // 进度中的状态词按队列区分，避免增强剂显示成「冶炼中」
       const QK_LABEL = { buildQueue: '建造中', moduleQueue: '建造中', boosterQueue: '合成中', inventQueue: '研发中', manufactureQueue: '制造中', equipQueue: '制造中', smeltQueue: '冶炼中', enhanceQueue: '强化中', equipEnhanceQueue: '装备强化中' };
       const status = it.done >= it.repeat ? '完成'
@@ -1824,8 +1859,9 @@
       return '<div class="wb-job' + (queued ? ' queued' : '') + '">'
         + '<div class="wb-job-top"><span>' + CTX.esc(job.out) + ' · 批 ' + it.done + '/' + it.repeat + '</span>'
         + '<span class="wb-x" data-act="workbench:cancel:' + job.qk + ':' + job.i + '">×</span></div>'
-        + '<div class="wb-bar"><i style="width:' + Math.round(p * 100) + '%"></i></div>'
+        + '<div class="wb-bar"><i style="width:' + (Math.round(p * 1000) / 10) + '%"></i></div>'
         + '<div class="wb-job-sub">' + status + (queued ? ' · ' + remainTxt : ' · 剩余 ≈ ' + remainTxt) + '</div>'
+        + slowHtml
         + '</div>';
     }).join("");
   }

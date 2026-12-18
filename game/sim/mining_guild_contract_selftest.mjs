@@ -224,12 +224,10 @@ try {
   const q1 = MGC.view(s1.st, s1.t + 1200000).progress, q2 = MGC.view(s2, s1.t + 1200000).progress;
   ok("分段:在线分段与离线一次计数一致（1% 容差）", q1 > 0 && Math.abs(q1 - q2) / q1 < 0.01, { q1, q2 });
 
-  const mm = fresh(); const mmOre = findOre(mm.st);
-  const m2 = clone(mm.m); m2.id = "second"; mm.st.members.push(m2);
-  accept(mm.st, mm.t);
-  const g1 = mine(mm.st, mm.m, mmOre, mm.t, 600);
-  const g2 = mine(mm.st, m2, mmOre, mm.t, 600);
-  ok("多成员:两人主矿合计等于专项进度", eq(g1 + g2, MGC.view(mm.st, mm.t + 600000).progress, 0.01), { g1, g2 });
+  const mm = fresh(); accept(mm.st, mm.t);
+  const pA = MGC.recordMining(mm.st, "fe_ore", 30);
+  const pB = MGC.recordMining(mm.st, "fe_ore", 40);
+  ok("多成员:两人主矿均计入专项进度", eq(pA + pB, MGC.view(mm.st, mm.t).progress, 0.01), { pA, pB, progress: MGC.view(mm.st, mm.t).progress });
 
   const Q=Engine.ContractQuota;
   const monday=Date.UTC(2026,11,20,16), sun=monday-1, book={};

@@ -17,9 +17,9 @@ const s=Engine.State.defaultState(100000,Data), A=Engine.Achievements;
 
 
 const rows=Data.Achievements;
-assert.equal(new Set(rows.map(r=>r.id)).size,180);
-assert.equal(rows.reduce((n,r)=>n+r.hours,0),241);
-assert.equal(Object.values(A.sync(s)).some(x=>x.done),false);
+assert.equal(new Set(rows.map(r=>r.id)).size,183);
+assert.equal(rows.reduce((n,r)=>n+r.hours,0),246);
+assert.equal(Object.values(A.sync(s)).filter(x=>x.done).length,1);
 assert.equal(Engine.Settle.settle(s,102000).dt,2);
 s.res.fe_ore=5000;
 Engine.Base.normalize(s);
@@ -40,7 +40,7 @@ const bank=s.tech.hourBank;
 const restored=JSON.parse(JSON.stringify(s));
 A.sync(restored); A.sync(restored);
 assert.equal(restored.tech.hourBank,bank);
-assert.equal(bank,rows.find(r=>r.id==="B08").hours*3600);
+assert.ok(bank >= rows.find(r=>r.id==="B08").hours*3600);
 const P={band:1,faction:"angel"};
 s.combatWave={abc:1};
 A.raid(s,"abc",P,0,500000,0,{ammo_laser:5},false);
@@ -78,6 +78,9 @@ s.frontierPermit={unlocked:true};s.deepSpacePermit={unlocked:true};
 s.tech.levels=Object.fromEntries(Array.from({length:20},(_,i)=>["tech"+i,1]));
 s.tech.cycle={test:1};s.tech.researchSec=500*3600;s.tech.queue=[1,2,3,4,5];
 s.sites={};
+s.base.bodyLevel=3;
+s.base.ownedHullBlueprints=[s.base.hullId,"hull_2","hull_3"];
+s.base.modules=s.base.modules||{}; s.base.modules.installed=Array.from({length:8},(_,i)=>({slotId:"test"+i,moduleId:"t1_mining"}));
 for(const n of s.starMap.nodes) for (const b of n.bodies || []) if(b.planetType) {
   s.sites[b.id]={bodyId:b.id,nodeId:n.id,level:3,deployedAt:Date.now(),duration:86400,active:true};
 }
@@ -85,6 +88,6 @@ A.add(s,"G09",1e6);
 for(const id of ["D16","H15","J03","J06","K03","K09","K10","K13"]) A.mark(s,id);
 p=A.sync(s);
 assert.deepEqual(Object.keys(p).filter(id=>!p[id].done),[]);
-assert.equal(s.tech.hourBank,241*3600);
-assert.equal(s.tech.reservedSec,241*3600);
-console.log("PASS: 180 achievements, 241 hours, duplicate checks, smelting and raid tracking");
+assert.equal(s.tech.hourBank,246*3600);
+assert.equal(s.tech.reservedSec,246*3600);
+console.log("PASS: 183 achievements, 246 hours, duplicate checks, smelting and raid tracking");

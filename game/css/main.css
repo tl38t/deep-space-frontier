@@ -1508,6 +1508,10 @@ img.res-img { width: 1.15em; height: 1.15em; object-fit: contain; vertical-align
 
 /* ---- 周六：待决事件 / 精通点 / 里程碑 ---- */
 .pending-events { border-left: 2px solid var(--warn); }
+.pending-events .pe-card.pe-global { border: 1px solid rgba(241,190,75,.38); border-left-width: 3px; }
+.pending-events .pe-card.pe-global.pe-rarity-rare { border-color: rgba(241,190,75,.72); box-shadow: 0 0 16px rgba(241,190,75,.08); }
+.pending-events .pe-card.pe-global.pe-rarity-ultra { border-color: #f6cf62; box-shadow: 0 0 20px rgba(246,207,98,.18), inset 0 0 18px rgba(246,207,98,.04); }
+.pending-events .pe-global-tag { color: #f6cf62; border-color: rgba(246,207,98,.5); }
 .pe-card {
   border: 1px solid var(--line); border-radius: 10px;
   background: var(--card-b); padding: 8px 10px; margin: 8px 0;
@@ -2058,6 +2062,7 @@ div.fc-thumb.is-lost { cursor: default; border-color: rgba(150,86,86,.36); }
 .wb-bar { height: 5px; background: #0f1726; border-radius: 3px; margin-top: 5px; overflow: hidden; }
 .wb-bar i { display: block; height: 100%; background: var(--cyan); }
 .wb-job-sub { font-size: 11px; color: var(--dim); margin-top: 3px; }
+.wb-job-slow { font-size: 11px; color: var(--warn); margin-top: 3px; line-height: 1.45; }
 /* 顺序队列（2026-12-11）：排队项灰化，与正在跑的队首区分 */
 .wb-job.queued { opacity: .62; border-style: dashed; }
 .wb-job.queued .wb-job-top { color: #9fb4bd; }

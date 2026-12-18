@@ -35,6 +35,10 @@
   let backendName = null;            // "localStorage" | "tap" | "memory"
   let lastError = null;
   let preloaded = false;
+  let preloadState = "not-run";
+  let writeChain = Promise.resolve();
+  let writePending = 0;
+  let lastWriteState = "idle";
 
   function tapObj() {
     try {
@@ -70,6 +74,9 @@
       label: backendLabel(),
       preloaded: preloaded,
       lastError: lastError,
+      preloadState: preloadState,
+      writeState: lastWriteState,
+      writePending: writePending,
       bytes: (function () { let n = 0; for (const k in mem) n += String(mem[k] || "").length; return n; })(),
     };
   }
@@ -77,21 +84,26 @@
   // 启动预载：把指定 key 读进内存镜像（tap 后端必需；localStorage 直接可用，无需预载）
   function preload(key) {
     backendName = detect();
-    if (backendName !== "tap") { preloaded = true; return Promise.resolve(backendName); }
+    if (backendName !== "tap") { preloaded = true; preloadState = "ok"; return Promise.resolve({ backend: backendName, status: "ok" }); }
     return new Promise(function (resolve) {
       let done = false;
-      const finish = function () { if (!done) { done = true; preloaded = true; resolve(backendName); } };
+      const finish = function (state, error) {
+        if (done) return;
+        done = true; preloaded = true; preloadState = state;
+        if (error) lastError = error;
+        resolve({ backend: backendName, status: state, error: error || null });
+      };
       try {
         tapObj().getStorage({
           key: key,
           success: function (res) {
-            if (res && res.data != null && res.data !== "") mem[key] = String(res.data);
-            finish();
+            if (res && res.data != null && res.data !== "") { mem[key] = String(res.data); finish("ok"); }
+            else finish("none");
           },
-          fail: function (e) { lastError = e || "tap.getStorage fail"; finish(); },
+          fail: function (e) { finish("error", e || "tap.getStorage fail"); },
         });
-      } catch (e) { lastError = e; finish(); }
-      setTimeout(finish, 3000); // 兜底：不让存储层卡住启动
+      } catch (e) { finish("error", e); }
+      setTimeout(function () { finish("error", "tap.getStorage timeout"); }, 3000);
     });
   }
 
@@ -112,17 +124,43 @@
     mem[key] = v;
     const t = tapObj();
     if (b === "tap" && t && typeof t.setStorage === "function") {
-      try {
-        t.setStorage({
-          key: key,
-          data: v,
-          success: function () { lastError = null; },
-          fail: function (e) { lastError = e || "tap.setStorage fail"; },
+      writePending += 1; lastWriteState = "pending";
+      writeChain = writeChain.then(function () {
+        const latest = mem[key];
+        return new Promise(function (resolve, reject) {
+          let settled = false;
+          const ok = function () { if (!settled) { settled = true; resolve(); } };
+          const fail = function (e) { if (!settled) { settled = true; reject(e || new Error("tap.setStorage fail")); } };
+          try {
+            const ret = t.setStorage({ key: key, data: latest, success: ok, fail: fail });
+            if (ret && typeof ret.then === "function") ret.then(ok, fail);
+          } catch (e) { fail(e); }
+        }).then(function () {
+          return new Promise(function (resolve, reject) {
+            let settled = false;
+            const ok = function (res) {
+              if (settled) return; settled = true;
+              const actual = res && res.data != null ? String(res.data) : "";
+              if (actual !== String(mem[key])) { reject(new Error("tap.setStorage readback mismatch")); return; }
+              resolve();
+            };
+            const fail = function (e) { if (!settled) { settled = true; reject(e || new Error("tap.getStorage readback fail")); } };
+            try {
+              const ret = t.getStorage({ key: key, success: ok, fail: fail });
+              if (ret && typeof ret.then === "function") ret.then(ok, fail);
+            } catch (e) { fail(e); }
+          });
         });
-      } catch (e) { lastError = e; }
+      }).then(function () {
+        writePending = Math.max(0, writePending - 1); lastWriteState = writePending ? "pending" : "ok"; lastError = null;
+      }).catch(function (e) {
+        writePending = Math.max(0, writePending - 1); lastWriteState = "error"; lastError = e || "tap storage write failed";
+      });
     }
     return true; // 至少内存镜像成功
   }
+
+  function flush() { return writeChain.then(function () { return lastWriteState !== "error"; }); }
 
   function removeItem(key) {
     const b = backend();
@@ -132,13 +170,27 @@
     }
     const t = tapObj();
     if (b === "tap" && t) {
-      try {
-        if (typeof t.removeStorage === "function") {
-          t.removeStorage({ key: key, fail: function (e) { lastError = e || "tap.removeStorage fail"; } });
-        } else if (typeof t.setStorage === "function") {
-          t.setStorage({ key: key, data: "" }); // 退路：置空
-        }
-      } catch (e) { lastError = e; }
+      writePending += 1; lastWriteState = "pending";
+      writeChain = writeChain.then(function () {
+        return new Promise(function (resolve, reject) {
+          let settled = false;
+          const ok = function () { if (!settled) { settled = true; resolve(); } };
+          const fail = function (e) { if (!settled) { settled = true; reject(e || new Error("tap.removeStorage fail")); } };
+          try {
+            if (typeof t.removeStorage === "function") {
+              const ret = t.removeStorage({ key: key, success: ok, fail: fail });
+              if (ret && typeof ret.then === "function") ret.then(ok, fail);
+            } else if (typeof t.setStorage === "function") {
+              const ret = t.setStorage({ key: key, data: "", success: ok, fail: fail });
+              if (ret && typeof ret.then === "function") ret.then(ok, fail);
+            } else fail(new Error("TapTap removeStorage unavailable"));
+          } catch (e) { fail(e); }
+        });
+      }).then(function () {
+        writePending = Math.max(0, writePending - 1); lastWriteState = writePending ? "pending" : "ok"; lastError = null;
+      }).catch(function (e) {
+        writePending = Math.max(0, writePending - 1); lastWriteState = "error"; lastError = e || "tap storage remove failed";
+      });
     }
     return true;
   }
@@ -151,8 +203,10 @@
     for (const k in mem) delete mem[k];
     backendName = null;
     preloaded = false;
+    preloadState = "not-run";
+    writeChain = Promise.resolve(); writePending = 0; lastWriteState = "idle";
     lastError = null;
   }
 
-  return { backend, backendLabel, status, preload, getItem, setItem, removeItem, peek, detect, reset };
+  return { backend, backendLabel, status, preload, getItem, setItem, removeItem, flush, peek, detect, reset };
 });

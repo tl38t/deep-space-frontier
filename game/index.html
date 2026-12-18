@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>深空星疆 · 商业与战争</title>
-<link rel="stylesheet" href="css/main.css?v=251">
+<link rel="stylesheet" href="css/main.css?v=252">
 <script type="importmap">{"imports":{"three":"js/vendor/three/three.module.js","three/addons/":"js/vendor/three/addons/"}}</script>
 </head>
 <body>
@@ -27,6 +27,7 @@
     <div class="nsk-panel-head">设置 · 存档 <button id="nsk-settings-close" class="nsk-x" aria-label="关闭">✕</button></div>
     <div id="nsk-settings-summary"></div>
     <div class="nsk-cloud-status" id="nsk-cloud-status">云存档：检测中…</div>
+  <div id="nsk-boot-error" class="nsk-save-error" style="display:none" role="alert"></div>
     <div class="nsk-row">
       <button id="nsk-export-code" class="sm">生成存档码</button>
       <button id="nsk-copy-code" class="sm" disabled>复制存档码</button>
@@ -125,7 +126,7 @@
 <script src="js/core/cloud-save-contract.js?v=2"></script>
 <script src="js/core/cloud-providers.js?v=2"></script>
 <script src="js/core/cloud-save-service.js?v=2"></script>
-<script src="js/core/persistence.js?v=4"></script>
+<script src="js/core/persistence.js?v=5"></script>
 <!-- Data 层 -->
 <script src="js/data/resources.js?v=61"></script>
 <script src="js/data/starmap.js?v=38"></script>
@@ -196,7 +197,7 @@
 <!-- 脑突触加速（2026-11-30 广告系统）：纯乘区模块，settle/combat/production/invention 惰性取 -->
 <script src="js/engine/ad-buff.js?v=4"></script>
 <script src="js/engine/research-ad.js?v=4"></script>
-<script src="js/engine/production.js?v=96"></script>
+<script src="js/engine/production.js?v=97"></script>
 <script src="js/engine/faction-shop.js?v=19"></script>
 <script src="js/engine/faction.js?v=45"></script>
 <script src="js/engine/contract-quota.js?v=1"></script>

@@ -38,14 +38,32 @@
   const SYNC_META_KEY = "nsk_sync_meta_v1";
   const DEVICE_ID_KEY = "nsk_device_id";
 
+  // 同步元数据必须和主档使用同一持久通道。TapTap 小游戏可能没有 localStorage，
+  // 此时复用 Core.Storage 的内存镜像 + tap.setStorage 适配，避免每次启动生成新设备号。
+  function platformStorage() {
+    try { return Core && Core.Storage && typeof Core.Storage.getItem === "function" ? Core.Storage : null; }
+    catch (e) { return null; }
+  }
+  function metaGet(key) {
+    const S = platformStorage();
+    if (S) return S.getItem(key);
+    try { return typeof localStorage !== "undefined" ? localStorage.getItem(key) : null; } catch (e) { return null; }
+  }
+  function metaSet(key, value) {
+    const S = platformStorage();
+    if (S) return S.setItem(key, value);
+    try { if (typeof localStorage !== "undefined") { localStorage.setItem(key, value); return true; } } catch (e) {}
+    return false;
+  }
+
   // ---------- 设备 ID（顶层，绝不进入 gameState） ----------
   function getDeviceId() {
     try {
-      if (typeof localStorage !== "undefined" && localStorage.getItem) {
-        let id = localStorage.getItem(DEVICE_ID_KEY);
+      if (platformStorage() || (typeof localStorage !== "undefined" && localStorage.getItem)) {
+        let id = metaGet(DEVICE_ID_KEY);
         if (!id) {
           id = "dev-" + Math.random().toString(36).slice(2) + Date.now().toString(36);
-          localStorage.setItem(DEVICE_ID_KEY, id);
+          metaSet(DEVICE_ID_KEY, id);
         }
         return id;
       }
@@ -57,17 +75,13 @@
   const metaStore = {
     load: function () {
       try {
-        if (typeof localStorage === "undefined" || !localStorage.getItem) return null;
-        const raw = localStorage.getItem(SYNC_META_KEY);
+        const raw = metaGet(SYNC_META_KEY);
         return raw ? JSON.parse(raw) : null;
       } catch (e) { return null; }
     },
     save: function (obj) {
       try {
-        if (typeof localStorage !== "undefined" && localStorage.setItem) {
-          localStorage.setItem(SYNC_META_KEY, JSON.stringify(obj));
-          return true;
-        }
+        return metaSet(SYNC_META_KEY, JSON.stringify(obj));
       } catch (e) { /* 非致命 */ }
       return false;
     }
@@ -172,6 +186,20 @@
     _rev: 1,
     _pending: Pending,
 
+    _afterLocalSave: function (state, callback) {
+      const S = platformStorage();
+      if (!S || typeof S.flush !== "function") { callback(true); return; }
+      Promise.resolve(S.flush()).then(function (ok) { if (ok) callback(true); else callback(false); });
+    },
+
+    _commitLocal: function (state) {
+      let ok = false;
+      try { ok = !!Store.save(state); } catch (e) { return Promise.resolve(false); }
+      if (!ok) return Promise.resolve(false);
+      const S = platformStorage();
+      return S && typeof S.flush === "function" ? Promise.resolve(S.flush()).then(function (done) { return !!done; }) : Promise.resolve(true);
+    },
+
     // 启动：本地加载 → 云初始化 → 三方决策 → 返回结果（可能含冲突待选）
     bootstrap: function (opts) {
       opts = opts || {};
@@ -192,12 +220,6 @@
           : null;
 
         let cloudAvail = false;
-        if (self.cloud) {
-          try { cloudAvail = !!(self.cloud.init && self.cloud.init()); } catch (e) { cloudAvail = false; }
-          if (cloudAvail && self.cloud.init && self.cloud.init.length <= 0) {
-            // init 同步返回（极少）：已是布尔；否则下面 await 兜底
-          }
-        }
 
         const finish = function (avail) {
           cloudAvail = avail;
@@ -218,10 +240,13 @@
               if (decision.decision === "use-cloud") {
                 const cloudPayload = _expandPayload(c.envelope.payload); // 兼容将来云端也存瘦身档
                 local = Core.normalize ? Core.normalize(cloudPayload) : cloudPayload;
-                Store.save(local);
-                self.cloud.recordLocal(cloudChecksum, Date.now());
-                self.cloud.recordCloudBaseline(c.envelope.checksum, c.meta.archiveId);
-                result.state = local;
+                return self._commitLocal(local).then(function (committed) {
+                  if (!committed) { result.localSaveFailed = true; result.state = local; return finalize(result); }
+                  self.cloud.recordLocal(cloudChecksum, Date.now());
+                  self.cloud.recordCloudBaseline(c.envelope.checksum, c.meta.archiveId);
+                  result.state = local;
+                  return finalize(result);
+                });
               } else if (decision.decision === "conflict") {
                 const conflictPayload = _expandPayload(c.envelope.payload);
                 self._pending.payload = Core.normalize ? Core.normalize(conflictPayload) : conflictPayload;
@@ -256,11 +281,15 @@
             const Data = (typeof window !== "undefined" && window.NSK && window.NSK.Data) ? window.NSK.Data : null;
             if (Engine && Engine.State && Engine.State.defaultState) {
               result.state = Engine.State.defaultState(opts.now || Date.now(), Data);
-              Store.save(result.state);
+              const created = result.state;
+              Store.save(created);
               if (cloudAvail && self.cloud) {
-                self.cloud.recordLocal(Envelope.checksum(result.state), Date.now());
-                self.cloud.markDirty();
-                self.cloud.maybeUpload(result.state);
+                self._afterLocalSave(created, function (committed) {
+                  if (!committed) return;
+                  self.cloud.recordLocal(Envelope.checksum(created), Date.now());
+                  self.cloud.markDirty();
+                  self.cloud.maybeUpload(created);
+                });
               }
             }
           }
@@ -282,17 +311,19 @@
       const self = this;
       if (choice === "cloud" && self._pending.payload) {
         const st = self._pending.payload;
-        self.state = st;
-        Store.save(st);
-        if (self.cloud && self.cloud.isAvailable()) {
-          const cs = Envelope.checksum(st);
-          self.cloud.recordLocal(cs, Date.now());
-          if (self._pending.meta) self.cloud.recordCloudBaseline(self._pending.meta.checksum, self._pending.meta.archiveId);
-          self.cloud.markDirty();
-          self.cloud.maybeUpload(st);
-        }
-        self._pending.payload = null; self._pending.meta = null;
-        return Promise.resolve(st);
+        return self._commitLocal(st).then(function (committed) {
+          if (!committed) return self.state;
+          self.state = st;
+          if (self.cloud && self.cloud.isAvailable()) {
+            const cs = Envelope.checksum(st);
+            self.cloud.recordLocal(cs, Date.now());
+            if (self._pending.meta) self.cloud.recordCloudBaseline(self._pending.meta.checksum, self._pending.meta.archiveId);
+            self.cloud.markDirty();
+            self.cloud.maybeUpload(st);
+          }
+          self._pending.payload = null; self._pending.meta = null;
+          return st;
+        });
       }
       // 'local'：保留当前本地，并把本地推上云以建立基线
       if (self.cloud && self.cloud.isAvailable() && self._pending.payload) {
@@ -316,12 +347,16 @@
       if (!ok) return false;
       this._rev += 1;
       if (this.cloud && this.cloud.isAvailable()) {
-        try {
-          const cs = Envelope.checksum(this.state);
-          this.cloud.recordLocal(cs, Date.now());
-          this.cloud.markDirty();
-          this.cloud.maybeUpload(this.state);
-        } catch (e) { /* 云失败不影响本地 */ }
+        const cloud = this.cloud, saved = this.state;
+        this._afterLocalSave(saved, function (committed) {
+          if (!committed) return;
+          try {
+            const cs = Envelope.checksum(saved);
+            cloud.recordLocal(cs, Date.now());
+            cloud.markDirty();
+            cloud.maybeUpload(saved);
+          } catch (e) { /* 云失败不影响本地 */ }
+        });
       }
       return true;
     },

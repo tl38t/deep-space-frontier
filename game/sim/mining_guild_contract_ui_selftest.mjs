@@ -23,6 +23,7 @@ function shotName(name) { return path.join(SHOT_DIR, name); }
 fs.mkdirSync(SHOT_DIR, { recursive: true });
 const chrome = spawn(CHROME, [
   "--headless=new", "--disable-gpu", "--hide-scrollbars",
+  "--no-sandbox", "--disable-crash-reporter", "--disable-features=Crashpad",
   "--remote-debugging-port=" + PORT, "--user-data-dir=" + PROFILE,
   "--no-first-run", "--no-default-browser-check", "--allow-file-access-from-files",
   "--window-size=1366,850", "about:blank",
