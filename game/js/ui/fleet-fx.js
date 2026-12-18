@@ -107,8 +107,9 @@
       note.textContent = reason || "动效不可用，已显示静态海报。";
     }
 
-    // 按素材风格选渲染模块：laser=ShipFx，missile=ShipFxMissile
-    const FX = (assets.style === "missile") ? root.UI.ShipFxMissile : SFX;
+    // 按素材风格选渲染模块：laser=ShipFx / missile=ShipFxMissile / cannon=ShipFxCannon
+    const FX = assets.style === "missile" ? root.UI.ShipFxMissile
+      : (assets.style === "cannon" ? root.UI.ShipFxCannon : SFX);
     if (!FX || typeof FX.mount !== "function") {
       showStatic("动效模块未加载，已显示静态海报。");
     } else {

@@ -687,8 +687,10 @@
     const assets = shipFxAssets(shipId);
     const stage = host.querySelector(".wb-3d-stage");
     const UI = window.NSK && window.NSK.UI;
-    // 按素材风格选渲染模块：laser=ShipFx（默认），missile=ShipFxMissile
-    const SF = (assets && assets.style === "missile") ? (UI && UI.ShipFxMissile) : (UI && UI.ShipFx);
+    // 按素材风格选渲染模块：laser=ShipFx / missile=ShipFxMissile / cannon=ShipFxCannon
+    const SF = !assets ? (UI && UI.ShipFx)
+      : (assets.style === "missile" ? (UI && UI.ShipFxMissile)
+      : (assets.style === "cannon" ? (UI && UI.ShipFxCannon) : (UI && UI.ShipFx)));
     if (!assets || !stage || !SF) {
       host.className = "wb-3d-ph";
       host.removeAttribute("data-ship-fx");

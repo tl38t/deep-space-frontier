@@ -1531,8 +1531,11 @@
     }
     const SFX = window.NSK && window.NSK.UI && window.NSK.UI.ShipFx;
     const assets = (SFX && SFX.assetsFor) ? SFX.assetsFor(lead.shipId) : null;
-    // 按素材风格选渲染模块：laser=ShipFx，missile=ShipFxMissile
-    const FX = (assets && assets.style === "missile") ? (window.NSK.UI && window.NSK.UI.ShipFxMissile) : SFX;
+    // 按素材风格选渲染模块：laser=ShipFx / missile=ShipFxMissile / cannon=ShipFxCannon
+    const UI2 = window.NSK && window.NSK.UI;
+    const FX = !assets ? SFX
+      : (assets.style === "missile" ? (UI2 && UI2.ShipFxMissile)
+      : (assets.style === "cannon" ? (UI2 && UI2.ShipFxCannon) : SFX));
     if (!FX || typeof FX.mount !== "function" || !assets || !stage) {
       setHud("动效模块未加载", true);
       return;
