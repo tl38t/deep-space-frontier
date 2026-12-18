@@ -19,8 +19,8 @@
  *   fx.destroy();   // 关闭弹窗时释放 rAF / 监听 / WebGL 上下文
  *
  * container 需要是定位元素（position: relative/absolute），模块会铺满它。
- * 每艘新船只换配置：color / maps / fallback 贴图 + hardpoints / fireDir /
- * shieldCenter / bowGlowCenter；渲染器代码不动。
+ * 每艘新船只换配置：color / maps / fallback 贴图 + hardpoints / fireDir / shieldCenter /
+ * shieldRadius / bowGlowCenter / bob（可走 assetsFor(shipId).fxOptions 或手动传入）；渲染器代码不动。
  * ========================================================================== */
 (function () {
   "use strict";
@@ -44,6 +44,9 @@
       nozzle: { x: 0.662, y: 0.362 }
     },
     shieldCenter: { x: 0.495, y: 0.502 },
+    // 2026-12-18：护盾椭圆半径（相对舞台高度 h）与悬浮起伏改为逐船几何，随素材登记在 ASSET_GEOMETRY，缺省 = T1 值
+    shieldRadius: { rx: 0.460, ry: 0.335 },
+    bob: { xFreq: 1.75, xAmp: 0.0055, yFreq: 2.55, yAmp: 0.0125 },
     bowGlowCenter: { x: 0.420, y: 0.655 },
     fireDir: { x: -0.837, y: 0.547 },
     // —— 交互开关 ——
@@ -212,7 +215,7 @@
     }
     for (var k2 in o) {
       if (!Object.prototype.hasOwnProperty.call(o, k2)) continue;
-      if (k2 === "settings" || k2 === "hardpoints" || k2 === "cycle") {
+      if (k2 === "settings" || k2 === "hardpoints" || k2 === "cycle" || k2 === "shieldRadius" || k2 === "bob") {
         out[k2] = {};
         var base = DEFAULTS[k2];
         for (var b in base) out[k2][b] = base[b];
@@ -246,6 +249,8 @@
     var cfg = {
       hardpoints: opt.hardpoints,
       shieldCenter: opt.shieldCenter,
+      shieldRadius: opt.shieldRadius,
+      bob: opt.bob,
       bowGlowCenter: opt.bowGlowCenter,
       fireDir: opt.fireDir
     };
@@ -728,8 +733,8 @@
       drawHexShield(
         fxCtx,
         shieldCenter,
-        h * 0.460,
-        h * 0.335,
+        h * cfg.shieldRadius.rx,
+        h * cfg.shieldRadius.ry,
         fireAngleScreen + kin.roll * 0.85,
         S.settings.shield,
         combat,
@@ -773,8 +778,8 @@
         : 0;
 
       var tilt = S.settings.tilt;
-      S.kin.bobX = Math.cos(S.time * 1.75) * 0.0055 + recoilX;
-      S.kin.bobY = Math.sin(S.time * 2.55) * 0.0125 + recoilY + hitShake;
+      S.kin.bobX = Math.cos(S.time * cfg.bob.xFreq) * cfg.bob.xAmp + recoilX;
+      S.kin.bobY = Math.sin(S.time * cfg.bob.yFreq) * cfg.bob.yAmp + recoilY + hitShake;
       S.kin.roll = S.smoothX * 0.045 * tilt;
       S.kin.pitch = S.smoothY * 0.038 * tilt;
       S.kin.combat = combat;
@@ -1204,33 +1209,114 @@
     };
   }
 
-  // ---- 舰船 3D 素材登记表（2026-12-17）----
-  // 单一真源：shipId → 素材目录（color.jpg / maps.png / fallback.png / poster.webp）。
-  // 每做一艘新船：素材放进 assets/ships/fx/<目录>/ 后，在这里加一行即可；
-  // 工作台配方详情预览（workbench.js）与舰队卡片缩略图 / 漂浮动效弹窗（fleet-fx.js）都读这张表。
+  // ---- 舰船 3D 素材登记表（2026-12-17；2026-12-18 加按系共用 + 逐素材几何）----
+  // 单一真源：shipId / 舰船系别 → 素材目录（color.jpg / maps.png / fallback.png / poster.webp）。
+  // 解析优先级：① SHIP_ASSET_BASES[shipId] 单舰专属 → ② SHIP_LINE_ASSETS[系 id] 整系共用
+  //   → ③ 占位素材（当前唯一一套 T1 轻型护卫舰）。
+  // 系 id 取自 Data.Ships.shipLineOf(shipId)（archaeology/industrial/shield_laser/armor_missile/
+  // structure_cannon/special），不在这里手写舰名 —— 同系新增船自动归入。
+  // 每做一艘新船：素材放进 assets/ships/fx/<目录>/，在 ASSET_GEOMETRY 登记该套素材的几何参数，
+  // 再把目录写进 SHIP_ASSET_BASES（单舰）或 SHIP_LINE_ASSETS（整系）。
   var SHIP_ASSET_BASES = {
     rookie_corvette: "assets/ships/fx/t1-frigate/"
   };
-  // 还没有专属素材的船先借用占位素材（当前唯一一套：T1 轻型护卫舰）。
-  // 配上专属素材后自动改用专属目录，调用方可用 dedicated 区分「专属 / 占位」。
+  // 按系共用素材：护盾激光系 → T2 驱逐舰素材（2026-12-18 起，系内尚未做专属素材的船共用）
+  var SHIP_LINE_ASSETS = {
+    shield_laser: "assets/ships/fx/t2-destroyer/"
+  };
+  // 逐素材目录的渲染几何（跟随贴图 UV；缺省字段走 DEFAULTS = T1 值）
+  var ASSET_GEOMETRY = {
+    "assets/ships/fx/t1-frigate/": {},
+    "assets/ships/fx/t2-destroyer/": {
+      hardpoints: {
+        prongLeft: { x: 0.295, y: 0.758 },
+        prongRight: { x: 0.330, y: 0.788 },
+        bowSlot: { x: 0.345, y: 0.700 },
+        nozzle: { x: 0.655, y: 0.305 }
+      },
+      shieldCenter: { x: 0.502, y: 0.495 },
+      shieldRadius: { rx: 0.478, ry: 0.368 },
+      fireDir: { x: -0.703, y: 0.711 },
+      bob: { xFreq: 1.75, xAmp: 0.0055, yFreq: 2.15, yAmp: 0.0105 }
+    }
+  };
+  // 还没有匹配素材的船借用占位素材（当前唯一一套：T1 轻型护卫舰）。
   var PLACEHOLDER_SHIP_ID = "rookie_corvette";
+
+  function normBase(v) {
+    if (!v) return "";
+    return typeof v === "string" ? v : (v.base || "");
+  }
+  function mergeNested(base, over) {
+    var out = {};
+    var k;
+    for (k in base) if (Object.prototype.hasOwnProperty.call(base, k)) out[k] = base[k];
+    if (over) for (k in over) if (Object.prototype.hasOwnProperty.call(over, k)) out[k] = over[k];
+    return out;
+  }
+  function pointCopy(p) { return { x: p.x, y: p.y }; }
+  function shipLineOfSafe(shipId) {
+    try {
+      var Ships = root.Data && root.Data.Ships;
+      if (Ships && typeof Ships.shipLineOf === "function") return Ships.shipLineOf(shipId) || "";
+    } catch (e) { /* 数据模块未加载时按无系处理 */ }
+    return "";
+  }
   function assetsFor(shipId) {
-    var dedicated = Object.prototype.hasOwnProperty.call(SHIP_ASSET_BASES, shipId);
-    var base = SHIP_ASSET_BASES[dedicated ? shipId : PLACEHOLDER_SHIP_ID];
-    if (!base) return null;
+    var base = normBase(SHIP_ASSET_BASES[shipId]);
+    var source = base ? "ship" : "";
+    if (!base) {
+      var line = shipLineOfSafe(shipId);
+      base = normBase(line && SHIP_LINE_ASSETS[line]);
+      if (base) source = "line";
+    }
+    if (!base) {
+      base = normBase(SHIP_ASSET_BASES[PLACEHOLDER_SHIP_ID]) || "assets/ships/fx/t1-frigate/";
+      source = "placeholder";
+    }
+    var g = ASSET_GEOMETRY[base] || {};
+    var geom = {
+      hardpoints: mergeNested(DEFAULTS.hardpoints, g.hardpoints),
+      shieldCenter: pointCopy(g.shieldCenter || DEFAULTS.shieldCenter),
+      shieldRadius: mergeNested(DEFAULTS.shieldRadius, g.shieldRadius),
+      bowGlowCenter: pointCopy(g.bowGlowCenter || DEFAULTS.bowGlowCenter),
+      fireDir: pointCopy(g.fireDir || DEFAULTS.fireDir),
+      bob: mergeNested(DEFAULTS.bob, g.bob)
+    };
+    var color = base + "color.jpg?v=1";
+    var maps = base + "maps.png?v=1";
+    var fallback = base + "fallback.png?v=1";
     return {
       base: base,
-      dedicated: dedicated,
-      color: base + "color.jpg?v=1",
-      maps: base + "maps.png?v=1",
-      fallback: base + "fallback.png?v=1",
-      poster: base + "poster.webp?v=1"
+      dedicated: source !== "placeholder",   // 单舰专属或按系共用都算「有专属素材」
+      source: source,                         // "ship" | "line" | "placeholder"
+      line: shipLineOfSafe(shipId),
+      color: color,
+      maps: maps,
+      fallback: fallback,
+      poster: base + "poster.webp?v=1",
+      geometry: geom,
+      // 直接展开进 ShipFx.mount(stage, Object.assign({}, assets.fxOptions, {...实际挂载选项}))：
+      // 贴图 + 该套素材的逐船几何（挂点 / 护盾中心与半径 / 开火方向 / 悬浮起伏）
+      fxOptions: {
+        color: color,
+        maps: maps,
+        fallback: fallback,
+        hardpoints: geom.hardpoints,
+        shieldCenter: geom.shieldCenter,
+        shieldRadius: geom.shieldRadius,
+        bowGlowCenter: geom.bowGlowCenter,
+        fireDir: geom.fireDir,
+        bob: geom.bob
+      }
     };
   }
 
   root.UI.ShipFx = {
     mount: mount,
     assetsFor: assetsFor,
-    SHIP_ASSET_BASES: SHIP_ASSET_BASES
+    SHIP_ASSET_BASES: SHIP_ASSET_BASES,
+    SHIP_LINE_ASSETS: SHIP_LINE_ASSETS,
+    ASSET_GEOMETRY: ASSET_GEOMETRY
   };
 })();

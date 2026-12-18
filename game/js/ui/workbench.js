@@ -22,12 +22,14 @@
   let CTX = null;            // { getState, renderView, toast, resIcon, resName, esc, fmt, openItemDetail }
   let cur = null;            // { slotId, type, tab, recipeId, count, overlay }
   let rdOverlay = null;      // 二级「配方详情」弹窗 DOM：盖在工作台之上，独立承载材料表+批量控制，解决右栏详情被挤没
-  // ★ 舰船 3D 动态预览（2026-12-17）：shipId → 贴图目录（color.jpg / maps.png / fallback.png）。
-  //   登记表单一真源在 js/ui/ship-fx.js 的 SHIP_ASSET_BASES（舰队卡片 / 动效弹窗共用同一张表）；
-  //   当前只有一套 T1 轻型护卫舰（启程级）素材；后续每艘新船素材到位后在表里加一行即可，
-  //   未列入映射的船仍显示原「3D 预览 · 待接入」占位。
-  const SHIP_FX_ASSETS = (window.NSK && NSK.UI && NSK.UI.ShipFx && NSK.UI.ShipFx.SHIP_ASSET_BASES)
-    || { rookie_corvette: "assets/ships/fx/t1-frigate/" };
+  // ★ 舰船 3D 动态预览（2026-12-17；2026-12-18 改走 assetsFor，支持按系共用素材 + 逐素材几何）：
+  //   素材登记表单一真源在 js/ui/ship-fx.js（SHIP_ASSET_BASES / SHIP_LINE_ASSETS），
+  //   工作台详情、舰队卡片缩略图 / 动效弹窗、战斗观测共用同一套解析；
+  //   没有任何匹配素材的船仍显示原「3D 预览 · 待接入」占位。
+  function shipFxAssets(shipId) {
+    const SF = window.NSK && window.NSK.UI && window.NSK.UI.ShipFx;
+    return (SF && typeof SF.assetsFor === "function") ? SF.assetsFor(shipId) : null;
+  }
   let shipFx = null;         // 详情弹窗内唯一的 ShipFx 实例（按需挂载；重渲染/关闭弹窗即 destroy，释放 WebGL 上下文）
   const RD_PREFIX = "workbench:rd";
   const MAX_CONTINUOUS = 9999;
@@ -682,26 +684,23 @@
     const host = scope.querySelector("[data-ship-fx]");
     if (!host) return;
     const shipId = host.getAttribute("data-ship-fx");
-    const base = SHIP_FX_ASSETS[shipId];
+    const assets = shipFxAssets(shipId);
     const stage = host.querySelector(".wb-3d-stage");
     const SF = window.NSK && window.NSK.UI && window.NSK.UI.ShipFx;
-    if (!base || !stage || !SF) {
+    if (!assets || !stage || !SF) {
       host.className = "wb-3d-ph";
       host.removeAttribute("data-ship-fx");
       host.innerHTML = "3D 预览 · 待接入";
       return;
     }
     try {
-      shipFx = SF.mount(stage, {
-        color: base + "color.jpg?v=1",
-        maps: base + "maps.png?v=1",
-        fallback: base + "fallback.png?v=1",
+      shipFx = SF.mount(stage, Object.assign({}, assets.fxOptions, {
         mode: "float",
         pointerTilt: true,
         tapShieldHit: true,
         maxDpr: 2,
         mobileMaxDpr: 1.5
-      });
+      }));
     } catch (e) {
       host.className = "wb-3d-ph";
       host.removeAttribute("data-ship-fx");
@@ -764,7 +763,7 @@
             }).join("") + '</div>'
           + '<div class="wb-ship-bonus">加成：' + CTX.esc(bonus.join(" · ") || "—") + '</div>'
           + '<div class="wb-sec">3D 预览</div>'
-          + (SHIP_FX_ASSETS[sd.id]
+          + (shipFxAssets(sd.id)
             ? '<div class="wb-3d-ph wb-3d-live" data-ship-fx="' + CTX.esc(sd.id) + '" aria-label="' + CTX.esc(sd.name) + ' 3D 预览">'
               + '<span class="wb-3d-hud">漂浮动效 · 点击护盾受击</span>'
               + '<div class="wb-3d-stage" data-fx-stage></div></div>'

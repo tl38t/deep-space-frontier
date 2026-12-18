@@ -111,10 +111,7 @@
       showStatic("动效模块未加载，已显示静态海报。");
     } else {
       try {
-        session.fx = SFX.mount(stage, {
-          color: assets.color,
-          maps: assets.maps,
-          fallback: assets.fallback,
+        session.fx = SFX.mount(stage, Object.assign({}, assets.fxOptions, {
           mode: "float",
           pointerTilt: true,
           tapShieldHit: true,
@@ -131,7 +128,7 @@
             setTag("降级 · 静态舰体", true);
             note.textContent = "WebGL 不可用（" + (why || "unavailable") + "）：舰体以静态图兜底，护盾 / 尾焰由 2D 层继续绘制，点击舰体仍可触发护盾受击。";
           }
-        });
+        }));
         // 挂载瞬间弹窗刚进 DOM，量一次尺寸；下一帧再补一次（whPop 入场位移结束 / 字体回流后）
         session.fx.resize();
         requestAnimationFrame(function () {

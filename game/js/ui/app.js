@@ -1495,8 +1495,7 @@
     const session = { leadSig: art.dataset.leadSig, fx: null, last: null, hud: hud };
     boArt = session;
     try {
-      session.fx = SFX.mount(stage, {
-        color: assets.color, maps: assets.maps, fallback: assets.fallback,
+      session.fx = SFX.mount(stage, Object.assign({}, assets.fxOptions, {
         mode: "attack",               // 待机呼吸漂浮；齐射由 stepBattleArt 随战况 fire() 触发
         pointerTilt: false,
         tapShieldHit: false,
@@ -1504,7 +1503,7 @@
         mobileMaxDpr: 1.0,
         onReady: function () { if (boArt === session) setHud("战斗动效 · 自动齐射", false); },
         onFallback: function () { if (boArt === session) setHud("降级 · 静态舰体", true); }
-      });
+      }));
       session.last = boArtSnapshot(d);
       session.fx.resize();
       requestAnimationFrame(function () { if (boArt === session && session.fx) session.fx.resize(); });
