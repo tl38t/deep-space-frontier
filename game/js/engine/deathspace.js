@@ -540,6 +540,11 @@
         acc.dsSpent = 1;
       }
       run.foldSec = 0;
+      // 12-19 燃料停火提示：每次焦点推进先清旧标记，燃料见底或本场因油停火时重设。
+      if (state.dsStalled && state.dsStalled.nodeId === nodeId) delete state.dsStalled;
+      if ((Number(state.base && state.base.fuel) || 0) <= 1e-9) {
+        state.dsStalled = { nodeId: nodeId, reason: "fuel", at: Date.now() };
+      }
       // ★ 12-06 逐单位血量状态（1 代 legion-combat-squad 编队口径：每艘船各自三层血池）。
       //   一本内多波之间必须逐波推进 —— 旧实现每波都拿 members 的现值当血池，
       //   同一 tick 内每波都以为自己满血，分层修理也拿不到真上限。
@@ -561,6 +566,7 @@
       }
       let remaining = dt;
       let guard = 0;
+      let exitReason = null;
       while (remaining > 1e-9 && guard++ < DS_GUARD && run.wave <= site.waves.length) {
         const fleet = _D().Pirates.fleetForSite(site, run.wave);
         if (!fleet) break;
@@ -609,15 +615,60 @@
         }
         spendRepairFuel(r.repFuelUsed || 0);
         remaining -= (r.fightSec || 0);
-        if (r.wiped || r.allDry) break;
-        if (r.fuelStarved) break;     // 燃料烧光 → 本场停火（1 代同口径，且避免剩余时间空转）
+        if (r.wiped || r.allDry) { exitReason = r.wiped ? "hull" : "ammo"; break; }
+        if (r.fuelStarved) {
+          state.dsStalled = { nodeId: nodeId, reason: "fuel", at: Date.now() };
+          break;     // 燃料烧光 → 本场停火（1 代同口径：不出本，有油后自动继续）
+        }
         if ((r.waves || 0) >= 1 || (P.fleetHp > 0 && (r.waveHp || 0) >= P.fleetHp - 1e-6)) {
           run.wave++;
           if (state.combatEnemies) delete state.combatEnemies[dk];
           if (run.wave > site.waves.length) finishBook();
         }
       }
-      if (run.wave > site.waves.length) leave(state, nodeId, "全通出本");
+      // ★ 12-19 失败出本（照 1 代口径）：团灭/弹尽结束本次 run、密钥不返还。
+      //   团灭的船留「修好回原节点普通据点」标记（repair.js 经 Dispatch.assign 复职；死亡空间本身不续）；
+      //   弹尽返港待命，补弹后由玩家手动派遣（避免无弹↔返港来回抖动）。
+      if (exitReason) {
+        for (const m of (state.members || [])) {
+          if (!m.assignment || m.assignment.type !== "combat" || m.assignment.nodeId !== nodeId || m.assignment.mode !== "deathspace") continue;
+          if (exitReason === "hull" && (Number(m.hp && m.hp.structure) || 0) <= 1e-6) {
+            m.repairReturnNodeId = nodeId;
+            m.achievementRecovery = "damaged";
+          } else if (exitReason === "ammo") {
+            m.assignment = null;
+            m.status = "idle";
+          }
+        }
+        acc.dsExitReason = exitReason;
+        leave(state, nodeId, exitReason === "hull" ? "舰体重创出本" : "弹药耗尽出本");
+        return acc;
+      }
+      // ★ 12-18 焦点路径对齐 A3 自动续本：此前整本通关直接 leave（全通出本），盯着画面打就只打一本就停。
+      //   有下一本密钥（扣掉保留阈值仍 ≥1）→ wave 回 1、ticketPaid 置 false（下一 tick 由上方续付 1 把密钥），
+      //   副本间回血按 11-27 拍板复原（每本独立血池）：把参战成员三防回满再开下一本；密钥见底才出本。
+      if (run.wave > site.waves.length) {
+        const reserveNow = reserveOf(state);
+        if (ticketCount(state, site.ticket) > reserveNow) {
+          run.wave = 1;
+          run.ticketPaid = false;
+          const Ships = _D() && _D().Ships;
+          if (Ships && Ships.maxHpOf) {
+            for (const m of (state.members || [])) {
+              if (m.destroyed || !m.assignment || m.assignment.type !== "combat"
+                || m.assignment.nodeId !== nodeId || m.assignment.mode !== "deathspace") continue;
+              const cap = Ships.maxHpOf(m, state);
+              if (!cap) continue;
+              m.hp = m.hp || {};
+              m.hp.shield = Math.max(0, cap.shield || 0);
+              m.hp.armor = Math.max(0, cap.armor || 0);
+              m.hp.structure = Math.max(0, cap.structure || 0);
+            }
+          }
+        } else {
+          leave(state, nodeId, "密钥见底出本");
+        }
+      }
       return acc;
     }
 

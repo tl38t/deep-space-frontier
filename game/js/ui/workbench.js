@@ -698,7 +698,16 @@
       return;
     }
     try {
+      const hud = host.querySelector(".wb-3d-hud");
+      if (assets.style === "industrial" && hud) hud.textContent = "加载舰体…";
       shipFx = SF.mount(stage, Object.assign({}, assets.fxOptions, {
+        onCommandMode(title) {
+          if (hud) hud.textContent = title + " · 点击切换";
+        },
+        onIndustrialMode(mode) {
+          if (hud) hud.textContent = mode === "cruise" ? "点击预览" + assets.label : "点击返回巡航";
+        },
+        onFallback() { if (assets.style === "industrial" && hud) hud.textContent = "静态舰体"; },
         mode: "float",
         pointerTilt: true,
         tapShieldHit: true,

@@ -128,6 +128,17 @@
         m.hp.shield = max.shield; m.hp.armor = max.armor; m.hp.structure = max.structure;
         if (m.achievementRecovery === "damaged") m.achievementRecovery = "ready";
         m.status = (m.assignment && m.assignment.type === "station") ? "stationed" : "idle"; // 驻舱的人修好回 stationed，不能变 idle
+        // 12-19 死亡空间战败返港：修好后自动回原节点**普通据点**继续剿匪（死亡空间本身不续、密钥不返还）。
+        //   编制门禁仍走 Dispatch.assign 唯一入口；玩家若在维修期间另行派遣，标记已被 assign 清掉。
+        const back = m.repairReturnNodeId;
+        if (back && !m.assignment && !m.destroyed) {
+          delete m.repairReturnNodeId;
+          const Dp = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Dispatch : null;
+          if (Dp && Dp.assign) {
+            const r = Dp.assign(state, m.id, "combat", { nodeId: back });
+            if (!r || !r.ok) m.repairReturnNodeId = back;  // 编制满/节点失效 → 留标记，下次满血仍可复职
+          }
+        }
         // 人生志向（2026-12-15）：整次维修完成归属舰队泊位「维修整备」岗成员，不是被维修者本人
         const NpcR = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Npc : null;
         const Bm = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Base : null;

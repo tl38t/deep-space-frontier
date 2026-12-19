@@ -1549,7 +1549,7 @@
         tapShieldHit: false,
         maxDpr: 1.25,                 // 舞台约 369×208 CSS 像素：1.25× 足够清晰，省逐片元 13 次采样开销
         mobileMaxDpr: 1.0,
-        onReady: function () { if (boArt === session) setHud("战斗动效 · 自动齐射", false); },
+        onReady: function () { if (boArt === session) setHud(assets.style === "industrial" ? "工业舰 · 巡航" : "战斗动效 · 自动齐射", false); },
         onFallback: function () { if (boArt === session) setHud("降级 · 静态舰体", true); }
       }));
       session.last = boArtSnapshot(d);
@@ -3289,6 +3289,30 @@
     Ffx.open({
       uid: row.id,
       shipId: row.shipId,
+      commandState() {
+        const m = row.owner && state.members.find(v => v.id === row.owner.id);
+        const a = m?.assignment;
+        if (!a || m.destroyed || m.shipId !== row.shipId || a.nodeId == null) return null;
+        const mode = m.industrialAuraMode === "gas" ? "gas" : "mining";
+        const best = Data.Ships.starMiningAuraOf(state, a.nodeId, mode);
+        const effective = best.ship?.id === row.shipId;
+        let op = "cruise";
+        if (row.shipId === "orca" && a.type === "mine") {
+          const body = Data.StarMap.nodeById(state.starMap, a.nodeId)?.bodies?.find(b => b.id === a.bodyId);
+          const gas = body ? body.kind === "gas" : Data.Resources.GAS?.[a.oreId || m.lastMineOre];
+          op = gas ? "gas" : "mining";
+        }
+        return { op, boost: effective ? mode : null, bonus: best.bonus, suppressed: !effective };
+      },
+      working: function () {
+        const driver = row.owner && state.members.find(m => m.id === row.owner.id);
+        const a = driver?.assignment;
+        if (!a || driver.destroyed || a.type !== "mine") return false;
+        const node = Data.StarMap.nodeById(state.starMap, a.nodeId);
+        const body = node?.bodies?.find(b => b.id === a.bodyId);
+        const gas = body ? body.kind === "gas" : !!Data.Resources.GAS?.[a.oreId || driver.lastMineOre];
+        return gas === row.shipId.startsWith("gas_");
+      },
       name: row.customName || (row.def ? row.def.name : row.name),
       alias: row.customName && row.def ? row.def.name : "",
       sub: sub
@@ -3763,6 +3787,8 @@
     if (run) {
       html += '<div class="ds-running">解析中 · 第 ' + run.wave + ' / ' + site.maxWave + ' 层'
         + '<span class="dim">（自动续本，每本回血）</span></div>'
+        + (state.dsStalled && state.dsStalled.nodeId === nodeId
+          ? '<div class="ds-warn">⚠ 燃料不足，副本已停火；补足燃料后自动继续。</div>' : '')
         + '<div class="raid-actions"><button class="sm ghost" data-dsleave="' + nodeId + '">撤离（不返还密钥）</button></div>';
     } else {
       const chk = DS.canEnter(state, nodeId);

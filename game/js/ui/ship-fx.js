@@ -250,6 +250,7 @@
   }
 
   function mount(container, options) {
+    if (options && options.industrialId) return root.UI.IndustrialFx.mount(container, options);
     if (!container || !container.appendChild) throw new Error("ShipFx.mount 需要一个容器元素");
     if (!options || !options.color || !options.maps) throw new Error("ShipFx.mount 需要 color 与 maps 贴图地址");
 
@@ -1796,6 +1797,13 @@
     return "";
   }
   function assetsFor(shipId) {
+    const industry = root.UI.IndustrialFx?.fleet[shipId];
+    if (industry?.base) return {
+      style: "industrial", base: industry.base, source: "ship",
+      label: industry.gas ? "采气" : "采矿",
+      poster: industry.base + "poster.webp",
+      fxOptions: { industrialId: shipId }
+    };
     // 系是第一道门：未列入 SHIP_LINE_ASSETS 的系（装甲导弹/结构火炮/工业/考古/特殊）一律留空
     var line = shipLineOfSafe(shipId);
     var lineTable = SHIP_LINE_ASSETS[line];

@@ -1103,6 +1103,12 @@
           b.waves += dr.waves || 0;
           b.rep += dr.rep || 0;
           if (dr.dsClears) b.dsClears = (b.dsClears || 0) + dr.dsClears;
+          // 12-19 副本失败收口：普通战斗在 allDry 分支写撤离原因+快照，DS 路径在这里补同款。
+          if (dr.dsExitReason) {
+            noteCombatEndReason(state, nid, dr.dsExitReason);
+            saveBattleSnapshot(state, nid, now);
+            if (dr.dsExitReason === "ammo") withdrawSquad(state, nid, "弹药耗尽，死亡空间小队已撤离返港（战利品保留）。");
+          }
           // 签名装掉落实物由 DS.advance 直接写 state.equipment；这里只留战报计数。
           if (dr.signatureDrops) for (const sid in dr.signatureDrops) {
             b.signatureDrops = b.signatureDrops || {};

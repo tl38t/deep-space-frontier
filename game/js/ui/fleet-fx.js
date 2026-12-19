@@ -116,6 +116,20 @@
       try {
         session.fx = FX.mount(stage, Object.assign({}, assets.fxOptions, {
           mode: "float",
+          working: info.working,
+          commandState: info.commandState,
+          onCommandMode(title, hint) {
+            if (active !== session) return;
+            setTag(title, false);
+            note.textContent = hint;
+          },
+          onIndustrialMode(mode, working) {
+            if (active !== session) return;
+            const cruise = mode === "cruise";
+            setTag(cruise ? "巡航" : assets.label + (working ? "中" : "预览"), false);
+            note.textContent = working ? "点击舰体强化作业特效" :
+              cruise ? "点击舰体预览" + assets.label : "点击舰体返回巡航";
+          },
           pointerTilt: true,
           tapShieldHit: true,
           // 弹窗舞台很宽（约 792px CSS 宽）：封顶 1.5× 已足够清晰，避免 2× 下逐片元 13 次采样开销翻倍
@@ -129,6 +143,7 @@
           onFallback: function (why) {
             if (active !== session) return;
             setTag("降级 · 静态舰体", true);
+            if (assets.style === "industrial") { note.textContent = "当前设备显示静态舰体"; return; }
             note.textContent = "WebGL 不可用（" + (why || "unavailable") + "）：舰体以静态图兜底，护盾 / 尾焰由 2D 层继续绘制，点击舰体仍可触发护盾受击。";
           }
         }));
