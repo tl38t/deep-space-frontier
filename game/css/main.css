@@ -1976,6 +1976,14 @@ div.fc-thumb.is-lost { cursor: default; border-color: rgba(150,86,86,.36); }
 .wb-recipe-detail { flex: 0 1 auto; min-height: 0; overflow-y: auto; margin-top: 12px; padding-top: 12px;
   border-top: 1px solid rgba(60,110,130,.35); }
 .wb-detail-title { font: 500 14px/1.4 var(--font-tech); color: #eaf6fa; margin-bottom: 8px; }
+.wb-blueprint-sources { display:flex; flex-direction:column; gap:5px; margin:0 0 10px; }
+.wb-blueprint-state { font-size:11px; font-weight:700; padding:5px 7px; border-radius:5px; width:max-content; }
+.wb-blueprint-state.owned { color:#78d9b2; background:rgba(70,170,125,.12); }
+.wb-blueprint-state.locked { color:#e7bc75; background:rgba(190,135,55,.12); }
+.wb-blueprint-source { display:flex; flex-direction:column; gap:2px; padding:6px 8px; border-left:2px solid rgba(86,177,197,.45); background:rgba(17,38,51,.55); font-size:11px; }
+.wb-blueprint-source b { color:#d5eaf0; font-weight:600; }
+.wb-blueprint-source span { color:var(--dim); }
+.wb-blueprint-go { align-self:flex-start; margin-top:3px; }
 .wb-mats { display: flex; flex-direction: column; gap: 5px; }
 .wb-mat { display: flex; align-items: baseline; justify-content: space-between; gap: 10px;
   padding: 6px 9px; border: 1px solid rgba(40,70,85,.6); border-radius: 7px; background: rgba(12,26,36,.7); }

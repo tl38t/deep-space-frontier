@@ -7486,6 +7486,15 @@
       factionSubtab = (a === "missions" || a === "shop") ? a : "factions";
       renderView(); return;
     }
+    if (cmd === "blueprintSource") {
+      if (a === "shop") {
+        const category = act.split(":")[3] || "equip";
+        tab = "factions"; factionSubtab = "shop"; shopFaction = b || "federation";
+        const FSVbp = window.NSK && NSK.UI && NSK.UI.FactionShopView;
+        if (FSVbp && FSVbp.openFaction) FSVbp.openFaction(shopFaction, category);
+      } else if (a === "archaeology") tab = "archaeology";
+      renderTabs(); renderView(); return;
+    }
     // ---- 委托终端（2026-12-05）：切换势力页 / 未开放席位直达科技详情 ----
     if (cmd === "missionFaction") { missionFaction = a; renderView(); return; }
     if (cmd === "questTech") {

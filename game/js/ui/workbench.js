@@ -449,6 +449,87 @@
     return !isStudy() && !isDismantle && !isEnhance;
   }
 
+  // 蓝图来源直接反查商店、考古地点和货柜掉落表，展示结果与实际发放配置同源。
+  function blueprintTarget() {
+    const id = cur.recipeId;
+    if (!id) return null;
+    if (cur.type === "manufacture" && cur.tab === "ship") {
+      const Ship = Data().Ships;
+      return Ship && Ship.shipNeedsBlueprint && Ship.shipNeedsBlueprint(id) ? { kind: "ship", id: id } : null;
+    }
+    if (isModule() && Data().Ships && Data().Ships.isTier2Key && Data().Ships.isTier2Key(id)) return { kind: "modulebp", id: id };
+    if (cur.type === "equip" && cur.tab !== "dismantle" && !ammoRecipe(id) && !fuelRecipe(id) && !probeDef(id)) {
+      const Eq = EData(), eq = Eq && Eq.byId ? Eq.byId(id) : null;
+      if (eq && eq.requiresBlueprint) return { kind: "equip", id: id };
+    }
+    if (cur.type === "booster") {
+      const B = BEngine(), r = B && B.getRecipe(id);
+      if (r && r.requiresBlueprint) return { kind: "booster", id: id };
+    }
+    return null;
+  }
+  function blueprintSourceHtml() {
+    const target = blueprintTarget();
+    if (!target) return "";
+    const N = window.NSK || {}, D = Data(), st = state();
+    const sources = [];
+    const FSE = N.Engine && N.Engine.FactionShop;
+    const facData = D && D.Factions;
+    const shopItems = FSE && FSE.items ? FSE.items() : [];
+    shopItems.forEach(function (item) {
+      if (item.kind !== target.kind || item.id !== target.id) return;
+      const fac = facData && facData.factionById ? facData.factionById(item.factionId) : null;
+      const curMeta = FSE.curMeta ? FSE.curMeta(item.currency) : null;
+      const price = FSE.priceOf ? FSE.priceOf(st, item) : item.price;
+      const currency = (curMeta && curMeta.name) || (item.currency === "credits" ? "星币" : item.currency === "lp" ? "功勋" : (item.currency || "货币"));
+      const details = ["当前售价 " + CTX.fmt(price) + " " + currency];
+      if (item.relMin > 0) details.push("声望 ≥ " + (FSE.relText ? FSE.relText(item.relMin) : CTX.fmt(item.relMin)));
+      if (item.kind === "ship" || item.kind === "modulebp" || item.bodyLevel > 0) details.push("舰基核心 Lv." + (item.bodyLevel + 1));
+      if (item.reqMat && item.reqMat.qty > 0) details.push(CTX.resName(item.reqMat.key) + " ×" + CTX.fmt(item.reqMat.qty));
+      sources.push({ type: "shop", label: (fac ? fac.name : item.factionId) + " · 势力商店", detail: details.join(" · "), factionId: item.factionId, category: item.kind });
+    });
+
+    const AC = D && D.ArchaeologyContent;
+    if (AC && Array.isArray(AC.LOCATIONS)) AC.LOCATIONS.forEach(function (loc) {
+      let found = false;
+      if (target.kind === "equip") found = (loc.equipmentBlueprints || []).includes(target.id);
+      if (target.kind === "booster") found = (loc.boosterBlueprints || []).includes(target.id);
+      if (found) sources.push({ type: "archaeology", label: "考古遗址 · " + loc.tier + "级 · " + loc.name, detail: "遗址等级 " + loc.level });
+    });
+
+    const Cargo = N.Engine && N.Engine.Cargo;
+    const cargoNames = { S: "小型货柜", M: "中型货柜", L: "大型货柜", XL: "超大型货柜" };
+    if (Cargo && Cargo.infoOf) ["S", "M", "L", "XL"].forEach(function (size) {
+      const info = Cargo.infoOf(size, st);
+      const pool = (info && info.blueprints) || [];
+      const found = pool.some(function (bp) {
+        return target.kind === "equip" ? bp.id === "blueprint:" + target.id
+          : target.kind === "booster" ? (bp.id === target.id || bp.id === "booster:" + target.id) : false;
+      });
+      if (found) sources.push({ type: "cargo", label: "战斗掉落 · " + cargoNames[size] + "（" + size + "）", detail: "开启货柜" });
+    });
+
+    let owned = false;
+    if (target.kind === "equip") owned = !!(EData() && EData().hasBlueprint && EData().hasBlueprint(st, target.id));
+    else if (target.kind === "ship") owned = (st.ownedBlueprints || []).includes(target.id);
+    else if (target.kind === "modulebp") owned = !!(D.Ships.hasTier2Blueprint && D.Ships.hasTier2Blueprint(st, target.id));
+    else if (target.kind === "booster") owned = (st.ownedBlueprints || []).includes("booster:" + target.id);
+    let h = '<div class="wb-sec">蓝图来源</div><div class="wb-blueprint-sources">'
+      + '<div class="wb-blueprint-state ' + (owned ? "owned" : "locked") + '">' + (owned ? "✓ 已拥有蓝图" : "🔒 尚未解锁蓝图") + '</div>';
+    if (!sources.length) h += '<div class="wb-blueprint-source">当前资料未登记具体获取位置。</div>';
+    sources.forEach(function (src) {
+      h += '<div class="wb-blueprint-source"><b>' + CTX.esc(src.label) + '</b>'
+        + (src.detail ? '<span>' + CTX.esc(src.detail) + '</span>' : '') + '</div>';
+    });
+    const shopSources = sources.filter(function (src) { return src.type === "shop"; });
+    shopSources.forEach(function (shop) {
+      h += '<button type="button" class="sm wb-blueprint-go" data-act="blueprintSource:shop:' + CTX.esc(shop.factionId) + ':' + CTX.esc(shop.category) + '">前往' + CTX.esc(shop.label) + ' ›</button>';
+    });
+    if (sources.some(function (src) { return src.type === "archaeology"; })) h += '<button type="button" class="sm wb-blueprint-go" data-act="blueprintSource:archaeology">前往考古 ›</button>';
+    if (sources.some(function (src) { return src.type === "cargo"; })) h += '<button type="button" class="sm wb-blueprint-go" data-act="tab:warehouse">前往仓库 ›</button>';
+    return h + '</div>';
+  }
+
   // 单张配方卡的「门禁 + 可负担」状态，渲染与每秒刷新共用，避免两处各算一遍漂移。
   function cardState(id) {
     const st = state();
@@ -816,6 +897,7 @@
       + shipPreviewHtml
       + traitHtml
       + attrHtml
+      + blueprintSourceHtml()
       + '<div class="wb-sec">制造材料</div>'
       + '<div class="wb-mats">' + mats + '</div>'
       + '<div class="wb-detail-foot">' + dur + ' · 最多制造 <b>' + mx + '</b> 批</div>'
