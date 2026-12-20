@@ -41,6 +41,20 @@
   // 1 代 ISK 金额 → 本作星币（四舍五入，最小 0；调用方自行决定是否兜底 1）
   function iskToCredits(n) { return Math.round((Number(n) || 0) / ISK_TO_CREDITS); }
 
+  // 已完成图标的考古文物；其余文物沿用分类默认图标。
+  const ARCHAEOLOGY_ARTIFACT_ICON_IDS = new Set([
+    "art_i_common_a", "art_i_common_b", "art_i_common_c", "art_i_lp",
+    "art_i_unique_a", "art_i_unique_b", "art_i_unique_c", "art_i_calib",
+    "art_ii_common_a", "art_ii_common_b", "art_ii_common_c", "art_ii_lp",
+    "art_ii_unique_a", "art_ii_unique_b", "art_ii_unique_c", "art_ii_calib",
+    "art_iii_common_a", "art_iii_common_b", "art_iii_common_c", "art_iii_lp",
+    "art_iii_unique_a", "art_iii_unique_b", "art_iii_unique_c", "art_iii_calib",
+    "art_iv_common_a", "art_iv_common_b", "art_iv_common_c", "art_iv_lp",
+    "art_iv_unique_a", "art_iv_unique_b", "art_iv_unique_c", "art_iv_calib",
+    "art_v_common_a", "art_v_common_b", "art_v_common_c", "art_v_lp",
+    "art_v_unique_a", "art_v_unique_b", "art_v_unique_c", "art_v_calib",
+  ]);
+
   // 顶层资源（HUD 常驻）
   //   ⚠️ 2026-12-01 两套账彻底分离（1 代 core/actions.js:211 原式）：
   //     · 声望 = 每势力独立的 state.factions[].rep（八档门槛，见 data/reputation.js），**不可花费**；
@@ -100,12 +114,12 @@
   // 内部键仍 ASCII（planet_lava 等）；这几个是通用中文物质名，非 EVE 商标，不触发 IP 铁律。
   // img 暂留空（无图标资产），resIcon 自动回退 emoji，避免试玩期出现裂图。
   const PLANET = {
-    planet_lava: { id: "planet_lava", name: "重金属",     icon: "🌋", cat: "planet", planetType: "lava",       tier: 1, desc: "熔岩行星产物，重金属富集，采集装置产出。" },
-    planet_gas:  { id: "planet_gas",  name: "稀有气体",   icon: "💨", cat: "planet", planetType: "gas",        tier: 1, desc: "气态行星产物，稀有气体凝析，采集装置产出。" },
-    planet_ice:  { id: "planet_ice",  name: "同位素",     icon: "🧊", cat: "planet", planetType: "ice",        tier: 2, desc: "冰行星产物，极地同位素富集，采集装置产出。" },
-    planet_plasma:{ id: "planet_plasma", name: "等离子体", icon: "⚡", cat: "planet", planetType: "plasma",    tier: 3, desc: "等离子行星产物，低安与 0.0 星域可采。" },
-    planet_bio:  { id: "planet_bio",  name: "生物质",     icon: "🌿", cat: "planet", planetType: "temperate",  tier: 4, desc: "温带行星产物，低安与 0.0 星域可采。" },
-    planet_mag:  { id: "planet_mag",  name: "磁场聚合物", icon: "🧲", cat: "planet", planetType: "storm",      tier: 4, desc: "风暴行星产物，低安与 0.0 星域可采。" },
+    planet_lava: { id: "planet_lava", name: "重金属",     icon: "🌋", img: "assets/icons/planetary/heavy_metal.webp", cat: "planet", planetType: "lava",       tier: 1, desc: "熔岩行星产物，重金属富集，采集装置产出。" },
+    planet_gas:  { id: "planet_gas",  name: "稀有气体",   icon: "💨", img: "assets/icons/planetary/noble_gas.webp", cat: "planet", planetType: "gas",        tier: 1, desc: "气态行星产物，稀有气体凝析，采集装置产出。" },
+    planet_ice:  { id: "planet_ice",  name: "同位素",     icon: "🧊", img: "assets/icons/planetary/iso.webp", cat: "planet", planetType: "ice",        tier: 2, desc: "冰行星产物，极地同位素富集，采集装置产出。" },
+    planet_plasma:{ id: "planet_plasma", name: "等离子体", icon: "⚡", img: "assets/icons/planetary/plasma.webp", cat: "planet", planetType: "plasma",    tier: 3, desc: "等离子行星产物，低安与 0.0 星域可采。" },
+    planet_bio:  { id: "planet_bio",  name: "生物质",     icon: "🌿", img: "assets/icons/planetary/biomass.webp", cat: "planet", planetType: "temperate",  tier: 4, desc: "温带行星产物，低安与 0.0 星域可采。" },
+    planet_mag:  { id: "planet_mag",  name: "磁场聚合物", icon: "🧲", img: "assets/icons/planetary/magnetic_polymer.webp", cat: "planet", planetType: "storm",      tier: 4, desc: "风暴行星产物，低安与 0.0 星域可采。" },
   };
 
   // 月矿（卫星开采专属稀有金属）
@@ -166,11 +180,11 @@
   // 战术材料（增强剂高阶配方消耗，step 2 战斗掉落才可得；此处仅注册键名与显示名，不进 HUD/初始库存）。
   // 内部键 tactic:t1..t5（IP 解耦，禁 EVE 裸名）；名称沿用 1 代 BOOSTER 系统语义。
   const TACTIC = {
-    "tactic:t1": { id: "tactic:t1", name: "战术残液", icon: "🩸", cat: "tactic", desc: "高频战斗掉落材料（T1），高阶增强剂配方消耗。" },
-    "tactic:t2": { id: "tactic:t2", name: "活性战术凝胶", icon: "🧫", cat: "tactic", desc: "高频战斗掉落材料（T2），高阶增强剂配方消耗。" },
-    "tactic:t3": { id: "tactic:t3", name: "高能战术萃取物", icon: "⚗", cat: "tactic", desc: "高频战斗掉落材料（T3），高阶增强剂配方消耗。" },
-    "tactic:t4": { id: "tactic:t4", name: "极化战术介质", icon: "🌑", cat: "tactic", desc: "高频战斗掉落材料（T4），高阶增强剂配方消耗。" },
-    "tactic:t5": { id: "tactic:t5", name: "深层适应性样本", icon: "🧬", cat: "tactic", desc: "高频战斗掉落材料（T5），高阶增强剂配方消耗。" },
+    "tactic:t1": { id: "tactic:t1", name: "战术残液", icon: "🩸", img: "assets/icons/tactical-materials/tactic_t1.webp", cat: "tactic", desc: "高频战斗掉落材料（T1），高阶增强剂配方消耗。" },
+    "tactic:t2": { id: "tactic:t2", name: "活性战术凝胶", icon: "🧫", img: "assets/icons/tactical-materials/tactic_t2.webp", cat: "tactic", desc: "高频战斗掉落材料（T2），高阶增强剂配方消耗。" },
+    "tactic:t3": { id: "tactic:t3", name: "高能战术萃取物", icon: "⚗", img: "assets/icons/tactical-materials/tactic_t3.webp", cat: "tactic", desc: "高频战斗掉落材料（T3），高阶增强剂配方消耗。" },
+    "tactic:t4": { id: "tactic:t4", name: "极化战术介质", icon: "🌑", img: "assets/icons/tactical-materials/tactic_t4.webp", cat: "tactic", desc: "高频战斗掉落材料（T4），高阶增强剂配方消耗。" },
+    "tactic:t5": { id: "tactic:t5", name: "深层适应性样本", icon: "🧬", img: "assets/icons/tactical-materials/tactic_t5.webp", cat: "tactic", desc: "高频战斗掉落材料（T5），高阶增强剂配方消耗。" },
   };
 
   // 泰坦材料（④ 泰坦子系统，2026-11-10 新接入）：原矿 → 精炼合金 → 9 部件 → 3 子总成 → 泰坦。
@@ -214,25 +228,25 @@
   //   ⚠️ 必须进 ALL：store.js 读档会删掉不在 ALL 的 state.res 键；startingResources 也须补 0。
   //   持有即给精炼环 +5% 效率（production.js 的 smeltFit 唯一出口），不叠层、不可再得。
   const COSMIC = {
-    cosmic_arch_ore_yield: { id: "cosmic_arch_ore_yield", name: "矿脉·增产遗珍", icon: "⛏️", cat: "cosmic", desc: "考古解析可寻获。获得后永久增加 3% 采矿效率，全游戏唯一。" },
-    cosmic_arch_gas_yield: { id: "cosmic_arch_gas_yield", name: "气云·增产遗珍", icon: "☁️", cat: "cosmic", desc: "考古解析可寻获。获得后永久增加 3% 采气效率，全游戏唯一。" },
-    cosmic_arch_ore_twin: { id: "cosmic_arch_ore_twin", name: "矿脉·双生遗珍", icon: "✨", cat: "cosmic", desc: "考古解析可寻获。获得后采矿有 4% 概率双倍产出，全游戏唯一。" },
-    cosmic_arch_gas_twin: { id: "cosmic_arch_gas_twin", name: "气云·双生遗珍", icon: "🌟", cat: "cosmic", desc: "考古解析可寻获。获得后采气有 4% 概率双倍产出，全游戏唯一。" },
-    metal_crystal_core: { id: "metal_crystal_core", name: "金属枝晶母核", icon: "💠", cat: "cosmic", desc: "从异常金属锭中完整剥离的特殊结晶，内部结构仍在缓慢生长，这可能会是宇宙间仅此一枚的奇珍。" },
+    cosmic_arch_ore_yield: { id: "cosmic_arch_ore_yield", name: "矿脉·增产遗珍", icon: "⛏️", img: "assets/icons/cosmic/cosmic_arch_ore_yield.webp", cat: "cosmic", desc: "考古解析可寻获。获得后永久增加 3% 采矿效率，全游戏唯一。" },
+    cosmic_arch_gas_yield: { id: "cosmic_arch_gas_yield", name: "气云·增产遗珍", icon: "☁️", img: "assets/icons/cosmic/cosmic_arch_gas_yield.webp", cat: "cosmic", desc: "考古解析可寻获。获得后永久增加 3% 采气效率，全游戏唯一。" },
+    cosmic_arch_ore_twin: { id: "cosmic_arch_ore_twin", name: "矿脉·双生遗珍", icon: "✨", img: "assets/icons/cosmic/cosmic_arch_ore_twin.webp", cat: "cosmic", desc: "考古解析可寻获。获得后采矿有 4% 概率双倍产出，全游戏唯一。" },
+    cosmic_arch_gas_twin: { id: "cosmic_arch_gas_twin", name: "气云·双生遗珍", icon: "🌟", img: "assets/icons/cosmic/cosmic_arch_gas_twin.webp", cat: "cosmic", desc: "考古解析可寻获。获得后采气有 4% 概率双倍产出，全游戏唯一。" },
+    metal_crystal_core: { id: "metal_crystal_core", name: "金属枝晶母核", icon: "💠", img: "assets/icons/cosmic/metal_crystal_core.webp", cat: "cosmic", desc: "从异常金属锭中完整剥离的特殊结晶，内部结构仍在缓慢生长，这可能会是宇宙间仅此一枚的奇珍。" },
     // 恒星锻核（12-04）：事件链「不可能的配方」三阶段通关唯一产出，全游戏唯一。
     //   ⚠️ 必须进 ALL + startingResources 补 0（见 12-03 母核同一坑）。
     //   持有即精炼环效率 +50%（production.js smeltFit 出口，与母核同维度叠加，不进 50% 封顶）。
-    stellar_forge_core: { id: "stellar_forge_core", name: "恒星锻核", icon: "🌟", cat: "cosmic", desc: "理论模型里才存在的合金，在炉膛最深处凝成的一枚晶体。它不发光，也不发热，只是安静地让经过它的每一份物质都走得更省力一点。" },
+    stellar_forge_core: { id: "stellar_forge_core", name: "恒星锻核", icon: "🌟", img: "assets/icons/cosmic/stellar_forge_core.webp", cat: "cosmic", desc: "理论模型里才存在的合金，在炉膛最深处凝成的一枚晶体。它不发光，也不发热，只是安静地让经过它的每一份物质都走得更省力一点。" },
     // ★ 2026-12-13 空间站核心五件（1 代 stationCoresObtained 的四种核心 + 先驱核心）：
     //   用户定案「不做全部产线提速，就是单纯强化所有同类舱段」⇒ 作用点是**该类型舱段的驻舱工位效率**
     //   （Engine.Cores.stationEffMult → base.js stationSpeedMult 的技能系数 ×1.5），
     //   不进任何产线耗时乘区、不改变产量/掉落/成功率。
     //   ⚠️ 唯一出口 Engine.Cores；本表只登记名称与说明，效果数值在 cores.js，禁在这里写第二份。
-    cosmic_smelt:      { id: "cosmic_smelt",      name: "炉心晶核", icon: "🔥", cat: "cosmic", desc: "取自低安废墟深处的冶炼核心残片。持有后，你装上/在用的每一座精炼环，其驻舱工位的效率 ×1.5（技能加成由每级 2% 提到 3%）。全游戏唯一。" },
-    cosmic_ship_eng:   { id: "cosmic_ship_eng",   name: "龙骨晶核", icon: "⚓", cat: "cosmic", desc: "从深空船坞龙骨里长出的一枚结晶。持有后，每一座总装船坞的驻舱工位效率 ×1.5。全游戏唯一。" },
-    cosmic_equip_eng:  { id: "cosmic_equip_eng",  name: "装配晶核", icon: "⚙", cat: "cosmic", desc: "外环装配线上凝成的校准晶体。持有后，每一座制造车间的驻舱工位效率 ×1.5。全游戏唯一。" },
-    cosmic_booster:    { id: "cosmic_booster",    name: "反应晶核", icon: "🧪", cat: "cosmic", desc: "深域反应堆里唯一存活的催化剂核心。持有后，每一座反应实验室的驻舱工位效率 ×1.5。全游戏唯一。" },
-    cosmic_precursor:  { id: "cosmic_precursor",  name: "先驱晶核", icon: "🌌", cat: "cosmic", desc: "先驱者留下的产线总控核心。持有后，精炼环 / 总装船坞 / 制造车间 / 反应实验室四类舱段的驻舱工位效率同时 ×1.5（与四枚专属晶核不叠乘，取同一系数）。全游戏唯一。" },
+    cosmic_smelt:      { id: "cosmic_smelt",      name: "炉心晶核", icon: "🔥", img: "assets/icons/cosmic/cosmic_smelt.webp", cat: "cosmic", desc: "取自低安废墟深处的冶炼核心残片。持有后，你装上/在用的每一座精炼环，其驻舱工位的效率 ×1.5（技能加成由每级 2% 提到 3%）。全游戏唯一。" },
+    cosmic_ship_eng:   { id: "cosmic_ship_eng",   name: "龙骨晶核", icon: "⚓", img: "assets/icons/cosmic/cosmic_ship_eng.webp", cat: "cosmic", desc: "从深空船坞龙骨里长出的一枚结晶。持有后，每一座总装船坞的驻舱工位效率 ×1.5。全游戏唯一。" },
+    cosmic_equip_eng:  { id: "cosmic_equip_eng",  name: "装配晶核", icon: "⚙", img: "assets/icons/cosmic/cosmic_equip_eng.webp", cat: "cosmic", desc: "外环装配线上凝成的校准晶体。持有后，每一座制造车间的驻舱工位效率 ×1.5。全游戏唯一。" },
+    cosmic_booster:    { id: "cosmic_booster",    name: "反应晶核", icon: "🧪", img: "assets/icons/cosmic/cosmic_booster.webp", cat: "cosmic", desc: "深域反应堆里唯一存活的催化剂核心。持有后，每一座反应实验室的驻舱工位效率 ×1.5。全游戏唯一。" },
+    cosmic_precursor:  { id: "cosmic_precursor",  name: "先驱晶核", icon: "🌌", img: "assets/icons/cosmic/cosmic_precursor.webp", cat: "cosmic", desc: "先驱者留下的产线总控核心。持有后，精炼环 / 总装船坞 / 制造车间 / 反应实验室四类舱段的驻舱工位效率同时 ×1.5（与四枚专属晶核不叠乘，取同一系数）。全游戏唯一。" },
     // ★ 2026-12-13 B 组「排队深度」四件（用户定「一个新奇珍对应一个舱段」）：
     //   效果 = **该产线的顺序列队排队位 +2**（Engine.Cores.queueBonusOf → base.js queueCap）。
     //   ⚠️ 与 A 组（驻舱工位效率 ×1.5）是两条完全独立的轴，不叠乘、不互替代：
@@ -240,17 +254,17 @@
     //   ⚠️ 排队位 ≠ 并行槽：本作 production.js 的队列是 1 代 activeIndex 单活动项模型
     //     （一次只推队首，见 processQueue 的 cursor 接力），加位**不提产能**，只减少回来手动续排的次数。
     //   命名走科幻典故（用户 12-13 否掉古典器物与「核」字重复）：凯伯水晶 / 原分子 / 零号元素 / 香料。
-    cosmic_kaiber:     { id: "cosmic_kaiber",     name: "凯伯棱晶", icon: "🔶", cat: "cosmic", desc: "一束在晶体内部来回折返、很久都不衰减的冷光。它让精炼环的每道工序都能被单独排出来、各走各的那一列。持有后，精炼队列排队位 +2。全游戏唯一。" },
-    cosmic_primordium: { id: "cosmic_primordium", name: "原序母质", icon: "🧬", cat: "cosmic", desc: "一团不肯安分的自组织物质，沿着看不见的次序把自己重组成结构。持有后，总装船坞（部件 / 造船 / 舱段共用队列）排队位 +2。全游戏唯一。" },
-    cosmic_zerofield:  { id: "cosmic_zerofield",  name: "零素镜阵",  icon: "🪞", cat: "cosmic", desc: "物质在它附近会短暂变轻，仿佛同一件活儿在好几个位置同时开工。持有后，制造车间排队位 +2。全游戏唯一。" },
-    cosmic_spice:      { id: "cosmic_spice",      name: "香脉催化",   icon: "🟠", cat: "cosmic", desc: "一撮让人同时握住更多变量的香。不是让反应变快，是让几路配比在一只手里互不打架。持有后，反应实验室排队位 +2。全游戏唯一。" },
+    cosmic_kaiber:     { id: "cosmic_kaiber",     name: "凯伯棱晶", icon: "🔶", img: "assets/icons/cosmic/cosmic_kaiber.webp", cat: "cosmic", desc: "一束在晶体内部来回折返、很久都不衰减的冷光。它让精炼环的每道工序都能被单独排出来、各走各的那一列。持有后，精炼队列排队位 +2。全游戏唯一。" },
+    cosmic_primordium: { id: "cosmic_primordium", name: "原序母质", icon: "🧬", img: "assets/icons/cosmic/cosmic_primordium.webp", cat: "cosmic", desc: "一团不肯安分的自组织物质，沿着看不见的次序把自己重组成结构。持有后，总装船坞（部件 / 造船 / 舱段共用队列）排队位 +2。全游戏唯一。" },
+    cosmic_zerofield:  { id: "cosmic_zerofield",  name: "零素镜阵",  icon: "🪞", img: "assets/icons/cosmic/cosmic_zerofield.webp", cat: "cosmic", desc: "物质在它附近会短暂变轻，仿佛同一件活儿在好几个位置同时开工。持有后，制造车间排队位 +2。全游戏唯一。" },
+    cosmic_spice:      { id: "cosmic_spice",      name: "香脉催化",   icon: "🟠", img: "assets/icons/cosmic/cosmic_spice.webp", cat: "cosmic", desc: "一撮让人同时握住更多变量的香。不是让反应变快，是让几路配比在一只手里互不打架。持有后，反应实验室排队位 +2。全游戏唯一。" },
   };
 
   const CARGO = {
-    cargo_S:  { id: "cargo_S",  name: "货柜 S",  icon: "📦", cat: "cargo", desc: "小型货柜：开启后抽取 1 次奖励。战斗、考古与事件均可能获得。" },
-    cargo_M:  { id: "cargo_M",  name: "货柜 M",  icon: "📦", cat: "cargo", desc: "中型货柜：开启后抽取 1 次奖励，可出内容见下方出率明细。" },
-    cargo_L:  { id: "cargo_L",  name: "货柜 L",  icon: "🎁", cat: "cargo", desc: "大型货柜：开启后抽取 2 次奖励，可出内容见下方出率明细。" },
-    cargo_XL: { id: "cargo_XL", name: "货柜 XL", icon: "🎁", cat: "cargo", desc: "超大型货柜：开启后抽取 3 次奖励，可出内容见下方出率明细。" },
+    cargo_S:  { id: "cargo_S",  name: "货柜 S",  icon: "📦", img: "assets/icons/cargo/cargo_S.webp", cat: "cargo", desc: "小型货柜：开启后抽取 1 次奖励。战斗、考古与事件均可能获得。" },
+    cargo_M:  { id: "cargo_M",  name: "货柜 M",  icon: "📦", img: "assets/icons/cargo/cargo_M.webp", cat: "cargo", desc: "中型货柜：开启后抽取 1 次奖励，可出内容见下方出率明细。" },
+    cargo_L:  { id: "cargo_L",  name: "货柜 L",  icon: "🎁", img: "assets/icons/cargo/cargo_L.webp", cat: "cargo", desc: "大型货柜：开启后抽取 2 次奖励，可出内容见下方出率明细。" },
+    cargo_XL: { id: "cargo_XL", name: "货柜 XL", icon: "🎁", img: "assets/icons/cargo/cargo_XL.webp", cat: "cargo", desc: "超大型货柜：开启后抽取 3 次奖励，可出内容见下方出率明细。" },
   };
 
   // ================================================================
@@ -263,22 +277,22 @@
   // ⚠️ 掉落挂点与进入消耗属引擎接线（后续步骤），当前只注册资源，不产不耗。
   // ================================================================
   const DS_TICKET = {
-    ds_tk_angel_2:  { id: "ds_tk_angel_2",  name: "苍穹劫团秘密补给站通行密钥", icon: "🔑", cat: "special", desc: "进入苍穹劫团2/10秘密补给站的通行密钥。据点精英/BOSS 掉落，进入时消耗 1 枚。" },
-    ds_tk_blood_2:  { id: "ds_tk_blood_2",  name: "赤誓教团仪式地窖通行密钥",   icon: "🔑", cat: "special", desc: "进入赤誓教团2/10仪式地窖的通行密钥。据点精英/BOSS 掉落，进入时消耗 1 枚。" },
-    ds_tk_sansha_2: { id: "ds_tk_sansha_2", name: "静默集群控制哨所通行密钥",   icon: "🔑", cat: "special", desc: "进入静默集群2/10控制哨所的通行密钥。据点精英/BOSS 掉落，进入时消耗 1 枚。" },
-    ds_tk_angel_3:  { id: "ds_tk_angel_3",  name: "苍穹劫团劫掠者船坞通行密钥", icon: "🔑", cat: "special", desc: "进入苍穹劫团3/10劫掠者船坞的通行密钥。据点精英/BOSS 掉落，进入时消耗 1 枚。" },
-    ds_tk_blood_3:  { id: "ds_tk_blood_3",  name: "赤誓教团献祭圣所通行密钥",   icon: "🔑", cat: "special", desc: "进入赤誓教团3/10献祭圣所的通行密钥。据点精英/BOSS 掉落，进入时消耗 1 枚。" },
-    ds_tk_sansha_3: { id: "ds_tk_sansha_3", name: "静默集群同步节点通行密钥",   icon: "🔑", cat: "special", desc: "进入静默集群3/10同步节点的通行密钥。据点精英/BOSS 掉落，进入时消耗 1 枚。" },
-    ds_tk_angel_4:  { id: "ds_tk_angel_4",  name: "苍穹劫团舰队集结区通行密钥", icon: "🔑", cat: "special", desc: "进入苍穹劫团4/10舰队集结区的通行密钥。据点精英/BOSS 掉落，进入时消耗 1 枚。" },
-    ds_tk_blood_4:  { id: "ds_tk_blood_4",  name: "赤誓教团深红修道院通行密钥", icon: "🔑", cat: "special", desc: "进入赤誓教团4/10深红修道院的通行密钥。据点精英/BOSS 掉落，进入时消耗 1 枚。" },
-    ds_tk_sansha_4: { id: "ds_tk_sansha_4", name: "静默集群同化中枢通行密钥",   icon: "🔑", cat: "special", desc: "进入静默集群4/10同化中枢的通行密钥。据点精英/BOSS 掉落，进入时消耗 1 枚。" },
-    ds_tk_angel_6:  { id: "ds_tk_angel_6",  name: "苍穹劫团军事复合体通行密钥", icon: "🔑", cat: "special", desc: "进入苍穹劫团6/10军事复合体的通行密钥。据点精英/BOSS 掉落，进入时消耗 1 枚。" },
-    ds_tk_blood_6:  { id: "ds_tk_blood_6",  name: "赤誓教团海军造船厂通行密钥", icon: "🔑", cat: "special", desc: "进入赤誓教团6/10海军造船厂的通行密钥。据点精英/BOSS 掉落，进入时消耗 1 枚。" },
-    ds_tk_sansha_6: { id: "ds_tk_sansha_6", name: "静默集群战争设施通行密钥",   icon: "🔑", cat: "special", desc: "进入静默集群6/10战争设施的通行密钥。据点精英/BOSS 掉落，进入时消耗 1 枚。" },
-    ds_tk_angel_8:  { id: "ds_tk_angel_8",  name: "苍穹劫团边疆堡垒通行密钥",   icon: "🔑", cat: "special", desc: "进入苍穹劫团8/10边疆堡垒的通行密钥。据点精英/BOSS 掉落，进入时消耗 1 枚。" },
-    ds_tk_blood_8:  { id: "ds_tk_blood_8",  name: "赤誓教团深红圣所通行密钥",   icon: "🔑", cat: "special", desc: "进入赤誓教团8/10深红圣所的通行密钥。据点精英/BOSS 掉落，进入时消耗 1 枚。" },
-    ds_tk_sansha_8: { id: "ds_tk_sansha_8", name: "静默集群战争设施准入密钥",   icon: "🔑", cat: "special", desc: "进入静默集群8/10同化中枢的准入密钥。据点精英/BOSS 掉落，进入时消耗 1 枚。" },
-    ds_tk_precursor_10: { id: "ds_tk_precursor_10", name: "先驱深渊回响通行密钥", icon: "🔑", cat: "special", desc: "进入先驱10/10深渊回响的通行密钥。先驱副本入口暂未开放，密钥数据先落库。" },
+    ds_tk_angel_2:  { id: "ds_tk_angel_2",  name: "苍穹劫团秘密补给站通行密钥", icon: "🔑", img: "assets/icons/deathspace-keys/ds_tk_angel_2.webp", cat: "special", desc: "进入苍穹劫团2/10秘密补给站的通行密钥。据点精英/BOSS 掉落，进入时消耗 1 枚。" },
+    ds_tk_blood_2:  { id: "ds_tk_blood_2",  name: "赤誓教团仪式地窖通行密钥",   icon: "🔑", img: "assets/icons/deathspace-keys/ds_tk_blood_2.webp", cat: "special", desc: "进入赤誓教团2/10仪式地窖的通行密钥。据点精英/BOSS 掉落，进入时消耗 1 枚。" },
+    ds_tk_sansha_2: { id: "ds_tk_sansha_2", name: "静默集群控制哨所通行密钥",   icon: "🔑", img: "assets/icons/deathspace-keys/ds_tk_sansha_2.webp", cat: "special", desc: "进入静默集群2/10控制哨所的通行密钥。据点精英/BOSS 掉落，进入时消耗 1 枚。" },
+    ds_tk_angel_3:  { id: "ds_tk_angel_3",  name: "苍穹劫团劫掠者船坞通行密钥", icon: "🔑", img: "assets/icons/deathspace-keys/ds_tk_angel_3.webp", cat: "special", desc: "进入苍穹劫团3/10劫掠者船坞的通行密钥。据点精英/BOSS 掉落，进入时消耗 1 枚。" },
+    ds_tk_blood_3:  { id: "ds_tk_blood_3",  name: "赤誓教团献祭圣所通行密钥",   icon: "🔑", img: "assets/icons/deathspace-keys/ds_tk_blood_3.webp", cat: "special", desc: "进入赤誓教团3/10献祭圣所的通行密钥。据点精英/BOSS 掉落，进入时消耗 1 枚。" },
+    ds_tk_sansha_3: { id: "ds_tk_sansha_3", name: "静默集群同步节点通行密钥",   icon: "🔑", img: "assets/icons/deathspace-keys/ds_tk_sansha_3.webp", cat: "special", desc: "进入静默集群3/10同步节点的通行密钥。据点精英/BOSS 掉落，进入时消耗 1 枚。" },
+    ds_tk_angel_4:  { id: "ds_tk_angel_4",  name: "苍穹劫团舰队集结区通行密钥", icon: "🔑", img: "assets/icons/deathspace-keys/ds_tk_angel_4.webp", cat: "special", desc: "进入苍穹劫团4/10舰队集结区的通行密钥。据点精英/BOSS 掉落，进入时消耗 1 枚。" },
+    ds_tk_blood_4:  { id: "ds_tk_blood_4",  name: "赤誓教团深红修道院通行密钥", icon: "🔑", img: "assets/icons/deathspace-keys/ds_tk_blood_4.webp", cat: "special", desc: "进入赤誓教团4/10深红修道院的通行密钥。据点精英/BOSS 掉落，进入时消耗 1 枚。" },
+    ds_tk_sansha_4: { id: "ds_tk_sansha_4", name: "静默集群同化中枢通行密钥",   icon: "🔑", img: "assets/icons/deathspace-keys/ds_tk_sansha_4.webp", cat: "special", desc: "进入静默集群4/10同化中枢的通行密钥。据点精英/BOSS 掉落，进入时消耗 1 枚。" },
+    ds_tk_angel_6:  { id: "ds_tk_angel_6",  name: "苍穹劫团军事复合体通行密钥", icon: "🔑", img: "assets/icons/deathspace-keys/ds_tk_angel_6.webp", cat: "special", desc: "进入苍穹劫团6/10军事复合体的通行密钥。据点精英/BOSS 掉落，进入时消耗 1 枚。" },
+    ds_tk_blood_6:  { id: "ds_tk_blood_6",  name: "赤誓教团海军造船厂通行密钥", icon: "🔑", img: "assets/icons/deathspace-keys/ds_tk_blood_6.webp", cat: "special", desc: "进入赤誓教团6/10海军造船厂的通行密钥。据点精英/BOSS 掉落，进入时消耗 1 枚。" },
+    ds_tk_sansha_6: { id: "ds_tk_sansha_6", name: "静默集群战争设施通行密钥",   icon: "🔑", img: "assets/icons/deathspace-keys/ds_tk_sansha_6.webp", cat: "special", desc: "进入静默集群6/10战争设施的通行密钥。据点精英/BOSS 掉落，进入时消耗 1 枚。" },
+    ds_tk_angel_8:  { id: "ds_tk_angel_8",  name: "苍穹劫团边疆堡垒通行密钥",   icon: "🔑", img: "assets/icons/deathspace-keys/ds_tk_angel_8.webp", cat: "special", desc: "进入苍穹劫团8/10边疆堡垒的通行密钥。据点精英/BOSS 掉落，进入时消耗 1 枚。" },
+    ds_tk_blood_8:  { id: "ds_tk_blood_8",  name: "赤誓教团深红圣所通行密钥",   icon: "🔑", img: "assets/icons/deathspace-keys/ds_tk_blood_8.webp", cat: "special", desc: "进入赤誓教团8/10深红圣所的通行密钥。据点精英/BOSS 掉落，进入时消耗 1 枚。" },
+    ds_tk_sansha_8: { id: "ds_tk_sansha_8", name: "静默集群战争设施准入密钥",   icon: "🔑", img: "assets/icons/deathspace-keys/ds_tk_sansha_8.webp", cat: "special", desc: "进入静默集群8/10同化中枢的准入密钥。据点精英/BOSS 掉落，进入时消耗 1 枚。" },
+    ds_tk_precursor_10: { id: "ds_tk_precursor_10", name: "先驱深渊回响通行密钥", icon: "🔑", img: "assets/icons/deathspace-keys/ds_tk_precursor_10.webp", cat: "special", desc: "进入先驱10/10深渊回响的通行密钥。先驱副本入口暂未开放，密钥数据先落库。" },
   };
 
   // 潜能芯片（2026-11-29，1 代 resources.js:321-350 + systems/invention.js 奖池）
@@ -353,14 +367,14 @@
     const TIER = { low: "低阶", mid: "中阶", high: "高阶" };
     for (const fid in F) for (const t in TIER) {
       const k = "enc_" + fid + "_" + t;
-      ENC[k] = { id: k, name: F[fid] + TIER[t] + "加密数据", icon: "🔐", cat: "special",
+      ENC[k] = { id: k, name: F[fid] + TIER[t] + "加密数据", icon: "🔐", img: "assets/icons/encrypted-data/" + k + ".webp", cat: "special",
         desc: "据点精英/BOSS 掉落。舰船总装时作为稀有材料消耗。" };
     }
     // 深层舰船数据：1 代按势力谱系映射（angel→天穹 / blood→重垒 / sansha→裂界）
     const DEEP = { firmament: "天穹", bastion: "重垒", rift: "裂界" };
     for (const d in DEEP) {
       const k = "deep_data_" + d;
-      ENC[k] = { id: k, name: DEEP[d] + "深层舰船数据", icon: "🛰", cat: "special",
+      ENC[k] = { id: k, name: DEEP[d] + "深层舰船数据", icon: "🛰", img: "assets/icons/deep-data/" + k + ".webp", cat: "special",
         desc: "0.0 深域精英/BOSS 掉落。旗舰与泰坦组件总装的必需材料。" };
     }
   })();
@@ -388,7 +402,7 @@
     const KIND = { d: "入门型", c: "标准型", b: "强化型", a: "精锐型", s: "终焉型" };
     for (const fid in F) for (const t in TIER) {
       const k = "lic_" + fid + "_" + t;
-      LIC[k] = { id: k, name: F[fid] + "装备生产许可" + TIER[t], icon: "📄", cat: "special",
+      LIC[k] = { id: k, name: F[fid] + "装备生产许可" + TIER[t], icon: "📄", img: "assets/icons/equipment-licenses/" + k + ".webp", cat: "special",
         desc: KIND[t] + "势力装备的制造许可（" + TIER[t] + " 档）。据点精英 / BOSS 掉落，制造对应档位的势力装备时消耗。" };
     }
   })();
@@ -425,6 +439,7 @@
             return {
               id: id, name: a.name,
               icon: a.category === "lp" ? "🎖" : (cal ? "🧪" : "📜"),
+              img: ARCHAEOLOGY_ARTIFACT_ICON_IDS.has(a.id) ? "assets/icons/archaeology-artifacts/" + a.id + ".webp" : null,
               cat: cal ? "special" : "trade",
               tier: Math.max(1, ["I", "II", "III", "IV", "V"].indexOf(a.tier) + 1),
               desc: cal ? "考古校准基体：留给改造件强化，不回收"
@@ -443,7 +458,7 @@
         }
         if (id.startsWith("voucher:")) {
           const v = AC.VOUCHERS[id.slice(8)];
-          if (v) return { id: id, name: v.name, icon: "🎫", cat: "special", desc: v.desc || "考古凭证" };
+          if (v) return { id: id, name: v.name, icon: "🎫", img: "assets/icons/archaeology-vouchers/" + id.slice(8) + ".webp", cat: "special", desc: v.desc || "考古凭证" };
         }
       }
     }
