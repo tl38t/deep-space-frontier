@@ -5054,6 +5054,8 @@
 
   function settingsSummary() {
     const S = (typeof window !== "undefined" && window.NSK.Core) ? window.NSK.Core.Storage : null;
+    const Audio = (typeof window !== "undefined" && window.NSK.Core) ? window.NSK.Core.Audio : null;
+    const audio = Audio && Audio.getSettings ? Audio.getSettings() : { bgmEnabled: true, bgmVolume: 60, sfxEnabled: true, sfxVolume: 55 };
     const st = S ? S.status() : { backend: "localStorage", label: "浏览器 localStorage", lastError: null };
     const storeKey = (Core && Core.SAVE_KEY) || "nsk_save_v7";
     let bytes = 0;
@@ -5062,6 +5064,14 @@
     const err = st.lastError ? String(st.lastError.errMsg || st.lastError.message || st.lastError) : "";
 
     let html = "";
+
+    // —— 音频 ——
+    html += '<div class="panel nsk-audio-panel"><div class="row"><b>音频</b><span class="tag">一代循环 BGM</span></div>'
+      + '<div class="nsk-audio-line"><div><strong>背景音乐</strong><button class="sm ghost nsk-audio-toggle" data-audio-toggle="bgm">' + (audio.bgmEnabled ? "已开启 · 点击关闭" : "已关闭 · 点击开启") + '</button></div>'
+      + '<label><span class="sr-only">背景音乐音量</span><input type="range" min="0" max="100" step="1" value="' + audio.bgmVolume + '" data-audio-volume="bgm" aria-label="背景音乐音量"><output data-audio-value="bgm">' + audio.bgmVolume + '%</output></label></div>'
+      + '<div class="nsk-audio-line"><div><strong>战斗音效</strong><button class="sm ghost nsk-audio-toggle" data-audio-toggle="sfx">' + (audio.sfxEnabled ? "已开启 · 点击关闭" : "已关闭 · 点击开启") + '</button></div>'
+      + '<label><span class="sr-only">战斗音效音量</span><input type="range" min="0" max="100" step="1" value="' + audio.sfxVolume + '" data-audio-volume="sfx" aria-label="战斗音效音量"><output data-audio-value="sfx">' + audio.sfxVolume + '%</output></label></div>'
+      + '<div class="dim">浏览器会在首次操作后开始播放；按键有轻提示音，战斗音效随开火、命中和击毁触发。</div></div>';
 
     // —— 存储后端 ——
     html += '<div class="panel"><div class="row"><b>存储</b>'
@@ -8860,12 +8870,41 @@
       $("nsk-import-code").disabled = $("nsk-copy-code").disabled = !this.value.trim();
     });
     $("nsk-settings-summary").addEventListener("click", function (e) {
+      const toggle = e.target.closest("[data-audio-toggle]");
+      if (toggle) {
+        const Audio = (NSK.Core && NSK.Core.Audio) || null;
+        if (!Audio || !Audio.getSettings || !Audio.setSettings) return;
+        const key = toggle.getAttribute("data-audio-toggle");
+        const current = Audio.getSettings();
+        if (key === "bgm") Audio.setSettings({ bgmEnabled: !current.bgmEnabled });
+        else if (key === "sfx") Audio.setSettings({ sfxEnabled: !current.sfxEnabled });
+        this.innerHTML = settingsSummary();
+        hintSettings("音频设置已保存。");
+        return;
+      }
       if (!e.target.closest("#nsk-save-now")) return;
       let ok = false;
       try { ok = Persistence ? Persistence.save(state) : Core.save(state); } catch (_) {}
       if (ok) lastManualSaveAt = Date.now();
       this.innerHTML = settingsSummary();
       hintSettings(ok ? "已保存到本地" : "本地保存失败，请导出存档备份。");
+    });
+    $("nsk-settings-summary").addEventListener("input", function (e) {
+      const input = e.target.closest("[data-audio-volume]");
+      const Audio = (NSK.Core && NSK.Core.Audio) || null;
+      if (!input || !Audio || !Audio.setSettings) return;
+      const key = input.getAttribute("data-audio-volume");
+      const value = Number(input.value) || 0;
+      if (key === "bgm") Audio.setSettings({ bgmVolume: value }, false);
+      else if (key === "sfx") Audio.setSettings({ sfxVolume: value }, false);
+      const output = this.querySelector('[data-audio-value="' + key + '"]');
+      if (output) output.textContent = value + "%";
+    });
+    $("nsk-settings-summary").addEventListener("change", function (e) {
+      if (!e.target.closest("[data-audio-volume]")) return;
+      const Audio = (NSK.Core && NSK.Core.Audio) || null;
+      if (Audio && Audio.saveSettings) Audio.saveSettings();
+      hintSettings("音频设置已保存。");
     });
     const exp = $("nsk-export-code"); if (exp) exp.addEventListener("click", doExportCode);
     const copy = $("nsk-copy-code"); if (copy) copy.addEventListener("click", doCopyCode);
@@ -9029,6 +9068,11 @@
         }
       } catch (e) { storageReadFailed = true; }
     }
+    const Audio = (NSK.Core && NSK.Core.Audio) || null;
+    if (!botMode && Storage && Storage.preload) {
+      try { await Storage.preload("nsk_audio_prefs_v1"); } catch (_) { /* 音频偏好读取失败不影响存档启动 */ }
+    }
+    if (!botMode && Audio && Audio.init) Audio.init();
     const portraits = NSK.UI && NSK.UI.Portraits;
     const portraitsReady = portraits ? portraits.loadManifest().catch(() => null) : Promise.resolve(null);
     let res = null;

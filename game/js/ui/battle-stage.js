@@ -1,6 +1,7 @@
 (function (UI, Data) {
   "use strict";
   const hp = s => ["shield", "armor", "structure"].reduce((n,k) => n + (+s.hp?.[k] || 0), 0);
+  const sound = kind => { try { window.NSK?.Core?.Audio?.playSfx?.(kind); } catch (_) {} };
   // Hull canvases stay local. Each emitter draws its original effects in ship
   // coordinates on a transparent battlefield layer, including the flight path.
   function layer(field, unit) {
@@ -46,6 +47,7 @@
       contact() {
         if (!unit.pending) return;
         unit.pending=false;
+        sound(unit.target?.values?.shield > 0 ? "shield" : "hit");
         if (unit.target?.alive) unit.target.fx?.hit?.();
       }
     };
@@ -115,6 +117,7 @@
     function attach(u) {
       const a=u.enemy?(u.modelId?UI.ShipFx.assetsFor(u.modelId):null):UI.ShipFx.assetsFor(u.shipId);
       const dir=a?.fxOptions?.fireDir;
+      u.weaponStyle=a?.style || "laser";
       u.angle=u.enemy ? .469 : (a?.style==="missile" || a?.style==="cannon") ? .518 : dir ? Math.atan2(dir.y,-dir.x) : .785;
       u.el.style.setProperty("--rotation",u.angle+"rad");
       try {
@@ -146,9 +149,12 @@
         faction,tier,renderer,modelId:s.modelId,name:s.modelId?s.name:(name||s.name),role:s.name,hp:hp(s),max:s.maxHp,values:s.hp,down:s.cleared}));
       const old=new Map(list.map(u=>[u.key,u]));
       list=rows.map(row=>{
-        const u=old.get(row.key)||create(row);
+        const previous=old.get(row.key);
+        const wasAlive=!!(previous && previous.alive);
+        const u=previous||create(row);
         old.delete(row.key);
         u.damaged=same && u.hp>row.hp;
+        if(same && row.enemy && wasAlive && (row.down || row.hp<=0)) sound("destroy");
         Object.assign(u,row);
         return u;
       });
@@ -177,6 +183,7 @@
         if(!victims.length) continue;
         for(const u of list.filter(v=>v.enemy===enemy&&v.alive)) {
           u.target=victims[u.slot%victims.length];u.pending=true;u.fx?.fire?.();
+          sound(u.weaponStyle==="missile"?"missile":u.weaponStyle==="cannon"?"cannon":"laser");
         }
       }
     }
