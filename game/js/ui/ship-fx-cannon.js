@@ -109,11 +109,11 @@
     catch (e) { return false; }
   }
 
-  function mount(container, options) {
+  function mount(container, options, battle) {
     if (!container || !container.appendChild) throw new Error("ShipFxCannon.mount 需要一个容器元素");
     if (!options || !options.color || !options.maps) throw new Error("ShipFxCannon.mount 需要 color 与 maps 贴图地址");
     var opt = mergeOptions(options);
-    var CFG = opt.cannonCfg;
+    var CFG = opt.cannonCfg && Object.assign({ blastSize: 84, shellSpd: 1500, shellLen: 52, shellWid: 9, casingLen: 15, casingWid: 5 }, opt.cannonCfg);
     if (!CFG) throw new Error("ShipFxCannon.mount 需要 cannonCfg");
 
     // ---- DOM ----
@@ -136,7 +136,7 @@
     fbImg.src = opt.fallback || opt.color;
     host.appendChild(fbImg); host.appendChild(glCanvas); host.appendChild(fxCanvas);
     container.appendChild(host);
-    var fxCtx = fxCanvas.getContext("2d");
+    var fxCtx = battle ? battle.ctx : fxCanvas.getContext("2d");
 
     var S = {
       time: 0.4, recoil: 0, hitShake: 0, chargeProg: 0,
@@ -607,7 +607,7 @@
       // 穿甲弹
       for (var j = shells.length - 1; j >= 0; j--) {
         var sh = shells[j]; sh.life += dt;
-        if (sh.life >= sh.maxLife || sh.x < -120 || sh.y > 800 + 120) { shells.splice(j, 1); continue; }
+        if (battle ? sh.life > 3 || battle.arrive(sh, dt, false) : sh.life >= sh.maxLife || sh.x < -120 || sh.y > 800 + 120) { shells.splice(j, 1); continue; }
         sh.x += sh.vx * dt; sh.y += sh.vy * dt;
         ctx.save(); ctx.translate(sh.x, sh.y); ctx.rotate(sh.ang);
         var tail = sh.heavy ? sh.len * 3.4 : sh.len * 2.3;
@@ -631,7 +631,7 @@
     }
 
     function drawFxLayer(dt, w, h, scaleRef, combatOn, recoilEase) {
-      fxCtx.clearRect(0, 0, w, h);
+      if (battle) battle.prepare(w, h); else fxCtx.clearRect(0, 0, w, h);
       var bobX = (Math.sin(S.time * 1.15) * 3 - FIRE_DX * recoilEase * CFG.recoilKick) * scaleRef + (Math.random() - 0.5) * 7 * S.hitShake * scaleRef;
       var bobY = (Math.cos(S.time * 1.45) * 3.5 - FIRE_DY * recoilEase * CFG.recoilKick) * scaleRef + (Math.random() - 0.5) * 7 * S.hitShake * scaleRef;
       var roll = Math.sin(S.time * 0.9) * 0.011 + S.smoothX * 0.018;

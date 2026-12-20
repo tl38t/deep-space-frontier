@@ -522,6 +522,8 @@
     };
 
     if (dt <= 0) return acc;
+    // 12-20 暂停提示：每次推进先清旧标记，下面若因缺弹/缺油/打不过而停住会重设。
+    if (state.dsStalled && state.dsStalled.nodeId === nodeId) delete state.dsStalled;
 
     // 入场时已付首本（旧档同样如此）。整本结算后才进入待续本状态。
     const prepaid = run.ticketPaid !== false;
@@ -674,7 +676,10 @@
 
     // ---- A3 整本闭式折叠：非焦点（含离线大 dt）----
     const book = expectedBook(P, site, mode);
-    if (!book || !(book.sec > 0)) return acc;
+    if (!book || !(book.sec > 0)) {
+      state.dsStalled = { nodeId: nodeId, reason: "combat", at: Date.now() };
+      return acc;
+    }
 
     // 四道闸门：钥匙数 / 血池 / 弹药 / 燃料 / 时间
     const kTickets = usable + (prepaid ? 1 : 0);
@@ -697,15 +702,19 @@
         if (k <= 0) break;
       }
     }
+    let ammoShort = false;
     for (const ty of Combat.AMMO_TYPES) {
       const rate = book.ammo[ty] || 0;
       if (!(rate > 0)) continue;
       const stock = Math.max(0, Number(state.res && state.res[Combat.AMMO_OF[ty]]) || 0);
-      k = Math.min(k, Math.floor(stock / rate));
+      const can = Math.floor(stock / rate);
+      if (can < 1) ammoShort = true;
+      k = Math.min(k, can);
     }
     // 燃料：一本的耗油 = 武器每秒 × 一本时长 + 一本的维修燃料（★ 12-06 补上维修那份，
     //   旧实现只算武器，副本折叠等于「修理免费」，与逐段路径口径分叉）。
     let bookFuel = 0;
+    let fuelShort = false;
     if (state.base && typeof state.base.fuel === "number") {
       const fuelPerVolley = P.fuelPerVolley || 0;
       if (fuelPerVolley > 0) {
@@ -718,9 +727,26 @@
         if (perSec > 0) bookFuel += perSec * book.sec;
       }
       bookFuel += Math.max(0, book.repFuel || 0);
-      if (bookFuel > 1e-12) k = Math.min(k, Math.floor(state.base.fuel / bookFuel));
+      if (bookFuel > 1e-12) {
+        const can = Math.floor(state.base.fuel / bookFuel);
+        if (can < 1) fuelShort = true;
+        k = Math.min(k, can);
+      }
     }
-    if (k <= 0) return acc;
+    // 12-20 折叠路径不再静默卡「解析中」：缺弹出本（与焦点同口径），缺油/打不过给可见暂停原因。
+    if (ammoShort) {
+      acc.dsExitReason = "ammo";
+      leave(state, nodeId, "弹药耗尽出本");
+      return acc;
+    }
+    if (fuelShort) {
+      state.dsStalled = { nodeId: nodeId, reason: "fuel", at: Date.now() };
+      return acc;
+    }
+    if (k <= 0) {
+      state.dsStalled = { nodeId: nodeId, reason: "combat", at: Date.now() };
+      return acc;
+    }
 
     // 真扣燃料（唯一写入口 Engine.Base.setFuel，与 Combat.advance 同源）
     if (bookFuel > 1e-12) {

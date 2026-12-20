@@ -135,7 +135,7 @@
     catch (e) { return false; }
   }
 
-  function mount(container, options) {
+  function mount(container, options, battle) {
     if (!container || !container.appendChild) throw new Error("ShipFxMissile.mount 需要一个容器元素");
     if (!options || !options.color || !options.maps) throw new Error("ShipFxMissile.mount 需要 color 与 maps 贴图地址");
     var opt = mergeOptions(options);
@@ -169,7 +169,7 @@
     host.appendChild(glCanvas);
     host.appendChild(fxCanvas);
     container.appendChild(host);
-    var fxCtx = fxCanvas.getContext("2d");
+    var fxCtx = battle ? battle.ctx : fxCanvas.getContext("2d");
 
     // ---- 状态 ----
     var S = {
@@ -498,7 +498,7 @@
     }
 
     function drawFxLayer(dt, w, h, scaleRef, combatOn) {
-      fxCtx.clearRect(0, 0, w, h);
+      if (battle) battle.prepare(w, h); else fxCtx.clearRect(0, 0, w, h);
       var bobX = (Math.sin(S.time * 1.2) * (CFG.bobAmp || 5) * 0.85 - FIRE_DX * S.recoil * 4.5) * scaleRef + (Math.random() - 0.5) * 9 * S.hitShake * scaleRef;
       var bobY = (Math.cos(S.time * 1.5) * (CFG.bobAmp || 5) - FIRE_DY * S.recoil * 4.5) * scaleRef + (Math.random() - 0.5) * 9 * S.hitShake * scaleRef;
       var roll = Math.sin(S.time * 0.9) * 0.013 + S.smoothX * 0.018;
@@ -592,7 +592,11 @@
       // 实体导弹
       for (var mi = missiles.length - 1; mi >= 0; mi--) {
         var m = missiles[mi]; m.life += dt;
-        if (m.life >= m.maxLife || m.x < -80 || m.y > h + 80) {
+        if (battle && battle.arrive(m, dt, true)) {
+          spawnExplosion(m.x, m.y, scaleRef, m.heavy);
+          missiles.splice(mi, 1); continue;
+        }
+        if (battle ? m.life > 6 : m.life >= m.maxLife || m.x < -80 || m.y > h + 80) {
           if (m.x > 10 && m.x < w - 10 && m.y > 10 && m.y < h - 10) spawnExplosion(m.x, m.y, scaleRef, m.heavy);
           missiles.splice(mi, 1); continue;
         }
@@ -601,11 +605,11 @@
           addSmokePuff(m.x, m.y, 0, 0, (m.heavy ? 18 : 11 * m.ms) * scaleRef, 0.9, true, 0.72);
         }
         if (m.ignited) {
-          var ma = Math.atan2(m.vy, m.vx), diff = m.targetAng - ma;
+          var ma = Math.atan2(m.vy, m.vx), diff = (battle ? Math.atan2(battle.goal.y - m.y, battle.goal.x - m.x) : m.targetAng) - ma;
           while (diff > Math.PI) diff -= TAU;
           while (diff < -Math.PI) diff += TAU;
-          ma += diff * Math.min(1, dt * m.turnRate);
-          var msp = Math.min(m.maxSpd, Math.hypot(m.vx, m.vy) + m.accel * dt);
+          ma += diff * Math.min(1, dt * (battle ? 12 : m.turnRate));
+          var msp = battle ? battle.missileSpeed(m, dt) : Math.min(m.maxSpd, Math.hypot(m.vx, m.vy) + m.accel * dt);
           m.vx = Math.cos(ma) * msp; m.vy = Math.sin(ma) * msp; m.ang = ma;
           m.smokeAcc += dt;
           if (m.smokeAcc >= (m.heavy ? 0.012 : 0.018)) {

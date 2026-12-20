@@ -4224,3 +4224,52 @@ div.fc-thumb.is-lost { cursor: default; border-color: rgba(150,86,86,.36); }
   .sgc-letter { max-height: 92vh; padding: 13px; }
   .sgc-letter-body { max-height: 160px; }
 }
+
+/* Shared combat observation stage */
+.bo-modal:has(.bs-space){width:min(1120px,97vw);max-height:96dvh}
+.bo-modal:has(.bs-space) .bo-body{padding:10px 16px 14px}
+.bs-space{position:relative;isolation:isolate;overflow:hidden;height:clamp(314px,46vh,535px);border:1px solid #2f495b;border-radius:9px;background:radial-gradient(ellipse at 18% 52%,#12436288,transparent 51%),radial-gradient(ellipse at 86% 54%,#65283355,transparent 50%),linear-gradient(157deg,#030812 23%,#132939 50%,#060b15 79%)}
+.bs-sky,.bs-shot{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.bs-shot{z-index:2}
+.bs-hull{position:absolute;transform:translate(-50%,-50%);pointer-events:none}
+.bs-ally{transform:translate(-50%,-50%) scaleX(-1)}
+.bs-hull canvas,.bs-hull img{transform:rotate(var(--rotation))}
+.bs-hostile canvas:first-child,.bs-hostile canvas:nth-child(3),.bs-hull .shipfx-fx{visibility:hidden}
+.bs-marker{color:var(--acc);font-size:38px;text-align:center;align-content:center}
+.bs-label{position:absolute;z-index:3;transform:translate(-50%,-50%);color:#c6e8f4;font-size:11px;white-space:nowrap;max-width:29%;overflow:hidden;text-overflow:ellipsis;border:1px solid #344d5c;border-radius:4px;background:#08121bd9;padding:2px 7px;pointer-events:none}
+.bs-locked{color:#ffb5a0;border-color:#dc836a}
+.bs-rosters{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin:9px 0 12px}
+.bs-team{font-size:12px;color:var(--acc);font-weight:bold;display:flex;align-items:center;justify-content:space-between;margin-bottom:5px}
+.bs-team span{font-size:10px;color:var(--dim);font-weight:normal}
+.bs-rosters section:last-child .bs-team{color:#ffa18f}
+.bs-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,145px),1fr));gap:5px}
+.bs-grid .bo-fleetrow,.bs-grid .bo-card{margin:0;border:1px solid #2a404f;background:#0a141e;border-radius:6px;min-width:0;padding:6px 8px}
+.bs-grid .bo-fleetrow.lead{border-color:#44747f}
+.bs-grid .bo-card.target{border-color:#dc836a;box-shadow:none}
+.bs-grid .bo-fleethead,.bs-grid .bo-chead{height:20px;gap:3px;margin-bottom:2px}
+.bs-grid .wh-toggle{padding:1px 5px;font-size:10px;min-height:0;height:20px}
+.bs-grid .wh-toggle:before{display:none}
+.bs-grid .bo-mini{grid-template-columns:13px 1fr 30px;line-height:1.15}
+.bs-grid .bo-ckind,.bs-grid .bo-leadtag{flex-shrink:0;white-space:nowrap}
+.bs-grid .bo-empty{grid-column:1/-1}
+@media(max-width:980px){.bs-rosters{grid-template-columns:minmax(0,1fr);gap:8px}.bs-grid{grid-template-columns:repeat(auto-fit,minmax(29%,1fr))}}
+@media(max-width:620px){
+.bo-modal:has(.bs-space) .bo-body{padding:8px}
+.bo-modal:has(.bs-space) .bo-head{padding:8px 10px}
+.bs-space{height:clamp(280px,38vh,365px)}
+.bs-grid .bo-fleetrow,.bs-grid .bo-card{padding:4px}
+.bs-grid .bo-fleethead{height:auto;flex-wrap:wrap}
+.bs-grid .bo-fleetname{width:100%;order:-1}
+.bs-label{font-size:9px;padding:2px 3px;max-width:30%}
+.bs-grid .bo-mini{grid-template-columns:10px 1fr 27px;gap:2px}
+.bs-team span{max-width:78%;text-align:right}
+}
+
+.bs-label.bs-many{max-width:21%}
+.bs-shot[hidden],.bs-hull[hidden],.bs-label[hidden]{display:none}
+@media(max-width:620px){.bs-grid:has(>:nth-child(4)){grid-template-columns:repeat(2,minmax(0,1fr))}.bs-label.bs-many{font-size:9px;padding:1px 2px}}
+
+.bs-grid .bo-role{font-size:10px;color:var(--dim);line-height:1.35;overflow-wrap:anywhere}
+.bs-grid .bo-chead{height:auto;min-height:18px;flex-wrap:wrap}
+.bs-grid .bo-ckind{white-space:nowrap}
+.bs-grid .bo-cname{white-space:normal;overflow-wrap:anywhere}

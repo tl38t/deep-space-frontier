@@ -3488,7 +3488,7 @@ function harvester(CFG,opt,stageEl,glCanvas,fxCanvas,bgCanvas,gl){
     return {state,render,resize,bindShipTextures,pulse:triggerSiphonSurge, clear(){gasWisps.length=nebulaClouds.length=suctionRings.length=pipePulses.length=0;state.surge=0;}};
 }
 function mount(container,opt){
-  if(fleet[opt.industrialId].command)return UI.CommandFx.mount(container,opt);
+  if(fleet[opt.industrialId].command || fleet[opt.industrialId].archaeology)return UI.CommandFx.mount(container,opt);
   const cfg=fleet[opt.industrialId], work=cfg.gas?'harvest':'mining';
   const stage=document.createElement('div');
   stage.className='shipfx-root';

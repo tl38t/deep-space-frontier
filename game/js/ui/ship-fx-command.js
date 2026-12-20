@@ -2309,7 +2309,7 @@ function flagship(cfg,gl,bgCtx,fxCtx,color,maps,droneImg){
   return render;
 }
 function mount(container,opt){
-  const id=opt.industrialId,cfg=ships[id],flag=id==="orca";
+  const id=opt.industrialId,cfg=UI.IndustrialFx.fleet[id],arch=cfg.archaeology,flag=id==="orca";
   const stage=document.createElement("div");
   stage.className="shipfx-root";
   stage.style.cssText="position:absolute;inset:0;overflow:hidden;cursor:pointer";
@@ -2332,6 +2332,20 @@ function mount(container,opt){
     opt.onFallback?.("静态舰体");
   }
   function sync(){
+    if(arch){
+      const progress=opt.exploreProgress?.()??null;
+      if(live!==(progress!=null))preview=0;
+      live=progress!=null;
+      boost=progress;
+      op=live?(progress>=.8?"stasis":"scan"):["cruise","scan","stasis"][preview];
+      const label={cruise:"巡航",scan:"遗迹扫描",stasis:"静滞收容"}[op];
+      const title=live?label+" · "+Math.floor(progress*100)+"%":(preview?"预览 · ":"")+label;
+      if(last!==title){
+        last=title;
+        opt.onCommandMode?.(title,live?"点击舰体播放破译脉冲":"点击切换扫描、收容和巡航");
+      }
+      return;
+    }
     const a=opt.commandState?.();
     if(live!==!!a)preview=0;
     live=!!a;
@@ -2364,10 +2378,10 @@ function mount(container,opt){
   hull.addEventListener("webglcontextlost",fallback);
   if(!gl)queueMicrotask(fallback);
   else Promise.all(["color","maps","drone"].map(k=>new Promise((resolve,reject)=>{
-    const im=new Image();im.onload=()=>resolve(im);im.onerror=reject;im.src=cfg.base+k+".webp";
+    const im=new Image();im.onload=()=>resolve(im);im.onerror=reject;im.src=arch&&k==="drone"?"assets/ships/fx/arch-probe.webp":cfg.base+k+".webp";
   }))).then(images=>{
     if(dead)return;
-    draw=(flag?flagship:command)(cfg,gl,bg.getContext("2d"),fx.getContext("2d"),...images);
+    draw=(arch?UI.ArchaeologyFx.create:flag?flagship:command)(cfg,gl,bg.getContext("2d"),fx.getContext("2d"),...images);
     if(gl.getError()!==gl.NO_ERROR)return fallback();
     poster.hidden=true;opt.onReady?.();sync();
     if(active)raf=requestAnimationFrame(frame);

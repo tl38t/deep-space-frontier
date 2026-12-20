@@ -118,6 +118,7 @@
           mode: "float",
           working: info.working,
           commandState: info.commandState,
+          exploreProgress: info.exploreProgress,
           onCommandMode(title, hint) {
             if (active !== session) return;
             setTag(title, false);

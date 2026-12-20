@@ -47,9 +47,9 @@
   //     · 功勋 = 本文件顶层的 lp，**唯一用途是付蓝图的钱**（1 代 currency:lp 的等价物）。
   //   二者互不干涉：买蓝图只扣 lp，不会让任何势力掉档。
   const TOP = {
-    credits: { id: "credits", name: "星币", icon: "💠", cat: "top", desc: "军团流通货币，用于制造、招募与势力交易。" },
-    fuel:    { id: "fuel",    name: "燃料", icon: "⛽", cat: "top", desc: "跃迁 / 战斗 / 考古共用的燃料池：唯一来源是「制造车间 → 燃料」用富勒烯制造，不再自动回复；无容量上限，可无限囤积。" },
-    lp:      { id: "lp",      name: "功勋", icon: "🎖", cat: "top", desc: "清剿据点与死亡空间、回收功勋信标获得；唯一用途是向势力购买蓝图。不可直接兑换制造材料。" },
+    credits: { id: "credits", name: "星币", icon: "💠", img: "assets/icons/top-resources/credits.webp", cat: "top", desc: "军团流通货币，用于制造、招募与势力交易。" },
+    fuel:    { id: "fuel",    name: "燃料", icon: "⛽", img: "assets/icons/top-resources/fuel.webp",    cat: "top", desc: "跃迁 / 战斗 / 考古共用的燃料池：唯一来源是「制造车间 → 燃料」用富勒烯制造，不再自动回复；无容量上限，可无限囤积。" },
+    lp:      { id: "lp",      name: "功勋", icon: "🎖", img: "assets/icons/top-resources/lp.webp",      cat: "top", desc: "清剿据点与死亡空间、回收功勋信标获得；唯一用途是向势力购买蓝图。不可直接兑换制造材料。" },
   };
 
   // 矿石（节点产出，受 tier + abundance；显示名复用 EVE-IDLE 解耦名）
@@ -152,7 +152,7 @@
 
   // 解析矩阵（发明合成、考古获得；供蓝图研究循环与改装件强化消耗）
   const BLUEPRINT = {
-    bp: { id: "bp", name: "解析矩阵", icon: "📐", cat: "blueprint", desc: "可由发明合成或考古获得；用于蓝图效率研究循环与改装件强化。" },
+    bp: { id: "bp", name: "解析矩阵", icon: "📐", img: "assets/icons/top-resources/bp.webp", cat: "blueprint", desc: "可由发明合成或考古获得；用于蓝图效率研究循环与改装件强化。" },
   };
 
   // 弹药（2026-10-31 新增，分 3 弹种照搬 1 代）：武器每轮开火各吃自己弹种的弹药。
@@ -288,22 +288,22 @@
   //      与 1 代后期「13 个系列各成一件」的拆分不同 —— 本作资源键必须静态登记进 ALL，
   //      而系列名来自 Equipment 数据（加载顺序晚于本文件），拆 13 件会把显示名硬编码成副本。
   const CHIP = {
-    chip_unknown: { id: "chip_unknown", name: "未知的潜能芯片", icon: "🧩", cat: "special", desc: "据点精英 3% / 首领 20% 掉落。在科研舱「芯片解码」里解出技能模块、催化芯片或词条芯片。" },
-    chip_sk_mining: { id: "chip_sk_mining", name: "潜能芯片 · 采矿", icon: "⛏", cat: "special", desc: "使用后全团「采矿」技能 +5 级，持续 10 分钟（重复使用只刷新时长）。" },
-    chip_sk_gas: { id: "chip_sk_gas", name: "潜能芯片 · 采气", icon: "💨", cat: "special", desc: "使用后全团「采气」技能 +5 级，持续 10 分钟。" },
-    chip_sk_archaeology: { id: "chip_sk_archaeology", name: "潜能芯片 · 考古", icon: "🏺", cat: "special", desc: "使用后全团「考古」技能 +5 级，持续 10 分钟。" },
-    chip_sk_refine: { id: "chip_sk_refine", name: "潜能芯片 · 冶炼", icon: "🔥", cat: "special", desc: "使用后全团「冶炼」技能 +5 级，持续 10 分钟。" },
-    chip_sk_manufacture: { id: "chip_sk_manufacture", name: "潜能芯片 · 制造", icon: "⚙", cat: "special", desc: "使用后全团「制造」技能 +5 级，持续 10 分钟（对应 1 代舰船/装备/增效剂工程三条合并）。" },
-    chip_sk_combatLaser: { id: "chip_sk_combatLaser", name: "潜能芯片 · 激光", icon: "🔆", cat: "special", desc: "使用后全团「激光」技能 +5 级，持续 10 分钟。" },
-    chip_sk_combatTurret: { id: "chip_sk_combatTurret", name: "潜能芯片 · 炮台", icon: "🔫", cat: "special", desc: "使用后全团「炮台」技能 +5 级，持续 10 分钟。" },
-    chip_sk_missile: { id: "chip_sk_missile", name: "潜能芯片 · 导弹", icon: "🚀", cat: "special", desc: "使用后全团「导弹」技能 +5 级，持续 10 分钟。" },
-    chip_sk_defense: { id: "chip_sk_defense", name: "潜能芯片 · 防御", icon: "🛡", cat: "special", desc: "使用后全团「防御」技能 +5 级，持续 10 分钟（对应 1 代防御/护盾/装甲/舰体四条合并）。" },
-    chip_sk_piloting: { id: "chip_sk_piloting", name: "潜能芯片 · 驾驶", icon: "🧭", cat: "special", desc: "使用后全团「驾驶」技能 +5 级，持续 10 分钟。" },
-    chip_sk_capacitor: { id: "chip_sk_capacitor", name: "潜能芯片 · 电容管理", icon: "🔋", cat: "special", desc: "使用后全团「电容管理」技能 +5 级，持续 10 分钟。" },
-    chip_buff_planet: { id: "chip_buff_planet", name: "潜能芯片 · 行星工业", icon: "🪐", cat: "special", desc: "本作行星工业不是技能（采集装置产出不吃成员技能），故改为：使用后行星采集装置产出 ×1.10，持续 10 分钟。" },
-    chip_buff_targeting: { id: "chip_buff_targeting", name: "潜能芯片 · 索敌", icon: "🎯", cat: "special", desc: "本作无索敌技能，故改为：使用后全武器命中 +10 点，持续 10 分钟。" },
-    chip_cat: { id: "chip_cat", name: "强化催化芯片", icon: "⚗", cat: "special", desc: "改装件强化时勾选使用：本次成功率 +10%（上限 90%）；**成功才消耗**，失败不扣。" },
-    chip_affix: { id: "chip_affix", name: "高级词条芯片", icon: "💎", cat: "special", desc: "改装件强化时勾选使用：本次词条必为芯片对应的系列、品质必为「卓越」；成功才消耗。" },
+    chip_unknown: { id: "chip_unknown", name: "未知的潜能芯片", icon: "🧩", img: "assets/icons/chips/chip_unknown.webp", cat: "special", desc: "据点精英 3% / 首领 20% 掉落。在科研舱「芯片解码」里解出技能模块、催化芯片或词条芯片。" },
+    chip_sk_mining: { id: "chip_sk_mining", name: "潜能芯片 · 采矿", icon: "⛏", img: "assets/icons/chips/chip_sk_mining.webp", cat: "special", desc: "使用后全团「采矿」技能 +5 级，持续 10 分钟（重复使用只刷新时长）。" },
+    chip_sk_gas: { id: "chip_sk_gas", name: "潜能芯片 · 采气", icon: "💨", img: "assets/icons/chips/chip_sk_gas.webp", cat: "special", desc: "使用后全团「采气」技能 +5 级，持续 10 分钟。" },
+    chip_sk_archaeology: { id: "chip_sk_archaeology", name: "潜能芯片 · 考古", icon: "🏺", img: "assets/icons/chips/chip_sk_archaeology.webp", cat: "special", desc: "使用后全团「考古」技能 +5 级，持续 10 分钟。" },
+    chip_sk_refine: { id: "chip_sk_refine", name: "潜能芯片 · 冶炼", icon: "🔥", img: "assets/icons/chips/chip_sk_refine.webp", cat: "special", desc: "使用后全团「冶炼」技能 +5 级，持续 10 分钟。" },
+    chip_sk_manufacture: { id: "chip_sk_manufacture", name: "潜能芯片 · 制造", icon: "⚙", img: "assets/icons/chips/chip_sk_manufacture.webp", cat: "special", desc: "使用后全团「制造」技能 +5 级，持续 10 分钟（对应 1 代舰船/装备/增效剂工程三条合并）。" },
+    chip_sk_combatLaser: { id: "chip_sk_combatLaser", name: "潜能芯片 · 激光", icon: "🔆", img: "assets/icons/chips/chip_sk_combatLaser.webp", cat: "special", desc: "使用后全团「激光」技能 +5 级，持续 10 分钟。" },
+    chip_sk_combatTurret: { id: "chip_sk_combatTurret", name: "潜能芯片 · 炮台", icon: "🔫", img: "assets/icons/chips/chip_sk_combatTurret.webp", cat: "special", desc: "使用后全团「炮台」技能 +5 级，持续 10 分钟。" },
+    chip_sk_missile: { id: "chip_sk_missile", name: "潜能芯片 · 导弹", icon: "🚀", img: "assets/icons/chips/chip_sk_missile.webp", cat: "special", desc: "使用后全团「导弹」技能 +5 级，持续 10 分钟。" },
+    chip_sk_defense: { id: "chip_sk_defense", name: "潜能芯片 · 防御", icon: "🛡", img: "assets/icons/chips/chip_sk_defense.webp", cat: "special", desc: "使用后全团「防御」技能 +5 级，持续 10 分钟（对应 1 代防御/护盾/装甲/舰体四条合并）。" },
+    chip_sk_piloting: { id: "chip_sk_piloting", name: "潜能芯片 · 驾驶", icon: "🧭", img: "assets/icons/chips/chip_sk_piloting.webp", cat: "special", desc: "使用后全团「驾驶」技能 +5 级，持续 10 分钟。" },
+    chip_sk_capacitor: { id: "chip_sk_capacitor", name: "潜能芯片 · 电容管理", icon: "🔋", img: "assets/icons/chips/chip_sk_capacitor.webp", cat: "special", desc: "使用后全团「电容管理」技能 +5 级，持续 10 分钟。" },
+    chip_buff_planet: { id: "chip_buff_planet", name: "潜能芯片 · 行星工业", icon: "🪐", img: "assets/icons/chips/chip_buff_planet.webp", cat: "special", desc: "本作行星工业不是技能（采集装置产出不吃成员技能），故改为：使用后行星采集装置产出 ×1.10，持续 10 分钟。" },
+    chip_buff_targeting: { id: "chip_buff_targeting", name: "潜能芯片 · 索敌", icon: "🎯", img: "assets/icons/chips/chip_buff_targeting.webp", cat: "special", desc: "本作无索敌技能，故改为：使用后全武器命中 +10 点，持续 10 分钟。" },
+    chip_cat: { id: "chip_cat", name: "强化催化芯片", icon: "⚗", img: "assets/icons/chips/chip_cat.webp", cat: "special", desc: "改装件强化时勾选使用：本次成功率 +10%（上限 90%）；**成功才消耗**，失败不扣。" },
+    chip_affix: { id: "chip_affix", name: "高级词条芯片", icon: "💎", img: "assets/icons/chips/chip_affix.webp", cat: "special", desc: "改装件强化时勾选使用：本次词条必为芯片对应的系列、品质必为「卓越」；成功才消耗。" },
   };
 
   // ================================================================
@@ -327,8 +327,12 @@
     for (const fid in FACTION) for (const t in TIER) {
       const ck = "ds_core_" + fid + "_" + t;
       const pk = "ds_proto_" + fid + "_" + t;
-      DS_MAT[ck] = { id: ck, name: FACTION[fid] + TIER[t].core, icon: "🔷", cat: "special", desc: "死亡空间掉落的校准核心，改进型装备的必需材料。" };
-      DS_MAT[pk] = { id: pk, name: FACTION[fid] + TIER[t].proto, icon: "📜", cat: "special", desc: "死亡空间掉落的改良协议，改进型装备的必需材料。" };
+      const core = { id: ck, name: FACTION[fid] + TIER[t].core, icon: "🔷", cat: "special", desc: "死亡空间掉落的校准核心，改进型装备的必需材料。" };
+      const proto = { id: pk, name: FACTION[fid] + TIER[t].proto, icon: "📜", cat: "special", desc: "死亡空间掉落的改良协议，改进型装备的必需材料。" };
+      core.img = "assets/icons/deathspace-materials/" + ck + ".webp";
+      proto.img = "assets/icons/deathspace-materials/" + pk + ".webp";
+      DS_MAT[ck] = core;
+      DS_MAT[pk] = proto;
     }
   })();
   function dsMatKey(faction, tier, kind) {

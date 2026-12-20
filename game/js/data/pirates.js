@@ -98,12 +98,12 @@
       },
       elite: {
         1: { id: "priest",            name: "赤誓教团祭司",         level: 10, kind: "elite",  hp: { shield: 220,  armor: 550,   structure: 110   }, hit: 140, dodge: 35, baseDamage: 66,   iskDrop: 1500 },
-        2: { id: "blood_destroyer",   name: "赤誓教团鲜血驱逐舰",   level: 25, kind: "elite",  hp: { shield: 500,  armor: 1200,  structure: 300   }, hit: 160, dodge: 55, baseDamage: 123,  iskDrop: 1500 },
+        2: { id: "blood_destroyer",   name: "苦修弹鼓艇",           modelId: "hybrid_t25", level: 25, kind: "elite",  hp: { shield: 500,  armor: 1200,  structure: 300   }, hit: 160, dodge: 55, baseDamage: 123,  iskDrop: 1500 },
         3: { id: "sacrament_cruiser", name: "赤誓教团圣礼巡洋舰",   level: 45, kind: "elite",  hp: { shield: 1580, armor: 4037,  structure: 878   }, hit: 190, dodge: 65, baseDamage: 420,  iskDrop: 3000 },
-        4: { id: "apostle_battleship", name: "赤誓教团使徒战列舰",  level: 65, kind: "elite",  hp: { shield: 4740, armor: 12111, structure: 2634  }, hit: 220, dodge: 55, baseDamage: 1260, iskDrop: 6000 },
+        4: { id: "apostle_battleship", name: "审判铸造舰",           modelId: "hybrid_t45", level: 65, kind: "elite",  hp: { shield: 4740, armor: 12111, structure: 2634  }, hit: 220, dodge: 55, baseDamage: 1260, iskDrop: 6000 },
         5: { id: "covenant_commander", name: "赤誓教团圣约指挥舰",  level: 82, kind: "elite",  hp: { shield: 14625, armor: 36563, structure: 9141 }, hit: 330, dodge: 63, baseDamage: 1620, auraDamage: 1.3, iskDrop: 12000 },
         // band6 = 1 代 lv92 深渊指挥舰；band7 = 1 代 10/10 先驱编队的 elite（跨势力共用）
-        6: { id: "abyssal_blood_commander", name: "赤誓教团深渊指挥舰", level: 92, kind: "elite", hp: { shield: 26325, armor: 65813, structure: 16453 }, hit: 390, dodge: 70, baseDamage: 2610, auraDamage: 1.3, iskDrop: 20000 },
+        6: { id: "abyssal_blood_commander", name: "启示录军火圣环", modelId: "hybrid_t65", level: 92, kind: "elite", hp: { shield: 26325, armor: 65813, structure: 16453 }, hit: 390, dodge: 70, baseDamage: 2610, auraDamage: 1.3, iskDrop: 20000 },
         7: { id: "abyssal_commander", name: "苍穹劫团深渊指挥舰", level: 92, kind: "elite", hp: { shield: 67500, armor: 27000, structure: 16875 }, hit: 380, dodge: 75, baseDamage: 2900, auraDamage: 1.3, iskDrop: 20000 },
       },
       boss: {
@@ -132,12 +132,12 @@
       },
       elite: {
         1: { id: "sentinel",                name: "静默集群哨兵",       level: 10, kind: "elite",  hp: { shield: 220,   armor: 110,   structure: 550   }, hit: 120, dodge: 45, baseDamage: 63,   iskDrop: 1500 },
-        2: { id: "sentinel_destroyer",      name: "静默集群哨戒驱逐舰", level: 25, kind: "elite",  hp: { shield: 500,   armor: 300,   structure: 1200  }, hit: 140, dodge: 65, baseDamage: 111,  iskDrop: 1500 },
+        2: { id: "sentinel_destroyer",      name: "T2.5 碎叉蛛影级",   modelId: "structure_hybrid_t25", level: 25, kind: "elite", hp: { shield: 500, armor: 300, structure: 1200 }, hit: 140, dodge: 65, baseDamage: 111, iskDrop: 1500 },
         3: { id: "dominion_cruiser",        name: "静默集群统御巡洋舰", level: 45, kind: "elite",  hp: { shield: 1620,  armor: 900,   structure: 4140  }, hit: 170, dodge: 75, baseDamage: 375,  iskDrop: 3000 },
-        4: { id: "domination_battleship",   name: "静默集群支配战列舰", level: 65, kind: "elite",  hp: { shield: 4860,  armor: 2700,  structure: 12420 }, hit: 200, dodge: 65, baseDamage: 1125, iskDrop: 6000 },
+        4: { id: "domination_battleship",   name: "T4.5 冥环攻城级",   modelId: "structure_hybrid_t45", level: 65, kind: "elite", hp: { shield: 4860, armor: 2700, structure: 12420 }, hit: 200, dodge: 65, baseDamage: 1125, iskDrop: 6000 },
         5: { id: "nexus_commander",         name: "静默集群枢纽指挥舰", level: 82, kind: "elite",  hp: { shield: 15000, armor: 9375,  structure: 37500 }, hit: 310, dodge: 73, baseDamage: 1440, auraDamage: 1.3, iskDrop: 12000 },
         // band6 = 1 代 lv92 深渊指挥舰；band7 = 1 代 10/10 先驱编队的 elite（跨势力共用）
-        6: { id: "abyssal_nexus_commander", name: "静默集群深渊指挥舰", level: 92, kind: "elite", hp: { shield: 27000, armor: 16875, structure: 67500 }, hit: 370, dodge: 80, baseDamage: 2320, auraDamage: 1.3, iskDrop: 20000 },
+        6: { id: "abyssal_nexus_commander", name: "T6.5 永寂裂星级", modelId: "structure_hybrid_t65", level: 92, kind: "elite", hp: { shield: 27000, armor: 16875, structure: 67500 }, hit: 370, dodge: 80, baseDamage: 2320, auraDamage: 1.3, iskDrop: 20000 },
         7: { id: "abyssal_commander", name: "苍穹劫团深渊指挥舰", level: 92, kind: "elite", hp: { shield: 67500, armor: 27000, structure: 16875 }, hit: 380, dodge: 75, baseDamage: 2900, auraDamage: 1.3, iskDrop: 20000 },
       },
       boss: {
@@ -401,6 +401,7 @@
         const k = SPECIAL_FIELDS[fi];
         if (tpl[k] !== undefined) ship[k] = tpl[k];
       }
+      if (tpl.modelId) ship.modelId = tpl.modelId;
       return ship;
     }).filter(Boolean);   // 数据缺失时剔除，避免后面解引用 null
 
@@ -483,6 +484,7 @@
         const k = SPECIAL_FIELDS[fi];
         if (tpl[k] !== undefined) ship[k] = tpl[k];
       }
+      if (tpl.modelId) ship.modelId = tpl.modelId;
       return ship;
     }
 

@@ -4160,7 +4160,7 @@
         const dead = remain <= 0;
         if (dead) cleared++;
         return {
-          id: s.id, name: s.name, kind: s.kind, kindCn: s.kindCn,
+          id: s.id, type: s.type, modelId: s.modelId, name: s.name, kind: s.kind, kindCn: s.kindCn,
           maxHp: s.maxHp, total: s.total, hp: hp, remaining: remain, cleared: dead,
         };
       });
@@ -4183,7 +4183,7 @@
       const remain = s.total - take;
       if (targetIdx < 0 && remain > 0) targetIdx = i;
       return {
-        id: s.id, name: s.name, kind: s.kind, kindCn: s.kindCn,
+        id: s.id, type: s.type, modelId: s.modelId, name: s.name, kind: s.kind, kindCn: s.kindCn,
         maxHp: s.maxHp, total: s.total,
         hp: drainHp(s.maxHp, remain),
         cleared: remain <= 0,

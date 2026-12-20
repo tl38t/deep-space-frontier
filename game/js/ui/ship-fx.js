@@ -249,7 +249,7 @@
     return sh;
   }
 
-  function mount(container, options) {
+  function mount(container, options, battle) {
     if (options && options.industrialId) return root.UI.IndustrialFx.mount(container, options);
     if (!container || !container.appendChild) throw new Error("ShipFx.mount 需要一个容器元素");
     if (!options || !options.color || !options.maps) throw new Error("ShipFx.mount 需要 color 与 maps 贴图地址");
@@ -302,7 +302,7 @@
     host.appendChild(fxCanvas);
     container.appendChild(host);
 
-    var fxCtx = fxCanvas.getContext("2d");
+    var fxCtx = battle ? battle.ctx : fxCanvas.getContext("2d");
 
     // ---- 状态 ----
     var S = {
@@ -816,8 +816,9 @@
 
       if (p > 0.02) {
         var beamLen = scaleRef * (isCore ? cfg.beamLen.core : cfg.beamLen.normal);
-        var endX = origin.x + cfg.fireDir.x * beamLen;
-        var endY = origin.y + cfg.fireDir.y * beamLen;
+        var endX = battle ? battle.goal.x : origin.x + cfg.fireDir.x * beamLen;
+        var endY = battle ? battle.goal.y : origin.y + cfg.fireDir.y * beamLen;
+        if (battle) battle.contact();
         var coreW = (isCore ? cfg.coreW.core : cfg.coreW.normal) * scaleRef * ((cfg.beamWide ? 0.72 : 0.68) + 0.52 * p);
 
         ctx.lineCap = "round";
@@ -1069,7 +1070,7 @@
       var w = fxCanvas.width;
       var h = fxCanvas.height;
       var scaleRef = w / 960;
-      fxCtx.clearRect(0, 0, w, h);
+      if (battle) battle.prepare(w, h); else fxCtx.clearRect(0, 0, w, h);
       var combat = kin.combat;
 
       // 1. 推进器辉光 + 离子火星
@@ -1601,7 +1602,13 @@
   // 5=战巡(t5) 6=超级旗舰(t6)。每做一艘新船：素材放进 assets/ships/fx/<目录>/，
   // 在 ASSET_GEOMETRY 登记该套几何，再把目录写进 SHIP_ASSET_BASES（单舰）或系表（整级）。
   var SHIP_ASSET_BASES = {
-    rookie_corvette: "assets/ships/fx/t1-frigate/"
+    rookie_corvette: "assets/ships/fx/t1-frigate/",
+    hybrid_t25: { base:"assets/ships/fx/ma-hybrid-t2-5/", fallback:"color.webp", poster:"color.webp" },
+    hybrid_t45: { base:"assets/ships/fx/ma-hybrid-t4-5/", fallback:"color.webp", poster:"color.webp" },
+    hybrid_t65: { base:"assets/ships/fx/ma-hybrid-t6-5/", fallback:"color.webp", poster:"color.webp" },
+    structure_hybrid_t25: { base:"assets/ships/fx/ca-hybrid-t2-5/", fallback:"color.webp", poster:"color.webp" },
+    structure_hybrid_t45: { base:"assets/ships/fx/ca-hybrid-t4-5/", fallback:"color.webp", poster:"color.webp" },
+    structure_hybrid_t65: { base:"assets/ships/fx/ca-hybrid-t6-5/", fallback:"color.webp", poster:"color.webp" }
   };
   // 系 + 舰级 → 素材目录。当前只配护盾激光系，其它系保持空（用户要求「暂时留空」）。
   var SHIP_LINE_ASSETS = {
@@ -1642,6 +1649,36 @@
     "assets/ships/fx/ma-t5-battlecruiser/": {"drums":[{"x":0.52,"y":0.61,"ru":0.024,"rv":0.042,"tubes":12,"name":"upper","defaultSide":-1},{"x":0.502,"y":0.728,"ru":0.024,"rv":0.042,"tubes":12,"name":"lower","defaultSide":1},{"x":0.312,"y":0.515,"ru":0.017,"rv":0.03,"tubes":8,"name":"starboard","defaultSide":-1}],"vls":[],"ciws":[{"x":0.398,"y":0.515,"burstCount":5,"aimOffset":-0.22},{"x":0.435,"y":0.472,"burstCount":5,"aimOffset":0.16}],"thrusters":[{"x":0.635,"y":0.285,"size":1.05},{"x":0.772,"y":0.402,"size":1.4},{"x":0.775,"y":0.448,"size":1.35}],"eraZones":[{"x":0.312,"y":0.64,"nx":-0.86,"ny":0.5},{"x":0.342,"y":0.725,"nx":-0.66,"ny":0.75},{"x":0.405,"y":0.675,"nx":-0.5,"ny":0.86},{"x":0.478,"y":0.42,"nx":-0.55,"ny":-0.83},{"x":0.708,"y":0.44,"nx":0.42,"ny":-0.9}],"thermalSeams":[[[0.295,0.618],[0.348,0.562],[0.425,0.5]],[[0.475,0.385],[0.535,0.365],[0.585,0.328]],[[0.672,0.435],[0.715,0.41],[0.748,0.438]]],"flares":[{"x":0.615,"y":0.31,"dx":0.45,"dy":-0.89},{"x":0.68,"y":0.61,"dx":0.72,"dy":0.69}],"missileInterval":0.16,"heavyInterval":2.4,"incomingInterval":1.7,"bobAmp":3.6,"missileScale":1.0},
     "assets/ships/fx/ma-t6-flagship/": {"drums":[{"x":0.538,"y":0.606,"ru":0.022,"rv":0.038,"tubes":12,"name":"upper","defaultSide":-1},{"x":0.539,"y":0.72,"ru":0.021,"rv":0.037,"tubes":12,"name":"lower","defaultSide":1},{"x":0.352,"y":0.466,"ru":0.015,"rv":0.026,"tubes":8,"name":"starboard","defaultSide":-1}],"vls":[],"ciws":[{"x":0.41,"y":0.468,"burstCount":5,"aimOffset":-0.22},{"x":0.448,"y":0.578,"burstCount":4,"aimOffset":0.2},{"x":0.312,"y":0.512,"burstCount":5,"aimOffset":-0.08}],"thrusters":[{"x":0.618,"y":0.292,"size":0.95},{"x":0.752,"y":0.398,"size":1.35},{"x":0.761,"y":0.436,"size":1.5},{"x":0.752,"y":0.478,"size":1.18}],"eraZones":[{"x":0.332,"y":0.612,"nx":-0.86,"ny":0.5},{"x":0.316,"y":0.69,"nx":-0.78,"ny":0.62},{"x":0.376,"y":0.724,"nx":-0.46,"ny":0.88},{"x":0.422,"y":0.648,"nx":-0.52,"ny":0.85},{"x":0.365,"y":0.532,"nx":-0.88,"ny":0.46},{"x":0.475,"y":0.395,"nx":-0.56,"ny":-0.82}],"thermalSeams":[[[0.305,0.628],[0.34,0.578],[0.398,0.522]],[[0.322,0.735],[0.352,0.675],[0.415,0.635]],[[0.46,0.392],[0.515,0.382],[0.562,0.348]],[[0.648,0.438],[0.682,0.412],[0.715,0.442]]],"flares":[{"x":0.605,"y":0.315,"dx":0.45,"dy":-0.89},{"x":0.668,"y":0.628,"dx":0.72,"dy":0.69}],"missileInterval":0.16,"heavyInterval":2.2,"incomingInterval":1.65,"bobAmp":4.2,"missileScale":1.0,"escortSrc":{"t2":"assets/ships/fx/ma-t6-flagship/esc-t2.webp?v=1","t3":"assets/ships/fx/ma-t6-flagship/esc-t3.webp?v=1"},"escorts":[{"u":0.175,"v":0.255,"size":108,"phase":0.0,"type":"t2","drumOffX":0.04,"drumOffY":0.24},{"u":0.815,"v":0.81,"size":146,"phase":2.0,"type":"t3","drumOffX":0.02,"drumOffY":0.24},{"u":0.32,"v":0.13,"size":92,"phase":4.1,"type":"t2","drumOffX":0.04,"drumOffY":0.24}]}
   };
+  // 赤誓教团 × 深空前线混血舰：挂点按独立样机 1024×576 船体图归一化。
+  Object.assign(MISSILE_CFG, {
+    "assets/ships/fx/ma-hybrid-t2-5/": {
+      drums:[{x:0.471,y:0.715,ru:0.035,rv:0.062,tubes:12,name:"double-drum",defaultSide:1}],
+      vls:[{x:0.405,y:0.486},{x:0.441,y:0.448},{x:0.480,y:0.410},{x:0.334,y:0.599}],
+      ciws:[{x:0.376,y:0.517,burstCount:4,aimOffset:-0.08}],
+      thrusters:[{x:0.842,y:0.142,size:1.08},{x:0.908,y:0.222,size:1.2}],
+      eraZones:[{x:0.337,y:0.608,nx:-0.75,ny:0.66},{x:0.410,y:0.495,nx:-0.7,ny:0.72},{x:0.547,y:0.443,nx:-0.55,ny:-0.83},{x:0.635,y:0.382,nx:0.45,ny:-0.89},{x:0.471,y:0.694,nx:-0.55,ny:0.83}],
+      thermalSeams:[[[0.337,0.608],[0.410,0.520],[0.547,0.443]],[[0.390,0.750],[0.500,0.650],[0.630,0.550]]],
+      flares:[{x:0.842,y:0.142,dx:0.48,dy:-0.87}],missileInterval:0.22,heavyInterval:4.4,incomingInterval:2.2,bobAmp:4.4,missileScale:0.9
+    },
+    "assets/ships/fx/ma-hybrid-t4-5/": {
+      drums:[{x:0.454,y:0.721,ru:0.035,rv:0.062,tubes:12,name:"port-array",defaultSide:1},{x:0.259,y:0.512,ru:0.029,rv:0.050,tubes:12,name:"dorsal",defaultSide:-1}],
+      vls:[{x:0.324,y:0.573},{x:0.357,y:0.542},{x:0.391,y:0.510},{x:0.301,y:0.528},{x:0.334,y:0.497},{x:0.367,y:0.465}],
+      ciws:[{x:0.474,y:0.365,burstCount:5,aimOffset:-0.16},{x:0.503,y:0.425,burstCount:5,aimOffset:0.12}],
+      thrusters:[{x:0.848,y:0.149,size:1.12},{x:0.923,y:0.252,size:1.3}],
+      eraZones:[{x:0.322,y:0.564,nx:-0.82,ny:0.57},{x:0.444,y:0.460,nx:-0.6,ny:-0.8},{x:0.591,y:0.408,nx:-0.55,ny:-0.83},{x:0.518,y:0.660,nx:-0.45,ny:0.89},{x:0.273,y:0.677,nx:-0.68,ny:0.73}],
+      thermalSeams:[[[0.256,0.650],[0.338,0.570],[0.420,0.480]],[[0.490,0.390],[0.550,0.420],[0.650,0.460]],[[0.685,0.500],[0.745,0.470],[0.790,0.500]]],
+      flares:[{x:0.848,y:0.149,dx:0.45,dy:-0.89},{x:0.712,y:0.570,dx:0.72,dy:0.69}],missileInterval:0.17,heavyInterval:2.8,incomingInterval:1.8,bobAmp:3.8,missileScale:1.0
+    },
+    "assets/ships/fx/ma-hybrid-t6-5/": {
+      drums:[{x:0.464,y:0.729,ru:0.031,rv:0.054,tubes:12,name:"lower-port",defaultSide:1},{x:0.459,y:0.830,ru:0.030,rv:0.052,tubes:12,name:"lower-aft",defaultSide:1},{x:0.705,y:0.656,ru:0.031,rv:0.054,tubes:12,name:"lower-starboard",defaultSide:-1},{x:0.703,y:0.738,ru:0.030,rv:0.052,tubes:12,name:"upper-starboard",defaultSide:-1},{x:0.415,y:0.292,ru:0.024,rv:0.042,tubes:12,name:"upper-dorsal",defaultSide:-1},{x:0.269,y:0.500,ru:0.024,rv:0.042,tubes:12,name:"spine",defaultSide:1}],
+      vls:[{x:0.435,y:0.403},{x:0.506,y:0.455},{x:0.474,y:0.547},{x:0.555,y:0.500},{x:0.633,y:0.552},{x:0.391,y:0.495}],
+      ciws:[{x:0.347,y:0.639,burstCount:5,aimOffset:-0.2},{x:0.402,y:0.576,burstCount:5,aimOffset:0.08},{x:0.435,y:0.594,burstCount:5,aimOffset:0.16},{x:0.486,y:0.385,burstCount:5,aimOffset:-0.16},{x:0.840,y:0.417,burstCount:5,aimOffset:0.2}],
+      thrusters:[{x:0.752,y:0.125,size:1.12},{x:0.806,y:0.149,size:1.25},{x:0.871,y:0.222,size:1.4},{x:0.926,y:0.321,size:1.5}],
+      eraZones:[{x:0.332,y:0.642,nx:-0.84,ny:0.54},{x:0.483,y:0.486,nx:-0.62,ny:-0.78},{x:0.625,y:0.382,nx:-0.5,ny:-0.86},{x:0.547,y:0.677,nx:-0.45,ny:0.89},{x:0.742,y:0.538,nx:0.72,ny:0.69}],
+      thermalSeams:[[[0.300,0.635],[0.360,0.565],[0.430,0.500]],[[0.315,0.760],[0.390,0.660],[0.470,0.580]],[[0.450,0.400],[0.505,0.455],[0.550,0.540]],[[0.633,0.420],[0.666,0.465],[0.700,0.500]]],
+      flares:[{x:0.752,y:0.125,dx:0.45,dy:-0.89},{x:0.700,y:0.630,dx:0.72,dy:0.69}],missileInterval:0.13,heavyInterval:1.9,incomingInterval:1.5,bobAmp:3.2,missileScale:1.12
+    }
+  });
   // 结构火炮系逐舰级渲染参数（来自 t1_3d(2)~t6_3d(3) 样机的 CFG 行）。
   // 只有 style==="cannon" 的船读取；T5/T6 多工程无人机与僚机编队。
   var CANNON_CFG = {
@@ -1652,6 +1689,44 @@
     "assets/ships/fx/ca-t5-battlecruiser/": {"tier":"T5","mode":"tri_stagger","fireInterval":2.05,"chargeDur":0.72,"recoilKick":14.5,"recoilDecay":2.2,"muzzles":[{"x":0.268,"y":0.662},{"x":0.292,"y":0.676},{"x":0.292,"y":0.718}],"coils":[{"x":0.525,"y":0.46,"r":20},{"x":0.468,"y":0.505,"r":22},{"x":0.415,"y":0.55,"r":24},{"x":0.36,"y":0.595,"r":22}],"steamVents":[{"x":0.34,"y":0.515,"dir":-1},{"x":0.44,"y":0.435,"dir":-1},{"x":0.455,"y":0.635,"dir":1},{"x":0.545,"y":0.575,"dir":1}],"ejectPort":{"x":0.495,"y":0.465},"secTurrets":[{"x":0.482,"y":0.32,"cd":0.25},{"x":0.578,"y":0.285,"cd":0.65},{"x":0.688,"y":0.475,"cd":0.45},{"x":0.728,"y":0.435,"cd":0.85}],"thrusters":[{"x":0.725,"y":0.195,"size":1.05},{"x":0.798,"y":0.255,"size":1.32},{"x":0.818,"y":0.338,"size":1.38},{"x":0.805,"y":0.402,"size":1.12}],"hullZones":[{"x":0.265,"y":0.585,"nx":-0.85,"ny":0.52},{"x":0.385,"y":0.725,"nx":-0.55,"ny":0.83},{"x":0.435,"y":0.465,"nx":-0.68,"ny":-0.73},{"x":0.575,"y":0.545,"nx":-0.4,"ny":0.91},{"x":0.635,"y":0.33,"nx":-0.5,"ny":-0.86}],"droneHome":[{"u":0.46,"v":0.38,"ru":0.08,"rv":0.05,"sp":0.55,"ph":0.0},{"u":0.52,"v":0.6,"ru":0.09,"rv":0.05,"sp":0.48,"ph":3.1}],"escorts":[]},
     "assets/ships/fx/ca-t6-titan/": {"tier":"T6","mode":"planet_cracker","fireInterval":2.35,"chargeDur":0.95,"recoilKick":22.0,"recoilDecay":1.65,"muzzles":[{"x":0.296,"y":0.662}],"coils":[{"x":0.498,"y":0.488,"r":24},{"x":0.44,"y":0.538,"r":28},{"x":0.415,"y":0.562,"r":32},{"x":0.365,"y":0.605,"r":28},{"x":0.315,"y":0.648,"r":26}],"steamVents":[{"x":0.315,"y":0.53,"dir":-1},{"x":0.415,"y":0.455,"dir":-1},{"x":0.495,"y":0.405,"dir":-1},{"x":0.425,"y":0.668,"dir":1},{"x":0.525,"y":0.605,"dir":1},{"x":0.595,"y":0.545,"dir":1}],"ejectPort":{"x":0.505,"y":0.468},"secTurrets":[{"x":0.445,"y":0.345,"cd":0.2},{"x":0.505,"y":0.315,"cd":0.55},{"x":0.565,"y":0.295,"cd":0.9},{"x":0.668,"y":0.515,"cd":0.35},{"x":0.715,"y":0.48,"cd":0.7},{"x":0.755,"y":0.445,"cd":1.05}],"thrusters":[{"x":0.742,"y":0.188,"size":1.15},{"x":0.818,"y":0.258,"size":1.48},{"x":0.838,"y":0.34,"size":1.58},{"x":0.822,"y":0.405,"size":1.25}],"hullZones":[{"x":0.242,"y":0.625,"nx":-0.88,"ny":0.48},{"x":0.352,"y":0.755,"nx":-0.55,"ny":0.83},{"x":0.42,"y":0.44,"nx":-0.68,"ny":-0.73},{"x":0.575,"y":0.585,"nx":-0.4,"ny":0.91},{"x":0.625,"y":0.31,"nx":-0.5,"ny":-0.86}],"droneHome":[{"u":0.52,"v":0.31,"ru":0.08,"rv":0.04,"sp":0.52,"ph":0.0},{"u":0.39,"v":0.52,"ru":0.07,"rv":0.05,"sp":0.62,"ph":2.1},{"u":0.57,"v":0.6,"ru":0.09,"rv":0.05,"sp":0.46,"ph":4.2}],"escorts":[{"u":0.155,"v":0.225,"size":106,"phase":0.0,"type":"t2"},{"u":0.83,"v":0.82,"size":144,"phase":2.1,"type":"t3"},{"u":0.295,"v":0.115,"size":90,"phase":4.2,"type":"t2"}],"escortSrc":{"t2":"assets/ships/fx/ca-t6-titan/esc-t2.webp?v=1","t3":"assets/ships/fx/ca-t6-titan/esc-t3.webp?v=1"}}
   };
+  // 静默集群结构火炮混血舰：由独立 HTML 样机贴图置入 16:9 舰战画布，挂点按补边后的 UV 登记。
+  Object.assign(CANNON_CFG, {
+    "assets/ships/fx/ca-hybrid-t2-5/": {
+      tier:"T2.5", mode:"twin_stagger", fireInterval:1.55, chargeDur:0.46, recoilKick:9.5, recoilDecay:2.8,
+      blastSize:58, shellLen:34, shellWid:5.8, shellSpd:1440, smokeCount:6, steamStrength:0.58, casingLen:11, casingWid:4,
+      muzzles:[{x:0.227,y:0.735},{x:0.246,y:0.735}],
+      coils:[{x:0.512,y:0.365,r:17},{x:0.476,y:0.405,r:15}],
+      steamVents:[{x:0.218,y:0.69,dir:-1},{x:0.252,y:0.78,dir:1}],
+      ejectPort:{x:0.259,y:0.705},
+      secTurrets:[{x:0.142,y:0.705,cd:0.35},{x:0.260,y:0.865,cd:0.8}],
+      thrusters:[{x:0.677,y:0.125,size:1.02},{x:0.787,y:0.215,size:1.14}],
+      hullZones:[{x:0.30,y:0.58,nx:-0.82,ny:-0.57},{x:0.47,y:0.68,nx:-0.55,ny:0.83},{x:0.59,y:0.38,nx:-0.6,ny:-0.8}]
+    },
+    "assets/ships/fx/ca-hybrid-t4-5/": {
+      tier:"T4.5", mode:"tri_stagger", fireInterval:1.98, chargeDur:0.68, recoilKick:15.5, recoilDecay:2.1,
+      blastSize:76, shellLen:45, shellWid:7.6, shellSpd:1410, smokeCount:8, steamStrength:0.82, casingLen:14, casingWid:4.8,
+      muzzles:[{x:0.184,y:0.745},{x:0.192,y:0.745},{x:0.200,y:0.745}],
+      coils:[{x:0.399,y:0.605,r:24},{x:0.435,y:0.57,r:21},{x:0.466,y:0.53,r:19}],
+      steamVents:[{x:0.19,y:0.70,dir:-1},{x:0.23,y:0.76,dir:1},{x:0.36,y:0.62,dir:-1},{x:0.45,y:0.52,dir:1}],
+      ejectPort:{x:0.225,y:0.70},
+      secTurrets:[{x:0.264,y:0.255,cd:0.25},{x:0.335,y:0.175,cd:0.55},{x:0.420,y:0.115,cd:0.85},{x:0.690,y:0.790,cd:0.4},{x:0.758,y:0.695,cd:0.7},{x:0.800,y:0.595,cd:1.0}],
+      thrusters:[{x:0.720,y:0.115,size:1.08},{x:0.817,y:0.215,size:1.22},{x:0.834,y:0.315,size:1.1}],
+      hullZones:[{x:0.28,y:0.60,nx:-0.85,ny:-0.52},{x:0.40,y:0.72,nx:-0.55,ny:0.83},{x:0.54,y:0.37,nx:-0.6,ny:-0.8},{x:0.72,y:0.48,nx:-0.4,ny:0.91}]
+    },
+    "assets/ships/fx/ca-hybrid-t6-5/": {
+      tier:"T6.5", mode:"planet_cracker", fireInterval:2.65, chargeDur:1.05, recoilKick:25, recoilDecay:1.55,
+      blastSize:112, shellLen:64, shellWid:11, shellSpd:1580, smokeCount:12, steamStrength:1.05, casingLen:18, casingWid:6,
+      muzzles:[{x:0.168,y:0.795}],
+      coils:[{x:0.622,y:0.305,r:37},{x:0.48,y:0.49,r:29},{x:0.42,y:0.57,r:32},{x:0.33,y:0.65,r:29},{x:0.25,y:0.72,r:24}],
+      steamVents:[{x:0.19,y:0.76,dir:-1},{x:0.26,y:0.70,dir:-1},{x:0.35,y:0.62,dir:-1},{x:0.44,y:0.54,dir:1},{x:0.52,y:0.46,dir:1}],
+      ejectPort:{x:0.22,y:0.77},
+      secTurrets:[{x:0.163,y:0.415,cd:0.2},{x:0.350,y:0.230,cd:0.5},{x:0.552,y:0.875,cd:0.8},{x:0.748,y:0.700,cd:1.1}],
+      thrusters:[{x:0.776,y:0.105,size:1.15},{x:0.875,y:0.195,size:1.38},{x:0.898,y:0.295,size:1.42}],
+      hullZones:[{x:0.25,y:0.66,nx:-0.88,ny:0.48},{x:0.36,y:0.76,nx:-0.55,ny:0.83},{x:0.43,y:0.44,nx:-0.68,ny:-0.73},{x:0.59,y:0.59,nx:-0.4,ny:0.91},{x:0.70,y:0.34,nx:-0.5,ny:-0.86}],
+      droneHome:[{u:0.52,v:0.31,ru:0.08,rv:0.04,sp:0.52,ph:0},{u:0.39,v:0.52,ru:0.07,rv:0.05,sp:0.62,ph:2.1},{u:0.57,v:0.6,ru:0.09,rv:0.05,sp:0.46,ph:4.2}],
+      escorts:[{u:0.155,v:0.225,size:106,phase:0,type:"t2"},{u:0.83,v:0.82,size:144,phase:2.1,type:"t3"},{u:0.295,v:0.115,size:90,phase:4.2,type:"t2"}]
+    }
+  });
   // 逐素材目录的渲染几何（跟随贴图 UV；缺省字段走 DEFAULTS = T1 值）
   var ASSET_GEOMETRY = {
     "assets/ships/fx/t1-frigate/": {},
@@ -1760,7 +1835,7 @@
         bowRing: { x: 0.416, y: 0.624 },
         spineCoils: [[0.464, 0.548], [0.424, 0.588], [0.384, 0.624]],
         flagship: true, torpedoes: true,
-        escortSrc: { t2: "assets/ships/fx/t6-flagship/esc-t2.webp?v=1", t3: "assets/ships/fx/t6-flagship/esc-t3.webp?v=1" },
+        escortSrc: { t2: "assets/ships/fx/t6-flagship/esc-t2.png?v=1", t3: "assets/ships/fx/t6-flagship/esc-t3.png?v=1" },
         escorts: [
           { u: 0.23, v: 0.25, size: 84, phase: 0.0, fireKey: "fireLeft", type: "t2", baseAngle: Math.atan2(0.711, -0.703) },
           { u: 0.77, v: 0.79, size: 112, phase: 2.1, fireKey: "fireRight", type: "t3", baseAngle: Math.atan2(0.616, -0.788) },
@@ -1800,16 +1875,19 @@
     const industry = root.UI.IndustrialFx?.fleet[shipId];
     if (industry?.base) return {
       style: "industrial", base: industry.base, source: "ship",
-      label: industry.gas ? "采气" : "采矿",
+      label: industry.archaeology ? "考古" : industry.command ? "工业指挥" : industry.gas ? "采气" : "采矿",
       poster: industry.base + "poster.webp",
       fxOptions: { industrialId: shipId }
     };
     // 系是第一道门：未列入 SHIP_LINE_ASSETS 的系（装甲导弹/结构火炮/工业/考古/特殊）一律留空
     var line = shipLineOfSafe(shipId);
+    var assetDef = SHIP_ASSET_BASES[shipId] || null;
+    var base = normBase(assetDef);
+    if (base && MISSILE_CFG[base]) line = "armor_missile";
+    if (base && CANNON_CFG[base]) line = "structure_cannon";
     var lineTable = SHIP_LINE_ASSETS[line];
     if (!lineTable) return null;
     var cls = shipClassOfSafe(shipId);
-    var base = normBase(SHIP_ASSET_BASES[shipId]);
     var source = base ? "ship" : "";
     if (!base) {
       base = normBase(cls && lineTable[cls]);
@@ -1836,7 +1914,7 @@
     var isWebp = style !== "laser";
     var color = base + (isWebp ? "color.webp?v=1" : "color.jpg?v=1");
     var maps = base + "maps.png?v=1";
-    var fallback = base + "fallback.png?v=1";
+    var fallback = assetDef && assetDef.fallback ? base + assetDef.fallback + "?v=1" : base + "fallback.png?v=1";
     var mc = style === "missile" ? (MISSILE_CFG[base] || null) : null;
     var cc = style === "cannon" ? (CANNON_CFG[base] || null) : null;
     return {
@@ -1851,7 +1929,7 @@
       color: color,
       maps: maps,
       fallback: fallback,
-      poster: base + "poster.webp?v=1",
+      poster: assetDef && assetDef.poster ? base + assetDef.poster + "?v=1" : base + "poster.webp?v=1",
       geometry: geom,
       // 直接展开进 ShipFx.mount(stage, Object.assign({}, assets.fxOptions, {...实际挂载选项}))：
       // 贴图 + 该套素材的逐船几何（挂点 / 护盾中心与半径 / 开火方向 / 悬浮起伏）
