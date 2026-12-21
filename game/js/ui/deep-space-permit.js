@@ -6,8 +6,8 @@
   const lines = [
     ["编制审查", "采矿、采气、考古、制造各有一项达到 Lv60，并有两名不同团员的激光、炮台或导弹任一技能达到 Lv60。"],
     ["资源与工业", "制造大型气云采集器，提交三阶及以上矿石和气体各 1,000 单位。"],
-    ["考古认证", "在 Band 3 遗址成功解析 100 次，或获得任意一枚考古宇宙奇珍。"],
-    ["战斗认证", "通关一次 Band 4（DED 6/10），或在低安累计清剿 Band 4 据点 30 波。"],
+    ["考古认证", "在低安（0.4～0.3）遗址成功解析 100 次，或获得任意一枚考古宇宙奇珍。"],
+    ["战斗认证", "通关一次 0.0（DED 6/10），或在 0.0 累计清剿据点 30 波。"],
     ["许可签发", "缴纳 3,000,000 星币，开放 0.0 星域。"],
   ];
   function html(state) {
@@ -36,9 +36,9 @@
         + '<br>大型气云采集器 ' + (v.equipmentMade ? '已制造' : '待制造')
         + '<br>可交付诺瓦矿、重锆岩、极星矿，以及氢同位素、高纯富勒烯、聚合气体或超纯聚合气体。'
         + (v.step === 2 ? '<br><button class="sm primary" type="button" data-act="deepPermit:industry"' + (!v.equipmentMade || v.ores < v.materialTarget || v.gases < v.materialTarget ? " disabled" : "") + '>提交矿石与气体</button>' : "");
-      progress[2] = 'Band 3 考古成功 ' + num(v.archSuccess) + ' / ' + num(v.archTarget) + ' 次'
+      progress[2] = '低安（0.4～0.3）考古成功 ' + num(v.archSuccess) + ' / ' + num(v.archTarget) + ' 次'
         + '<br>考古宇宙奇珍 ' + (v.archWonder ? '已获得' : '未获得') + ' · 满足任一条件即可。';
-      progress[3] = v.band4Clear ? '已记录 Band 4 死亡空间通关。' : '低安 Band 4 普通据点清剿 ' + v.waves + ' / ' + v.waveTarget + ' 波。高档节点可出现 Band 4。';
+      progress[3] = v.band4Clear ? '已记录 0.0 死亡空间通关。' : '0.0 普通据点清剿 ' + v.waves + ' / ' + v.waveTarget + ' 波。高档节点（-0.2～-0.1）可出现 0.0 据点。';
       progress[4] = '当前星币 ' + num(v.credits) + ' / ' + num(v.fee)
         + (v.step === 5 ? '<br><button class="sm primary" type="button" data-act="deepPermit:pay"' + (v.credits < v.fee ? " disabled" : "") + '>缴费并签发许可</button>' : "");
       h += '<div class="fp-chain-head"><b>许可审查 · ' + (v.unlocked ? '5 / 5 完成' : '第 ' + v.step + ' / 5 项') + '</b><span>顺序完成</span></div><div class="fp-objectives">';

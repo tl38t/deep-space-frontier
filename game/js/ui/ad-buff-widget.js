@@ -109,7 +109,8 @@
     const s = A.status(st);
     const ex = s.extractors;
     const hasAny = (ex.large + ex.small) > 0;
-    const debug = isDebugAd() || !realAdAvailable();
+    const debugAd = isDebugAd();
+    const hasRealAd = realAdAvailable();
 
     const stateLine = s.active
       ? ('生效中 <b style="color:#b79cf0">×' + A.MULTIPLIER + '</b> · 剩余 <b>' + fmt(s.remainingMs) + "</b>")
@@ -145,9 +146,13 @@
     }
     h += "</div>";
 
-    if (debug) {
+    if (!hasRealAd && !debugAd) {
       h += '<div style="margin-top:9px;font-size:11px;color:#7e94a0;line-height:1.6;">'
-        + "🧪 当前无真实广告位：「获取」按模拟处理（仍扣每日额度与 60 秒间隔）。"
+        + "当前环境未接入广告平台，观看入口暂不可用（不发奖）。"
+        + "</div>";
+    } else if (debugAd) {
+      h += '<div style="margin-top:9px;font-size:11px;color:#7e94a0;line-height:1.6;">'
+        + "🧪 调试模式：广告按模拟处理（仍扣每日额度与 60 秒间隔）。"
         + "</div>";
     }
     box.innerHTML = h;
@@ -168,9 +173,11 @@
     const st = state(), A = AB();
     if (!st || !A) return;
     if (!A.canUse(st)) { toast("今日额度已用完或间隔未到"); return; }
-    if (isDebugAd() || !realAdAvailable()) {
+    // 真广告可用时永远走真广告；否则仅 debugAd 显式开启才模拟，杜绝白送。
+    if (!realAdAvailable()) {
+      if (!isDebugAd()) { toast("当前环境未接入广告平台，暂不可领取"); render(); return; }
       const r = A.grantLargeFromAd(st);
-      if (r.ok) toast("🧪 获得大型脑突触加速提取剂 ×1（30 分钟）");
+      if (r.ok) toast("🧪 [调试] 获得大型脑突触加速提取剂 ×1（30 分钟）");
       else toast("发放失败：额度不可用");
       render();
       return;
@@ -194,10 +201,33 @@
   function doResearch() {
     const st = state(), R = RA();
     if (!st || !R) { toast("科研工时系统未就绪"); return; }
-    const r = R.grantDirect(st);
-    if (r.ok) toast("🧪 科研工时 +1 小时（银行：" + durText((r.bankSeconds || 0) * 1000) + "）");
-    else toast(r.reason === "quota" ? "今日额度已用完或间隔未到" : "发放失败：" + (r.reason || "unknown"));
-    render();
+    if (!R.canWatch(st)) { toast("今日额度已用完或间隔未到"); render(); return; }
+    // 真广告可用时永远走真广告；否则仅 debugAd 显式开启才模拟，杜绝白送。
+    if (!realAdAvailable()) {
+      if (!isDebugAd()) { toast("当前环境未接入广告平台，暂不可领取"); render(); return; }
+      const r = R.grantDirect(st);
+      if (r.ok) toast("🧪 [调试] 科研工时 +1 小时（银行：" + durText((r.bankSeconds || 0) * 1000) + "）");
+      else toast(r.reason === "quota" ? "今日额度已用完或间隔未到" : "发放失败：" + (r.reason || "unknown"));
+      render();
+      return;
+    }
+    // 真实广告：发奖只在 isEnded===true 的 onGranted 回调里（由 ad-service 保证）。
+    R.watch(st, {
+      onGranted: function () {
+        toast("收看广播获得科研工时 +1 小时（今日剩余 " + R.dailyOf(st).remaining + " 次）");
+        render();
+      },
+      onSkip: function () { toast("未看完广播，未获得科研工时"); render(); },
+      onError: function (err) {
+        const d = (err && err.message) ? err.message : String(err || "");
+        toast("广播加载失败" + (d ? "：" + d.slice(0, 60) : ""));
+        render();
+      },
+      onLimit: function (reason) {
+        toast(reason === "daily-cap" ? "今日广播额度已用完" : "请稍后再试（间隔未到）");
+        render();
+      }
+    });
   }
 
   function onAdAct(act) {

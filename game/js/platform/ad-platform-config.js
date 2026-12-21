@@ -2,10 +2,12 @@
    ad-platform-config.js — 广告平台配置（本作「深空星疆」）
 
    与 1 代（EVE-IDLE/js/platform/ad-platform-config.js）结构一致，只改广告位表：
-   ⚠️ 本作**尚未申请任何 TapTap 推广位**，TAPTAP_AD_SLOTS 全部留空字符串。
-      空串 → resolveAdUnitId() 返回 null → isSlotConfigured() 为 false
-      → TaptapAdProvider 即使被选中也会拒绝展示，业务层回到 debug 模拟。
-      等本作在 Dirichlet 建好推广位后，只改这里的两个字符串即可。
+   推广位来源：TapTap MCP check_ads_status（2026-12-20，app_id 1022880「深空放置2：军团」）
+     竖屏位 type=2 = 1065042（游戏方向=竖屏，业务实际使用 rewarded_default）
+     横屏位 type=1 = 1065044（备用 rewarded_landscape）
+   ⚠️ 推广位 ID 是账号级共享（音速工业 432323 下 5 个 app 通用），非本作专属。
+   平台未接入（file:// / 普通浏览器无 window.tap）→ provider 回退 noop，
+   UI 仍显示广告入口但不发奖（debugAd=1 时走模拟）。
 
    设计纪律（照 1 代）：
    - 不修改 state / 存档 / skills。
@@ -17,10 +19,10 @@
 
   // ---- 聚合广告位：本地 slotKey -> TapTap adUnitId ----
   const TAPTAP_AD_SLOTS = Object.freeze({
-    // 激励视频默认位（竖屏）：留空 = 未申请
-    rewarded_default: "",
-    // 横屏激励视频位（备用）
-    rewarded_landscape: ""
+    // 激励视频默认位（竖屏，type=2）：MCP check_ads_status 核验
+    rewarded_default: "1065042",
+    // 横屏激励视频位（备用，type=1）
+    rewarded_landscape: "1065044"
   });
 
   const AD_PLACEHOLDER_PREFIX = "__TAPTAP_";

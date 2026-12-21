@@ -549,6 +549,8 @@
       return h / 4294967296;
     };
     const secNumOfNode = n => {
+      // 12-21 高档节点（band5）按用户定案显示 -0.2～-0.1，普通节点仍按星域哈希取一位小数。
+      if ((n.raid && n.raid.band) === 5) return "-0.2～-0.1";
       const parts = String(secOfNode(n)).split("-");
       const hi = parseFloat(parts[0]), lo = parseFloat(parts[1]);
       if (!isFinite(hi) || !isFinite(lo)) return "1.0";
@@ -3339,7 +3341,7 @@
       + '<img src="assets/system-concepts/raid-encounter-concept.webp" alt="">'
       + '<div class="raid-keyart-stamp">' + raidSiteIconHtml(raid, "in-keyart") + '<i></i><span>' + artEyebrow + '</span></div>'
       + '<span class="raid-keyart-code">CONTACT / ' + esc(nodeId) + '</span>'
-      + '<div class="raid-keyart-title"><small>RAIDER ENCOUNTER · THREAT BAND ' + String(raid.band).padStart(2, "0") + '</small>'
+      + '<div class="raid-keyart-title"><small>RAIDER ENCOUNTER · 安等 ' + esc((Data.StarMap && Data.StarMap.bandSecLabel ? Data.StarMap.bandSecLabel(raid.band) : ("band" + raid.band))) + '</small>'
       + '<b>' + esc(raid.name) + '</b></div>'
       + '</div>';
   }
@@ -3526,7 +3528,7 @@
       }
       body += '<div class="rdp-note">货柜基础掉率可被「打捞臂」放大，上限 50%。'
         + (pv.elite ? '精英难度：<b>全部掉落通道 + 星币 + 战术材料均 ×' + num(pv.dropMult, 2) + '</b>（1 代 getEliteDropMult 同口径），表内数值已含该倍率。' : '')
-        + '安等 band' + pv.band + (pv.enc ? '' : '：本安等不掉加密数据') + '。</div>';
+        + '安等 ' + (Data.StarMap && Data.StarMap.bandSecLabel ? Data.StarMap.bandSecLabel(pv.band) : ("band" + pv.band)) + (pv.enc ? '' : '：本安等不掉加密数据') + '。</div>';
     } else {
       body += '<div class="rdp-group-title">' + esc(pv.site.name) + ' · ' + pv.site.dedTier + '/10 · ' + pv.site.maxWave + ' 层</div>'
         + '<table class="rdp-table"><thead><tr><th>项目</th><th>数值</th></tr></thead><tbody>'
@@ -5966,7 +5968,7 @@
   //   暗质晶核 cat=mineral，但 2026-12-12 已按 1 代删掉「极星矿精炼」，唯一来源是外环侵袭区战斗
   //   —— 不覆盖的话物品卡会写「点舰基页的精炼环」，玩家照做也炼不出来。
   const WI_SOURCE_OVERRIDE = {
-    morph_alloy: { tab: "starmap", label: "星图 · 外环侵袭区", hint: "清剿 band5 外环据点：精英 5%、首领 100% 掉落；货柜也可开出" },
+    morph_alloy: { tab: "starmap", label: "星图 · 外环侵袭区", hint: "清剿 -0.2～-0.1 高档节点据点：精英 5%、首领 100% 掉落；货柜也可开出" },
   };
 
   // 该资源能造什么：扫四张真值表反查（本作版 getMaterialCraftables）
@@ -6492,7 +6494,7 @@
     skill_max20: { post: "任意岗位", place: "任意星系", act: "本人最高一项技能的真实成长等级（不含临时加成）" },
     sortie_destroyer: { post: "外派岗位（采矿 / 考古 / 战斗 / 演训 / 物流）", place: "任意星系（需实际出航）", act: "本人实际驾驶驱逐舰（舰级 ≥2）及以上离港出航；驻舱与派遣下单不算" },
     arch_success: { post: "考古岗（外派探索）", place: "任意星系", act: "本人考古成功并结算的次数；失败与取消不计" },
-    arch_band3_success: { post: "考古岗（外派探索）", place: "Band 3 及以上星域", regionBand: 3, act: "本人在 Band 3 及以上星域考古成功并结算的次数" },
+    arch_band3_success: { post: "考古岗（外派探索）", place: "低安（0.4～0.3）及以上星域", regionBand: 3, act: "本人在低安（0.4～0.3）及以上星域考古成功并结算的次数" },
     work_hours: { post: "任意在岗岗位", place: "任意星系", act: "本人在岗实际结算的有效工作秒数（同一时段只计一次，派遣下单不算）" },
     work_00_hours: { post: "任意在岗岗位", place: "00 / 深空星系（band 4）", regionBand: 4, act: "本人在 band 4 星系在岗实际结算的有效工作秒数" },
     skill_mining: { post: "任意岗位", place: "任意星系", act: "技能「采矿」的真实成长等级（不含临时加成）" },
@@ -6508,8 +6510,8 @@
     skill_research: { post: "任意岗位", place: "任意星系", act: "技能「科研」的真实成长等级（不含临时加成）" },
     combat_two40: { post: "任意岗位", place: "任意星系", act: "六项战斗技能中真实成长等级达到 40 级的项数（不含临时加成）" },
     kills_total: { post: "战斗岗（参战）或指挥塔（指挥官单列）", place: "任意作战星系", act: "本人参与（或作为指挥官指挥）实际结算击毁的海盗舰船艘数" },
-    ds_clear_band2: { post: "战斗岗（死亡空间小队）", place: "Band 2 及以上星域", regionBand: 2, act: "本人参与通关 Band 2 及以上死亡空间的次数；失败 / 撤退不计" },
-    ds_clear_band4: { post: "战斗岗（死亡空间小队）", place: "Band 4 及以上星域", regionBand: 4, act: "本人参与通关 Band 4 及以上死亡空间的次数；失败 / 撤退不计" },
+    ds_clear_band2: { post: "战斗岗（死亡空间小队）", place: "边境（0.7～0.5）及以上星域", regionBand: 2, act: "本人参与通关边境（0.7～0.5）及以上死亡空间的次数；失败 / 撤退不计" },
+    ds_clear_band4: { post: "战斗岗（死亡空间小队）", place: "0.0 及以上星域", regionBand: 4, act: "本人参与通关 0.0 及以上死亡空间的次数；失败 / 撤退不计" },
     battleship_combat: { post: "战斗岗（参战）", place: "任意作战星系", act: "本人驾驶战列舰（舰级 ≥4）及以上参与实际战斗结算" },
     supercapital_combat: { post: "战斗岗（参战）", place: "任意作战星系", act: "本人驾驶超级旗舰（舰级 ≥6）及以上参与实际战斗结算" },
     combat_avg_level: { post: "任意岗位", place: "任意星系", act: "六项战斗技能真实成长等级的平均值（不含临时加成）" },

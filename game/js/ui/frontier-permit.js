@@ -30,7 +30,7 @@
     const statusClass = v.unlocked ? "good" : v.friendly ? "warn" : "";
     const lines = [
       ["01", "专业团员评估", "采矿、采气、考古、制造各有一项 Lv40；同一团员具备多项可逐项满足"],
-      ["02", "Band 2 实战认证", "通关一次边境 Band 2（DED 3/10）死亡空间"],
+      ["02", "边境实战认证", "通关一次边境（0.7～0.5，DED 3/10）死亡空间"],
       ["03", "采集增幅剂验收", "缴纳采矿类 50 瓶与采气类 50 瓶，合计 100 瓶"],
       ["04", "许可审查费", "缴纳 500,000 星币，签发低安通行许可"],
     ];
@@ -70,8 +70,8 @@
           return (entry ? '✓ ' + esc(entry.skill) + '（' + esc(entry.member) + ' Lv' + number(entry.level) + '）' : '○ ' + ({ mining: "采矿", gas: "采气", archaeology: "考古", manufacture: "制造" })[key]);
         }).join(' · ');
       let dsProgress = v.band2Cleared
-        ? '已记录 Band 2 / DED 3/10 通关。'
-        : '任意势力的边境 Band 2 / DED 3/10 均可。对应据点精英/首领各有 5% 概率掉钥匙；进入还需驻扎战斗团员。默认保留 1 把，通常需备 2 把。';
+        ? '已记录边境（0.7～0.5）/ DED 3/10 通关。'
+        : '任意势力的边境（0.7～0.5）/ DED 3/10 均可。对应据点精英/首领各有 5% 概率掉钥匙；进入还需驻扎战斗团员。默认保留 1 把，通常需备 2 把。';
       const boosterProgress = '库存：采矿类 ' + number(v.miningBoosters) + ' / ' + v.boosterEach
         + ' · 采气类 ' + number(v.gasBoosters) + ' / ' + v.boosterEach
         + '<br><small>品质不限；纳米采掘润滑剂 / 富矿共振催化剂计入采矿类，气云流变剂 / 富勒烯成核剂计入采气类。</small>'

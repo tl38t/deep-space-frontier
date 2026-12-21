@@ -49,7 +49,7 @@
     if (!stage) return "";
     if (stage.objectives) {
       return (stage.objectives.lowSecKillsLabel || "低安区域普通据点击杀") + " ×" + fmt(stage.objectives.lowSecKills)
-        + " + " + (stage.objectives.dsBand3ClearsLabel || "完整通关 Band 3 死亡空间") + " ×" + fmt(stage.objectives.dsBand3Clears);
+        + " + " + (stage.objectives.dsBand3ClearsLabel || "完整通关低安（0.4～0.3）死亡空间") + " ×" + fmt(stage.objectives.dsBand3Clears);
     }
     return (stage.demands || []).map(function (d) {
       return (d.label || d.item) + " ×" + fmt(d.qty) + (d.kind === "ship" ? "（闲置/空装/未强化/未占用）" : d.kind === "equipment" ? "（库存或闲置未强化实例）" : "");
@@ -120,7 +120,7 @@
         var p2 = Math.min(100, Math.round(pr.dsBand3Clears / Math.max(1, tg.dsBand3Clears) * 100));
         progressHtml = '<div class="sgc-stage-box"><div class="sgc-stage-head"><small>当前阶段</small><b>第三阶段 · ' + esc(v.stageCfg.title) + '</b></div>'
           + '<div class="sgc-bar"><div><span>' + esc(tg.lowSecKillsLabel || "低安区域普通据点击杀") + '</span><b>' + fmt(pr.lowSecKills) + ' / ' + fmt(tg.lowSecKills) + ' 艘</b></div><i><b style="width:' + p1 + '%"></b></i></div>'
-          + '<div class="sgc-bar"><div><span>' + esc(tg.dsBand3ClearsLabel || "完整通关 Band 3 死亡空间") + '</span><b>' + fmt(pr.dsBand3Clears) + ' / ' + fmt(tg.dsBand3Clears) + ' 次</b></div><i><b style="width:' + p2 + '%"></b></i></div>'
+          + '<div class="sgc-bar"><div><span>' + esc(tg.dsBand3ClearsLabel || "完整通关低安（0.4～0.3）死亡空间") + '</span><b>' + fmt(pr.dsBand3Clears) + ' / ' + fmt(tg.dsBand3Clears) + ' 次</b></div><i><b style="width:' + p2 + '%"></b></i></div>'
           + '<small class="sgc-lack-hint">两项独立累计；第三阶段达标后手动领取最终奖励。旧战绩不追溯。</small></div>';
         ops = (v.ready
           ? '<button class="sm primary" data-act="sgcClaim:' + esc(a.id) + '">领取最终奖励</button>'

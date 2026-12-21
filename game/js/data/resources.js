@@ -98,7 +98,7 @@
     no_alloy:    { id: "no_alloy",    name: "诺瓦陶金",   icon: "🟧", img: "assets/icons/minerals/no_alloy.webp", cat: "mineral", from: "no_ore",  desc: "诺瓦陶金，由诺瓦矿精炼。" },
     zr_alloy:    { id: "zr_alloy",    name: "重锆晶材",   icon: "🟫", img: "assets/icons/minerals/zr_alloy.webp", cat: "mineral", from: "zr_ore",  desc: "重锆晶材，由重锆岩精炼。" },
     px_alloy:    { id: "px_alloy",    name: "奇点合金",   icon: "🟥", img: "assets/icons/minerals/px_alloy.webp", cat: "mineral", from: "px_ore",  desc: "奇点合金，由极星矿精炼。" },
-    morph_alloy: { id: "morph_alloy", name: "暗质晶核",   icon: "🟣", img: "assets/icons/minerals/morph_alloy.webp", cat: "mineral", from: "px_ore", desc: "外环侵袭区（band5）精英 5% / 首领 100% 掉落，货柜亦可开出。超旗组件与终焉型装备的必需材料，不可精炼。" },
+    morph_alloy: { id: "morph_alloy", name: "暗质晶核",   icon: "🟣", img: "assets/icons/minerals/morph_alloy.webp", cat: "mineral", from: "px_ore", desc: "0.0 高档节点（-0.2～-0.1）精英 5% / 首领 100% 掉落，货柜亦可开出。超旗组件与终焉型装备的必需材料，不可精炼。" },
   };
 
   // 行星产物（MVP 瘦移植 EVE-IDLE PLANET_TYPES 数据模型，2026-10-26 B 决策）：

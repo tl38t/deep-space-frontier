@@ -58,7 +58,7 @@
           lowSecKills: 500,
           dsBand3Clears: 5,
           lowSecKillsLabel: "低安区域普通据点击杀",
-          dsBand3ClearsLabel: "完整通关 Band 3 死亡空间"
+          dsBand3ClearsLabel: "完整通关低安（0.4～0.3）死亡空间"
         }
       }
     ]

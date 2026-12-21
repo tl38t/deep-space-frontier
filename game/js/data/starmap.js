@@ -49,6 +49,18 @@
     "0.0":     { name: "0.0", iskMult: 3.5, repMult: 2.5, fuelMult: 1.8,  band: 4 },
   };
 
+  // 12-21 玩家可见安等文案唯一出口：内部 band 数字不露到 UI。
+  //   band4 = 0.0 星域普通节点（深空档在此无星域使用）；band5 = 0.0 星域高档节点（每域每 4 个 1 个）。
+  //   高档节点按用户定案显示 -0.2～-0.1，比 0.0 更低一档；只改显示，不动 band/secLevel 数据与数值。
+  const BAND_SEC_LABEL = {
+    1: "高安（1.0～0.8）",
+    2: "边境（0.7～0.5）",
+    3: "低安（0.4～0.3）",
+    4: "0.0",
+    5: "-0.2～-0.1",
+  };
+  function bandSecLabel(band) { return BAND_SEC_LABEL[Math.max(1, Math.min(5, Math.floor(Number(band) || 1)))]; }
+
   // 富裕度完全由安等决定（EVE 式：高安贫瘠、低安富、0.0 最肥），不再有独立 T 评级
   const SEC_RICHNESS = { "1.0-0.8": 1, "0.7-0.5": 2, "0.4-0.3": 3, "0.2-0.1": 4, "0.0": 4 };
   function richnessOf(secLevel) { return SEC_RICHNESS[secLevel] || 1; }
@@ -992,5 +1004,5 @@
   return { generateStarMap, adjacency, nodeById, shortestHops, ensureBodies, makeBodies, makeDerelict, placeDerelict, DR_ORBIT, pirateRaid, ORE_BY_TIER, REGION_DEFS, SECLEVEL_TABLE,
     makeMoonBody, placeMoon, MOON_ORES, MOON_SEC_ABUND, MOON_ORE_MULT, moonAbundance,
     PLANET_RANGE, ALL_PLANET_TYPES, planetAbundance,
-    BAND_YIELD, MOON_BASE };
+    BAND_YIELD, MOON_BASE, BAND_SEC_LABEL, bandSecLabel };
 });
