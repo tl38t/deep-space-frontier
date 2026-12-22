@@ -281,7 +281,8 @@
   const MAX_EVENTS_PER_SETTLE = 4;       // legacy：旧「按每次结算限流」常量，1B 起不再用于限流
   const MAX_EVENTS_PER_MEMBER_PER_DAY = 1; // 1B：逐成员日上限，在线/离线同源（提议值待标定）
   const MAX_PENDING_EVENTS = 5;   // 待决事件（含选项/链式）上限：满了不再入队，防刷屏
-  const MAX_OFFLINE_SECONDS = 24 * 3600; // 离线结算封顶 24h，超出不补（防数值爆炸 + 异常）
+  // 12-22 用户定案：离线封顶由 24h 改 12h（超出不补，防数值爆炸 + 异常）。
+  const MAX_OFFLINE_SECONDS = 12 * 3600;
 
   // 精通点惰性取用（mastery.js 可能晚于本文件注册）
   function _Mastery() { return (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Mastery : null; }
@@ -1015,6 +1016,18 @@
     if (dt <= 0) return { dt: 0, produced: [], events: [] };
     const achievements = globalThis.window?.NSK?.Engine?.Achievements;
     const away = achievements?.wasAway(state) && { ...state.res };
+    // 12-22 离线归来报告：结算前快照（库存 + 战斗账本），结算后 diff 出净额与战斗汇总。
+    //   只统计本次 settle 的增量，不改存档结构；报告随返回值交给 UI，不落盘。
+    const reportBase = dt >= 60 ? {
+      res: { ...(state.res || {}) },
+      stats: {
+        combat: { ...((state.stats && state.stats.combat) || {}) },
+        deathspace: { ...((state.stats && state.stats.deathspace) || {}) },
+      },
+      combatEnd: Object.assign({}, (state.combatEndReason || {})),
+      lastBattles: Object.fromEntries(Object.entries(state.lastBattles || {})
+        .map(([k, v]) => [k, v && v.endReason])),
+    } : null;
     const produced = [];
     const events = [];
     // ★ 工资结算（2026-12-07）：24h 周期、全团一起判定。先扣薪/定欠薪态，再算本 tick 产出乘区。
@@ -1830,7 +1843,68 @@
       if (away && (produced.some(x => !x.protocol && x.ok !== false && x.qty !== 0) || Object.keys(state.res).some(k => state.res[k] > (away[k] || 0)))) achievements.mark(state,"J03");
       achievements.tick(state,now);
     }
-    return { dt: dt, produced: produced, events: events };
+    // 12-22 离线归来报告：从快照 diff 出净获得/净消耗（1 代 showOfflineToast 同口径：
+    //   物品来自库存快照差，不是各系统报数相加），战斗汇总取 stats 增量。
+    let report = null;
+    if (reportBase) {
+      const gained = [], consumed = [];
+      const keys = new Set([...Object.keys(reportBase.res), ...Object.keys(state.res || {})]);
+      for (const k of keys) {
+        if (k === "credits" || k === "lp") continue; // 星币/功勋走战斗汇总，不重复列
+        const d = (Number(state.res[k]) || 0) - (Number(reportBase.res[k]) || 0);
+        if (Math.abs(d) < 1e-6) continue;
+        (d > 0 ? gained : consumed).push({ key: k, qty: Math.abs(d) });
+      }
+      const cs = (state.stats && state.stats.combat) || {}, cb = reportBase.stats.combat;
+      const ds = (state.stats && state.stats.deathspace) || {}, db = reportBase.stats.deathspace;
+      const combat = {
+        waves: Math.max(0, (cs.waves || 0) - (cb.waves || 0)),
+        kills: Math.max(0, ((cs.bossKills || 0) + (cs.eliteKills || 0)) - ((cb.bossKills || 0) + (cb.eliteKills || 0))),
+        clears: Math.max(0, (cs.rounds || 0) - (cb.rounds || 0)),
+        dsClears: Math.max(0, (ds.clears || 0) - (db.clears || 0)),
+        defeats: Math.max(0, (cs.defeats || 0) - (cb.defeats || 0)),
+        maxWave: cs.maxWave || 0,
+        stopReason: null,
+      };
+      // 撤离原因：本次 settle 新写的优先，其次结算前快照里还没被清理的。
+      combat.stopReason = (() => {
+        const nowEnd = state.combatEndReason || {};
+        for (const nid in nowEnd) if (nowEnd[nid]) return nowEnd[nid];
+        for (const nid in reportBase.combatEnd) if (reportBase.combatEnd[nid]) return reportBase.combatEnd[nid];
+        for (const nid in reportBase.lastBattles) if (reportBase.lastBattles[nid]) return reportBase.lastBattles[nid];
+        return null;
+      })();
+      // gains：工业按本 tick 真实生产日志计数；采矿/采气/冶炼是连续产出（没有离散批次），
+      //   按库存净增的资源键归因（1 代 showOfflineToast 的 8 计数器口径，单位「类」而非「次」）。
+      const gainMap = {};
+      for (const x of produced) {
+        if (!x || !(x.qty > 0)) continue;
+        const t = x.outType || "";
+        const k = t === "equipment" ? "equip" : t === "probe" ? "probe" : t === "ammoStack" ? "ammo"
+          : t === "fuel" ? "fuel" : t === "study" ? "study" : "industry";
+        gainMap[k] = (gainMap[k] || 0) + 1;
+      }
+      // 连续产出归因：矿石/气体/合金按资源键归类，只计本次净增的类别数。
+      for (const x of gained) {
+        const k = String(x.key || "");
+        if (/alloy$/.test(k)) gainMap.smelt = (gainMap.smelt || 0) + 1;
+        else if (/fullerene|_gas$|^gas_/.test(k)) gainMap.gas = (gainMap.gas || 0) + 1;
+        else if (/_ore$|^ore_/.test(k)) gainMap.mining = (gainMap.mining || 0) + 1;
+      }
+      if (combat.waves > 0) gainMap.combat = combat.waves;
+      if (combat.dsClears > 0) gainMap.deathspace = combat.dsClears;
+      report = {
+        seconds: dt,
+        rawSeconds: raw,
+        capped: raw > dt + 1e-6,
+        gained: gained,
+        consumed: consumed,
+        combat: combat,
+        gains: gainMap,
+        produced: produced.filter(x => x && x.qty > 0).map(x => ({ out: x.out, qty: x.qty, outType: x.outType || "" })),
+      };
+    }
+    return { dt: dt, produced: produced, events: events, report: report };
   }
 
   // 兼容旧调用：事件结算统一委托 Narrative（已修复「顶层 skillKey/skill 不生效」的历史 bug）

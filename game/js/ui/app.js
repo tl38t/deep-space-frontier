@@ -2066,7 +2066,9 @@
 
   function baseInventoryStrip() {
     const ids = ["credits", "fuel", "fe_alloy", "ni_alloy", "integrated_hull", "power_core", "functional_system"];
-    return '<div class="base-inventory-strip">' + ids.map(k => '<span class="base-stock">' + resIcon(k) + '<b>' + fmt(k === "fuel" ? fuelOf(state) : (state.res[k] || 0)) + '</b><em>' + esc(resName(k)) + '</em></span>').join("") + '</div>';
+    // 2026-12-22 闪动修复：资源读数每秒变化，写进 HTML 会让 renderView 的整页比对永不相等。
+    // 改为静态占位 <b data-live="res:...">，数值由 refreshBaseLive() 走 4Hz 局部更新。
+    return '<div class="base-inventory-strip">' + ids.map(k => '<span class="base-stock">' + resIcon(k) + '<b data-live="res:' + k + '"></b><em>' + esc(resName(k)) + '</em></span>').join("") + '</div>';
   }
 
   function baseHullSelector() {
@@ -2194,19 +2196,17 @@
     return true;
   }
 
-  function baseModule(slot, plan, forceEmpty) {
-    const inst = forceEmpty ? null : Engine.Base.moduleAt(state, slot.id);   // 折中：功能跟随「已装舱段」类型，而非槽位原生类型
-    const installed = !!inst;
+  // 2026-12-22 闪动修复：舱段状态里的秒级字段（队列百分比 / 进度条宽度）单独算，
+  // 供 baseModule（产出静态占位）与 refreshBaseLive（4Hz 局部填值）共用，避免两处算法漂移。
+  function baseModuleLiveOf(slot, forceEmpty) {
+    const inst = forceEmpty ? null : Engine.Base.moduleAt(state, slot.id);
     const t = inst ? inst.type : null;
-    // 折中（通用槽）：空槽不再展示原生舱段类型的图标/配色，统一为「通用接口」外观，避免暗示槽位专属
-    const def = inst || { name: "空舱位", color: "#5d7782", icon: "◯", energy: 0 };
-    const selected = baseFocus === slot.id;
     const stockShips = (state.ships || []).filter(s => !s.memberId && s.status !== "lost").length;
-    const shortDesc = { energy: "能源输出", smelt: "矿石 → 矿材", manufacture: "部件 / 舰船", equip: "装备 / 改装件", invent: "图纸研发", dock: stockShips + " 艘待配属", command: "小队管理", habitat: "技能演训", booster: "增强剂瓶身" };
-    let label = installed ? "在线" : "待装配";
+    const plan = Data.Ships.bodyLevelPlan(state.base.bodyLevel);
+    let label = inst ? "在线" : "待装配";
     let progress = null;
     const idle = {smelt:"精炼待命", manufacture:"总装待命", invent:"研发待命", equip:"制造待命"};
-    if (installed && idle[t]) {
+    if (inst && idle[t]) {
       const recipes = {smelt:Data.Recipes.SMELT, manufacture:Data.Recipes.COMPONENT, invent:Data.Recipes.INVENT};
       const q = baseQueueState(t, recipes[t], slot.id);
       label = t === "invent" && plan.invent <= 0 ? "核心 Lv.2 解锁" : q.count ? q.label : idle[t];
@@ -2225,17 +2225,33 @@
         if (dur > 0) mobileProgress = Core.clamp((now - active.it.startedAt) / 1000 / dur, 0, 1);
       }
     }
-    if (installed && t === "dock") label = "待配属 " + stockShips + " 艘";
-    if (installed && t === "command") label = "小队容量 " + Engine.Combat.squadCapacity(state);
+    if (inst && t === "dock") label = "待配属 " + stockShips + " 艘";
+    if (inst && t === "command") label = "小队容量 " + Engine.Combat.squadCapacity(state);
+    return { label: label, progress: progress, mobileProgress: mobileProgress };
+  }
+
+  function baseModule(slot, plan, forceEmpty) {
+    const inst = forceEmpty ? null : Engine.Base.moduleAt(state, slot.id);   // 折中：功能跟随「已装舱段」类型，而非槽位原生类型
+    const installed = !!inst;
+    const t = inst ? inst.type : null;
+    // 折中（通用槽）：空槽不再展示原生舱段类型的图标/配色，统一为「通用接口」外观，避免暗示槽位专属
+    const def = inst || { name: "空舱位", color: "#5d7782", icon: "◯", energy: 0 };
+    const selected = baseFocus === slot.id;
+    const stockShips = (state.ships || []).filter(s => !s.memberId && s.status !== "lost").length;
+    const shortDesc = { energy: "能源输出", smelt: "矿石 → 矿材", manufacture: "部件 / 舰船", equip: "装备 / 改装件", invent: "图纸研发", dock: stockShips + " 艘待配属", command: "小队管理", habitat: "技能演训", booster: "增强剂瓶身" };
+    const live = baseModuleLiveOf(slot, forceEmpty);
+    const label = live.label, progress = live.progress, mobileProgress = live.mobileProgress;
     const special = slot.special ? " special" : "";
     const comboOn = Engine.Base.activeCombos(state).some(a => a.cells.indexOf(slot.id) >= 0);
     const nativeCls = !installed && slot.nativeType ? (" base-" + slot.nativeType) : "";
-    return '<button class="base-module ' + (installed ? "base-" + t : "base-empty" + nativeCls) + (selected ? " selected" : "") + special + (comboOn ? " combo-active" : "") + (!installed ? " empty" : "") + '" style="--special-color:' + (slot.special?.color||"transparent") + ';grid-column:' + (slot.x+1) + ';grid-row:' + (slot.y+1) + ';--module-color:' + esc(def.color) + '" data-act="baseinfo:' + esc(slot.id) + '">'
+    // 2026-12-22：百分比与进度条改为静态占位，秒级值由 refreshBaseLive() 局部写，整页 HTML 不再随时间变化。
+    // 节点形状由「是否有队列」决定（低频，切批才变），故仍据此决定是否生成占位 span。
+    return '<button class="base-module ' + (installed ? "base-" + t : "base-empty" + nativeCls) + (selected ? " selected" : "") + special + (comboOn ? " combo-active" : "") + (!installed ? " empty" : "") + '" style="--special-color:' + (slot.special?.color||"transparent") + ';grid-column:' + (slot.x+1) + ';grid-row:' + (slot.y+1) + ';--module-color:' + esc(def.color) + '" data-act="baseinfo:' + esc(slot.id) + '" data-slot="' + esc(slot.id) + '">'
       + (slot.special ? '<i class="base-special-mark" title="' + esc(slot.special.effect) + '">✦</i>' : "")
       + '<span class="base-module-icon">' + def.icon + '</span><b>' + (installed ? esc(def.name) : (slot.special ? slot.special.name.slice(0,2) : "空位")) + '</b>'
       + '<small>' + esc(installed ? (shortDesc[t] || "") : (slot.special ? esc(slot.special.name) : "拖动舱段至此")) + '</small>'
-      + '<span class="base-module-status">' + esc(label) + (progress ? " · " + Math.round(progress * 100) + "%" : "") + '</span>'
-      + (mobileProgress == null ? "" : '<span class="deck-progress" aria-label="本批进度 ' + Math.round(mobileProgress*100) + '%"><span style="width:' + mobileProgress*100 + '%"></span></span>') + '</button>';
+      + '<span class="base-module-status">' + esc(label) + '<span data-live-pct="' + esc(slot.id) + '"></span></span>'
+      + (mobileProgress == null ? "" : '<span class="deck-progress" data-live-bar="' + esc(slot.id) + '"><span></span></span>') + '</button>';
   }
 
   function baseFocusPanel(plan, hull, vOther) {
@@ -2502,7 +2518,7 @@
     if (!vOther) html += '<div class="' + (upkeep.speed < 1 ? 'warn' : 'dim') + '">母舰维护 ' + upkeep.hourly +
       ' 燃料/小时（核心 ' + upkeep.core + ' · 能源舱 ' + upkeep.generators + '） · ' +
       (upkeep.speed < 1 ? '燃料耗尽，工业速度 30% · 可在制造车间生产燃料' :
-        '仅计维护可用 ' + fmtSpan(Math.ceil(upkeep.hours * 3600)) + ' · 断油后工业速度 30%') + '</div>';
+        '仅计维护可用 <span data-live="maint"></span> · 断油后工业速度 30%') + '</div>';
     const deck = Data.Ships.hullCells(hull);
     html += baseDragHint() + baseHullSelector() + '<div class="panel hull-spec"><div class="row"><b>'+hull.tier+' · '+esc(hull.name)+'</b><span class="tag">'+(deck.length-1)+' 可用格 · 含 '+deck.filter(c=>c.special).length+' 特殊格</span>'
       + (!state.base.ownedHullBlueprints.includes(hull.id)?'<button class="sm" data-act="hullShop:'+hull.id+'">前往势力商店</button>':'')
@@ -7257,6 +7273,41 @@
     });
   }
 
+  // 2026-12-22 闪动修复：舰基页秒级字段的局部刷新入口。
+  // 舰基页 HTML 里不再写燃料/星币读数、维护倒计时、队列百分比与进度条宽度（那些每秒变，
+  // 会让 renderView 的整页 innerHTML 比对永不相等 → 1Hz 整页重建 → 移动端 WebView 闪屏）。
+  // 这里只改文本/宽度，不碰 DOM 结构，也不写回 _lastViewHtml，因此不会触发重绘。
+  function refreshBaseLive() {
+    if (tab !== "base") return;
+    // 1) 顶栏资源读数（baseInventoryStrip 里的 <b data-live="res:k">）
+    const resNodes = $view.querySelectorAll('[data-live^="res:"]');
+    for (let i = 0; i < resNodes.length; i++) {
+      const k = resNodes[i].getAttribute("data-live").slice(4);
+      resNodes[i].textContent = fmt(k === "fuel" ? fuelOf(state) : (state.res[k] || 0));
+    }
+    // 2) 母舰维护倒计时
+    const maint = $view.querySelector('[data-live="maint"]');
+    if (maint) {
+      const m = Engine.Base.maintenance(state);
+      maint.textContent = m.speed < 1 ? "燃料耗尽" : fmtSpan(Math.ceil(m.hours * 3600));
+    }
+    // 3) 舱段队列百分比与进度条宽度（按 slot 定位，复用 baseModuleLiveOf）
+    const slots = Engine.Base.stateSlots(state);
+    for (let i = 0; i < slots.length; i++) {
+      const sid = slots[i].id;
+      const pct = $view.querySelector('[data-live-pct="' + sid + '"]');
+      const bar = $view.querySelector('[data-live-bar="' + sid + '"]');
+      if (!pct && !bar) continue;
+      const live = baseModuleLiveOf(slots[i]);
+      if (pct) pct.textContent = live.progress ? " · " + Math.round(live.progress * 100) + "%" : "";
+      if (bar) {
+        const w = live.mobileProgress == null ? 0 : Math.round(live.mobileProgress * 1000) / 10;
+        bar.firstElementChild.style.width = w + "%";
+        bar.setAttribute("aria-label", "本批进度 " + Math.round(w) + "%");
+      }
+    }
+  }
+
   function renderView() {
     // 正在拖动舱段/队列项时冻结重绘（1Hz 定时器会打断拖拽）。pointerup/cancel 必定清空这两个状态。
     if (baseDragState || techQueueDrag || (tab === "tech" && rtTreePointerId !== null) || hScrollDrag) return;
@@ -7299,6 +7350,7 @@
     }
     if (boNodeId) refreshBattleObserve();
     if (tab === "starmap") applyMapTransform();   // 重建后保持平移/缩放视角
+    if (tab === "base") refreshBaseLive();        // 舰基页秒级字段占位回填（重建后首帧）
   }
 
   function renderTabs() {
@@ -9189,6 +9241,8 @@
     bind();
     bindSettings();
     let awardTotal = Object.keys(state.tech?.hourAwards || {}).length;
+    // 12-22 离线归来报告：只在启动后第一次拿到 report（dt>=60s）时弹一次，持久弹窗不自动关。
+    let offlineReportShown = false;
     if (h === "settings") openSettings();
     // 舰船装配 · 环带面板（js/ui/fit-orbit.js）：注入 state 读取与操作后回调。
     // 面板自己处理点击与渲染，这里只给数据入口；onChanged 让舰队页卡片（槽位计数）同步刷新。
@@ -9206,6 +9260,14 @@
       const FSVt = window.NSK && NSK.UI && NSK.UI.FactionShopView;
       if (FSVt && FSVt.tick) FSVt.tick();
       const sres = Engine.Settle.settle(state, Date.now());
+      // 12-22 离线归来报告：只弹启动后的第一份 report（引擎在 dt>=60s 时才生成），持久弹窗不自动关。
+      if (!offlineReportShown && sres && sres.report && !botMode) {
+        const OR = NSK.UI && NSK.UI.OfflineReport;
+        if (OR && OR.open) {
+          offlineReportShown = true;
+          OR.open(sres.report, { resMeta: (k) => Data.Resources.meta(k), fmt: fmt });
+        }
+      }
       const ledger = state.tech?.hourAwards || {};
       const total = Object.keys(ledger).length;
       if (total > awardTotal) {
@@ -9228,6 +9290,7 @@
         }
       }
       renderHUD();
+      if (tab === "base") refreshBaseLive();   // 舰基页秒级读数 4Hz 局部更新，不触发整页重绘
       // 新手任务：悬浮追踪条任何页签都常驻；章节刚完成时播报一次（不补播老档）
       if (Tm) {
         if (Tu && Tu.renderFloat) Tu.renderFloat(state);
