@@ -273,7 +273,7 @@
   // O(设施数)，与成员产出同一 dt（时间戳驱动，离线同核）。
   // ★ S5：dt 可能很大（离线 24h 一次 tick），所以到期判定必须按**墙钟**算窗口内有效秒数，
   //   不能只判「现在到期了没」——否则离线跨过到期点会多产一整个窗口。
-  function tick(state, dt) {
+  function tick(state, dt, onYield) {
     ensure(state);
     const now = Date.now();
     const dtMs = Math.max(0, (Number(dt) || 0) * 1000);
@@ -303,7 +303,9 @@
       // 2) 产缓冲（封顶：满了溢出浪费——收菜节奏来源）
       if (effSec > 0) {
         const rate = rateOf(state, k);
-        site.buffer = Math.min(capOf(rate), (site.buffer || 0) + rate * effSec);
+        const before = site.buffer || 0;
+        site.buffer = Math.min(capOf(rate), before + rate * effSec);
+        if (onYield && site.buffer > before) onYield(k, site.buffer - before);
       }
 
     }

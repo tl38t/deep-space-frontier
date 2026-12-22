@@ -328,14 +328,24 @@
   }
 
   // ---------- 渲染 ----------
+  // ★ 2026-12-22 原料持有量统一出口：`art:` 前缀 = 考古文物（校准基体），真值在
+  //   state.archaeology.artifacts，不镜像进 state.res（与 app.js archStock、Production.canAffordWithArt 同口径）。
+  //   首帧明细 / 每秒实时刷新 / 可产批数 / 通用材料清单都走这里，避免再出现「持 0」误报。
+  function stockOf(st, k) {
+    if (typeof k === "string" && k.indexOf("art:") === 0) {
+      return (((st && st.archaeology) || {}).artifacts || {})[k.slice(4)] || 0;
+    }
+    return ((st && st.res) || {})[k] || 0;
+  }
+
   // 通用「材料清单」渲染：每种原料附带当前库存持有量（用户需求：配方卡显示有多少原料）。
-  // 数据键与入队/结算同口径（st.res[k]），数值取自 state()。
+  // 数据键与入队/结算同口径，数值取自 state()。
   // showStock=false 时仅显示需求（拆解回收的「预计回收」行是产出语义，不显示持有量，避免误读成需求）。
   function inStr(obj, showStock) {
     const st = state();
     const show = showStock !== false;   // 默认显示库存
     return Object.entries(obj).map(([k, v]) => {
-      const have = (st && st.res && st.res[k]) || 0;
+      const have = stockOf(st, k);
       const short = show && have < v;
       const stock = show
         ? '<i class="wb-stock">持 ' + CTX.fmt(have) + '</i>'
@@ -421,10 +431,7 @@
     for (const k in cost) {
       const need = cost[k];
       if (!need) continue;
-      // `art:` 前缀 = 考古文物（校准基体等），真值在 state.archaeology.artifacts，不在 state.res
-      const have = (k.indexOf("art:") === 0)
-        ? (((st.archaeology || {}).artifacts || {})[k.slice(4)] || 0)
-        : (st.res[k] || 0);
+      const have = stockOf(st, k);
       m = Math.min(m, Math.floor(have / need));
     }
     return m === Infinity ? 0 : m;
@@ -815,10 +822,7 @@
     const mats = Object.keys(cost).length
       ? Object.entries(cost).map(function (kv) {
           const k = kv[0], v = kv[1];
-          // `art:` 前缀 = 考古文物（校准基体），持有量在 state.archaeology.artifacts
-          const have = (k.indexOf("art:") === 0)
-            ? (((st.archaeology || {}).artifacts || {})[k.slice(4)] || 0)
-            : ((st.res && st.res[k]) || 0);
+          const have = stockOf(st, k);
           const short = have < v;
           // 材料名可点（2026-12-06）：跳到该素材的统一物品卡（出产位置 + 可制造用途），
           // 解决「只知道要 46 个标准钛材，不知道怎么搞到」的断路。走 data-act 全局委托，
@@ -1628,13 +1632,14 @@
     const queued = ((st.base.industry && st.base.industry.moduleQueue) || [])
       .reduce((n, it) => n + (it.moduleType === key ? Math.max(0, (it.repeat || 1) - (it.done || 0)) : 0), 0);
     const modCap = S.moduleInstanceCapOf(key);
-    const full = have + queued >= modCap;
-    const lvLocked = !!(def.tier === 2 && (st.base.bodyLevel || 0) < (S.TIER2_BODY_LEVEL_REQ || 0));
     const dur = Math.round(S.moduleBuildTime(key) * durMult);
-    const badge = lvLocked ? '需母舰核心 Lv.2' : full ? (modCap <= 1 ? '不可再制造' : '同类已满 ' + modCap) : '可制造';
-    const badgeCls = (full || lvLocked) ? 'lock' : 'can';
+    // ★ 2026-12-22：门禁 + 材料可负担统一走 cardState()（与实时刷新、其它配方卡同口径）。
+    //   旧实现只判 lvLocked / full，漏了 Prod().canAfford → 没材料也一律挂「可制造」。
+    const cs = cardState(key);
+    const badge = cs.gateOk ? (cs.can ? '可制造' : '缺料') : (cs.gateText || '锁定');
+    const badgeCls = !cs.gateOk ? 'lock' : (cs.can ? 'can' : 'short');
     const costTxt = Object.keys(cost).map(k => CTX.resName(k) + ' ' + cost[k]).join(' · ');
-    return '<button class="wb-recipe' + (cur.recipeId === key ? ' sel' : '') + ((full || lvLocked) ? ' dis' : '') + '" data-act="workbench:sel:' + key + '">'
+    return '<button class="wb-recipe' + (cur.recipeId === key ? ' sel' : '') + (cs.can ? '' : ' dis') + '" data-act="workbench:sel:' + key + '">'
       + '<div class="wb-ric"><span class="wb-ic" style="color:' + CTX.esc(def.color || '') + '">' + CTX.esc(def.icon || '▣') + '</span> '
       + CTX.esc(def.name) + ' <span class="wb-qty">已有 ' + have + '/' + modCap + (queued ? ' · 排队 ' + queued : '') + '</span></div>'
       + '<span class="wb-badge ' + badgeCls + '">' + badge + '</span>'
@@ -2216,11 +2221,11 @@
   function syncStock(panel) {
     const st = state();
     if (!st) return;
-    // 右侧明细面板：每行「原料 ×N  持 M」，M 取自 st.res[k]（与入队/结算同口径）
+    // 右侧明细面板：每行「原料 ×N  持 M」，M 走 stockOf()（含 art: 文物口径，与入队/结算同口径）
     panel.querySelectorAll(".wb-mat-have[data-sk]").forEach(function (node) {
       const k = node.getAttribute("data-sk");
       const need = parseFloat(node.getAttribute("data-need")) || 0;
-      const have = (st.res && st.res[k]) || 0;
+      const have = stockOf(st, k);
       const t = "持 " + CTX.fmt(have);
       if (node.textContent !== t) node.textContent = t;
       const short = have < need;
@@ -2472,6 +2477,18 @@
       // 两个状态类必须一起同步：只加 dis 不加 can，会让「刚变可制造」的卡继续发暗。
       node.classList.toggle("can", !!can);
       node.classList.toggle("dis", !can);
+      // ★ 2026-12-22 舱段 / 通用配方卡徽章同步 cardState()（与首屏同一出口）：
+      //   此前只切明暗类、不更新 .wb-badge 文字 → 材料攒够或被扣掉时，「可制造 / 缺料」会滞后。
+      if (node.classList.contains("wb-recipe")) {
+        const b = node.querySelector(".wb-badge");
+        if (b) {
+          const c = cardState(id);
+          const txt = c.gateOk ? (c.can ? "可制造" : "缺料") : (c.gateText || "锁定");
+          const cls = !c.gateOk ? "lock" : (c.can ? "can" : "short");
+          if (b.textContent !== txt) b.textContent = txt;
+          if (b.className !== "wb-badge " + cls) b.className = "wb-badge " + cls;
+        }
+      }
       // 造船卡四档状态徽章随库存/门禁实时刷新，口径复用 cardState()（与首屏渲染同一出口）。
       if (node.classList.contains("wsc-card")) {
         const c = cardState(id);

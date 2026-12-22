@@ -125,6 +125,11 @@
   let _nodeTips = {};       // 节点悬停信息（nodeId -> HTML），随星图重建一起刷新
   let _tipNodeId = null;
   let _lastViewHtml = "";   // 上一帧视图 HTML，内容未变则跳过 innerHTML 重设
+  // ★ 2026-12-22 原生下拉保护窗口。
+  //   安卓 Chrome 的 <select> 弹层锚在 DOM 节点上，节点一旦被 innerHTML 替换，弹层当场关闭
+  //   （玩家反馈「点一次两次都一闪而过」「要点好几次才出来」「不是每次都这样」）。
+  //   指针按下 <select> 时武装一段时间，期间 renderView 跳过整页重建；选择生效或点到别处即解除。
+  let _selGuardUntil = 0;
   const $view = document.getElementById("nsk-view");
   const $hud = document.getElementById("nsk-hud");
   const $tabs = document.getElementById("nsk-tabs");
@@ -251,7 +256,7 @@
       hudHtml += '</div>'
         + '<button class="ad-chip" data-act="adbuff" title="脑突触加速：点击注入 / 获取" style="display:none">🧠 <span></span></button>'
         + '<button class="hud-act-btn" data-act="openSettings" title="设置 · 存档" aria-label="设置">⚙</button>'
-        + '<button class="hud-act-btn" data-act="toggleActivity" title="成员动态 · 他们在干什么" aria-label="成员动态">👥'
+        + '<button class="hud-act-btn" data-act="toggleActivity" title="军团动态 · 成员、行星基地与实时产出" aria-label="军团动态">👥'
         + '<span class="hud-badge" style="display:none"></span></button>';
       $hud.innerHTML = hudHtml;
       $hudParts = { res: {}, ad: $hud.querySelector(".ad-chip"), adTxt: $hud.querySelector(".ad-chip span"),
@@ -386,20 +391,35 @@
   }
 
   // 成员动态抽屉：右上角按钮点开后从右侧滑入，列出每个人在干什么
+  let activityTab = "members";
+  const activityOutput = NSK.UI.ActivityOutput;
+  function activityHeader(busy,idle) {
+    return '<div class="act-head"><b>军团动态</b><span class="act-sum dim">在勤 ' + busy + " · 空闲 " + idle + "</span>"
+      + '<button class="act-close" data-act="toggleActivity" aria-label="关闭">✕</button></div>'
+      + '<nav class="ao-tabs">' + [["members","成员动态"],["sites","行星基地"],["output","实时产出"]].map(([key,title]) =>
+        '<button aria-pressed="' + (key===activityTab) + '" data-act="activityTab:' + key + '">' + title + '</button>').join("") + '</nav>';
+  }
   function renderActivityDrawer() {
     if (!$actDrawer) return;
     const ms = state.members;
     const busy = ms.filter(m => !m.destroyed && m.assignment).length;
     const idle = ms.filter(m => !m.destroyed && !m.assignment).length;
+    if (activityTab !== "members") {
+      let root = $actDrawer.querySelector(".ao-content." + activityTab);
+      if (!root) {
+        $actDrawer.innerHTML = activityHeader(busy,idle) + '<div class="ao-content ' + activityTab + '"></div>';
+        root = $actDrawer.querySelector(".ao-content");
+      }
+      $actDrawer.querySelector(".act-sum").textContent = "在勤 " + busy + " · 空闲 " + idle;
+      activityOutput.render(root,state,activityTab,{esc,resIcon,fmtLong,ammoMetaOf});
+      return;
+    }
     // ★ 2026-12-12：只有「成员/岗位结构」变化才重建 DOM；否则就地更新进度，
     //   避免 1Hz 整块重写把召回按钮在 mousedown→mouseup 之间换掉（同 HUD 那个坑）。
     const sig = ms.map(m => [m.id, m.name, m.destroyed ? "x" : "", m.personalityId || "", m.shipId || "",
       m.assignment ? [m.assignment.type, m.assignment.nodeId || "", m.assignment.bodyId || "",
         m.assignment.slotType || "", m.assignment.duty || ""].join(":") : ""].join("|")).join("~");
-    // 行星基地位置标签（2026-12-22）：部署 / 拆除 / 升级都会变，进指纹才会重建区块
-    const siteList = Object.entries(state.sites || {}).filter(([, s]) => s && s.nodeId)
-      .map(([bid, s]) => bid + "@" + s.nodeId + ":" + (s.level || 1)).sort();
-    const sigAll = sig + "#" + siteList.join(",");
+    const sigAll = sig;
     if (sigAll === $actSig && $actDrawer.querySelector(".act-list")) {
       const sum = $actDrawer.querySelector(".act-sum");
       if (sum) sum.textContent = "在勤 " + busy + " · 空闲 " + idle;
@@ -418,29 +438,7 @@
       }
       return;
     }
-    let html = '<div class="act-head"><b>成员动态</b>'
-      + '<span class="act-sum dim">在勤 ' + busy + " · 空闲 " + idle + "</span>"
-      + '<button class="act-close" data-act="toggleActivity" aria-label="关闭">✕</button></div>';
-    // 行星基地位置标签（2026-12-22）：每座已部署采集装置一枚，点标签直接看该行星详情（body: → showBody）
-    {
-      const Sn = Engine.Sites || null;
-      html += '<div class="act-bases"><span class="act-bases-title">⌂ 行星基地</span>';
-      if (!siteList.length) {
-        html += '<span class="act-bases-empty dim">未部署（行星详情里部署采集装置）</span>';
-      } else {
-        for (const [bid, site] of Object.entries(state.sites || {})) {
-          if (!site || !site.nodeId) continue;
-          const node = (Data.StarMap && Data.StarMap.nodeById) ? Data.StarMap.nodeById(state.starMap, site.nodeId) : null;
-          const body = (Sn && Sn.findBody) ? Sn.findBody(state, site.nodeId, bid) : null;
-          const rk = (Sn && Sn.resKeyOf) ? Sn.resKeyOf(state, bid) : null;
-          const nm = ((node && node.name) || site.nodeId) + " · " + ((body && body.name) || bid);
-          html += '<button class="act-base-tag" data-act="body:' + esc(site.nodeId) + ":" + esc(bid) + '" title="查看行星基地详情">'
-            + (rk ? resIcon(rk) + " " : "") + esc(nm) + "</button>";
-        }
-      }
-      html += "</div>";
-    }
-    html += '<div class="act-list">';
+    let html = activityHeader(busy,idle) + '<div class="act-list">';
     if (!ms.length) html += '<div class="dim act-empty">尚无成员。去「成员」页招募。</div>';
     for (const m of ms) {
       const pers = Data.Names.personalityById(m.personalityId);
@@ -451,6 +449,7 @@
       const recallBtn = (!m.destroyed && m.assignment)
         ? '<button class="act-recall" data-act="recall:' + m.id + '" title="召回 ' + esc(m.name) + '">召回</button>' : "";
       html += '<div class="act-row click" data-act="npc:' + m.id + '" title="查看 ' + esc(m.name) + ' 详情">'
+        + '<img class="ao-face" alt="" src="' + esc(npcPortraitUrl(m)) + '">'
         + '<div class="act-row-top"><span class="act-name">' + esc(m.name) + '</span>'
         + '<span class="act-row-actions">' + recallBtn
         + '<span class="tag ' + act.cls + '">' + act.label + "</span></span></div>"
@@ -1295,13 +1294,16 @@
           // ★ 2026-11-27 S6：装置卡补维护费状态（1 代到期停产、手动续期）
           const act = S.isActive ? S.isActive(state, b.id) : true;
           const cost = S.renewCostOf ? S.renewCostOf(state, b.id) : 0;
-          const rem = S.remainingSecOf ? S.remainingSecOf(state, b.id) : 0;
           const arOn = !!(site.autoRenew && site.autoRenew.enabled);
           const siteResKey = S.resKeyOf ? S.resKeyOf(state, b.id) : null;
+          // ★ 2026-12-22 秒级字段占位：缓冲量与维护剩余每秒都在变，写进 HTML 会让
+          //   renderView 的整页比对每秒都不相等 → $view.innerHTML 整块重建 →
+          //   「选择星系」的原生 <select> 节点被销毁 → 安卓 Chrome 的下拉弹层当场关闭（用户反馈「一闪而过」）。
+          //   改为静态占位，数值由 refreshSystemLive() 走 4Hz 局部回填。
           let line = '<div class="dim">💠 采集装置 Lv' + site.level
             + (siteResKey ? " · " + resIcon(siteResKey) + " " + esc(resName(siteResKey)) : "")
-            + " · 缓冲 " + fmt(Math.floor(site.buffer || 0))
-            + (act ? " · ⏳ 剩余 " + fmtLong(rem) : ' · <b class="bad">⚠ 已停产</b>')
+            + ' · <span data-live="sitebuf:' + esc(b.id) + '"></span>'
+            + (act ? ' · <span data-live="siterem:' + esc(b.id) + '"></span>' : ' · <b class="bad">⚠ 已停产</b>')
             + "</div>";
           if (!act) {
             line += '<div class="row"><button class="sm" data-act="site_renew:' + b.id + '">续费 · '
@@ -1824,7 +1826,10 @@
       derelict: { src: "assets/system-concepts/derelict-field-concept.webp", alt: "解体舰船及周边漂浮的金属残骸", stamp: "ARCHAEOLOGY SITE" },
       gas: { src: "assets/system-concepts/gas-cloud-concept.webp", alt: "青蓝色电离气云与发光丝带", stamp: "GAS SIGNATURE" },
     }[body.kind];
-    let html = '<div class="pop-body"><h3>' + esc(body.name) + ' <span class="tag">' + kindCN(body.kind) + "</span></h3>";
+    // ★ 2026-12-22 移动端弹窗溢出修复：关闭按钮不能只放在内容最底部。
+    //   顶部常驻 ×（sticky）保证内容被增强剂 / 派遣表单撑高时仍能一键关掉。
+    let html = '<div class="pop-body"><div class="pop-top"><button class="pop-x" data-act="closePop" aria-label="关闭" title="关闭">✕</button></div>'
+      + '<h3>' + esc(body.name) + ' <span class="tag">' + kindCN(body.kind) + "</span></h3>";
     if (sceneArt) html += '<div class="sys-scene-art"><img src="' + sceneArt.src + '" alt="' + sceneArt.alt + '" loading="lazy" decoding="async"><div class="sys-scene-stamp"><span>目标影像</span><b>' + sceneArt.stamp + '</b></div></div>';
     html += '<div class="dim">所属星系：' + esc(node.name) + "</div>";
     if (body.kind === "belt") html += '<div>可采矿种：' + Object.entries(body.abundance || {}).filter(([, v]) => v > 0).map(([o, v]) => {
@@ -2008,6 +2013,8 @@
     html += '<button class="sm ghost" data-act="closePop">关闭</button></div>';
     $pop.innerHTML = html;
     $pop.classList.toggle("body-detail-pop", !!sceneArt);
+    // ★ 2026-12-22：高度上限 + 滚动不再只给「有场景图」的天体；月岩区 / 空间站同样需要。
+    $pop.classList.add("pop-scrollable");
     $pop.dataset.nodeId = nodeId;   // 供召回后原地刷新面板
     $pop.dataset.bodyId = bodyId;
     const popWidth = sceneArt ? 440 : 280;
@@ -7542,6 +7549,52 @@
     }
   }
 
+  // ★ 2026-12-22 星系页秒级字段局部回填（与 refreshBaseLive 同一套路）：
+  //   采集装置的缓冲量与维护剩余时间每秒都在变。若把它们写进 viewSystem() 的 HTML，
+  //   renderView 的整页比对每秒都不相等 → $view.innerHTML 整块重建 →
+  //   「选择星系」的原生 <select> 节点被销毁 → 安卓 Chrome 的下拉弹层当场关闭（用户反馈「一闪而过」）。
+  //   这里只回填数值文本，不动 DOM 结构，整页 HTML 保持稳定。
+  function refreshSystemLive() {
+    if (tab !== "system") return;
+    const S = Engine.Sites;
+    if (!S) return;
+    // 1) 采集装置缓冲量
+    const bufNodes = $view.querySelectorAll('[data-live^="sitebuf:"]');
+    for (let i = 0; i < bufNodes.length; i++) {
+      const bodyId = bufNodes[i].getAttribute("data-live").slice(8);
+      const site = S.byBody(state, bodyId);
+      if (!site) continue;
+      bufNodes[i].textContent = "缓冲 " + fmt(Math.floor(site.buffer || 0));
+    }
+    // 2) 维护剩余时间
+    const remNodes = $view.querySelectorAll('[data-live^="siterem:"]');
+    for (let i = 0; i < remNodes.length; i++) {
+      const bodyId = remNodes[i].getAttribute("data-live").slice(8);
+      const rem = S.remainingSecOf ? S.remainingSecOf(state, bodyId) : 0;
+      remNodes[i].textContent = "⏳ 剩余 " + fmtLong(rem);
+    }
+  }
+
+  // ★ 2026-12-22 原生下拉保护：武装 / 解除 / 判定。
+  //   武装：指针按下 <select>（覆盖这次点击手势本身，防止节点在 touchstart→click 之间被换掉，
+  //         那正是「要点好几次才出来」的成因）；<select> 获得焦点时再延长一档（原生弹层正开着）。
+  //   解除：选择生效（change）、点到别处（pointerdown 命中非 select）。
+  // 保护窗用单调时钟（performance.now）而不是 Date.now()：
+  //   墙钟会被系统对时 / 时区调整拨动，拨一下窗口就失效；单调时钟只增不减。
+  function guardNow() {
+    return (window.performance && performance.now) ? performance.now() : Date.now();
+  }
+  function selGuardArm(ms) {
+    const until = guardNow() + ms;
+    if (until > _selGuardUntil) _selGuardUntil = until;
+  }
+  function selGuardClear() { _selGuardUntil = 0; }
+  function selGuardActive() {
+    if (!_selGuardUntil) return false;
+    if (guardNow() >= _selGuardUntil) { _selGuardUntil = 0; return false; }
+    return true;
+  }
+
   function renderView() {
     // 正在拖动舱段/队列项时冻结重绘（1Hz 定时器会打断拖拽）。pointerup/cancel 必定清空这两个状态。
     if (baseDragState || techQueueDrag || (tab === "tech" && rtTreePointerId !== null) || hScrollDrag) return;
@@ -7558,6 +7611,15 @@
     // 内容无变化（如星图缓存命中、仅燃料数值变化）则不重设 innerHTML，
     // 避免 207 节点 SVG 每秒销毁重建导致的整图刷新 / 脉冲重播 / 视角闪烁。
     if (html === _lastViewHtml) { if (boNodeId) refreshBattleObserve(); return; }
+    // ★ 2026-12-22 原生下拉保护：此刻整页重建会把 <select> 节点换掉 →
+    //   安卓 Chrome 的原生弹层锚点消失 → 弹层当场关闭（「一闪而过」）。
+    //   保护窗口内跳过本次重建（_lastViewHtml 不更新，窗口结束后下一次 tick 自动补画）。
+    if (selGuardActive()) {
+      if (boNodeId) refreshBattleObserve();
+      if (tab === "base") refreshBaseLive();
+      if (tab === "system") refreshSystemLive();
+      return;
+    }
     const rtScroll = tab === "tech" ? (function () {
       const box = document.getElementById("nsk-rt");
       return box ? { left: box.scrollLeft, top: box.scrollTop } : null;
@@ -7587,6 +7649,7 @@
     if (boNodeId) refreshBattleObserve();
     if (tab === "starmap") applyMapTransform();   // 重建后保持平移/缩放视角
     if (tab === "base") refreshBaseLive();        // 舰基页秒级字段占位回填（重建后首帧）
+    if (tab === "system") refreshSystemLive();    // 星系页秒级字段占位回填（重建后首帧）
   }
 
   function renderTabs() {
@@ -7901,6 +7964,9 @@
     if (cmd === "fire_cancel") { pendingFireId = null; openNpcDetail(a); return; }
     if (cmd === "sys") { curSystem = a; tab = "system"; renderTabs(); renderView(); return; }
     if (cmd === "sysHome") { curSystem = state.base.nodeId; tab = "system"; renderTabs(); renderView(); return; }
+    if (cmd === "activityTab" && ["members","sites","output"].includes(a)) { activityTab=a; renderActivityDrawer(); return; }
+    if (cmd === "activityUnit") { activityOutput.toggleUnit(); renderActivityDrawer(); return; }
+    if (cmd === "activityPause") { activityOutput.togglePause(); renderActivityDrawer(); return; }
     if (cmd === "toggleActivity") { toggleActivityDrawer(); return; }
     if (cmd === "adbuff") {
       const W = (window.NSK && window.NSK.UI) ? window.NSK.UI.AdBuff : null;
@@ -8589,7 +8655,7 @@
 
     Engine.Achievements.sync(state);
     // 立即结算一次 + 刷新，避免等待下一 tick
-    Engine.Settle.settle(state, Date.now());
+    activityOutput.settle(state, Date.now());
     renderHUD(); renderView();
     if ($actDrawer.classList.contains("show")) renderActivityDrawer();   // 抽屉开着则同步刷新成员动态
     if (Persistence) Persistence.save(state); else Core.save(state);
@@ -8841,6 +8907,8 @@
     });
     // 派遣任务选人 → 实时刷新预测成功率
     $view.addEventListener("change", e => {
+      // ★ 2026-12-22 原生下拉保护：选择已生效 → 立即解除保护，让本次改动正常重绘。
+      if (e.target && e.target.tagName === "SELECT") selGuardClear();
       const sysSel = e.target.closest(".sys-sel");
       if (sysSel) { curSystem = sysSel.value; renderView(); return; }
       // 研究协议总开关：不同协议沿用各自的存档位置，由统一面板集中管理。
@@ -8898,6 +8966,24 @@
       const ch = document.getElementById("chance_" + qid);
       if (q && m && ch) ch.textContent = "成功率 " + Math.round(Engine.Faction.missionSuccessChance(m, q,state) * 100) + "%";
     });
+
+    // ★ 2026-12-22 原生下拉保护（pointerdown / touchstart / focus）。
+    //   1) 按到 <select>：武装 1.6s —— 覆盖这次点击手势本身。若节点在手势中途被整页重建换掉，
+    //      click 事件就落不到 select 上，弹层根本不弹（「要点好几次才出来」）。此窗口内不重建。
+    //   2) select 获得焦点：再延长到 8s —— 此时原生弹层正开着，这是「一闪而过」的高发期。
+    //   3) 按到别处：立即解除 —— 玩家已离开下拉交互，界面恢复实时刷新。
+    const onSelGuardPointer = (e) => {
+      const t = e.target;
+      const sel = t && t.closest ? t.closest("select") : null;
+      if (sel) { selGuardArm(1600); return; }
+      if (_selGuardUntil) selGuardClear();
+    };
+    $view.addEventListener("pointerdown", onSelGuardPointer, true);
+    if (!window.PointerEvent) $view.addEventListener("touchstart", onSelGuardPointer, true);
+    $view.addEventListener("focus", (e) => {
+      const t = e.target;
+      if (t && t.tagName === "SELECT") selGuardArm(8000);
+    }, true);
 
     // 星图拖拽平移 + 滚轮/双指缩放（指针事件同时覆盖鼠标/触屏）
     const pointers = new Map();   // pointerId -> {x,y}
@@ -9055,14 +9141,14 @@
   }
   function showPop(el) {
     $pop.textContent = el.getAttribute("data-info");
-    $pop.classList.remove("body-detail-pop");
+    $pop.classList.remove("body-detail-pop", "pop-scrollable");
     const r = el.getBoundingClientRect();
     $pop.style.left = Math.min(window.innerWidth - 270, r.left) + "px";
     $pop.style.top = (r.top - $pop.offsetHeight - 8 < 0 ? r.bottom + 8 : r.top - $pop.offsetHeight - 8) + "px";
     $pop.classList.add("show");
   }
   function hidePop() {
-    $pop.classList.remove("show", "body-detail-pop");
+    $pop.classList.remove("show", "body-detail-pop", "pop-scrollable");
     if (archPopTimer) { clearInterval(archPopTimer); archPopTimer = null; }
   }
 
@@ -9606,7 +9692,7 @@
       if (document.hidden) Engine.Achievements.resume(state);
       const FSVt = window.NSK && NSK.UI && NSK.UI.FactionShopView;
       if (FSVt && FSVt.tick) FSVt.tick();
-      const sres = Engine.Settle.settle(state, Date.now());
+      const sres = activityOutput.settle(state, Date.now());
       // 12-22 离线归来报告：只弹启动后的第一份 report（引擎在 dt>=60s 时才生成），持久弹窗不自动关。
       if (!offlineReportShown && sres && sres.report && !botMode) {
         const OR = NSK.UI && NSK.UI.OfflineReport;
@@ -9638,6 +9724,7 @@
       }
       renderHUD();
       if (tab === "base") refreshBaseLive();   // 舰基页秒级读数 4Hz 局部更新，不触发整页重绘
+      if (tab === "system") refreshSystemLive(); // 星系页采集装置读数 4Hz 局部更新，不触发整页重绘
       // 新手任务：悬浮追踪条任何页签都常驻；章节刚完成时播报一次（不补播老档）
       if (Tm) {
         if (Tu && Tu.renderFloat) Tu.renderFloat(state);

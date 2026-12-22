@@ -1008,7 +1008,7 @@
     return baseFuel * (1-(m?.mods?.archFuel||0)) * mult * eff * capMult * titanCapMult * (1 - save) * mgFuel;
   }
 
-  function settle(state, now) {
+  function settle(state, now, output) {
     const raw = Math.max(0, (now - state.lastSeen) / 1000);
     const dt = Math.min(raw, MAX_OFFLINE_SECONDS); // 封顶：超出部分丢弃（标准放置做法）
     if (dt <= 0) return { dt: 0, produced: [], events: [] };
@@ -1379,7 +1379,7 @@
     if (Logistics) Logistics.accumulate(state, dt);
 
     // 1.6) 行星采集设施（EVE 式收菜）：装置产缓冲 + 物流岗自动回收
-    if (Sites && Sites.tick) Sites.tick(state, dt);
+    if (Sites && Sites.tick) Sites.tick(state, dt, output?.site);
 
     // 2) 成员连续产出 + 经验 + 事件
     // 1B-D5/D6：事件预算从「每次结算」改为「每个自然日」（状态里记账，重启/离线/在线同源）。
@@ -1490,6 +1490,7 @@
         // 丰度 abv 是独立乘区，不参与基准速度的定义。
         const y = (1 / collectSecOf(ore)) * (1+Data.Ships.hullBonus(state,isGas?"gas":"mine")) * skillBonusOf(state, m, mineKey) * abv * dt * ym * effLogi * fitEff * shipEff * bSpeed * (1 + bDouble + impDouble) * impCollect * techMining * moonMiningMult * adMult * debuffMult * auraMult * wageOut * mgYield;
         state.res[ore] = (state.res[ore] || 0) + y;
+        output?.mine?.(m, ore, y);
         // 第五轮矿业公会专项委托（2026-12-16）：只认主矿实际入库这一行。
         //   grantMiningYield（事件奖励 N 分钟产量）不调用本钩子；伴生矿 / 气 / 月矿 / 购买 / 返料也不走这里。
         {
@@ -1500,7 +1501,8 @@
         achievements?.mine(state,ore,y,isGas);
         // 军团精通·伴生矿脉：普通矿石（非气/非月矿）最终主矿 8% 额外同阶映射矿（不扣主产、不递归、无经验/进度）
         if (isAsteroidOre && MgMine && MgMine.companionActive && MgMine.companionActive(state)) {
-          MgMine.companionAdd(state, ore, y);
+          const extra = MgMine.companionAdd(state, ore, y);
+          if (extra > 0) output?.mine?.(m, MgMine.COMPANION_MAP[ore], extra, true);
         }
         if (y > 0) {
           const Tm = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Tutorial : null;

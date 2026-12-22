@@ -473,7 +473,10 @@ button:disabled { transform: none; }
 .wh-detail-mask { position: fixed; inset: 0; z-index: 9999; display: flex; align-items: center; justify-content: center;
   padding: 16px; background: rgba(4,8,16,.62); opacity: 0; animation: whFade .14s ease forwards; }
 @keyframes whFade { to { opacity: 1; } }
-.wh-detail { position: relative; width: min(420px, 92vw); background: linear-gradient(180deg,#142531,#0d1a24);
+/* ★ 2026-12-22 弹窗溢出兜底：通用详情卡（确认框 / 改名 / 舰船动效等）也要限高可滚，
+   否则居中时上下两端都会被裁掉，顶部 ✕ 关闭按钮也点不到。各长内容变体自身的 max-height 更具体、会覆盖这里。 */
+.wh-detail { position: relative; width: min(420px, 92vw); max-height: 92dvh; overflow-y: auto; overscroll-behavior: contain;
+  background: linear-gradient(180deg,#142531,#0d1a24);
   border: 1px solid var(--line); border-radius: 6px; padding: 18px; box-shadow: 0 18px 50px rgba(0,0,0,.5);
   transform: translateY(8px); animation: whPop .16s ease forwards; }
 @keyframes whPop { to { transform: translateY(0); } }
@@ -695,6 +698,15 @@ button:disabled { transform: none; }
 #nsk-pop .arch-progress-wrap { margin-top: 6px; }
 #nsk-pop .arch-progress-track { height: 6px; border: 1px solid #223442; border-radius: 4px; background: #101d28; overflow: hidden; margin-top: 3px; }
 #nsk-pop .arch-progress-track i { display: block; height: 100%; width: 0; background: linear-gradient(90deg,#2b7f92,#67d4e3); transition: width .4s linear; }
+/* ★ 2026-12-22 弹窗溢出兜底：所有天体浮层（含月岩区 / 空间站，无场景图者）都要限高可滚，
+   否则增强剂 + 派遣表单会把「关闭」按钮顶到屏幕外，玩家关不掉只能重启。 */
+#nsk-pop.pop-scrollable { max-height: calc(100vh - 88px); max-height: calc(100dvh - 88px);
+  overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+#nsk-pop .pop-top { position: sticky; top: 0; z-index: 3; display: flex; justify-content: flex-end;
+  padding: 2px 0 5px; margin: -4px 0 3px; background: rgba(7,16,26,.94); }
+#nsk-pop .pop-x { width: 28px; height: 28px; padding: 0; border: 1px solid rgba(103,191,204,.38); border-radius: 4px;
+  background: rgba(10,24,35,.94); color: #a8c6ce; font-size: 14px; line-height: 1; cursor: pointer; }
+#nsk-pop .pop-x:active { background: rgba(103,191,204,.22); }
 #nsk-pop.body-detail-pop { width: min(420px, calc(100vw - 24px)); max-width: 420px; max-height: calc(100vh - 88px); max-height: calc(100dvh - 88px);
   overflow-y: auto; padding: 12px; border-radius: 6px; background: linear-gradient(160deg,rgba(15,29,40,.98),rgba(5,12,20,.98));
   border-color: rgba(103,191,204,.48); box-shadow: 0 12px 38px rgba(0,0,0,.62),0 0 24px rgba(69,173,192,.09); }
@@ -4431,3 +4443,36 @@ div.fc-thumb.is-lost { cursor: default; border-color: rgba(150,86,86,.36); }
   .lb-row{grid-template-columns:28px minmax(0,1fr) 48px 70px;font-size:11px;padding:6px 7px;gap:4px}
   .lb-c-time{display:none}
 }
+
+/* 军团动态抽屉 */
+#nsk-activity { width:min(390px,94vw); padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom); font-variant-numeric:tabular-nums; }
+#nsk-activity .act-head b { border-left:3px solid var(--cyan); padding-left:9px; }
+.ao-tabs { display:flex; background:#0b1924; border-bottom:1px solid var(--line); }
+.ao-tabs button { flex:1; padding:12px 0; background:none; border:0; border-bottom:2px solid transparent; border-radius:0; color:#aabfcb; font-size:14px; }
+.ao-tabs button[aria-pressed=true] { border-color:#6edce7; color:#82e6ec; background:#54cdd410; }
+#nsk-activity .act-list,.ao-content { padding:12px; flex:1; min-height:0; overflow:auto; overscroll-behavior:contain; }
+#nsk-activity .act-row,.ao-base,.ao-content details { background:#0b1822b3; border:1px solid #2a4352; border-radius:7px; margin:0 0 8px; }
+#nsk-activity .act-row { position:relative; padding-left:66px; min-height:76px; }
+.ao-face { position:absolute; left:9px; top:10px; width:48px; height:54px; object-fit:cover; object-position:top; border-radius:5px; background:#25343e; }
+.ao-content { color:#deecf3; font-size:14px; }
+.ao-content p,.ao-content small { display:block; font-size:12px; color:#9db6c3; line-height:1.55; margin:4px 0 0; font-weight:400; }
+.ao-content h4 { font-size:13px; margin:17px 0 8px; color:#aac4d1; }
+.ao-summary,.ao-line,.ao-sources div { display:flex; align-items:center; gap:9px; justify-content:space-between; }
+.ao-summary { background:linear-gradient(115deg,#183c48,#102634); padding:12px; border:1px solid #315564; border-radius:8px; margin-bottom:8px; }
+.ao-summary b { display:block; font:600 19px var(--font-tech); margin-top:5px; }
+.ao-summary button,.ao-pause { padding:8px; font-size:12px; color:#bcd8e4; background:#1b3746; border:1px solid #365464; border-radius:5px; }
+.ao-pause { width:100%; margin-top:10px; }
+.ao-base,.ao-content summary { width:100%; padding:11px; text-align:left; color:inherit; font:inherit; cursor:pointer; white-space:normal; list-style:none; }
+.ao-content summary::-webkit-details-marker { display:none; }
+.ao-content summary:after { content:"›"; color:#86a6b8; font-size:18px; }
+.ao-content details[open] summary:after { transform:rotate(90deg); }
+.ao-name,.ao-sources span { flex:1; min-width:0; overflow-wrap:anywhere; }
+.ao-icon { display:grid; place-items:center; width:36px; font-size:23px; }
+.ao-icon img.res-img { width:36px; height:36px; object-fit:contain; }
+.ao-orb { flex:none; width:44px; height:44px; border-radius:50%; background:radial-gradient(circle at 30% 26%,#fff7,transparent 36%,#000b 77%),repeating-linear-gradient(155deg,var(--orb),#102436 17px,var(--orb) 27px); box-shadow:inset 2px 2px 3px #ffffff50,0 0 14px #51c7d326; }
+.ao-green { color:#74e0bd; text-align:right; }
+.ao-sources { padding:7px 12px; background:#142936; font-size:12px; color:#aac5d3; line-height:1.9; }
+#nsk-activity .ao-base { display:block; height:auto; }
+.ao-fill { display:block; height:4px; background:#233844; margin:10px 0 6px; border-radius:3px; overflow:hidden; }
+.ao-fill i { display:block; height:100%; background:#65cad9; }
+@media(max-width:360px){#nsk-activity .act-row{padding-left:9px}.ao-face{display:none}.ao-summary{padding:9px}.ao-summary b{font-size:16px}}
