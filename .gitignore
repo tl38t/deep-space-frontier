@@ -20,3 +20,6 @@ node_modules/
 
 # 临时工作区（出图脚本、浏览器 profile —— 后者含登录 Cookie，绝不入库）
 tmp/
+
+# TapTap 上传暂存产物（由 game/ 打包生成，不入库）
+DSF-TAPTAP-UPLOAD/
