@@ -353,7 +353,8 @@
   // 2B 全局事件规则：权重乘子沿用设计稿 common/rare/epic 的 1.0/0.15/0.05，
   // 只映射到本作唯一 rarity 枚举（normal/rare/ultra），不引入第二套稀有度名。
   const GLOBAL_RARITY_WEIGHT = { normal: 1.0, rare: 0.15, ultra: 0.05 };
-  // 冷却按设计稿 600/1800/3600s（约为 180–480s 触发间隔的 2–3 倍），活动事件仍用上面的 6/12/24h。
+  // 全局事件单事件冷却 600/1800/3600s（10/30/60 分钟），只拦同一条短期内重复；
+  // 触发间隔由 WorldEvents 独立时钟控制（2026-12-22 起约 24h），两者不是一回事。活动事件仍用上面的 6/12/24h。
   const GLOBAL_COOLDOWN_BY_RARITY = { normal: 600, rare: 1800, ultra: 3600 };
   function normalizeEvent(e) {
     if (!e || !e.id) return e;

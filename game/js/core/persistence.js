@@ -179,7 +179,36 @@
   const Pending = { payload: null, meta: null };
 
   // ---------- 主管理器 ----------
+  const key=Store.SAVE_KEY;
+  function checked(st) {
+    if(!st?.base || !st.res || !Array.isArray(st.members) || !Number.isInteger(st.version) ||
+       st.version>Store.STATE_VERSION || !st.starMap?.regions?.length ||
+       st.starMap.regions.some(r=>r.ring==null)) throw Error("无效或不兼容的存档");
+    return st;
+  }
+  function valid(raw) {
+    try { return !!checked(Store.decodeLocalSave(raw)); } catch (_) { return false; }
+  }
   const Persistence = {
+    backups() {
+      const S=platformStorage();
+      return [[key+".recent","最近备份"],[key+".history","历史备份"],["nsk_save_rescue_v1","抢救副本"]]
+        .map(([k,label])=>({label,raw:S.getItem(k)})).filter(b=>valid(b.raw));
+    },
+    async recover(raw) {
+      const S=platformStorage();
+      const st=Core.normalize(checked(Store.decodeLocalSave(raw)));
+      S.lock(false);
+      try {
+        if(!await this._commitLocal(st)) throw Error("未能确认写入，请重试");
+        if(S.backend()==="tap") {
+          try {
+            const old=window.localStorage?.getItem(key);
+            if(old) window.localStorage.setItem(key+".migrated",old);
+          } catch(_) {}
+        }
+      } finally { S.lock(true); }
+    },
     state: null,
     cloud: null,
     deviceId: "",
@@ -189,7 +218,7 @@
     _afterLocalSave: function (state, callback) {
       const S = platformStorage();
       if (!S || typeof S.flush !== "function") { callback(true); return; }
-      Promise.resolve(S.flush()).then(function (ok) { if (ok) callback(true); else callback(false); });
+      Promise.resolve(S.flush(Store.SAVE_KEY)).then(function (ok) { if (ok) callback(true); else callback(false); });
     },
 
     _commitLocal: function (state) {
@@ -197,18 +226,46 @@
       try { ok = !!Store.save(state); } catch (e) { return Promise.resolve(false); }
       if (!ok) return Promise.resolve(false);
       const S = platformStorage();
-      return S && typeof S.flush === "function" ? Promise.resolve(S.flush()).then(function (done) { return !!done; }) : Promise.resolve(true);
+      return S && typeof S.flush === "function" ? Promise.resolve(S.flush(Store.SAVE_KEY)).then(function (done) { return !!done; }) : Promise.resolve(true);
     },
 
     // 启动：本地加载 → 云初始化 → 三方决策 → 返回结果（可能含冲突待选）
-    bootstrap: function (opts) {
+    bootstrap: async function (opts) {
       opts = opts || {};
       const self = this;
+      const S=platformStorage();
+      S.protect(key,valid);
+      self.uploadBlocked=true;
+      const keys=[key,key+".recent",key+".history","nsk_save_rescue_v1",DEVICE_ID_KEY,SYNC_META_KEY];
+      const reads=await Promise.all(keys.map(k=>S.preload(k)));
+      const raw=S.getItem(key);
+      if(raw===null && reads[0].status==="ok") return {blocked:true,reason:"本机存档读取异常"};
+      const blocked=reason=>({blocked:true,reason,state:null});
+      if(reads[0].status==="error") return blocked("本机存档读取失败，请重试");
+      if(reads.slice(1,3).some(x=>x.status==="error")) return blocked("无法确认备份状态，请重试");
+      if(S.backend()==="tap") {
+        let legacy;
+        try {
+          legacy=window.localStorage?.getItem(key);
+          if(legacy===window.localStorage?.getItem(key+".migrated")) legacy=null;
+        } catch(_) { if(!raw) return blocked("无法确认浏览器旧档"); }
+        if(legacy && legacy!==raw) return {...blocked("发现浏览器旧档，请选择进度"),legacy,current:raw};
+      }
+      const damaged=raw!=null && !valid(raw);
+      const recovery=damaged || (!raw && self.backups().length>0);
+      if(reads.slice(4).some(x=>x.status==="error")) {
+        if(!raw || damaged) return blocked("同步记录读取失败，请重试");
+        const state=Store.load();
+        if(!state) return blocked("无法读取存档");
+        S.lock(false);self.state=state;
+        return {state,localOnly:true};
+      }
       self.deviceId = getDeviceId();
       return Promise.resolve().then(function () {
         let local = null;
-        try { local = Store.load(); } catch (e) { local = null; }
+        try { if(!damaged) local = Store.load(); } catch (e) { local = null; }
 
+        if(raw && !damaged && !local) return blocked("存档加载失败");
         const provider = (typeof createCloudProvider === "function") ? createCloudProvider() : null;
         self.cloud = (typeof CloudSaveService === "function")
           ? new CloudSaveService({
@@ -225,8 +282,22 @@
           cloudAvail = avail;
           const result = { state: local, needsChoice: false, cloudAvailable: cloudAvail, cloudState: self.cloud ? self.cloud.status() : { available: false }, conflict: null };
 
+          const offline=()=>{
+            self.uploadBlocked=true;
+            if(!local) return blocked("云存档暂时无法确认，请联网重试");
+            result.localOnly=true;
+            return finalize(result);
+          };
+          if(!cloudAvail && (typeof window.tap?.getCloudSaveManager==="function" || self.cloud?.getSyncMeta()?.lastCloudChecksum)) return offline();
           if (cloudAvail && self.cloud) {
             return Promise.resolve(self.cloud.fetchCloudEnvelope({ timeoutMs: 15000 })).then(function (c) {
+              if(c.status!=="ok" && c.status!=="none") return offline();
+              if(recovery) {
+                const result=blocked("请选择可恢复的进度");
+                if(c.status==="ok") result.cloudRaw=Store.encodeLocalSave(checked(_expandPayload(c.envelope.payload)));
+                return result;
+              }
+              self.uploadBlocked=false;
               const hasLocal = !!local;
               const hasCloud = c.status === "ok";
               const localChecksum = hasLocal ? Envelope.checksum(local) : "";
@@ -239,9 +310,11 @@
 
               if (decision.decision === "use-cloud") {
                 const cloudPayload = _expandPayload(c.envelope.payload); // 兼容将来云端也存瘦身档
-                local = Core.normalize ? Core.normalize(cloudPayload) : cloudPayload;
-                return self._commitLocal(local).then(function (committed) {
-                  if (!committed) { result.localSaveFailed = true; result.state = local; return finalize(result); }
+                const selected=Core.normalize(checked(cloudPayload));
+                S.lock(false);
+                return self._commitLocal(selected).then(function (committed) {
+                  if (!committed) { S.lock(true); return blocked("云存档写入本机失败"); }
+                  local=selected;
                   self.cloud.recordLocal(cloudChecksum, Date.now());
                   self.cloud.recordCloudBaseline(c.envelope.checksum, c.meta.archiveId);
                   result.state = local;
@@ -249,7 +322,7 @@
                 });
               } else if (decision.decision === "conflict") {
                 const conflictPayload = _expandPayload(c.envelope.payload);
-                self._pending.payload = Core.normalize ? Core.normalize(conflictPayload) : conflictPayload;
+                self._pending.payload = Core.normalize(checked(conflictPayload));
                 self._pending.meta = {
                   checksum: c.envelope.checksum,
                   archiveId: c.meta.archiveId,
@@ -267,22 +340,21 @@
               }
               result.cloudState = self.cloud.status();
               return finalize(result);
-            }).catch(function () {
-              result.cloudState = self.cloud ? self.cloud.status() : { available: false };
-              return finalize(result);
-            });
+            }).catch(offline);
           }
           return finalize(result);
         };
 
-        function finalize(result) {
+        async function finalize(result) {
+          if(recovery) return blocked("主档异常，请选择备份或导入进度");
+          S.lock(false);
           if (!result.state) {
             const Engine = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine : null;
             const Data = (typeof window !== "undefined" && window.NSK && window.NSK.Data) ? window.NSK.Data : null;
             if (Engine && Engine.State && Engine.State.defaultState) {
               result.state = Engine.State.defaultState(opts.now || Date.now(), Data);
               const created = result.state;
-              Store.save(created);
+              if(!await self._commitLocal(created)){ S.lock(true); return blocked("新档写入失败，请检查剩余空间"); }
               if (cloudAvail && self.cloud) {
                 self._afterLocalSave(created, function (committed) {
                   if (!committed) return;
@@ -300,26 +372,30 @@
 
         // init 可能是异步（TapTap）或同步（Noop 返回 Promise.resolve(false)）
         if (self.cloud && self.cloud.init) {
-          return Promise.resolve(self.cloud.init()).then(finish).catch(function () { return finish(false); });
+          let timer;
+          const timeout=new Promise(resolve=>{timer=setTimeout(()=>resolve(false),15000);});
+          return Promise.race([self.cloud.init(),timeout]).finally(()=>clearTimeout(timer)).then(finish,()=>finish(false));
         }
         return finish(cloudAvail);
       });
     },
 
     // 冲突解决：choice = 'local' | 'cloud'
-    resolveConflict: function (choice) {
+    resolveConflict: async function (choice) {
       const self = this;
+      if (!self._pending.payload) return self.state;
+      self.switching=true;
+      try {
       if (choice === "cloud" && self._pending.payload) {
         const st = self._pending.payload;
-        return self._commitLocal(st).then(function (committed) {
-          if (!committed) return self.state;
+        return await self._commitLocal(st).then(function (committed) {
+          if (!committed) throw Error("云存档未能写入本机");
           self.state = st;
           if (self.cloud && self.cloud.isAvailable()) {
             const cs = Envelope.checksum(st);
             self.cloud.recordLocal(cs, Date.now());
             if (self._pending.meta) self.cloud.recordCloudBaseline(self._pending.meta.checksum, self._pending.meta.archiveId);
-            self.cloud.markDirty();
-            self.cloud.maybeUpload(st);
+
           }
           self._pending.payload = null; self._pending.meta = null;
           return st;
@@ -327,17 +403,20 @@
       }
       // 'local'：保留当前本地，并把本地推上云以建立基线
       if (self.cloud && self.cloud.isAvailable() && self._pending.payload) {
+        if(!await self._commitLocal(self.state)) throw Error("本机写入失败");
         const cs = Envelope.checksum(self.state);
         self.cloud.recordLocal(cs, Date.now());
         self.cloud.markDirty();
         self.cloud.maybeUpload(self.state);
       }
       self._pending.payload = null; self._pending.meta = null;
-      return Promise.resolve(self.state);
+      return self.state;
+      } finally { self.switching=false; }
     },
 
     // 常规保存：写本地 NSK2 + 标记云脏
     save: function (state) {
+      if(this.switching || this.deleting) return false;
       this.state = state || this.state;
       if (!this.state) return false;
       let ok = false;
@@ -346,8 +425,8 @@
       //   调用点大多不看返回值，真正的播报由 UI 的存档体检读 Store.saveStats().ok 做。
       if (!ok) return false;
       this._rev += 1;
-      if (this.cloud && this.cloud.isAvailable()) {
-        const cloud = this.cloud, saved = this.state;
+      if (!this.uploadBlocked && !this._pending.payload && this.cloud && this.cloud.isAvailable()) {
+        const cloud = this.cloud, saved = JSON.parse(JSON.stringify(this.state));
         this._afterLocalSave(saved, function (committed) {
           if (!committed) return;
           try {
@@ -365,9 +444,14 @@
     wipe: function () { Store.wipe(); },
 
     // 删除：清本地 + 删云端
-    deleteSave: function () {
+    deleteSave: async function () {
       const self = this;
+      self.deleting=true;
       Store.wipe();
+      const S=platformStorage();
+      for(const k of [key+".recent",key+".history","nsk_save_rescue_v1"]) if(S.getItem(k)!=null) S.removeItem(k);
+      if(!await S.flush(key)){self.deleting=false;throw Error("删除失败");}
+      await S.flush();
       self.state = null;
       self._pending.payload = null; self._pending.meta = null;
       if (self.cloud && self.cloud.isAvailable() && typeof self.cloud.deleteCloud === "function") {
@@ -383,7 +467,7 @@
     exportCode: function (plain) { return encodeSaveCode(this.state, !!plain); },
     exportFileText: function () { return exportFileText(this.state); },
     importFromText: function (text) {
-      const st = importFromText(text);
+      const st = checked(importFromText(text));
       return Core.normalize ? Core.normalize(st) : st;
     }
   };

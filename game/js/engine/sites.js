@@ -324,7 +324,9 @@
     // 新手任务·行星开发：手动收取成功（缓冲非空）记一步。
     const Tm = (window.NSK && window.NSK.Engine) ? window.NSK.Engine.Tutorial : null;
     if (Tm) Tm.record(state, "collect", 1);
-    return { ok: true, amount: amount, resKey: resKey };
+    // 2026-12-22：返回值补一条「物品入表」形状的 log（与 Settle.produced 条目同形：out / qty / outType），
+    // 供 UI 日报与后续统计消费；不写 state，不影响存档、成就、教程。
+    return { ok: true, amount: amount, resKey: resKey, log: { out: resKey, qty: amount, outType: "site" } };
   }
 
   // —— 拆除（2026-12-11 用户拍板补，口径照 1 代 actions.js:1240-1252）——
@@ -378,6 +380,8 @@
     return {
       ok: true, resKey: resKey, amount: amount, gained: gained, lost: lost,
       eff: eff, hops: hops, comp: comp, workerId: worker.id, workerName: worker.name,
+      // 2026-12-22：实收入库量（gained，已扣途中损耗）作为入表条目；与 collect 同形。
+      log: { out: resKey, qty: gained, outType: "site" },
     };
   }
 

@@ -43,11 +43,14 @@
 
   function itemHtml(x, h, sign) {
     const meta = h.resMeta ? h.resMeta(x.key) : null;
-    const icon = (meta && meta.icon) ? meta.icon : "•";
     const name = (meta && meta.name) ? meta.name : x.key;
+    // 2026-12-22：有 webp 图标的资源（矿石/矿材/行星产物等）改用 <img class="res-img">，emoji 仅作回退。
+    const icon = (meta && meta.img)
+      ? '<img class="res-img" src="' + esc(meta.img) + '" alt="' + esc(name) + '" draggable="false">'
+      : ((meta && meta.icon) ? meta.icon : "•");
     const qty = Number(x.qty) || 0;
     return '<div class="or-item" title="' + esc(name) + '">'
-      + '<div class="or-ic2">' + esc(icon) + '</div>'
+      + '<div class="or-ic2">' + icon + '</div>'
       + '<div><div class="or-nm">' + esc(name) + '</div>'
       + '<div class="or-qty">' + sign + esc(h.fmt ? h.fmt(qty) : qty) + '</div></div></div>';
   }

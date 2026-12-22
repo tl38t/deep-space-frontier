@@ -5,6 +5,9 @@
 // 独立预算：MAX_GLOBAL_PER_SETTLE=1，不挤占活动事件的逐成员日预算。
 // 离线补偿：错过的触发点最多补 OFFLINE_CAP=3 次，其余直接推进时钟，防挂机刷。
 // 无成员依赖：即便全员待命，世界事件照常触发。
+// 2026-12-22：触发间隔改为约 24 小时（22~26h 抖动）。修复旧版 MIN/MAX=180/480 当毫秒用、
+//   导致实际每 0.18~0.48 秒就触发一次的 bug；现在常量以秒定义，落钟时统一 ×1000 转毫秒。
+//   加 wc.v 版本号：旧存档的坏 nextAt 只自愈一次，不会改版后立刻补触发。
 // ================================================================
 (function (root, factory) {
   const mod = factory();
@@ -23,8 +26,10 @@
 
   const MAX_GLOBAL_PER_SETTLE = 1;
   const OFFLINE_CAP = 3;
-  const MIN_DELAY = 180;
-  const MAX_DELAY = 480;
+  // 触发间隔：22~26 小时（中心 24h，±2h 抖动），单位秒；落钟时 ×1000 转毫秒。
+  const MIN_DELAY = 22 * 3600;
+  const MAX_DELAY = 26 * 3600;
+  const CLOCK_VERSION = 2;
   const SALT = 0xB0B;
 
   function rngOf(state, counter) {
@@ -35,14 +40,22 @@
     return Core.makeRng(s);
   }
   function nextDelay(rng) {
-    return MIN_DELAY + Math.floor(rng() * (MAX_DELAY - MIN_DELAY + 1));
+    // 返回毫秒：常量是秒，这里 ×1000；旧版漏乘导致 180~480 被当成毫秒，0.18~0.48 秒就触发。
+    return (MIN_DELAY + Math.floor(rng() * (MAX_DELAY - MIN_DELAY + 1))) * 1000;
   }
   function ensureClock(state, now) {
     if (!state.worldClock || typeof state.worldClock !== "object") state.worldClock = {};
     const wc = state.worldClock;
     if (typeof wc.counter !== "number") wc.counter = 0;
     if (typeof wc.fired !== "number") wc.fired = 0;
-    if (typeof wc.nextAt !== "number" || !(wc.nextAt > 0)) wc.nextAt = now + nextDelay(rngOf(state, wc.counter++));
+    // 旧存档（v1）的 nextAt 是按错误单位落的坏值：自愈一次，重置到 now + 22~26h，
+    // 避免改版后立刻补触发。新档直接写 v=2。
+    if (wc.v !== CLOCK_VERSION) {
+      wc.v = CLOCK_VERSION;
+      wc.nextAt = now + nextDelay(rngOf(state, wc.counter++));
+    } else if (typeof wc.nextAt !== "number" || !(wc.nextAt > 0)) {
+      wc.nextAt = now + nextDelay(rngOf(state, wc.counter++));
+    }
     return wc;
   }
   function tick(state, now) {

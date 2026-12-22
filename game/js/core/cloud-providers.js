@@ -128,7 +128,8 @@
       if (!self._cloud) { reject(normError({ errno: ERRORS.SDK_INIT_FAILED || 400100 }, "getArchiveList")); return; }
       self._cloud.getArchiveList({
         success: function (res) {
-          const saves = (res && res.saves) || [];
+          if (!Array.isArray(res?.saves)) { reject(Error("云存档列表异常")); return; }
+          const saves = res.saves;
           const metas = saves
             .filter(function (s) { return s && s.name === ARCHIVE_NAME; })
             .map(function (s) {

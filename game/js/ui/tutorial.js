@@ -18,6 +18,10 @@
   "use strict";
 
   let selected = null;
+  // 2026-12-22：培训会话列表的 UI 临时筛选/展开状态（不进存档，刷新回默认）。
+  let sessHideDone = false;     // 隐藏已完成
+  let sessHideLocked = false;   // 隐藏未解锁
+  let sessExpanded = false;     // 手机端 178px → 712px（四倍）
   let lastCount = {};
   let lastChatId = null;
   let chatScroll = { valid: false, top: 0, pinned: true };
@@ -189,15 +193,34 @@
       if (!groupMap[key]) { groupMap[key] = []; groups.push(key); }
       groupMap[key].push(all[i]);
     }
-    let h = '<div class="qx-s-head">培训会话 <small>' + done + " / " + all.length + "</small></div><div class=\"qx-s-list\">";
+    // 2026-12-22：标题行加「展开/收起」（桌面由 CSS 隐藏，仅手机端显示），
+    // 下面一行加两个筛选开关（隐藏已完成 / 隐藏未解锁，独立可叠）；
+    // 分组过滤后为空则整组隐藏；top「7 / 37」保持总进度不变。
+    let h = '<div class="qx-s-head">培训会话 <small>' + done + " / " + all.length + "</small>"
+      + '<button type="button" class="qx-s-expand" data-act="quest:expand" aria-expanded="' + (sessExpanded ? "true" : "false") + '">'
+      + (sessExpanded ? "收起 ▴" : "展开 ▾") + "</button></div>"
+      + '<div class="qx-s-flt">'
+      + '<button type="button" class="qx-tog' + (sessHideDone ? " on" : "") + '" data-act="quest:flt:done" aria-pressed="' + (sessHideDone ? "true" : "false") + '">隐藏已完成</button>'
+      + '<button type="button" class="qx-tog' + (sessHideLocked ? " on" : "") + '" data-act="quest:flt:locked" aria-pressed="' + (sessHideLocked ? "true" : "false") + '">隐藏未解锁</button>'
+      + "</div>"
+      + '<div class="qx-s-list">';
+    let shown = 0;
     for (let g = 0; g < groups.length; g++) {
       const group = groups[g], items = groupMap[group];
       const groupDone = items.filter(ch => t.chapterDone(state, ch)).length;
+      // 过滤：已完成 / 未解锁各自独立跳过；整组无可见项则不渲染组头
+      const vis = items.filter(function (ch) {
+        if (sessHideDone && t.chapterDone(state, ch)) return false;
+        if (sessHideLocked && !isUnlocked(state, ch)) return false;
+        return true;
+      });
+      if (!vis.length) continue;
       h += '<div class="qx-s-group"><div class="qx-s-group-head"><span>' + esc(group) + '</span><small>' + groupDone + ' / ' + items.length + '</small></div>';
-      for (let j = 0; j < items.length; j++) {
-      const ch = items[j], ok = isUnlocked(state, ch), fin = t.chapterDone(state, ch);
+      for (let j = 0; j < vis.length; j++) {
+      const ch = vis[j], ok = isUnlocked(state, ch), fin = t.chapterDone(state, ch);
       const lines = ok ? t.chatOf(state, ch.id) : [];
       const last = lines.length ? lines[lines.length - 1].text : "";
+      shown++;
       h += '<div class="qx-s-item' + (selected === ch.id ? " on" : "") + (ok ? "" : " lock") + '" data-act="quest:sel:' + esc(ch.id) + '">'
         + (ok ? '<div class="qx-av">' + AV + "</div>" : '<div class="qx-av">🔒</div>')
         + '<div class="qx-s-txt">' + (ch.branchLabel ? '<small class="qx-branch-label">' + esc(ch.branchLabel) + '</small>' : '')
@@ -210,6 +233,7 @@
       }
       h += '</div>';
     }
+    if (!shown) h += '<div class="qx-s-empty">当前筛选下没有培训会话</div>';
     return h + "</div>";
   }
 
@@ -287,7 +311,7 @@
     const tr = t.track(state);
     captureChatScroll();
     let h = '<div class="qx-wrap">';
-    h += '<aside class="qx-col qx-sessions">' + renderSessions(state) + "</aside>";
+    h += '<aside class="qx-col qx-sessions' + (sessExpanded ? " qx-expanded" : "") + '">' + renderSessions(state) + "</aside>";
     h += '<section class="qx-col qx-chat"><div class="qx-head">'
       + '<b>' + esc(display(state, ch ? ch.title : "培训会话")) + "</b>"
       + '<span class="qx-sub">' + (ch && t.chapterDone(state, ch) ? "已完成" : "F.I.O.N.A · 在线") + "</span>"
@@ -333,6 +357,14 @@
       return true;
     }
     if (cmd === "toggle") { t.toggleTrack(state); ctx.refresh(); return true; }
+    // 2026-12-22：培训会话筛选开关与展开/收起（纯 UI 临时状态，不写存档）
+    if (cmd === "flt") {
+      if (arg === "done") sessHideDone = !sessHideDone;
+      else if (arg === "locked") sessHideLocked = !sessHideLocked;
+      ctx.refresh();
+      return true;
+    }
+    if (cmd === "expand") { sessExpanded = !sessExpanded; ctx.refresh(); return true; }
     // 会话正文里的星系名：点它直接切到星系视图并显示母舰当前所在星系。
     // 走 app.js 注入的 openSystem 回调（curSystem 是 app 模块私有变量）。
     if (cmd === "sys") {

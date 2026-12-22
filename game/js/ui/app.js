@@ -23,12 +23,13 @@
     { id: "quest", name: "任务" },
     { id: "report", name: "日报" },
     { id: "achievements", name: "成就" },
+    { id: "leaderboard", name: "排行" },
   ];
   const TAB_GROUPS = [
     { name: "航行", tabs: ["starmap", "system"] },
     { name: "运营", tabs: ["base", "fleet", "warehouse", "archaeology"] },
     { name: "组织", tabs: ["members", "factions", "tech"] },
-    { name: "档案", tabs: ["quest", "report", "achievements"] },
+    { name: "档案", tabs: ["quest", "report", "achievements", "leaderboard"] },
   ];
 
   // 12 项（2026-11-01 定案）。无人机暂缓，不进表；顺序即名册里的显示顺序。
@@ -701,7 +702,15 @@
   function moonBandTxt(band) { return ["富集极低", "富集很低", "富集偏低", "富集中等", "富集很高"][Math.min(5, Math.max(1, band || 1)) - 1]; }
   // 行星类型 → 中文（与 resources.js PLANET.planetType 对应）
   function planetTypeName(t) { return { lava: "熔岩", gas: "气态", ice: "冰", plasma: "等离子", temperate: "温带", storm: "风暴" }[t] || t; }
-  function planetProductName(t) { const m = (t && Data.Resources) ? Data.Resources.meta("planet_" + t) : null; return m ? m.name : null; }
+  // 行星类型 → 产物资源键（2026-12-22：原 "planet_"+t 拼接在 temperate/storm 查不到，
+  // 实际键是 planet_bio / planet_mag ⇒ 必须以 planetType 字段反查，不能拼字符串）。
+  function planetProductKey(t) {
+    const P = (Data && Data.Resources && Data.Resources.PLANET) || null;
+    if (!P || !t) return null;
+    for (const k in P) if (P[k] && P[k].planetType === t) return k;
+    return null;
+  }
+  function planetProductName(t) { const k = planetProductKey(t); const m = k ? Data.Resources.meta(k) : null; return m ? m.name : null; }
   // 行星产物丰度文案（2026-12-15）：星图行星 body.abundance（按节点 band 定档，产率直接吃这个值）
   //   · 未研究「行星丰度探测」（planet_scan）只显示档位：<1 贫瘠 / 1–1.5 普通 / 1.5–2 丰富 / ≥2 非常丰富
   //   · 研究后显示精确倍率 ×x.xx
@@ -1230,7 +1239,10 @@
         '<span class="tag">' + resIcon(o) + resName(o) + " " + moonAbTxt(o, v) + "</span>").join("");
       else if (b.kind === "station") sub = "冶炼 / 制造锚点";
       else if (b.kind === "derelict") sub = '<span class="tag">' + ((Data.Archaeology && Data.Archaeology.tierLabel(b.band)) || "遗址") + '</span> ' + esc(b.name) + " · 自选考古焦点";
-      else if (b.kind === "planet") sub = "行星 · " + planetTypeName(b.planetType) + "型" + (planetProductName(b.planetType) ? " → " + planetProductName(b.planetType) : "") + (planetAbTxt(b.abundance) ? ' <span class="tag">丰度 ' + planetAbTxt(b.abundance) + "</span>" : "");
+      else if (b.kind === "planet") {
+        const pk = planetProductKey(b.planetType);
+        sub = "行星 · " + planetTypeName(b.planetType) + "型" + (pk ? " → " + resIcon(pk) + " " + esc(resName(pk)) : "") + (planetAbTxt(b.abundance) ? ' <span class="tag">丰度 ' + planetAbTxt(b.abundance) + "</span>" : "");
+      }
       html += '<div class="node-card click" data-act="body:' + node.id + ":" + b.id + '"><div class="row"><b>' + esc(b.name) + '</b><span class="tag" style="color:' + colOf2(b.kind) + '">' + kindCN(b.kind) + "</span></div>" +
         '<div class="dim">' + sub + "</div>" +
         (function () {
@@ -1245,7 +1257,9 @@
           const cost = S.renewCostOf ? S.renewCostOf(state, b.id) : 0;
           const rem = S.remainingSecOf ? S.remainingSecOf(state, b.id) : 0;
           const arOn = !!(site.autoRenew && site.autoRenew.enabled);
+          const siteResKey = S.resKeyOf ? S.resKeyOf(state, b.id) : null;
           let line = '<div class="dim">💠 采集装置 Lv' + site.level
+            + (siteResKey ? " · " + resIcon(siteResKey) + " " + esc(resName(siteResKey)) : "")
             + " · 缓冲 " + fmt(Math.floor(site.buffer || 0))
             + (act ? " · ⏳ 剩余 " + fmtLong(rem) : ' · <b class="bad">⚠ 已停产</b>')
             + "</div>";
@@ -1792,9 +1806,10 @@
     }
     else if (body.kind === "planet") {
       const pt = body.planetType;
+      const pk = planetProductKey(pt);
       const prod = planetProductName(pt);
       const abTxt = planetAbTxt(body.abundance);
-      html += '<div>行星类型：<b>' + planetTypeName(pt) + "型</b>" + (prod ? "　产物：" + prod : "") + (abTxt ? "　丰度 <b>" + abTxt + "</b>" : "") + "</div>";
+      html += '<div>行星类型：<b>' + planetTypeName(pt) + "型</b>" + (pk ? "　产物：" + resIcon(pk) + " " + esc(prod) : "") + (abTxt ? "　丰度 <b>" + abTxt + "</b>" : "") + "</div>";
       // EVE 式采集设施（Engine.Sites）：部署 → 产缓冲 → 回星系回收 / 物流岗自动回收
       const S = Engine.Sites || null;
       const site = S ? S.byBody(state, bodyId) : null;
@@ -1806,7 +1821,7 @@
         const usedSlots = Object.keys(state.sites || {}).length;
         const totalSlots = S.slots(state);
         const slotsLeft = totalSlots - usedSlots;
-        html += '<div class="dim">部署「采集装置」后持续产出 ' + (prod || "产物") + '，累积到行星缓冲（上限 = 产率 × ' + S.BUFFER_HOURS + "h，溢出浪费）；舰基在本星系可全额回收，不在则由舰队泊位「星际物流」岗远程提取（按物流效率折算）。</div>";
+        html += '<div class="dim">部署「采集装置」后持续产出 ' + (pk ? resIcon(pk) + " " + esc(prod) : "产物") + '，累积到行星缓冲（上限 = 产率 × ' + S.BUFFER_HOURS + "h，溢出浪费）；舰基在本星系可全额回收，不在则由舰队泊位「星际物流」岗远程提取（按物流效率折算）。</div>";
         html += '<div class="dim">装置槽 <b>已用 ' + usedSlots + " / " + totalSlots + '</b>（剩余 ' + slotsLeft + '，随舰基核心等级扩展）</div>';
         html += '<div class="row"><button class="sm" data-act="site_deploy:' + nodeId + ":" + bodyId + '"' + (chk.ok ? "" : " disabled") + ">部署采集装置 · " + fmt(deployCost.credits) + "⛁ +" + fmt(deployCost.fe_alloy) + " " + resName("fe_alloy") + "</button>" +
           (chk.ok ? "" : '<span class="dim">' + esc(chk.reason) + "</span>") + "</div>";
@@ -1826,12 +1841,12 @@
         html += '<div class="dim">远程提取：' + (logiWorker ? "已在舰队泊位派驻「星际物流」· " + esc(logiWorker.name) + " · 瞬时补偿 +" + compNow + "pp" : "需先在舰队泊位派驻「星际物流」岗") + "</div>";
         const upParts = up ? Object.keys(up).map(k => fmt(up[k]) + (k === "credits" ? "⛁" : " " + resName(k))) : [];
         const upAfford = up ? Object.keys(up).every(k => (state.res[k] || 0) >= up[k]) : false;
-        html += '<div class="row"><button class="sm primary" data-act="site_collect:' + nodeId + ":" + bodyId + '"' + (atNode && buf > 0 ? "" : " disabled") + ">回收 " + resIconTxt(resKey) + fmt(Math.floor(buf)) + "</button>" +
+        html += '<div class="row"><button class="sm primary" data-act="site_collect:' + nodeId + ":" + bodyId + '"' + (atNode && buf > 0 ? "" : " disabled") + ">回收 " + (resKey ? resIcon(resKey) + " " + esc(resName(resKey)) + " ×" : "") + fmt(Math.floor(buf)) + "</button>" +
           (up ? '<button class="sm" data-act="site_upgrade:' + nodeId + ":" + bodyId + '"' + (upAfford ? "" : " disabled") + ">升级 Lv" + (site.level + 1) + " · " + upParts.join(" +") + "</button>" : "")
           + '<button class="sm danger" data-act="site_demolish:' + nodeId + ":" + bodyId + '" title="拆除装置、释放槽位；不返还任何投入，未收缓冲一并销毁">✕ 拆除</button>' + "</div>";
         if (!atNode) {
           html += '<div class="row"><button class="sm" data-act="site_remote:' + nodeId + ":" + bodyId + '"'
-            + (buf > 0 && logiWorker ? "" : " disabled") + ">远程提取 " + resIconTxt(resKey) + fmt(Math.floor(buf * effNow)) + "</button></div>";
+            + (buf > 0 && logiWorker ? "" : " disabled") + ">远程提取 " + (resKey ? resIcon(resKey) + " " + esc(resName(resKey)) + " ×" : "") + fmt(Math.floor(buf * effNow)) + "</button></div>";
           html += '<div class="dim">舰基不在此星系：亲自回收需跃迁（100% 全额）；远程提取按物流效率折算，点按钮会先显示算式。</div>';
         }
         // ★ 2026-11-27 S6 维护费：1 代每 24h 付费，到期停产（storage 保留），手动或自动续期
@@ -4408,7 +4423,7 @@
 
     let html = "<h2>科技树</h2>";
 
-    html += '<div class="dim">科研工时余额 ' + fmtSpan(Tech.hourBankOf(state)) + ' · 其中成就工时 ' + fmtSpan(Tech.reservedHoursSec(state)) + ' 需手动投入，其余开研时自动抵扣</div>';
+    html += '<div class="dim"><button type="button" class="rt-hour-help" data-act="techHourHelp" title="点击查看科研工时说明（来源 / 用法）">科研工时余额 ' + fmtSpan(Tech.hourBankOf(state)) + '</button> · 其中成就工时 ' + fmtSpan(Tech.reservedHoursSec(state)) + ' 需手动投入，其余开研时自动抵扣</div>';
     // 2026-12-05：移除原「剿匪编制 x 人 / 据点」摘要行 —— 编制上限属舰基/派遣口径，
     // 科技页只管研究；同一信息在舰基页已有面板且带「前往科技」入口，两处重复。
     html += '<div class="panel">';
@@ -4737,6 +4752,43 @@
     const okBtn = el.querySelector("[data-cfmok]");
     if (o.okDisabled) el.querySelector("[data-cfmclose]").focus();
     else if (okBtn) okBtn.focus();
+  }
+
+  // 纯说明弹窗（2026-12-22）：只有一个「知道了」按钮，复用 .wh-detail-mask / .wh-detail 外壳。
+  function infoBox(opts) {
+    const o = opts || {};
+    const lines = Array.isArray(o.lines) ? o.lines : [];
+    const el = document.createElement("div");
+    el.className = "wh-detail-mask";
+    el.innerHTML = '<div class="wh-detail cfm-box">'
+      + '<button class="whd-x" data-infoclose="1" title="关闭" aria-label="关闭">✕</button>'
+      + '<div class="cfm-head"><span class="cfm-kicker">' + esc(o.kicker || "INFO / 说明") + '</span>'
+      + '<h3>' + esc(o.title || "说明") + '</h3></div>'
+      + (lines.length ? '<ul class="cfm-lines">'
+        + lines.map(t => '<li>' + ((t && typeof t === "object") ? (t.html || "") : esc(t)) + '</li>').join("")
+        + '</ul>' : '')
+      + '<div class="cfm-acts"><button class="sm primary" data-infoclose="1">' + esc(o.okText || "知道了") + '</button></div>'
+      + '</div>';
+    el.addEventListener("click", function (ev) {
+      if (ev.target.closest("[data-infoclose]") || !ev.target.closest(".wh-detail")) el.remove();
+    });
+    document.body.appendChild(el);
+    const okBtn = el.querySelector("[data-infoclose]");
+    if (okBtn) okBtn.focus();
+  }
+
+  // 科研工时说明（2026-12-22）：点科技页「科研工时余额」虚线文字弹出的说明框。
+  function openHourHelp() {
+    infoBox({
+      kicker: "RESEARCH HOURS / 科研工时",
+      title: "科研工时是什么？",
+      lines: [
+        { html: '科研工时是一张「<b>时间券</b>」：能抵掉研究要等的真实时间，存着不会过期。' },
+        { html: '<b>来源</b>——① 解锁成就自动入账；② 接入泛银河娱乐广播看广告 +1 小时；③ 新手与活动奖励。' },
+        { html: '<b>广告 / 活动工时</b>：在点「开始研究」时自动抵扣，够多少就少等多久。' },
+        { html: '<b>成就工时</b>：需研究中点「投入」手动使用，单次最多把本级研究缩短一半（取消研究时会退还）。' },
+      ],
+    });
   }
 
   // 「放弃」按钮（三类委托共用）：已完成待领取的悬赏不允许放弃，避免误点丢奖励。
@@ -5126,6 +5178,13 @@
   }
 
   let achGroup = 0, achStatus = 0;
+  // 排行（2026-12-22，参考 1 代标准服技能排行榜）：页面/交互在 js/ui/leaderboard.js
+  function viewLeaderboard() {
+    const LBv = window.NSK && NSK.UI && NSK.UI.Leaderboard;
+    if (LBv && LBv.html) return LBv.html(state);
+    return '<div class="panel"><div class="dim">排行榜界面未加载（js/ui/leaderboard.js 缺失）。</div></div>';
+  }
+
   function viewAchievements() {
     const MVv = (window.NSK && NSK.UI && NSK.UI.MasteryView) || null;
     const achTabsHtml = MVv ? ('<div class="seg-tabs mv-tabs" role="tablist" aria-label="成就与军团精通">'
@@ -7319,7 +7378,7 @@
     // 焦点战场：只有正看着星系页、且该星系里有我们在打的仗，才走逐轮真仿真；
     // 其余一律闭式（成本与离线时长无关）。切页签时引擎会自动退回闭式，进度不丢。
     state.combatFocus = (tab === "system" && curSystem) ? curSystem : null;
-    const fn = { starmap: viewStarMap, system: viewSystem, base: viewBase, fleet: viewFleet, warehouse: viewWarehouse, archaeology: viewArchaeology, members: viewMembers, factions: viewFactions, tech: viewTech, quest: viewQuest, report: viewReport, achievements: viewAchievements }[tab];
+    const fn = { starmap: viewStarMap, system: viewSystem, base: viewBase, fleet: viewFleet, warehouse: viewWarehouse, archaeology: viewArchaeology, members: viewMembers, factions: viewFactions, tech: viewTech, quest: viewQuest, report: viewReport, achievements: viewAchievements, leaderboard: viewLeaderboard }[tab];
     const html = fn ? fn() : "";
     // 内容无变化（如星图缓存命中、仅燃料数值变化）则不重设 innerHTML，
     // 避免 207 节点 SVG 每秒销毁重建导致的整图刷新 / 脉冲重播 / 视角闪烁。
@@ -7338,6 +7397,8 @@
     $view.innerHTML = html;
     const FSVr = window.NSK && NSK.UI && NSK.UI.FactionShopView;
     if (FSVr && FSVr.afterRender) FSVr.afterRender();
+    const LBVr = window.NSK && NSK.UI && NSK.UI.Leaderboard;
+    if (LBVr && LBVr.afterRender) LBVr.afterRender();   // 排行页：异步拉取平台榜单（仅页面存在时生效）
     restoreInnerScroll(innerScroll);
     if (groupScroll) $view.querySelector(".ach-groups").scrollLeft = groupScroll;
     if (mvPathsScroll) { const mp = $view.querySelector(".mv-paths"); if (mp) mp.scrollLeft = mvPathsScroll; }
@@ -7378,6 +7439,9 @@
     if (introStory && introStory.hasActive(state) && String(act).split(":")[0] !== "story") { toast("请先完成开场剧情"); return; }
     const FSVa = window.NSK && NSK.UI && NSK.UI.FactionShopView;
     if (FSVa && FSVa.handleAction && FSVa.handleAction(act)) return;
+    // 排行（2026-12-22）：data-act="lb:..." 由 js/ui/leaderboard.js 处理（前缀独立，先于通用分发）
+    const LBVa = window.NSK && NSK.UI && NSK.UI.Leaderboard;
+    if (LBVa && LBVa.handleAction && LBVa.handleAction(act)) return;
     const MVa = window.NSK && NSK.UI && NSK.UI.MasteryView;
     if (MVa && MVa.handleAction && MVa.handleAction(act, e)) return;
     // 第五轮专项委托：先于通用 settle / render，接取与领取要结算到点击时刻。
@@ -7864,6 +7928,7 @@
       }
     }
     else if (cmd === "techOpen") { techDetailId = a; renderView(); }
+    else if (cmd === "techHourHelp") { openHourHelp(); return; }
     else if (cmd === "techClose") { techDetailId = null; renderView(); }
     else if (cmd === "techOpenCycle") { techDetailId = "cycle:" + a; renderView(); }
     else if (cmd === "techStart" || cmd === "techStartCycle") {
@@ -8111,8 +8176,16 @@
     else if (cmd === "site_collect") {
       const S = Engine.Sites;
       const r = S ? S.collect(state, b) : { ok: false, reason: "模块未加载" };
-      if (r.ok) toast("回收 " + (resName(r.resKey) || "产物") + " ×" + fmt(Math.floor(r.amount)));
-      else toast(r.reason || "回收失败");
+      if (r.ok) {
+        const nm = resName(r.resKey) || "产物";
+        toast("回收 " + nm + " ×" + fmt(Math.floor(r.amount)));
+        // 2026-12-22：手动回收此前只有 toast、日报无记录；补一条带产物名/数量的日报（与远程提取同口径）。
+        const site = S.byBody ? S.byBody(state, b) : null;
+        const body = (S.findBody && site) ? S.findBody(state, site.nodeId, b) : null;
+        pushReport("行星回收 · " + ((body && body.name) || "行星"), [
+          "入库 " + nm + " ×" + fmt(Math.floor(r.amount)) + "（舰基亲收 · 全额 100%）",
+        ]);
+      } else toast(r.reason || "回收失败");
       if ($pop.classList.contains("show") && $pop.dataset.nodeId) showBody($pop.dataset.nodeId, $pop.dataset.bodyId);
     }
     // 远程提取：先把算式摊开给玩家看，确认后才真的运（2026-12-07 用户定案）。
@@ -8132,7 +8205,7 @@
         kicker: "REMOTE HAUL / 远程提取",
         title: "远程提取 · " + (body ? body.name : b),
         lines: [
-          "行星缓冲 " + fmt(Math.floor(amount)) + " · 产物 " + (resName(S.resKeyOf(state, b)) || "—"),
+          { html: "行星缓冲 " + fmt(Math.floor(amount)) + " · 产物 " + (S.resKeyOf(state, b) ? resIcon(S.resKeyOf(state, b)) + " " + esc(resName(S.resKeyOf(state, b))) : "—") },
           "距离 " + hops + " 跳（从 " + (nd ? nd.name : state.base.nodeId) + "）· 每跳 −" + Math.round(pen * 100) + "%",
           "物流补偿 +" + comp + "%（舰队泊位值班驾驶等级，瞬时生效）",
           { html: "实际到达 <b>" + fmt(Math.floor(gained)) + "</b> · 途中损耗 " + fmt(Math.floor(amount - gained)) },
@@ -8166,7 +8239,7 @@
         kicker: "DEMOLISH / 拆除采集装置",
         title: "永久拆除 Lv" + level + " 采集装置？",
         lines: [
-          (body ? body.name : b) + " · 产物 " + (resName(resKey) || "—"),
+          { html: esc(body ? body.name : b) + " · 产物 " + (resKey ? resIcon(resKey) + " " + esc(resName(resKey)) : "—") },
           "建设与升级投入（星币、合金）不会返还。",
           amount > 0
             ? "⚠ 尚未回收的 " + fmt(amount) + " " + (resName(resKey) || "产物") + "将一并销毁，不予返还。"
@@ -8842,16 +8915,17 @@
       const S = Engine.Sites;
       html += '<div class="np-sec">本星系天体 · 点开详情</div><div class="np-bodies">';
       for (const b of bodies) {
-        let sub = kindCN(b.kind);
+        let sub = kindCN(b.kind), subIcon = "";
         if (b.kind === "planet") {
           sub = planetTypeName(b.planetType) + "型";
+          const pk = planetProductKey(b.planetType);
           const prod = planetProductName(b.planetType);
-          if (prod) sub += " · " + prod;
+          if (prod) { sub += " · " + prod; subIcon = pk ? resIcon(pk) : ""; }
           if (planetAbTxt(b.abundance)) sub += " · 丰度 " + planetAbTxt(b.abundance);
         }
         const hasBase = !!(S && b.kind === "planet" && S.byBody && S.byBody(state, b.id));
         html += '<div class="np-body click" data-act="body:' + nodeId + ':' + b.id + '">'
-          + '<span class="np-btag">' + esc(sub) + "</span>"
+          + '<span class="np-btag">' + subIcon + (subIcon ? " " : "") + esc(sub) + "</span>"
           + '<span class="np-bname">' + esc(b.name) + "</span>"
           + (hasBase ? '<span class="np-bbase" title="这颗行星已部署采集装置">⌂</span>' : "")
           + "</div>";
@@ -8927,7 +9001,7 @@
     $("nsk-code-area").addEventListener("input", function () {
       $("nsk-import-code").disabled = $("nsk-copy-code").disabled = !this.value.trim();
     });
-    $("nsk-settings-summary").addEventListener("click", function (e) {
+    $("nsk-settings-summary").addEventListener("click", async function (e) {
       const toggle = e.target.closest("[data-audio-toggle]");
       if (toggle) {
         const Audio = (NSK.Core && NSK.Core.Audio) || null;
@@ -8943,6 +9017,7 @@
       if (!e.target.closest("#nsk-save-now")) return;
       let ok = false;
       try { ok = Persistence ? Persistence.save(state) : Core.save(state); } catch (_) {}
+      if(ok) ok=await Core.Storage.flush(Core.SAVE_KEY);
       if (ok) lastManualSaveAt = Date.now();
       this.innerHTML = settingsSummary();
       hintSettings(ok ? "已保存到本地" : "本地保存失败，请导出存档备份。");
@@ -8970,9 +9045,6 @@
     const expf = $("nsk-export-file"); if (expf) expf.addEventListener("click", doExportFile);
     const impf = $("nsk-import-file"); if (impf) impf.addEventListener("change", doImportFile);
     const del = $("nsk-delete-save"); if (del) del.addEventListener("click", doDeleteSave);
-    // 云端冲突弹窗
-    const cl = $("nsk-conflict-local"); if (cl) cl.addEventListener("click", function () { resolveCloud("local"); });
-    const cc = $("nsk-conflict-cloud"); if (cc) cc.addEventListener("click", function () { resolveCloud("cloud"); });
   }
 
   function openSettings() {
@@ -9056,16 +9128,18 @@
     reader.readAsText(file);
     if (e.target) e.target.value = ""; // 允许重复选择同一文件
   }
-  function applyImported(text, label) {
+  async function applyImported(text, label) {
     if (!Persistence) return;
     try {
       const st = Persistence.importFromText(text);
       if (!st || typeof st !== "object") throw new Error("解析结果为空");
+      Persistence.switching=true;
+      try { if(!await Persistence._commitLocal(st)) throw Error("本机写入失败"); } finally { Persistence.switching=false; }
       state = st;
       lastManualSaveAt = 0;
       Engine.Achievements.sync(state);
       curSystem = st.base.nodeId;
-      Persistence.save(state);
+      Persistence.state=state;
       renderTabs(); renderHUD(); renderView();
       if ($actDrawer.classList.contains("show")) renderActivityDrawer();
       $("nsk-settings-summary").innerHTML = settingsSummary();
@@ -9079,53 +9153,99 @@
     Promise.resolve(Persistence ? Persistence.deleteSave() : Core.wipe()).then(function () {
       hintSettings("已删除，正在重启…");
       setTimeout(function () { location.reload(); }, 400);
-    }).catch(function () { location.reload(); });
+    }).catch(function () { hintSettings("删除失败，请重试"); });
   }
 
   // 启动存档冲突（本地 vs 云端）弹窗
-  function showCloudConflict(info) {
-    const body = $("nsk-conflict-body");
-    if (body) {
-      const lt = info && info.localSavedAt ? new Date(info.localSavedAt).toLocaleString() : "未知";
-      const ct = info && info.cloudSavedAt ? new Date(info.cloudSavedAt).toLocaleString() : "未知";
-      body.innerHTML = '<p>检测到本机与云端存档不一致，且无法自动判断哪边更新。请选择保留哪一份（另一份不会被立即删除，但下次同步以你选择的一份为准）：</p>'
-        + '<div class="nsk-conflict-cards">'
-        + '<div class="nsk-cc-card"><b>本机存档</b><span class="dim">' + esc(lt) + '</span></div>'
-        + '<div class="nsk-cc-card"><b>云端存档</b><span class="dim">' + esc(ct) + '</span></div>'
-        + '</div>';
+  function selectSave(result) {
+    const conflict=result.needsChoice;
+    const panel=document.createElement("dialog");
+    panel.className="save-picker";
+    panel.setAttribute("aria-labelledby","save-title");
+    panel.innerHTML=`
+      <header><svg width="32" height="36" viewBox="0 0 32 36" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M16 2 30 8v10Q29 28 16 34 3 28 2 18V8Z"/><path d="m9 17 5 5 9-10"/></svg>
+      <h2 id="save-title" tabindex="-1" autofocus>${conflict?"选择存档":"存档保护"}</h2></header>
+      <section><p></p><div class="save-list"></div>
+      <div class="save-status" role="alert"></div>
+      <div class="save-controls"></div></section>`;
+    const list=panel.querySelector(".save-list"),controls=panel.querySelector(".save-controls"),status=panel.querySelector(".save-status");
+    panel.querySelector("p").textContent=conflict?"本机与云端进度不同。请选择要继续的存档，后续同步以所选进度为准。":result.reason+"。自动保存和上传已暂停。";
+    let resolve, busy=false;
+    const done=new Promise(r=>resolve=r);
+    function button(parent,label,fn,cls="ghost"){
+      const b=document.createElement("button");
+      b.type="button";b.className=cls;b.textContent=label;parent.append(b);
+      b.onclick=async()=>{
+        if(busy)return;
+        status.textContent="";
+        try { await fn(); } catch(e){status.textContent=e.message||"写入失败，请重试";}
+      };
+      return b;
     }
-    const ov = $("nsk-cloud-conflict"); if (ov) ov.classList.add("show");
+    const menu=document.createElement("div");
+    menu.className="save-menu";controls.append(menu);
+    function cancel(){
+      list.querySelectorAll("button").forEach(b=>b.setAttribute("aria-pressed","false"));
+      controls.replaceChildren(menu);status.textContent="";
+    }
+    function choose(label,apply,card,danger=false){
+      cancel();
+      card?.setAttribute("aria-pressed","true");
+      const row=document.createElement("div");row.className="save-menu";
+      controls.replaceChildren(row);
+      status.textContent=conflict?"确认采用"+label+"？":label+"将替换本机进度并重新启动。";
+      button(row,"取消",cancel).focus();
+      button(row,danger?"确认新建":"确认使用",async()=>{
+        if(danger&&!confirm("确定放弃恢复并新建存档？"))return cancel();
+        busy=true;panel.querySelector("section").inert=true;status.textContent="正在写入并核对存档…";
+        try {
+          const selected=await apply();
+          if(conflict){panel.close?.();panel.remove();resolve(selected);}
+          else location.reload();
+        } finally {busy=false;panel.querySelector("section").inert=false;}
+      },danger?"save-danger":"primary");
+    }
+    function add(label,s,apply,time=s.lastSeen){
+      const b=button(list,label,()=>choose(label,apply,b),"save-entry");
+      b.setAttribute("aria-pressed","false");
+      const stamp=time?new Date(time).toLocaleString("zh-CN",{hour12:false}):"时间未知";
+      b.innerHTML='<strong>'+esc(label)+'</strong><time>'+esc(stamp)+'</time><span>母舰核心 Lv.'+(Number(s.base.bodyLevel||0)+1)+'　团员 '+s.members.length+' 人</span><b>'+Number(s.res.credits).toLocaleString("zh-CN")+' 星币</b>';
+    }
+    if(conflict){
+      add("本机存档",result.state,()=>Persistence.resolveConflict("local"),result.conflict.localSavedAt);
+      add("云端存档",Persistence._pending.payload,()=>Persistence.resolveConflict("cloud"),result.conflict.cloudSavedAt);
+    }else{
+      for(const {label,raw} of [{label:"云端",raw:result.cloudRaw},{label:"TapTap 本机",raw:result.current},{label:"浏览器旧档",raw:result.legacy},...Persistence.backups()]){
+        if(!raw)continue;
+        try {add(label,Core.decodeLocalSave(raw),()=>Persistence.recover(raw));}catch(_){}
+      }
+      button(menu,"重新读取",()=>location.reload(),"primary");
+      button(menu,"导入存档",()=>{
+        const input=document.createElement("textarea");
+        input.placeholder="粘贴存档码或存档文件内容";input.setAttribute("aria-label",input.placeholder);
+        const row=document.createElement("div");row.className="save-menu";
+        controls.replaceChildren(input,row);input.focus();
+        button(row,"取消",cancel);
+        button(row,"读取存档",()=>{
+          const s=Persistence.importFromText(input.value);
+          cancel();add("导入的存档",s,()=>Persistence.recover(Core.encodeLocalSave(s)));
+          list.lastElementChild.click();
+        },"primary");
+      });
+      if(Core.Storage.backend()!=="memory"&&Core.Storage.readStatus(Core.SAVE_KEY)!=="error")
+        button(menu,"新建存档",()=>choose("新档",()=>Persistence.recover(Core.encodeLocalSave(Engine.State.defaultState(Date.now(),Data))),null,true),"save-danger");
+    }
+    document.body.append(panel);
+    panel.oncancel=e=>{e.preventDefault();if(!busy)cancel();};
+    if(panel.showModal)panel.showModal();else panel.open=true;
+    return done;
   }
-  function resolveCloud(choice) {
-    if (!Persistence) return;
-    const ov = $("nsk-cloud-conflict"); if (ov) ov.classList.remove("show");
-    Promise.resolve(Persistence.resolveConflict(choice)).then(function (st) {
-      state = st;
-      if (Engine.Base && Engine.Base.normalize) Engine.Base.normalize(state);
-      curSystem = st.base.nodeId;
-      renderTabs(); renderHUD(); renderView();
-      if ($actDrawer.classList.contains("show")) renderActivityDrawer();
-      hintSettings("已采用" + (choice === "cloud" ? "云端" : "本机") + "存档。");
-    });
-  }
-
-  // ---------- 主循环 ----------
   async function boot() {
     // Bot preview uses a fresh in-memory state and must never touch local/cloud saves.
     const botMode = new URLSearchParams(location.search || "").get("bot") === "1";
     // 存储预载：TapTap 沙盒的 getStorage 是异步的，而 Core.load() 是同步的 →
     // 启动时先把存档读进内存镜像，之后同步读才拿得到（浏览器 localStorage 下是空操作）。
     const Storage = (NSK.Core && NSK.Core.Storage) || null;
-    let storageReadFailed = false;
-    if (!botMode && Storage && Storage.preload && Core && Core.SAVE_KEY) {
-      try {
-        const keys = [Core.SAVE_KEY, "nsk_device_id", "nsk_sync_meta_v1"];
-        for (const key of keys) {
-          const preload = await Storage.preload(key);
-          if (preload && preload.status === "error") storageReadFailed = true;
-        }
-      } catch (e) { storageReadFailed = true; }
-    }
     const Audio = (NSK.Core && NSK.Core.Audio) || null;
     if (!botMode && Storage && Storage.preload) {
       try { await Storage.preload("nsk_audio_prefs_v1"); } catch (_) { /* 音频偏好读取失败不影响存档启动 */ }
@@ -9137,8 +9257,11 @@
     if (botMode) {
       state = null;
     } else if (Persistence) {
-      res = await Persistence.bootstrap({ now: Date.now() });
-      state = res.state;
+      try { res = await Persistence.bootstrap({ now: Date.now() }); }
+      catch (_) { res={blocked:true,reason:"无法完成存档检查"}; }
+      if(res.blocked || !res.state) { selectSave(res); return; }
+      if(res.localOnly) toast("云端暂不可用，仅保存至本机。重新启动后再同步。");
+      state = res.needsChoice ? await selectSave(res) : res.state;
     } else {
       state = Core.load();
     }
@@ -9156,12 +9279,8 @@
       try { if (Persistence) Persistence.save(state); else Core.save(state); } catch (_) {}
       try { if (Storage && Storage.flush) Storage.flush(); } catch (_) {}
     });
-    if (!state && storageReadFailed) {
-      console.error("[存档] TapTap 本地存档读取失败，已阻止自动创建新档以避免覆盖旧进度", Storage && Storage.status ? Storage.status() : null);
-      const bootError = document.getElementById("nsk-boot-error");
-      if (bootError) { bootError.textContent = "存档读取失败，请重试。为保护进度，本次没有创建新存档。"; bootError.style.display = "block"; }
-      return;
-    }
+
+    if (!state && !botMode) { selectSave({reason:"存档服务未就绪"}); return; }
     if (!state) {
       state = Engine.State.defaultState(Date.now(), Data);
       if (!botMode) { if (Persistence) Persistence.save(state); else Core.save(state); }
@@ -9205,6 +9324,9 @@
       gotoFactionMissions: (fid) => { missionFaction = fid || missionFaction; factionSubtab = "missions"; tab = "factions"; renderTabs(); renderView(); },
       gotoPermit: (which) => { questSub = "permit"; tab = "quest"; renderTabs(); renderView(); },
     });
+    // 排行（2026-12-22，参考 1 代标准服技能排行榜）：界面/动作独立在 js/ui/leaderboard.js。
+    const LBV0 = window.NSK && NSK.UI && NSK.UI.Leaderboard;
+    if (LBV0 && LBV0.init) LBV0.init({ getState: () => state, renderView, toast });
     // 矿业公会专项委托（第五轮）：首帧渲染前注入上下文，界面/动作独立在 js/ui/mining-guild-contract.js。
     const MGVI = window.NSK && NSK.UI && NSK.UI.MiningGuildContractView;
     if (MGVI && MGVI.init) MGVI.init({
@@ -9312,11 +9434,9 @@
     setInterval(() => {
       if (!botMode) {
         if (Persistence) Persistence.save(state); else Core.save(state);
-        saveHealthCheck();
+        Core.Storage.flush(Core.SAVE_KEY).then(saveHealthCheck);
       }
     }, 5000);
-    // 启动存档冲突（本地 vs 云端）弹窗
-    if (!botMode && res && res.needsChoice) showCloudConflict(res.conflict);
     if (botMode) {
       window.dispatchEvent(new CustomEvent("nsk:bot-ready", {
         detail: {

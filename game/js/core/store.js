@@ -897,7 +897,8 @@
     return {
       bytes: lastSaveBytes,
       kb: Math.round(lastSaveBytes / 1024),
-      ok: lastSaveOk,
+      ok: lastSaveOk && _Storage()?.writeStatus?.(SAVE_KEY)!=="error",
+      pending: _Storage()?.writeStatus?.(SAVE_KEY)==="pending",
       softLimit: SAVE_SOFT_LIMIT_BYTES,
       nearLimit: lastSaveBytes >= SAVE_SOFT_LIMIT_BYTES,
     };

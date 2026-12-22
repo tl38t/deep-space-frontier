@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>深空星疆 · 商业与战争</title>
-<link rel="stylesheet" href="css/main.css?v=260">
+<link rel="stylesheet" href="css/main.css?v=267">
 <script type="importmap">{"imports":{"three":"js/vendor/three/three.module.js","three/addons/":"js/vendor/three/addons/"}}</script>
 </head>
 <body>
@@ -94,17 +94,7 @@
   </div>
 </div>
 
-<!-- 启动存档冲突弹窗（本地 vs 云端） -->
-<div id="nsk-cloud-conflict" class="nsk-overlay">
-  <div class="nsk-panel">
-    <div class="nsk-panel-head">存档冲突</div>
-    <div class="nsk-conflict-body" id="nsk-conflict-body"></div>
-    <div class="nsk-row">
-      <button id="nsk-conflict-local" class="sm">保留本机</button>
-      <button id="nsk-conflict-cloud" class="sm primary">使用云端</button>
-    </div>
-  </div>
-</div>
+
 
 <!-- Core 层 -->
 <!-- 广告平台层（2026-11-30 脑突触加速）：config + providers 必须早于 ad-service —— 其 IIFE 尾部立即 create() -->
@@ -112,24 +102,30 @@
 <script src="js/platform/providers/noop-ad-provider.js?v=1"></script>
 <script src="js/platform/providers/taptap-ad-provider.js?v=1"></script>
 <script src="js/core/ad-service.js?v=2"></script>
+<!-- 排行榜平台层（2026-12-22，参考 1 代）：config + providers + 同步服务 -->
+<script src="js/platform/leaderboard-platform-config.js?v=1"></script>
+<script src="js/platform/providers/noop-leaderboard-provider.js?v=1"></script>
+<script src="js/platform/providers/taptap-leaderboard-provider.js?v=1"></script>
+<script src="js/core/leaderboard-sync-service.js?v=1"></script>
 <script src="js/core/rng.js?v=12"></script>
 <script src="js/core/codec.js?v=2"></script>
-<script src="js/core/storage.js?v=2"></script>
+<script src="js/core/storage.js?v=3"></script>
 <script src="js/core/audio.js?v=1"></script>
 <!-- 装备实例层（2026-11-28）：须先于 store.js 加载，normalize 迁移 fitted 时惰性取用 -->
 <script src="js/core/equip-instances.js?v=5"></script>
 <!-- 弹药实例栈（2026-11-28）：须先于 store.js 加载，normalize 迁移旧 res 三计数时使用 -->
 <script src="js/core/ammo-stacks.js?v=5"></script>
-<script src="js/core/store.js?v=84"></script>
+<script src="js/core/store.js?v=85"></script>
 <!-- 星图瘦身（2026-12-04）：store.js 的编码/解码在运行时懒取本模块，故紧邻其后加载 -->
 <script src="js/core/starmap-slim.js?v=2"></script>
 <script src="js/core/save-envelope.js?v=2"></script>
 <script src="js/core/cloud-save-contract.js?v=2"></script>
-<script src="js/core/cloud-providers.js?v=2"></script>
+<script src="js/core/cloud-providers.js?v=3"></script>
 <script src="js/core/cloud-save-service.js?v=2"></script>
-<script src="js/core/persistence.js?v=5"></script>
+<script src="js/core/persistence.js?v=6"></script>
 <!-- Data 层 -->
 <script src="js/data/resources.js?v=69"></script>
+<script src="js/data/leaderboard.js?v=1"></script>
 <script src="js/data/starmap.js?v=39"></script>
 <script src="js/data/archaeology.js?v=4"></script>
 <script src="js/data/archaeology-content.js?v=6"></script>
@@ -207,15 +203,15 @@
   <script src="js/engine/combat.js?v=103"></script>
 <script src="js/engine/deathspace.js?v=23"></script>
   <script src="js/engine/logistics.js?v=15"></script>
-  <script src="js/engine/sites.js?v=12"></script>
+  <script src="js/engine/sites.js?v=13"></script>
 <!-- Narrative 层（零 API，静态事件库，须先于 settle 加载） -->
-<script src="js/narrative/events.js?v=50"></script>
+<script src="js/narrative/events.js?v=51"></script>
 <script src="js/narrative/mining-events.js?v=30"></script>
 <script src="js/narrative/global-events.js?v=2"></script>
 <!-- 剧情：数据（story.js 由 story-editor.html 生成）+ 运行时（播放状态机/头像解析/分支） -->
 <script src="js/narrative/story.js?v=4"></script>
 <script src="js/narrative/story-runtime.js?v=4"></script>
-<script src="js/engine/world-events.js?v=1"></script>
+<script src="js/engine/world-events.js?v=2"></script>
 <script src="js/engine/settle.js?v=151"></script>
 <script src="js/engine/ship-enhancement.js?v=9"></script>
 <script src="js/engine/enhancement-chance.js?v=4"></script>
@@ -251,12 +247,12 @@
 <script src="js/ui/workbench.js?v=86"></script>
 <script src="js/ui/ad-buff-widget.js?v=6"></script>
 <!-- 离线归来结算报告（2026-12-22）：须先于 app.js 初始化 -->
-<script src="js/ui/offline-report.js?v=3"></script>
+<script src="js/ui/offline-report.js?v=4"></script>
 <script src="js/ui/ship-preview.js?v=12"></script>
 <script src="js/data/achievements.js?v=5"></script>
 <script src="js/engine/achievements.js?v=5"></script>
 <!-- 新手任务 UI（2026-12-08）：须先于 app.js 初始化上下文 -->
-<script src="js/ui/tutorial.js?v=10"></script>
+<script src="js/ui/tutorial.js?v=11"></script>
 <script src="js/ui/frontier-permit.js?v=6"></script>
 <script src="js/ui/deep-space-permit.js?v=7"></script>
 <script src="js/ui/faction-shop.js?v=4"></script>
@@ -264,7 +260,8 @@
 <script src="js/ui/mining-guild-contract.js?v=3"></script>
 <script src="js/ui/strategic-contract.js?v=2"></script>
 <script src="js/ui/battle-stage.js?v=5"></script>
-<script src="js/ui/app.js?v=378"></script>
+<script src="js/ui/leaderboard.js?v=1"></script>
+<script src="js/ui/app.js?v=385"></script>
 <script src="js/ui/ai-bot-browser.js?v=4"></script>
 </body>
 </html>
