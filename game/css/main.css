@@ -168,7 +168,8 @@ button:disabled { transform: none; }
 .goal-row.done .g-rw { color: var(--good); }
 .npc-acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; padding-top: 12px; border-top: 1px dashed var(--line); }
 .npc-story { display: flex; flex-wrap: wrap; gap: 5px; margin: 6px 0 8px; }
-.npc-detail-mask { padding: 12px; background: rgba(2,7,15,.78); backdrop-filter: blur(7px); }
+/* 2026-12-22：全屏遮罩统一去 backdrop-filter（Android WebView 分块光栅化漏画 + 软渲染开销），改用更实纯色底 */
+.npc-detail-mask { padding: 12px; background: rgba(2,7,15,.88); }
 .wh-detail.npc-detail { width: min(980px, calc(100vw - 24px)); max-width: 980px; max-height: min(94vh, 960px); overflow-y: auto; overscroll-behavior: contain;
   padding: 0; border-color: rgba(74,196,220,.46); border-radius: 12px;
   background: radial-gradient(ellipse at 18% 0%, rgba(29,108,129,.16), transparent 45%), linear-gradient(160deg,#0e1a27,#0a111d 58%,#0d1724);
@@ -454,6 +455,12 @@ button:disabled { transform: none; }
   color: #e8d8a0; font-variant-numeric: tabular-nums; }
 .wh-item.empty { opacity: .4; filter: saturate(.45); }
 .wh-item.empty .wh-q { color: var(--dim); }
+/* 游离装备实例卡（强化过 / 带词条）：与普通库存件区分，一眼看出「这件是强化过的」 */
+.wh-item.is-inst { border-color: rgba(224,176,80,.42); }
+.wh-item .wh-inst-lv { flex: 0 0 auto; font: 700 10px/1 var(--font-tech); padding: 2px 5px; border-radius: 4px;
+  color: #f0c674; border: 1px solid rgba(224,176,80,.45); background: rgba(120,84,20,.28); white-space: nowrap; }
+.wh-item .wh-inst-af { margin-top: 2px; font-size: 10.5px; line-height: 1.35; color: #6fe0b0; font-weight: 600;
+  word-break: break-word; }
 @media (hover: hover) {
   .wh-item { transition: transform .15s, box-shadow .15s, border-color .15s, opacity .15s; }
   .wh-item:hover { transform: translateY(-2px); border-color: var(--cc, var(--acc)); box-shadow: var(--glow); }
@@ -1105,6 +1112,16 @@ img.res-img { width: 1.15em; height: 1.15em; object-fit: contain; vertical-align
 .act-sum { font-size: 12px; margin-left: 2px; }
 .act-close { margin-left: auto; background: #142a37; color: var(--fg); border: 1px solid var(--line); border-radius: 3px; width: 30px; height: 30px; cursor: pointer; font-size: 14px; flex: 0 0 auto; }
 .act-close:active { transform: translateY(1px); }
+/* 成员动态抽屉 · 行星基地位置标签（2026-12-22）：每座已部署采集装置一枚，点开看行星详情 */
+.act-bases { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; padding: 8px 12px 9px; border-bottom: 1px solid var(--line); }
+.act-bases-title { font-size: 11px; color: var(--dim); flex: 0 0 auto; letter-spacing: .04em; }
+.act-bases-empty { font-size: 11px; }
+.act-base-tag { display: inline-flex; align-items: center; gap: 4px; padding: 3px 9px; border-radius: 999px;
+  border: 1px solid rgba(88,190,206,.42); background: rgba(20,52,66,.6); color: #bfeef2;
+  font-size: 11.5px; line-height: 1.45; cursor: pointer; }
+.act-base-tag .res-img { width: 14px; height: 14px; }
+@media (hover: hover) { .act-base-tag:hover { border-color: var(--btn-hover-border); background: rgba(31,72,88,.82); color: #eaf6fa; } }
+.act-base-tag:active { background: rgba(31,72,88,.82); }
 .act-list { flex: 1; overflow-y: auto; padding: 6px; -webkit-overflow-scrolling: touch; }
 .act-empty { padding: 16px 10px; text-align: center; }
 .act-row { padding: 9px 10px; border-radius: 3px; border: 1px solid transparent; cursor: pointer; }
@@ -1164,8 +1181,8 @@ img.res-img { width: 1.15em; height: 1.15em; object-fit: contain; vertical-align
   display: inline-flex; align-items: center; justify-content: center; box-shadow: 0 0 0 2px var(--panel); }
 
 /* ---------- 设置 / 存档面板 + 冲突弹窗 ---------- */
-.nsk-overlay { position: fixed; inset: 0; z-index: 70; background: rgba(4,8,18,.62);
-  display: none; align-items: center; justify-content: center; padding: 16px; backdrop-filter: blur(2px); }
+.nsk-overlay { position: fixed; inset: 0; z-index: 70; background: rgba(4,8,18,.8);
+  display: none; align-items: center; justify-content: center; padding: 16px; }
 .nsk-overlay.show { display: flex; animation: np-pop .14s ease-out; }
 .nsk-panel { width: min(420px, 100%); max-height: 88vh; overflow-y: auto; background: linear-gradient(160deg, #142531, #0c1822);
   border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 18px 60px rgba(0,0,0,.5); padding: 16px 16px 14px; }
@@ -1194,8 +1211,21 @@ img.res-img { width: 1.15em; height: 1.15em; object-fit: contain; vertical-align
 .danger-btn:active { transform: translateY(1px); }
 .nsk-hint { font-size: 12px; color: var(--dim); min-height: 16px; margin-top: 8px; line-height: 1.5; }
 
+/* ===== 设置面板 · 关于：版本号 + 更新日志（2026-12-22，参考 1 代 setting-changelog）===== */
+.nsk-about { margin-top: 14px; padding-top: 12px; border-top: 1px dashed var(--line); }
+.nsk-about-row { display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  font-size: 13px; color: #cfe0e6; }
+.nsk-ver { font: 700 13px/1.4 var(--font-tech); color: #bfeef2; letter-spacing: .02em; }
+.nsk-log-title { margin: 10px 0 5px; font-size: 12px; font-weight: 700; color: #9fb6c9; letter-spacing: .06em; }
+.nsk-log-entry + .nsk-log-entry { margin-top: 10px; }
+.nsk-log-date { font-size: 12.5px; font-weight: 700; color: var(--warn);
+  padding-bottom: 4px; margin-bottom: 5px; border-bottom: 1px dashed rgba(60,110,130,.45); }
+.nsk-log-list { margin: 0; padding-left: 16px; list-style: none; }
+.nsk-log-list li { position: relative; font-size: 12.5px; line-height: 1.7; color: #c2cedb; }
+.nsk-log-list li::before { content: "•"; position: absolute; left: -12px; color: #5a7186; }
+
 .save-picker{position:fixed;inset:0;margin:auto;padding:0;width:min(540px,94vw);max-height:90dvh;overflow:auto;background:linear-gradient(145deg,#172b38,#0b141f 85%);color:#eaf6ff;border:1px solid #416579;border-radius:16px;box-shadow:0 20px 80px #000b;z-index:99999}
-.save-picker::backdrop{background:#030911de;backdrop-filter:blur(5px)}
+.save-picker::backdrop{background:#030911f2}
 .save-picker header{display:flex;align-items:center;gap:12px;padding:20px 24px;border-bottom:1px solid #33505f;background:linear-gradient(110deg,#214352,#132430 70%);color:#80deec}
 .save-picker h2{outline:none;margin:0;color:#f1fbff;font-size:21px}
 .save-picker section{padding:20px 24px}
@@ -1406,7 +1436,7 @@ img.res-img { width: 1.15em; height: 1.15em; object-fit: contain; vertical-align
 .base-module[style*="grid-row:5"]{clip-path:polygon(0 0,100% 0,72% 100%,28% 100%)}
 
 /* ===== 招募中心（候选市场） ===== */
-.recruit-hub-mask { padding: 12px; background: rgba(2,7,15,.78); backdrop-filter: blur(7px); }
+.recruit-hub-mask { padding: 12px; background: rgba(2,7,15,.88); }
 .wh-detail.recruit-hub { width: min(1120px, calc(100vw - 22px)); max-width: 1120px; max-height: min(92vh, 920px); overflow-y: auto; overscroll-behavior: contain; padding: 0;
   border: 1px solid rgba(74,196,220,.38); border-radius: 8px; scrollbar-color: #285064 #0a1520; scrollbar-width: thin;
   background: radial-gradient(ellipse at 15% 0%,rgba(29,108,129,.11),transparent 42%),linear-gradient(160deg,#101d2b,#0b1420 60%,#0e1925);
@@ -1733,7 +1763,7 @@ div.fc-thumb.is-lost { cursor: default; border-color: rgba(150,86,86,.36); }
 .fc-preview-btn { flex: 0 0 auto; border-color: rgba(82,197,211,.42); color: #a8e1e8; }
 .fc-preview-btn:hover { border-color: rgba(82,218,230,.78); background: rgba(21,73,84,.62); }
 .fleet-head .fc-preview-btn { width: auto; }
-.shipview-mask { position: fixed; inset: 0; z-index: 10100; display: flex; align-items: center; justify-content: center; padding: clamp(10px,2.4vw,28px); background: rgba(2,7,12,.82); backdrop-filter: blur(8px); }
+.shipview-mask { position: fixed; inset: 0; z-index: 10100; display: flex; align-items: center; justify-content: center; padding: clamp(10px,2.4vw,28px); background: rgba(2,7,12,.9); }
 .shipview-dialog { display: flex; flex-direction: column; width: min(1160px,96vw); height: min(800px,94vh); min-height: 420px; overflow: hidden; border: 1px solid rgba(91,174,193,.44); background: linear-gradient(160deg,#101e2a,#08121b 72%); box-shadow: 0 28px 100px rgba(0,0,0,.65),inset 0 0 0 1px rgba(125,207,220,.04); }
 .shipview-head { display: flex; flex: 0 0 auto; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 15px 18px 12px; border-bottom: 1px solid rgba(85,149,168,.22); }
 .shipview-titleblock { min-width: 0; }
@@ -1812,7 +1842,7 @@ div.fc-thumb.is-lost { cursor: default; border-color: rgba(150,86,86,.36); }
    配色改造：1 代外框/面板/按钮用金黄 #d4a867，本作主色为青 #57c8e0，故整体换色；
    但四个槽位类型色（高红 / 中蓝 / 低金 / 改装紫）**保留原样**——那是语义色，不是主题色。 */
 .fo-overlay { position: fixed; inset: 0; z-index: 10000; display: none; align-items: center; justify-content: center;
-  padding: 16px; background: rgba(4,10,16,.82); backdrop-filter: blur(6px); }
+  padding: 16px; background: rgba(4,10,16,.9); }
 .fo-overlay.active { display: flex; }
 .fo-modal { position: relative; width: 100%; max-width: 720px; max-height: 92vh; overflow-y: auto;
   padding: 22px 26px 18px; border-radius: 14px;
@@ -1825,7 +1855,7 @@ div.fc-thumb.is-lost { cursor: default; border-color: rgba(150,86,86,.36); }
 /* ===== 通用遮罩弹窗（增强剂装载选择器 #nsk-booster-picker 复用；
    原「批量制造确认弹窗」已于 2026-11-03 并入舱段工作台，专属选择器随之删除） ===== */
 .bm-overlay { position: fixed; inset: 0; z-index: 10001; display: none; align-items: center; justify-content: center;
-  padding: 16px; background: rgba(4,10,16,.82); backdrop-filter: blur(6px);}
+  padding: 16px; background: rgba(4,10,16,.9);}
 .bm-overlay.active { display: flex;}
 .bm-box { position: relative; width: 100%; max-width: 360px; padding: 18px 20px 16px; border-radius: 12px;
   background: radial-gradient(ellipse at 50% 18%, #0e1d27, #060d13 80%);
@@ -1840,7 +1870,7 @@ div.fc-thumb.is-lost { cursor: default; border-color: rgba(150,86,86,.36); }
 
 /* ===== 舱段工作台弹窗（2026-11-02，点击工业舱段卡片打开） ===== */
 .wb-overlay { position: fixed; inset: 0; z-index: 10002; display: none; align-items: center; justify-content: center;
-  padding: 16px; background: rgba(4,10,16,.82); backdrop-filter: blur(6px); }
+  padding: 16px; background: rgba(4,10,16,.9); }
 .wb-overlay.active { display: flex; }
 .wb-panel { position: relative; width: 100%; max-width: 420px; max-height: 92vh; overflow-y: auto;
   padding: 18px 20px 16px; border-radius: 14px;
@@ -2231,8 +2261,10 @@ div.fc-thumb.is-lost { cursor: default; border-color: rgba(150,86,86,.36); }
    盖在工作台之上（z 比 .wb-overlay 高一层），独立承载材料表 / 批量控制，
    解决宽屏主台右栏详情被限高挤没的问题。样式全部限定在 .wb-rd-overlay 内，
    不与 sim/invention_ui_demo.html 复用的 .wb-* 发生污染。沿用项目既有 token。 */
+/* 2026-12-22：去掉 backdrop-filter blur —— Android WebView 下该固定遮罩从 display:none 切出时
+   只光栅化首块区域（配方明细弹窗打开只画左上角、拖动才补全）。改实色底，一并省掉一层模糊合成。 */
 .wb-rd-overlay { position: fixed; inset: 0; z-index: 10003; display: none; align-items: center; justify-content: center;
-  padding: 16px; background: rgba(3,8,13,.72); backdrop-filter: blur(7px); }
+  padding: 16px; background: rgba(3,8,13,.88); }
 .wb-rd-overlay.active { display: flex; }
 .wb-rd-panel { position: relative; width: 100%; max-width: 620px; max-height: 88vh; overflow-y: auto;
   padding: 18px 20px 20px; border-radius: 14px;
@@ -2273,7 +2305,7 @@ div.fc-thumb.is-lost { cursor: default; border-color: rgba(150,86,86,.36); }
 
 /* 舱段明细弹窗（非工业舱段 / 工作台顶部明细共用样式） */
 .bi-overlay { position: fixed; inset: 0; z-index: 10002; display: none; align-items: center; justify-content: center;
-  background: rgba(6,11,19,.62); backdrop-filter: blur(3px); padding: 14px; }
+  background: rgba(6,11,19,.84); padding: 14px; }
 .bi-overlay.active { display: flex; }
 .bi-panel { position: relative; width: 100%; max-width: 440px; max-height: 88vh; overflow-y: auto;
   background: radial-gradient(circle at 50% 0%, rgba(33,76,96,.5), rgba(8,17,29,.97) 60%), linear-gradient(160deg,#142431,#0c1722);
@@ -2365,6 +2397,10 @@ div.fc-thumb.is-lost { cursor: default; border-color: rgba(150,86,86,.36); }
 .fo-count { flex: 0 0 auto; color: #e3c98a; font-size: 10px; font-weight: 600; }
 /* 装配候选里的强化词条（游离实例才有）：让玩家一眼看出这件是强化过的 */
 .fo-affix { color: #6fe0b0; font-weight: 600; }
+/* 强化等级徽标（已装条 / 候选卡 / 已装列表通用）：等级与倍率一眼可见 */
+.fo-lv { display: inline-block; padding: 0 5px; border-radius: 3px; font-size: 10px; font-weight: 700;
+  color: #f0c674; border: 1px solid rgba(224,176,80,.45); background: rgba(120,84,20,.28); }
+.fo-lib-item .fo-lv, .fo-lib-item .fo-affix { margin-left: 4px; font-size: 9.5px; }
 .fo-row2 { margin-top: 3px; padding-left: 28px; font-size: 10.5px; color: #8aa3b0; line-height: 1.35; }
 .fo-sep { color: #5b7684; margin: 0 2px; }
 .fo-up { color: #7fe3a8; }

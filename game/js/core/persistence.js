@@ -237,12 +237,22 @@
       S.protect(key,valid);
       self.uploadBlocked=true;
       const keys=[key,key+".recent",key+".history","nsk_save_rescue_v1",DEVICE_ID_KEY,SYNC_META_KEY];
-      const reads=await Promise.all(keys.map(k=>S.preload(k)));
+      const reads=[];
+      for(const k of keys) {
+        const read=await S.preload(k);
+        reads.push(read);
+        if(k===key && read.status==="error") break;
+      }
+      function diagnostic(read) {
+        const e=read.error;
+        const reason=String(e?.errMsg||e?.message||e||"unknown").replace(/NSK2\..*/g,"…").slice(0,90);
+        return "（"+read.backend+" · "+reason+"）";
+      }
       const raw=S.getItem(key);
       if(raw===null && reads[0].status==="ok") return {blocked:true,reason:"本机存档读取异常"};
       const blocked=reason=>({blocked:true,reason,state:null});
-      if(reads[0].status==="error") return blocked("本机存档读取失败，请重试");
-      if(reads.slice(1,3).some(x=>x.status==="error")) return blocked("无法确认备份状态，请重试");
+      if(reads[0].status==="error") return blocked("本机存档读取失败，请重试"+diagnostic(reads[0]));
+      if(reads.slice(1,3).some(x=>x.status==="error")) return blocked("无法确认备份状态，请重试"+diagnostic(reads.slice(1,3).find(x=>x.status==="error")));
       if(S.backend()==="tap") {
         let legacy;
         try {

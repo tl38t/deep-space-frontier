@@ -56,7 +56,7 @@
   }
   function detect() {
     if (hasTap()) return "tap";
-    if (tapObj()?.getCloudSaveManager || tapObj()?.getStorage || tapObj()?.setStorage) return "memory";
+    if (tapObj()?.getStorage || tapObj()?.setStorage) return "memory";
     if (hasLS()) return "localStorage";
     return "memory";
   }
@@ -93,6 +93,35 @@
       catch(e){ fail(e); }
     });
   }
+  async function readTap(key) {
+    const t=tapObj();
+    let failure;
+    try {
+      const res=await request("getStorage",{key});
+      const value=typeof res==="string"?res:res?.data;
+      if(typeof value==="string" && value) return value;
+      failure=Error("empty response");
+    } catch(e){failure=e;}
+    try {
+      const value=t.getStorageSync?.(key);
+      if(typeof value==="string" && value) return value;
+    } catch(_) {}
+    if(/timeout|timed out|超时/i.test(String(failure?.errMsg||failure?.message||failure))) throw failure;
+    for(const method of ["getStorageInfo","getStorageInfoSync"]) {
+      if(typeof t[method]!=="function") continue;
+      let info;
+      try { info=method==="getStorageInfo"?await request(method,{}):t[method](); }
+      catch(_){continue;}
+      if(Array.isArray(info?.keys)) {
+        if(info.keys.includes(key)) throw failure;
+        if(!info.keys.every(k=>typeof k==="string")) continue;
+        return null;
+      }
+    }
+    const reason=String(failure?.errMsg||failure?.message||failure);
+    if(/^(?:getStorage:fail\s*)?(?:data|key) not (?:found|exist)$/i.test(reason.trim())) return null;
+    throw failure;
+  }
   async function preload(key) {
     const b=backend();
     let status="none", error=null;
@@ -100,17 +129,7 @@
       if(b==="memory") throw Error("No persistent storage");
       if(b==="localStorage") status=localStorage.getItem(key)==null?"none":"ok";
       else {
-        let data;
-        try {
-          const res=await request("getStorage",{key});
-          if(!res || !("data" in res)) throw Error("Invalid storage response");
-          data=res.data;
-          if(data==null||data==="") throw Error("Empty storage response");
-        } catch(e) {
-          const t=tapObj();
-          const info=t.getStorageInfoSync ? t.getStorageInfoSync() : await request("getStorageInfo",{});
-          if(!Array.isArray(info?.keys)||info.keys.includes(key)) throw e;
-        }
+        const data=await readTap(key);
         if(data!=null && data!==""){mem[key]=String(data);status="ok";}
         else delete mem[key];
       }
@@ -151,7 +170,7 @@
         for(const [k,v] of [...backups(key,value),[key,value]]) {
           await request("setStorage",{key:k,data:v});
           const read=await request("getStorage",{key:k});
-          if(read?.data!==v) throw Error("TapTap readback mismatch");
+          if((typeof read==="string"?read:read?.data)!==v) throw Error("TapTap readback mismatch");
           mem[k]=v;
           if(k===primary+".history") backupAt=Date.now();
         }

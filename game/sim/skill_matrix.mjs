@@ -550,10 +550,10 @@ function logisticsRun(lv, sec) {
   const hullEff = Data.Ships.shipById(m.shipId).fuelEfficiency;   // 0.85
   m.skills.capacitor = 0;                       // xp=0 → levelOf=1，电容折扣 1/(1+1×0.02)
   const cost0 = Settle.archaeologyFuelCost(st, m);
-  const exp0 = fc * Settle.ARCH_FUEL_MULT * hullEff / (1 + Settle.levelOf(0) * 0.02);
+  const exp0 = fc * 2 * hullEff / (1 + Settle.levelOf(0) * 0.02);
   setLv(m, "capacitor", 10);
   const cost10 = Settle.archaeologyFuelCost(st, m);
-  const expect = fc * Settle.ARCH_FUEL_MULT * hullEff / (1 + 10 * 0.02);
+  const expect = fc * 2 * hullEff / (1 + 10 * 0.02);
   ok("考古燃料: 基础 = 武器 combat.fuelCost × 船体效率 × 电容折扣（Lv1 起步）", Math.abs(cost0 - exp0) < 1e-9, "cost0=" + cost0.toFixed(4) + " 期望=" + exp0.toFixed(4));
   ok("考古燃料: Lv10 电容降耗 ×1/(1+10×0.02)", Math.abs(cost10 - expect) < 1e-9, "cost10=" + cost10.toFixed(4) + " 期望=" + expect.toFixed(4));
 }
@@ -688,7 +688,11 @@ function logisticsRun(lv, sec) {
   // 考古燃料成本：baseFuel(小型激光 fuelCost=3) × hullEff × capMult(Lv1=1/1.02)
   const mArch = { shipId: "rookie_corvette", skills: { capacitor: 0 }, fitted: { high: ["t1_small_laser"], mid: [], low: [], rig: [] } };
   const afc = Settle.archaeologyFuelCost(st0, mArch);
-  const expectAfc = 3 * Settle.ARCH_FUEL_MULT * EFF_A / 1.02;
+  for (const [band, seconds, mult] of [[1,15,2],[2,30,5],[3,60,10],[4,90,15],[5,150,25],[5,300,40],[1,7.5,1]]) {
+    const cost = Settle.archaeologyFuelCost(st0, mArch, band, seconds);
+    ok("考古油耗 Band " + band + " / " + seconds + "s", Math.abs(cost - 3 * mult * EFF_A / 1.02) < 1e-6);
+  }
+  const expectAfc = 3 * 2 * EFF_A / 1.02;
   ok("燃料:archaeologyFuelCost 同时含 hull+电容折扣", Math.abs(afc - expectAfc) < 1e-6, "afc=" + afc.toFixed(4) + " 期望=" + expectAfc.toFixed(4));
 }
 

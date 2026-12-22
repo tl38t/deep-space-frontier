@@ -64,6 +64,10 @@
   function state() { return deps && deps.getState ? deps.getState() : null; }
   function toast(msg) { if (deps && deps.toast) deps.toast(msg); }
   function el(id) { return document.getElementById(id); }
+  function EI() {
+    return (typeof window !== "undefined" && window.NSK && window.NSK.Core)
+      ? window.NSK.Core.EquipInstances : null;
+  }
 
   function esc(s) {
     return String(s == null ? "" : s)
@@ -133,6 +137,44 @@
     return CAT_GLYPH[eq.cat] || "📦";
   }
 
+  // ---------- 实例层视图：把「强化等级 + 词条」叠到静态定义上 ----------
+  // 2026-12-22 修：装配界面此前只读 Data.Equipment 的**静态**定义，导致强化过的件
+  //   装上船后看不出等级与实际数值（数据层 combat.js / archaeology.js 一直是按实例结算的，
+  //   只是这里没显示）。这里产出「有效装备视图」：静态 def 的浅拷贝，
+  //   bonuses 走 EquipInstances.bonusesOf（等级倍率 + 词条直加，与结算同口径），
+  //   combat 数值按同一倍率放大 —— 展示与结算从此不会各说各话。
+  function effectiveEq(st, ref, eq) {
+    const ei = EI();
+    if (!eq || !ei || !ei.looksLikeUid || !ei.looksLikeUid(ref)) return eq;
+    const r = ei.resolve(st, ref);
+    if (!r || !r.uid) return eq;
+    const mult = ei.effectMultiplier(r.level);
+    const view = Object.assign({}, eq);
+    view.bonuses = ei.bonusesOf(st, ref);
+    if (eq.combat) {
+      const c = Object.assign({}, eq.combat);
+      if (typeof c.baseDamage === "number") c.baseDamage = c.baseDamage * mult;
+      if (typeof c.amount === "number") c.amount = c.amount * mult;
+      view.combat = c;
+    }
+    view.__level = r.level;
+    view.__mult = mult;
+    view.__affixes = r.affixes || [];
+    return view;
+  }
+
+  // 词条行文案（改装件强化的产物）：「系列名 品质 +x%」
+  function affixText(affixes) {
+    if (!affixes || !affixes.length) return "";
+    return affixes.map(a => esc(a.label || a.series || "") + " " + esc(a.quality || "")
+      + " +" + (Math.round((Number(a.value) || 0) * 1000) / 10) + "%").join(" · ");
+  }
+  function levelText(level, mult) {
+    const L = Math.max(0, Math.floor(Number(level) || 0));
+    if (!L) return "";
+    return "Lv" + L + (mult ? " · ×" + Number(mult).toFixed(3) : "");
+  }
+
   // ---------- 数据适配层（对应 1 代 getShipFittingDisplayState 的精简版）----------
   // 1 代那版 190+ 行，含实例池解析、强化、改装件谐振、泰坦末日槽、管路锁；
   // 本作全部没有，故只保留「成员 → 舰种 → 槽位 → 装备」这条主线。
@@ -155,14 +197,21 @@
       for (let si = 0; si < cap; si++) {
         const ref = arr[si] || null;                       // 实例 uid（新）或裸 itemId（旧探针）
         const eqId = (EI && ref) ? EI.itemIdOf(st, ref) : ref;
-        const equipment = eqId ? Data.Equipment.byId(eqId) : null;
+        const baseEq = eqId ? Data.Equipment.byId(eqId) : null;
+        // 强化等级 / 词条只挂在实例上，静态定义里没有 → 用有效视图渲染
+        const equipment = effectiveEq(st, ref, baseEq);
+        const inst = (EI && ref && EI.looksLikeUid(ref)) ? EI.resolve(st, ref) : null;
         orbitSlots.push({
           index: index, type: type, slotIndex: si, cap: cap,
           enabled: true,
           ref: ref,                                        // 原始 fitted 值，卸下时用
-          equipmentId: equipment ? eqId : null,            // 解析后的 itemId，供候选卡比较
+          equipmentId: baseEq ? eqId : null,               // 解析后的 itemId，供候选卡比较
           equipment: equipment,
-          name: equipment ? equipment.name : "",
+          baseEquipment: baseEq,
+          level: inst ? inst.level : 0,
+          mult: inst ? EI.effectMultiplier(inst.level) : 1,
+          affixes: inst ? (inst.affixes || []) : [],
+          name: baseEq ? baseEq.name : "",
         });
         index++;
       }
@@ -238,7 +287,8 @@
       tag.setAttribute("y", cy + 38);
       tag.setAttribute("class", "slot-tag");
       tag.textContent = SLOT_CN[slot.type]
-        + ((display.layout[slot.type] || 0) > 1 ? " " + (slot.slotIndex + 1) : "");
+        + ((display.layout[slot.type] || 0) > 1 ? " " + (slot.slotIndex + 1) : "")
+        + (slot.level > 0 ? " Lv" + slot.level : "");
       g.appendChild(tag);
 
       g.addEventListener("click", function (ev) {
@@ -259,8 +309,10 @@
   }
 
   // ---------- 候选面板 ----------
-  // 候选 = 库存计数件（state.equipment[id]=n） + **游离实例**（改装件强化的产物，带词条）。
+  // 候选 = 库存计数件（state.equipment[id]=n） + **游离实例**（强化产物，带等级 / 词条）。
   // 游离实例来自 EquipInstances，不在计数库存里，所以必须单独并入，否则强化完的件看不见。
+  // 2026-12-22：改走 Core.EquipInstances.looseInstances（带 level），原先走 RigEnhance.looseInstances
+  //   拿不到等级，候选卡只能写死「强化」二字，看不出强到几级。
   function candidates(type) {
     const Data = D();
     const st = state();
@@ -271,15 +323,16 @@
       if (count <= 0) continue;
       const eq = Data.Equipment.byId(k);
       if (!eq || eq.slot !== type) continue;
-      out.push({ itemId: k, eq: eq, count: count, name: eq.name });
+      out.push({ itemId: k, eq: eq, count: count, name: eq.name, level: 0, affixes: [] });
     }
-    const RE = ns().Engine && ns().Engine.RigEnhance;
-    if (RE && RE.looseInstances) {
-      for (const it of RE.looseInstances(st)) {
-        if (!it.def || it.def.slot !== type) continue;
+    const ei = EI();
+    if (ei && ei.looseInstances) {
+      for (const it of ei.looseInstances(st)) {
+        const baseEq = ei.defOf ? ei.defOf(it.itemId) : Data.Equipment.byId(it.itemId);
+        if (!baseEq || baseEq.slot !== type) continue;
         out.push({
-          itemId: it.itemId, uid: it.uid, eq: it.def, count: 1,
-          name: it.def.name, affixes: it.affixes || [],
+          itemId: it.itemId, uid: it.uid, eq: effectiveEq(st, it.uid, baseEq), count: 1,
+          name: baseEq.name, affixes: it.affixes || [], level: it.level || 0,
         });
       }
     }
@@ -301,9 +354,13 @@
         + '</span><span class="fo-cur-main">空槽 · 未安装</span></div>';
     }
     const sub = statSummary(slot.equipment);
+    const lv = levelText(slot.level, slot.mult);
+    const af = affixText(slot.affixes);
     return '<div class="fo-current"><span class="fo-cur-label">' + label + "</span>"
-      + '<span class="fo-cur-main">' + equipGlyph(slot.equipment) + " " + esc(slot.equipment.name) + "</span>"
-      + (sub ? '<span class="fo-cur-sub">' + esc(sub) + "</span>" : "") + "</div>";
+      + '<span class="fo-cur-main">' + equipGlyph(slot.equipment) + " " + esc(slot.name)
+      + (lv ? ' <span class="fo-lv">' + esc(lv) + "</span>" : "") + "</span>"
+      + (sub ? '<span class="fo-cur-sub">' + esc(sub) + "</span>" : "")
+      + (af ? '<span class="fo-cur-sub fo-affix">' + af + "</span>" : "") + "</div>";
   }
 
   function optionCardHtml(item, slot) {
@@ -318,16 +375,18 @@
     }
     const t = tierText(item.eq);
     if (t) parts.push(t);
-    // 强化词条（游离实例才有）：直接写在卡片二三行，玩家才知道这件是强化过的
-    const affixTxt = (item.affixes && item.affixes.length)
-      ? item.affixes.map(a => esc(a.label || a.series || "") + " " + esc(a.quality || "") + " +" + (Math.round((Number(a.value) || 0) * 1000) / 10) + "%").join(" · ")
-      : "";
+    // 强化等级 / 词条（游离实例才有）：直接写在卡片二三行，玩家才知道这件是强化过的
+    const ei = EI();
+    const lv = levelText(item.level, ei ? ei.effectMultiplier(item.level) : 1);
+    if (lv) parts.push('<span class="fo-lv">' + esc(lv) + "</span>");
+    const affixTxt = affixText(item.affixes);
     if (affixTxt) parts.push('<span class="fo-affix">' + affixTxt + "</span>");
+    const enhanced = item.uid && (item.level > 0 || (item.affixes && item.affixes.length));
     const act = item.uid ? ' data-fit-uid="' + esc(item.uid) + '"' : ' data-equip="' + esc(item.itemId) + '"';
     return '<button class="fo-opt duo' + (fitted ? " is-fitted" : "") + '"' + act + '>'
       + '<span class="fo-row1"><span class="fo-ic">' + equipGlyph(item.eq) + "</span>"
       + '<span class="fo-nm">' + esc(item.name) + "</span>"
-      + '<span class="fo-badge' + (fitted ? " fitted" : "") + '">' + (fitted ? "已装" : (item.uid ? "强化" : "未装")) + "</span>"
+      + '<span class="fo-badge' + (fitted ? " fitted" : "") + '">' + (fitted ? "已装" : (enhanced ? "强化" : (item.uid ? "实例" : "未装"))) + "</span>"
       + (item.count > 1 ? '<span class="fo-count">×' + item.count + "</span>" : "")
       + "</span>"
       + '<span class="fo-row2">' + parts.join(' <span class="fo-sep">·</span> ') + "</span>"
@@ -392,7 +451,10 @@
       return;
     }
     box.innerHTML = items.map(s => '<span class="fo-lib-item">' + equipGlyph(s.equipment)
-      + " " + esc(s.equipment.name) + '<i>' + SLOT_CN[s.type] + "</i></span>").join("");
+      + " " + esc(s.name)
+      + (s.level > 0 ? ' <b class="fo-lv">Lv' + s.level + "</b>" : "")
+      + (s.affixes && s.affixes.length ? ' <b class="fo-affix">词条×' + s.affixes.length + "</b>" : "")
+      + '<i>' + SLOT_CN[s.type] + "</i></span>").join("");
   }
 
   function renderStats(display) {
@@ -433,11 +495,11 @@
     const cap = slot.cap || 0;
     const arr = (d.member.fitted && d.member.fitted[slot.type]) || [];
     // 槽位满 → 替换末尾一件（本作 fitEquipment 只 append，不认 slotIndex）
-    let replaced = null;
+    let replaced = null, replacedRes = null;
     if (arr.length >= cap) {
       replaced = arr[arr.length - 1];
-      const r0 = P.unfitEquipment(st, openMemberId, slot.type, replaced);
-      if (!r0.ok) { toast(r0.err); return; }
+      replacedRes = P.unfitEquipment(st, openMemberId, slot.type, replaced);
+      if (!replacedRes.ok) { toast(replacedRes.err); return; }
     }
     const res = isUid
       ? (P.fitInstance ? P.fitInstance(st, openMemberId, slot.type, ref) : { ok: false, err: "装配模块不支持实例" })
@@ -453,9 +515,12 @@
       toast(res.err);
       return;
     }
-    // 1 代原式：rig 卸下/替换即销毁，不返库存（生产引擎 unfitEquipment 已实现）
-    toast("已装配 " + (res.equip ? res.equip.name : ref)
-      + (replaced ? (slot.type === "rig" ? "（替换的改装件已销毁）" : "（替换旧件已退回仓库）") : ""));
+    // 1 代原式：rig 卸下/替换即销毁，不返库存（生产引擎 unfitEquipment 已实现）。
+    // 但强化过 / 带词条的件不销毁，转为游离实例保留等级，仓库与本面板候选都能再找到。
+    const repNote = !replaced ? ""
+      : (replacedRes && replacedRes.keptInstance) ? "（替换下的旧件已保留强化等级，可在仓库或候选列表里再装）"
+      : (slot.type === "rig" ? "（替换的改装件已销毁）" : "（替换旧件已退回仓库）");
+    toast("已装配 " + (res.equip ? res.equip.name : ref) + repNote);
     refresh();
     if (deps.onChanged) deps.onChanged();
   }
@@ -469,7 +534,10 @@
     const P = ns().Engine && ns().Engine.Production;
     const res = P.unfitEquipment(st, openMemberId, slot.type, slot.ref || slot.equipmentId);
     if (!res.ok) { toast(res.err); return; }
-    toast("已卸下 " + (res.equip ? res.equip.name : "") + (res.destroyed ? "，改装件已销毁（不返还）" : "，退回仓库"));
+    // 强化过 / 带词条的件卸下后转为游离实例（不回计数池、不销毁），必须说清楚去哪找
+    toast("已卸下 " + (res.equip ? res.equip.name : "")
+      + (res.keptInstance ? "，强化等级已保留（可在仓库「舰船装备」或本槽候选列表里找到）"
+        : (res.destroyed ? "，改装件已销毁（不返还）" : "，退回仓库")));
     refresh();
     if (deps.onChanged) deps.onChanged();
   }
@@ -479,13 +547,14 @@
     const d = buildDisplay(st, openMemberId);
     if (!st || !d) return;
     const P = ns().Engine && ns().Engine.Production;
-    let n = 0;
+    let n = 0, kept = 0;
     for (const slot of d.orbitSlots) {
       if (!slot.equipmentId) continue;
       const res = P.unfitEquipment(st, openMemberId, slot.type, slot.ref || slot.equipmentId);
-      if (res.ok) n++;
+      if (res.ok) { n++; if (res.keptInstance) kept++; }
     }
-    toast(n ? ("已卸下全部 " + n + " 件装备，退回仓库") : "没有已装装备");
+    toast(n ? ("已卸下全部 " + n + " 件装备" + (kept ? "，其中 " + kept + " 件保留强化等级（见仓库「舰船装备」）" : "，退回仓库"))
+      : "没有已装装备");
     hidePanel();
     refresh();
     if (deps.onChanged) deps.onChanged();

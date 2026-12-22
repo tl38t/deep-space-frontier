@@ -102,13 +102,8 @@
   //   1 代 band I–V = 30/60/120/180/300s（js/data/archaeology.js:9-13 site.time）→ 15/30/60/90/150s。
   //   残骸天体 makeDerelict 带 band 字段（starmap.js:270），结算与 UI 都从它取。
   const ARCH_PERIOD_BY_BAND = { 1: 15, 2: 30, 3: 60, 4: 90, 5: 150 };
-  const ARCH_FUEL_MULT = 40;
+  const ARCH_FUEL_SHARE = { 1: 0.4, 2: 0.5, 3: 0.5, 4: 0.5, 5: 0.5 };
   const ARCH_HOP_FLOOR = 0.4;   // 异地物流效率下限（周期 ÷ 该值，最远解析周期 ≤ 2.5×）
-  // ★ 2026-12-07 燃油标定（用户裁决）：考古装备补 archFuelCost 后，每周期油耗 ×40
-  //   ⇒ 单位时间上考古 = 战斗的 1/2（120s 周期 ÷ 3s 齐射 = 40；同级装备油耗考古=战斗×1/2）。
-  // ★ 2026-12-07 10:53：用户裁决「回调」——撤销动态归一，恢复固定系数 ARCH_FUEL_MULT=40。
-  //   同时考古基础周期按 1 代 band 分档 30/60/120/180/300s **减半** → 15/30/60/90/150s
-  //   （ARCH_PERIOD_BY_BAND）。两级改动叠加后单位时间油耗不再是战斗 1/2，见每周期油耗表。
   //   跃迁基础油耗 ×200（用户定）；只作用于扣费与显示，不改星图 edge.fuelCost（写进存档格式）。
   const WARP_FUEL_MULT = 200;
   // 经验速率（每技能 /秒，MVP 周五落地提案值，待标定）。train = 演训 dispatch，增长所选技能。
@@ -991,10 +986,8 @@
   //   × 船体燃料效率 × 考古燃料效率改装件 × 电容折扣）。
   //   ★ 2026-12-07：1 代考古装备只有 bonuses 无 fuelCost ⇒ 考古免费；用户裁决「按同级战斗装备标定油耗」，
   //     故 47 件考古装备补独立字段 archFuelCost（见 equipment.js ARCH_FUEL_BY_SLOT）。混装战斗装备按 combat.fuelCost 计入。
-  //   ★ 固定系数 ARCH_FUEL_MULT=40（用户 10:53「回调」撤销动态归一后恢复）：同级考古套油耗 = 同级战斗套的 1/2，
-  //     ×40 ÷ 原 120s 周期 = 战斗每秒的 1/2。现周期按 band 减半为 15~150s，单位时间比值随之变化。
-  //   ★ 维修整备岗制造折减接考古（用户定「四类全接」），与电容叠乘。
-  function archaeologyFuelCost(state, m) {
+  // 按实际解析时长折算战斗轮次，单次倍率不超过原来的 40。
+  function archaeologyFuelCost(state, m, band, period) {
     const Eng = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine : null;
     const Combat = Eng && Eng.Combat;
     const baseFuel = Combat && Combat.fittedArchFuelCost ? Combat.fittedArchFuelCost(m, state) : 0;
@@ -1007,7 +1000,12 @@
     const save = (R && R.fuelSaveOf) ? R.fuelSaveOf(state) : 0;
     const Mg = _Mastery();
     const mgFuel = (Mg && Mg.supportCombatFuelMult) ? Mg.supportCombatFuelMult(state) : 1;
-    return baseFuel * (1-(m?.mods?.archFuel||0)) * ARCH_FUEL_MULT * eff * capMult * titanCapMult * (1 - save) * mgFuel;
+    const a = m.assignment;
+    if (!band && a?.type === "explore") band = Dispatch.bodyById(state.starMap, a.nodeId, a.bodyId)?.band;
+    band = band || 1;
+    const seconds = period ?? (a?.type === "explore" ? archaeologyPeriod(state, m, a.nodeId, band) : ARCH_PERIOD_BY_BAND[band]);
+    const mult = Math.min(40, seconds * ARCH_FUEL_SHARE[band] / (Combat?.ROUND_SEC || 3));
+    return baseFuel * (1-(m?.mods?.archFuel||0)) * mult * eff * capMult * titanCapMult * (1 - save) * mgFuel;
   }
 
   function settle(state, now) {
@@ -1618,21 +1616,22 @@
               // 考古燃料扣减（对回 1 代 getArchaeologyFuelCostState：每成功解析周期扣 baseFuel×效率×电容折扣；
               //   不足则本周期不推进，保留进度待下 tick 重试）。后两项效率暂无字段 → 1.0 占位，留接口。
               const fuelPool = (state.base && typeof state.base.fuel === "number") ? state.base.fuel : 0;
-              const fuelCost = archaeologyFuelCost(state, m);
-              if (fuelPool < fuelCost) break;
+              const fuelCost = archaeologyFuelCost(state, m, ebody.band, period);
+              // 缺物资只保留已完成的一轮，避免补货后瞬间结算停工期间的周期。
+              if (fuelPool < fuelCost) { a.exploreProgress = 1; break; }
               // ★ S3 探针门禁：预检库存，缺货则本周期不推进（1 代「照搬停摆」）。
               //   必须在扣燃料/扣进度**之前**判定，否则停摆会白烧燃料和进度。
               //   cycle 内部还会真扣（含节省累计器），这里预检只是提前 break。
               if (Arch && Arch.selectedProbeOf) {
                 const pc = Arch.probeCostState(state);
-                if (pc.charged >= 0.5 && !Arch.selectedProbeOf(state)) break;
+                if (pc.charged >= 0.5 && !Arch.selectedProbeOf(state)) { a.exploreProgress = 1; break; }
               }
               _setFuel(state, fuelPool - fuelCost);
               a.exploreProgress -= 1;
               if (!Arch) break;
               const res = Arch.cycle(state, m, ebody, focus, fit);
               // 探针停摆（cycle 内二次判定，double-check）：撤销进度并退还本周期燃料
-              if (res.probeBlocked) { a.exploreProgress += 1; _setFuel(state, fuelPool); break; }
+              if (res.probeBlocked) { a.exploreProgress = 1; _setFuel(state, fuelPool); break; }
               achievements?.scan(state,ebody,res,wageOut);
               if (res.drops.credits) state.res.credits = (state.res.credits || 0) + res.drops.credits * wageOut;
               if (res.drops.bp) state.res.bp = (state.res.bp || 0) + res.drops.bp * wageOut;
@@ -2001,6 +2000,6 @@
     MINING_XP_RATE, GAS_XP_RATE, miningXpRate,
     ARCH_XP_BY_BAND, archXpForBand,
     COMBAT_VOLLEY_XP, COMBAT_DEF_XP, COMBAT_INTENSITY_BY_BAND, combatIntensity, grantCombatSkillXp,
-    fuelEfficiencyMult, archaeologyFuelCost, archaeologyPeriod, ARCH_PERIOD_BY_BAND, ARCH_FUEL_MULT, WARP_FUEL_MULT,
+    fuelEfficiencyMult, archaeologyFuelCost, archaeologyPeriod, ARCH_PERIOD_BY_BAND, ARCH_FUEL_SHARE, WARP_FUEL_MULT,
   };
 });

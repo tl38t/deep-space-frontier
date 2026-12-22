@@ -312,6 +312,18 @@
     equip:       () => ["equip", null],
   };
   const ACT_IDLE_SLOT_NAME = { smelt: "精炼舱", manufacture: "总装舱", invent: "研发舱", equip: "制造车间" };
+  function archWaitReason(m) {
+    if (!m) return "已离岗";
+    if (m.destroyed) return "舰船损毁";
+    const progress = m.assignment?.exploreProgress || 0;
+    if (progress < 0) return "解析受干扰，恢复中";
+    if (progress < 1) return "";
+    if (state.base.fuel < Engine.Settle.archaeologyFuelCost(state, m)) return "燃料不足，请补充燃料";
+    const arch = Engine.Archaeology;
+    return arch.probeCostState(state).charged >= 0.5 && !arch.selectedProbeOf(state)
+      ? "探针耗尽，请补充探针" : "";
+  }
+
   function memberActivityProgress(m) {
     if (!m || m.destroyed) return null;
     const a = m.assignment;
@@ -337,10 +349,12 @@
       const S = Engine.Settle;
       const period = S && S.archaeologyPeriod ? S.archaeologyPeriod(state, m, a.nodeId, body && body.band) : 0;
       const pf = a.focus && Data.Archaeology ? Data.Archaeology.profileById(a.focus) : null;
+      const wait = archWaitReason(m);
       return {
         label: "解析 · " + ((body && body.name) || "遗址"),
+        blocked: !!wait && a.exploreProgress >= 1,
         progress: clamp01(a.exploreProgress),
-        detail: (period > 0 ? "周期 " + period.toFixed(1) + "s · " : "") + (pf ? pf.name : "解析中"),
+        detail: wait || ((period > 0 ? "周期 " + period.toFixed(1) + "s · " : "") + (pf ? pf.name : "解析中")),
         cls: "arch",
       };
     }
@@ -366,9 +380,9 @@
   function actProgressHtml(ap) {
     if (!ap) return "";
     return '<div class="act-prog' + (ap.idle ? " idle" : "") + (ap.cls ? " " + ap.cls : "") + '">'
-      + '<div class="act-prog-top"><span>' + esc(ap.label) + '</span><b>' + (ap.idle ? "空闲" : Math.round(ap.progress * 100) + "%") + '</b></div>'
+      + '<div class="act-prog-top"><span>' + esc(ap.label) + '</span><b>' + (ap.blocked ? "已暂停" : ap.idle ? "空闲" : Math.round(ap.progress * 100) + "%") + '</b></div>'
       + (ap.idle ? "" : '<div class="act-prog-track"><i style="width:' + (ap.progress * 100).toFixed(1) + '%"></i></div>')
-      + '<div class="act-prog-sub">' + esc(ap.detail) + '</div></div>';
+      + '<div class="act-prog-sub">' + (ap.blocked ? '<span class="bad">' + esc(ap.detail) + '</span>' : esc(ap.detail)) + '</div></div>';
   }
 
   // 成员动态抽屉：右上角按钮点开后从右侧滑入，列出每个人在干什么
@@ -382,7 +396,11 @@
     const sig = ms.map(m => [m.id, m.name, m.destroyed ? "x" : "", m.personalityId || "", m.shipId || "",
       m.assignment ? [m.assignment.type, m.assignment.nodeId || "", m.assignment.bodyId || "",
         m.assignment.slotType || "", m.assignment.duty || ""].join(":") : ""].join("|")).join("~");
-    if (sig === $actSig && $actDrawer.querySelector(".act-list")) {
+    // 行星基地位置标签（2026-12-22）：部署 / 拆除 / 升级都会变，进指纹才会重建区块
+    const siteList = Object.entries(state.sites || {}).filter(([, s]) => s && s.nodeId)
+      .map(([bid, s]) => bid + "@" + s.nodeId + ":" + (s.level || 1)).sort();
+    const sigAll = sig + "#" + siteList.join(",");
+    if (sigAll === $actSig && $actDrawer.querySelector(".act-list")) {
       const sum = $actDrawer.querySelector(".act-sum");
       if (sum) sum.textContent = "在勤 " + busy + " · 空闲 " + idle;
       const rows = $actDrawer.querySelectorAll(".act-row");
@@ -403,6 +421,25 @@
     let html = '<div class="act-head"><b>成员动态</b>'
       + '<span class="act-sum dim">在勤 ' + busy + " · 空闲 " + idle + "</span>"
       + '<button class="act-close" data-act="toggleActivity" aria-label="关闭">✕</button></div>';
+    // 行星基地位置标签（2026-12-22）：每座已部署采集装置一枚，点标签直接看该行星详情（body: → showBody）
+    {
+      const Sn = Engine.Sites || null;
+      html += '<div class="act-bases"><span class="act-bases-title">⌂ 行星基地</span>';
+      if (!siteList.length) {
+        html += '<span class="act-bases-empty dim">未部署（行星详情里部署采集装置）</span>';
+      } else {
+        for (const [bid, site] of Object.entries(state.sites || {})) {
+          if (!site || !site.nodeId) continue;
+          const node = (Data.StarMap && Data.StarMap.nodeById) ? Data.StarMap.nodeById(state.starMap, site.nodeId) : null;
+          const body = (Sn && Sn.findBody) ? Sn.findBody(state, site.nodeId, bid) : null;
+          const rk = (Sn && Sn.resKeyOf) ? Sn.resKeyOf(state, bid) : null;
+          const nm = ((node && node.name) || site.nodeId) + " · " + ((body && body.name) || bid);
+          html += '<button class="act-base-tag" data-act="body:' + esc(site.nodeId) + ":" + esc(bid) + '" title="查看行星基地详情">'
+            + (rk ? resIcon(rk) + " " : "") + esc(nm) + "</button>";
+        }
+      }
+      html += "</div>";
+    }
     html += '<div class="act-list">';
     if (!ms.length) html += '<div class="dim act-empty">尚无成员。去「成员」页招募。</div>';
     for (const m of ms) {
@@ -426,7 +463,7 @@
     const prev = $actDrawer.scrollTop;
     $actDrawer.innerHTML = html;
     $actDrawer.scrollTop = prev;
-    $actSig = sig;
+    $actSig = sigAll;
   }
   function openActivityDrawer() { renderActivityDrawer(); $actDrawer.classList.add("show"); }
   function hideActivityDrawer() { $actDrawer.classList.remove("show"); }
@@ -731,6 +768,9 @@
   // 天体派遣下拉：显示「与当前天体对应的技能」，不是「该成员最高技能」。
   // 否则采气浮层里会出现「制造 L4」、残骸场里出现「考古/制造混杂」，看不出谁适合干这活。
   // 口径与结算同源：残骸场 explore 用 archaeology；气云 gas、矿带/月矿 mining（settle.js:864 mineKey）。
+  function gatheringHullHint(member, job) {
+    return member?.pendingHull ? member.name + "未绑定舰船，无法" + job + "。请先到「舰队」绑定舰船。" : "";
+  }
   function bodySkillKey(body) {
     return body && body.kind === "derelict" ? "archaeology"
       : body && body.kind === "gas" ? "gas"
@@ -1900,7 +1940,13 @@
         const memSkill = bodySkillKey(body);
         html += '<div class="row"><select id="body-mem" class="mbr-sel">' + idle.map(m =>
           '<option value="' + m.id + '">' + esc(m.name) + " · " + SKILL_CN[memSkill] + " L"
-          + Engine.Settle.levelOf(m.skills[memSkill]) + passionStar(m, memSkill) + "</option>").join("") + "</select></div>";
+          + Engine.Settle.levelOf(m.skills[memSkill]) + passionStar(m, memSkill)
+          + " · " + (m.pendingHull ? "未绑船" : esc(memberShipDispName(m) || "未知舰船"))
+          + "</option>").join("") + "</select></div>";
+        if (["belt","moon","gas","derelict"].includes(body.kind)) {
+          const job = body.kind === "derelict" ? "考古" : body.kind === "gas" ? "采气" : "采矿";
+          html += '<div id="gather-hint" class="warn" role="status" data-job="' + job + '">' + esc(gatheringHullHint(idle[0],job)) + '</div>';
+        }
         html += oreSel;
         if (body.kind === "derelict") {
           // 残骸场：玩家自选考古焦点（3 类），按钮上显示所选成员的成功率预览
@@ -1992,29 +2038,40 @@
     const body = node && (node.bodies || []).find(b => b.id === bodyId);
     const Arch = Engine.Archaeology;
     if (!body || !Arch) return;
-    let m = sel ? (state.members || []).find(x => x.id === sel.value) : null;
-    // 无空闲成员可派遣时，读数仍按在岗考古成员显示，避免浮层一片空白
-    if (!m) m = (state.members || []).find(x => x.assignment && x.assignment.type === "explore"
+    const worker = (state.members || []).find(x => x.assignment && x.assignment.type === "explore"
       && x.assignment.nodeId === nodeId && x.assignment.bodyId === bodyId);
+    const m = (sel && state.members.find(x => x.id === sel.value)) || worker;
+    const probe = Arch.selectedProbeOf(state);
+    const stock = Arch.ensureArch(state).probes;
+    const picker = $pop.querySelector("#body-probe");
+    if (picker) for (const opt of picker.options) {
+      const p = opt.value && Data.ArchaeologyContent.probeById(opt.value);
+      const label = p ? p.name + (p.scanBonus ? " +" + p.scanBonus : "") + " ×" + (stock[p.id] || 0)
+        : "自动（当前：" + (probe ? probe.name + " ×" + stock[probe.id] : "无可用探针") + "）";
+      if (opt.textContent !== label) opt.textContent = label;
+      opt.disabled = !!p && !stock[p.id];
+    }
     if (!m) return;
     const fit = Arch.fittedBonuses(m, state);
     for (const btn of $pop.querySelectorAll(".focus-btn")) {
+      btn.disabled = !!m.pendingHull;
       const pid = btn.getAttribute("data-focus");
       const rateEl = btn.querySelector(".focus-rate");
+      if (rateEl) rateEl.hidden = btn.disabled;
       // ★ 第 5 参 state 必传：否则科技「信号解析」的成功率加成不进预览（旧代码漏传）
       if (rateEl && pid) rateEl.textContent = "· " + Math.round(100 * Arch.successChance(m, body, pid, fit, state)) + "%";
     }
     const note = $pop.querySelector("#body-rate-note");
+    if (note) note.hidden = !!m.pendingHull;
     if (note) note.textContent = "成功率按「" + m.name + "」的考古等级估算（含科技加成），换成员会变。";
     const info = $pop.querySelector("#body-arch-info");
     if (info) {
       const S = Engine.Settle;
       const period = (S && S.archaeologyPeriod) ? S.archaeologyPeriod(state, m, nodeId, body.band) : 120;
-      const fuel = (S && S.archaeologyFuelCost) ? S.archaeologyFuelCost(state, m) : 0;
+      const fuel = (S && S.archaeologyFuelCost) ? S.archaeologyFuelCost(state, m, body.band, period) : 0;
       const pc = Arch.probeCostState(state);
-      const probe = Arch.selectedProbeOf(state);
       const probeTxt = pc.charged >= 0.5
-        ? (probe ? esc(probe.name) + " ×1" : '<span class="bad">缺货停摆</span>')
+        ? (probe ? esc(probe.name) + " ×1（剩余 " + stock[probe.id] + "）" : '<span class="bad">缺货停摆</span>')
         : "本周期免扣";
       info.innerHTML = "扫描强度 <b>" + (Math.round(Arch.scanStrength(m, fit, state) * 10) / 10) + "</b>"
         + " · 周期 <b>" + (Math.round(period * 10) / 10) + "s</b>"
@@ -2022,14 +2079,16 @@
         + " · 节省 <b>" + Math.round(pc.reduction * 100) + "%（累计 " + Math.round(pc.remainder * 100) + "%）</b>"
         + " · 燃料 <b>" + (Math.round(fuel * 100) / 100) + "/周期</b>";
     }
-    const a = (m.assignment && m.assignment.type === "explore"
-      && m.assignment.nodeId === nodeId && m.assignment.bodyId === bodyId) ? m.assignment : null;
+    const a = worker && worker.assignment;
     const pg = $pop.querySelector("#body-arch-progress");
     const pgFill = $pop.querySelector("#body-arch-progress-fill");
     if (pg && pgFill) {
       const pct = a ? Math.max(0, Math.min(100, Math.floor((a.exploreProgress || 0) * 100))) : 0;
       const pf = a && a.focus ? Data.Archaeology.profileById(a.focus) : null;
-      pg.textContent = pct + "%" + (pf ? " · " + pf.name : "");
+      const reason = archWaitReason(worker);
+      pg.textContent = (worker ? worker.name + " · " : "") + pct + "%" + (pf ? " · " + pf.name : "")
+        + (reason ? " · " + reason : "");
+      pg.classList.toggle("bad", !!reason);
       pgFill.style.width = pct + "%";
     }
   }
@@ -3611,8 +3670,12 @@
     html += '<div class="squad-roster">';
     for (const m of state.members) {
       if (m.destroyed) continue;
+      if (m.pendingHull) {
+        html += '<div class="row raid-pick" aria-disabled="true" style="cursor:not-allowed"><span>'
+          + esc(m.name) + ' <span class="tag bad">未绑船</span></span><span class="dim">请先到「舰队」绑定舰船</span></div>';
+        continue;
+      }
       const ws = Engine.Combat.weaponSkillOf(m, state);
-      // 没装武器时不要重复说两遍「无武器」：技能位留空，只留一个红色警示标签
       const cl = ws ? (SKILL_CN[ws.key] || ws.key) + " L" + ws.level : "";
       const picked = sel.indexOf(m.id) >= 0;
       // 当前状态标签：本据点 / 别处任务 / 待命
@@ -3622,7 +3685,7 @@
         esc((Data.StarMap.nodeById(state.starMap, m.assignment.nodeId) || {}).name || "") + "</span>";
       const noWeapon = ws ? "" : ' <span class="tag bad">无武器</span>';
       html += '<div class="row raid-pick' + (picked ? " on" : "") + '" data-act="raidPick:' + m.id + '">' +
-        '<span>' + (picked ? "◉ " : "○ ") + esc(m.name) + ' <span class="dim">' + cl + "</span>" + noWeapon + "</span>" +
+        '<span>' + (picked ? "◉ " : "○ ") + esc(m.name) + " · " + esc(memberShipDispName(m) || "未知舰船") + ' <span class="dim">' + cl + "</span>" + noWeapon + "</span>" +
         "<span>" + stTag + "</span></div>";
     }
     html += "</div>";
@@ -3694,7 +3757,11 @@
     const raid = (Data.Raids && Data.Raids.raidAt) ? Data.Raids.raidAt(state.starMap, nodeId) : null;
     if (!raid) { toast("目标星系不存在"); return; }
     // 默认选中本据点现有参战者；若从成员卡点进来，把那个人也预选上
-    const ids = raidFighting(nodeId).map(m => m.id);
+    const ids = raidFighting(nodeId).filter(m => !m.pendingHull).map(m => m.id);
+    if (preId && state.members.find(m => m.id === preId)?.pendingHull) {
+      toast("未绑定舰船，无法参战。请先到「舰队」绑定舰船。");
+      preId = null;
+    }
     if (preId && ids.indexOf(preId) < 0) {
       const cap = Engine.Combat.squadCapacity(state);
       if (ids.length < cap) ids.push(preId);
@@ -5566,6 +5633,23 @@
   }
 
   function whCardHtml(e, cat) {
+    if (e.kind === "equipInst") {
+      const eq = e.equip;
+      const nm = eq ? eq.name : (e.itemId || e.key);
+      const slotCN = eq ? ({ high: "高槽", mid: "中槽", low: "低槽", rig: "改装件" }[eq.slot] || eq.slot) : "";
+      const bonuses = eq ? Object.keys(eq.bonuses || {}).map(function (bk) { return Data.Equipment.BONUS_LABELS[bk] || bk; }).join("·") : "";
+      const lv = e.level > 0 ? "Lv" + e.level + " · ×" + Number(e.mult).toFixed(3) : "";
+      const af = (e.affixes || []).map(function (a) {
+        return (a.label || a.series || "") + " " + (a.quality || "") + " +" + (Math.round((Number(a.value) || 0) * 1000) / 10) + "%";
+      }).join(" · ");
+      const tip = nm + " · 强化实例 ×1" + (lv ? " · " + lv : "") + (af ? " · " + af : "");
+      return '<div class="wh-item click is-inst" data-act="whinfo:equipuid:' + esc(e.uid) + '" data-cat="' + cat + '" title="' + esc(tip) + '">'
+        + '<div class="wh-top"><span class="wh-ic">🔧</span>'
+        + '<span class="wh-nm">' + esc(nm) + "</span>"
+        + (lv ? '<span class="wh-inst-lv">' + esc(lv) + "</span>" : "") + "</div>"
+        + '<div class="wh-q">×1 <small>' + esc(slotCN + (bonuses ? " · " + bonuses : "")) + "</small></div>"
+        + (af ? '<div class="wh-inst-af">' + esc(af) + "</div>" : "") + "</div>";
+    }
     if (e.kind === "equip") {
       const eq = e.equip;
       const nm = eq ? eq.name : e.key;
@@ -5722,6 +5806,24 @@
         return { kind: "equip", key: kv[0], name: eq ? eq.name : kv[0], rawCat: "equip", stock: kv[1], equip: eq, topCat: "equip" };
       });
     }
+    // 游离装备实例（2026-12-22 修）：强化过 / 带词条的件卸下后**不回计数池**，
+    //   而是留在 state.equipInstances 里当游离实例（unfitEquipment 的 keep 分支）。
+    //   仓库此前只遍历计数池，玩家卸装后在仓库「找不到」这件装备 —— 这里单独并入。
+    const EImod = (window.NSK && window.NSK.Core) ? window.NSK.Core.EquipInstances : null;
+    const eqInst = (EImod && EImod.looseInstances) ? EImod.looseInstances(state) : [];
+    if (eqInst.length) {
+      catEntries.equip = (catEntries.equip || []).concat(eqInst.map(function (it) {
+        const eq = (EImod.defOf && EImod.defOf(it.itemId)) || (Data.Equipment ? Data.Equipment.byId(it.itemId) : null);
+        return {
+          kind: "equipInst", key: it.uid, uid: it.uid, itemId: it.itemId,
+          name: eq ? eq.name : it.itemId, rawCat: "equip", stock: 1, equip: eq, topCat: "equip",
+          level: Math.max(0, Math.floor(Number(it.level) || 0)),
+          mult: EImod.effectMultiplier ? EImod.effectMultiplier(it.level) : 1,
+          affixes: it.affixes || [],
+        };
+      }));
+    }
+    const eqTotal = (catEntries.equip || []).length;
     // 战利品（state.cargoLoot）：与考古文物合并进「交易品」分段（1 代 getTradeGoodsDisplayState）
     const Cg = Engine.Cargo;
     const lootItems = [];
@@ -5780,8 +5882,8 @@
 
     // 分段标签（带各类条目数）
     const catCount = function (id) {
-      if (id === "all") return totalKinds + eqInv.length + lootCount;
-      if (id === "equip") return eqInv.length;
+      if (id === "all") return totalKinds + eqTotal + lootCount;
+      if (id === "equip") return eqTotal;
       if (id === "trade") return ((catEntries.trade || []).length) + lootCount;
       return (catEntries[id] || []).length;
     };
@@ -5869,8 +5971,9 @@
         if (activeSub) list = list.filter(function (e) { return (e._sort || (e._sort = whSortMeta(e))).subLabel === activeSub; });
         shown++;
         const ownedEq = entries.filter(function (e) { return e.stock > 0; }).length;
+        const instN = entries.filter(function (e) { return e.kind === "equipInst"; }).length;
         html += '<div class="wh-sec" data-cat="equip"><span class="nm">舰船装备</span>'
-          + '<span class="cnt">' + ownedEq + " / " + entries.length + ' 种在库</span><span class="ln"></span></div>';
+          + '<span class="cnt">' + ownedEq + " 项在库" + (instN ? " · 含 " + instN + " 件强化实例" : "") + '</span><span class="ln"></span></div>';
         if (!list.length) html += '<div class="wh-note">暂无装备。前往「舰基」总装船坞制造。</div>';
         else html += whGroupedHtml(list, "equip", whShowEmpty || forceShow);
         continue;
@@ -6123,6 +6226,49 @@
       key: null, equipId: null, cargoSize: null, artId: null, result: null,
     };
 
+    // A2. 游离装备实例（强化过 / 带词条）：不在计数池里，数值按实例等级与词条实时算
+    if (!isStr && ref.equipUid) {
+      const EIm = (window.NSK && window.NSK.Core) ? window.NSK.Core.EquipInstances : null;
+      const inst = (EIm && state.equipInstances) ? state.equipInstances[ref.equipUid] : null;
+      if (!EIm || !inst) return null;
+      const eq = EIm.defOf ? EIm.defOf(inst.itemId) : null;
+      if (!eq) return null;
+      const lv = EIm.levelOf(state, ref.equipUid);
+      const mult = EIm.effectMultiplier(lv);
+      d.name = eq.name;
+      d.icon = "🔧";
+      d.catName = "装备实例";
+      d.cat = "equip";
+      d.equipUid = ref.equipUid;
+      d.desc = "强化过或带词条的独立实例：卸下后不会退回普通库存，也不会被销毁，"
+        + "等级与词条原样保留。可在「舰队 · 装配」重新装上，或在「舰基 · 强化」里继续强化。";
+      d.src = WI_SOURCE.component;
+      d.qty = "×1";
+      d.quantity = 1;
+      const lines = [];
+      lines.push(["槽位", WI_SLOT_CN[eq.slot] || eq.slot || "—"]);
+      if (eq.level) lines.push(["制造门禁", "Lv" + eq.level]);
+      lines.push(["强化等级", lv > 0 ? ("Lv" + lv + "（效果倍率 ×" + mult.toFixed(3) + "）") : "未强化"]);
+      const eff = EIm.bonusesOf ? EIm.bonusesOf(state, ref.equipUid) : (eq.bonuses || {});
+      const bl = Object.keys(eff || {}).map(function (k) {
+        const t = (Data.Equipment && Data.Equipment.bonusLineOf) ? Data.Equipment.bonusLineOf(k, eff[k]) : { label: k, value: String(eff[k]) };
+        return t.label + " " + t.value;
+      });
+      if (bl.length) lines.push(["装备加成", bl.join("　")]);
+      if (eq.combat && eq.combat.kind === "weapon") {
+        lines.push(["基础伤害", String(Math.round((Number(eq.combat.baseDamage) || 0) * mult * 100) / 100)]);
+      } else if (eq.combat && eq.combat.kind === "repair") {
+        lines.push(["恢复量", String(Math.round((Number(eq.combat.amount) || 0) * mult * 100) / 100) + " / 轮"]);
+      }
+      const afs = (inst.affixes || []).map(function (a) {
+        return (a.label || a.series || "") + " " + (a.quality || "") + " +" + (Math.round((Number(a.value) || 0) * 1000) / 10) + "%";
+      });
+      lines.push(["词条", afs.length ? afs.join("　") : "无"]);
+      d.product = lines;
+      d.productTitle = "实例属性（含强化等级与词条）";
+      return d;
+    }
+
     // A. 装备 / 组件：本作制造成品走 state.equipment 计数池，1 代「组件拆解」亦归此池
     if (!isStr && ref.equipId) {
       const eq = (Data.Equipment && Data.Equipment.byId) ? Data.Equipment.byId(ref.equipId) : null;
@@ -6323,7 +6469,7 @@
     }
     let productHtml = "";
     if (d.product && d.product.length) {
-      productHtml = '<div class="wi-sec"><div class="wi-sec-t">造出来的成品</div><div class="wi-prod">'
+      productHtml = '<div class="wi-sec"><div class="wi-sec-t">' + esc(d.productTitle || "造出来的成品") + '</div><div class="wi-prod">'
         + d.product.map(function (p) {
           return '<div class="wi-prod-row"><span>' + esc(p[0]) + "</span><b>" + esc(p[1]) + "</b></div>";
         }).join("") + "</div></div>";
@@ -7192,10 +7338,39 @@
       + '换一批 · ◆' + fmt(rs.costCredits) + ' <span class="recruit-mult">×' + rs.multCredits + '</span></button>'
       + '<button class="sm" data-act="recruit_reroll_lp" ' + (rs.canAffordLp ? '' : 'disabled') + '>'
       + '换一批 · ' + fmt(rs.costLp) + ' 功勋 <span class="recruit-mult">×' + rs.multLp + '</span></button>'
-      + '<div class="recruit-ad" data-act="recruit_ad" title="广告位 · 观看广告免费换一批（演示占位）">'
-      + '<div class="ad-tag">广告位 · AD</div><div class="ad-body">▶ 观看广告 · 免费换一批</div></div>'
+      + '<button type="button" class="recruit-ad" data-act="recruit_ad"' + (recruitAdBusy ? ' disabled' : '') + '>'
+      + '<span class="ad-tag">广告位 · AD</span><span class="ad-body">' + (recruitAdBusy ? '广告加载中…' : '▶ 观看广告 · 免费换一批') + '</span></button>'
       + '<div class="recruit-countdown">免费刷新倒计时 <span id="recruit_cd">' + fmtCountdown(remainMs) + '</span></div>'
       + '</div>';
+  }
+
+  let recruitAdBusy = false;
+  async function watchRecruitAd() {
+    if (recruitAdBusy || !Engine.Recruit) return;
+    const owner = state;
+    recruitAdBusy = true;
+    try {
+      const status = window.getAdStatus?.();
+      if (status?.mode !== "taptap" || !status.connected || typeof window.showRewardedAd !== "function") {
+        return toast("当前广告不可用，未刷新候选人");
+      }
+      refreshRecruitHubBody();
+      const result = await window.showRewardedAd("rewarded_default", {});
+      if (owner !== state) return;
+      if (!result?.rewarded) {
+        return toast(result?.status === "closed" ? "未看完广告，未刷新候选人"
+          : result?.status === "busy" ? "已有广告正在播放" : "广告加载失败，请稍后重试");
+      }
+      const r = Engine.Recruit.reroll(state, Data, Date.now(), { free: true });
+      if (!r.ok) return toast("候选人刷新失败");
+      toast("已免费更换一批候选人");
+      if (Persistence) Persistence.save(state); else Core.save(state);
+    } catch (err) {
+      toast("招募刷新遇到异常，请检查候选名单");
+    } finally {
+      recruitAdBusy = false;
+      refreshRecruitHubBody();
+    }
   }
 
   function refreshRecruitHubBody() {
@@ -7688,6 +7863,7 @@
     // 考古条目键自带冒号（art:xxx / probe:xxx / voucher:xxx），不能用 split()[1] 截断
     if (cmd === "whinfo") {
       const ref = act.slice(7);
+      if (ref.indexOf("equipuid:") === 0) { openWhDetail({ equipUid: ref.slice(9) }); return; }
       openWhDetail(ref.indexOf("equip:") === 0 ? { equipId: ref.slice(6) } : ref);
       return;
     }
@@ -7739,7 +7915,7 @@
       renderView(); return;
     }
     if (cmd === "nodeinfo") { openNodeMenu(a, e); return; }
-    if (cmd === "body") { showBody(a, b); return; }
+    if (cmd === "body") { hideActivityDrawer(); showBody(a, b); return; }
     // 舱段库（2026-11-03）：点卡片选中 → 再点舱位落地（触屏等价于拖放）。
     // 必须排在 baseinfo 之前：否则「已选中」状态下点舱位会弹详情而不是装配。
     if (cmd === "stockPick") {
@@ -7836,7 +8012,14 @@
       const oreId = (document.getElementById("body-ore") || {}).value || "";
       const focusEl = (e && e.target && e.target.closest) ? e.target.closest("[data-focus]") : null;
       const focus = (focusEl && focusEl.dataset.focus) || (document.getElementById("body-focus") || {}).value || "salvage";
-      if (mid) Engine.Dispatch.assign(state, mid, type, { nodeId: nodeId, bodyId: bodyId, oreId: oreId || null, focus: focus });
+      if (!mid) return;
+      const result = Engine.Dispatch.assign(state, mid, type, { nodeId, bodyId, oreId: oreId || null, focus });
+      if (!result.ok) {
+        const hint = $("gather-hint");
+        if (hint) hint.textContent = gatheringHullHint(state.members.find(m => m.id === mid), hint.dataset.job) || result.err;
+        else toast(result.err);
+        return;
+      }
       hidePop();
     }
     if (cmd === "move") Engine.Settle.moveBase(state, a);
@@ -7885,6 +8068,12 @@
     }
     else if (cmd === "raidPick") {
       if (!raidSel) return;
+      const candidate = state.members.find(m => m.id === a);
+      if (!candidate || candidate.destroyed || candidate.pendingHull) {
+        raidSel.ids = raidSel.ids.filter(id => id !== a);
+        refreshRaidDlg();
+        return;
+      }
       const cap = Engine.Combat.squadCapacity(state);
       const i = raidSel.ids.indexOf(a);
       if (i >= 0) raidSel.ids.splice(i, 1);
@@ -7895,6 +8084,18 @@
     else if (cmd === "raidCommit") {
       if (!raidSel) return;
       const ids = raidSel.ids.slice();
+      if (a !== raidSel.nodeId || !Data.Raids.raidAt(state.starMap, a)) {
+        toast("据点已失效，原编队已保留");
+        return;
+      }
+      const available = ids.filter(id => state.members.some(m => m.id === id && !m.destroyed && !m.pendingHull));
+      const cap = Engine.Dispatch.squadCapOf(state);
+      if (!ids.length || available.length !== ids.length || new Set(ids).size !== ids.length || ids.length > cap) {
+        raidSel.ids = [...new Set(available)].slice(0, cap);
+        refreshRaidDlg();
+        toast("编队已变化，请重新确认。原编队已保留。");
+        return;
+      }
       // 重设编制：先撤掉本据点原有人员，再按名单派遣
       Engine.Dispatch.recallGroup(state, a);
       const r = Engine.Dispatch.assignGroup(state, ids, a);
@@ -8101,7 +8302,12 @@
         else { toast("本星系没有海盗据点 —— 在星图上点开一个星系，再从弹窗快捷作业里点「战斗」"); tab = "starmap"; renderTabs(); renderView(); }
         return;
       }
-      Engine.Dispatch.assign(state, a, b, { nodeId: state.base.nodeId });
+      const result = Engine.Dispatch.assign(state, a, b, { nodeId: state.base.nodeId });
+      if (!result.ok) {
+        const hint = b === "mine" && gatheringHullHint(state.members.find(m => m.id === a), "采矿");
+        toast(hint || result.err);
+        return;
+      }
     }
     else if (cmd === "industrialAura") {
       const member = state.members.find(x => x.id === a);
@@ -8299,10 +8505,7 @@
       else if (r.reason === "insufficient") toast("功勋不足：本次换批需 " + fmt(r.cost) + " 功勋，现有 " + fmt(r.have));
     }
     else if (cmd === "recruit_ad") {
-      if (!Engine.Recruit) return;
-      Engine.Recruit.reroll(state, Data, Date.now(), { free: true }); // 广告位：观看广告免费换一批（演示占位）
-      refreshRecruitHubBody();
-      toast("（演示）广告位占位 · 正式版接入广告 SDK 后观看广告免费刷新");
+      return watchRecruitAd();
     }
     else if (cmd === "deliver") Engine.Faction.deliverQuest(state, a, b);
     else if (cmd === "questRefresh") {
@@ -8526,7 +8729,11 @@
     // 天体详情里换派遣成员 → 重算考古成功率。
     // ⚠️ 必须挂在 $pop 上：#nsk-pop 是 body 直属节点、在 $view 之外，$view 的 change 委托收不到。
     $pop.addEventListener("change", function (e) {
-      if (e.target && e.target.id === "body-mem") refreshBodyRates();
+      if (e.target && e.target.id === "body-mem") {
+        const hint = $("gather-hint");
+        if (hint) hint.textContent = gatheringHullHint(state.members.find(m => m.id === e.target.value), hint.dataset.job);
+        refreshBodyRates();
+      }
       if (e.target && e.target.id === "body-probe") {
         const A = (Engine.Archaeology && Engine.Archaeology.ensureArch) ? Engine.Archaeology.ensureArch(state) : null;
         if (A) {
@@ -9047,8 +9254,26 @@
     const del = $("nsk-delete-save"); if (del) del.addEventListener("click", doDeleteSave);
   }
 
+  // 设置面板「关于」：版本号 + 更新日志（数据见 js/data/changelog.js，与 1 代同口径：数据驱动、最新在前）
+  function renderSettingsAbout() {
+    const el = $("nsk-settings-about"); if (!el) return;
+    const CL = (window.NSK && NSK.Data && NSK.Data.Changelog) || null;
+    if (!CL) { el.innerHTML = ""; return; }
+    let h = '<div class="nsk-about-row"><span>当前版本</span><span class="nsk-ver">Ver' + esc(CL.VERSION || "") + "</span></div>"
+      + '<div class="nsk-log-title">更新日志</div>';
+    (CL.LOG || []).forEach(function (entry) {
+      if (!entry) return;
+      h += '<div class="nsk-log-entry"><div class="nsk-log-date">' + esc(entry.date || "") + "</div>"
+        + '<ul class="nsk-log-list">'
+        + (entry.items || []).map(function (it) { return "<li>" + esc(it) + "</li>"; }).join("")
+        + "</ul></div>";
+    });
+    el.innerHTML = h;
+  }
+
   function openSettings() {
     $("nsk-settings-summary").innerHTML = settingsSummary();
+    renderSettingsAbout();
     refreshCloudStatus();
     hintSettings("");
     const ov = $("nsk-settings"); if (ov) ov.classList.add("show");

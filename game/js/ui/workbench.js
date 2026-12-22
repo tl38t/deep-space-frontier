@@ -1069,7 +1069,9 @@
   }
   function pctText(v) { return (Math.round((Number(v) || 0) * 1000) / 10) + "%"; }
 
-  // 库存里的改装件（state.equipment 是 id→数量计数表），按档位降序、同档按名排序
+  // 库存里的改装件（state.equipment 是 id→数量计数表）+ **游离实例**（强化产物 / 卸下后保留的件）。
+  // 2026-12-22：此前只列计数池，导致强化过（带词条）的改装件在面板里凭空消失、无法二次强化 ——
+  //   引擎 findTarget 一直支持 { uid }，只是 UI 没传。key 统一成选择键：库存件 = itemId，实例 = "uid:<uid>"。
   function rigInventory() {
     const st = state();
     if (!st) return [];
@@ -1081,7 +1083,18 @@
       if (n <= 0) continue;
       const def = (E && E.byId) ? E.byId(id) : null;
       if (!def || def.slot !== "rig") continue;
-      out.push({ id: id, n: n, def: def, tier: R ? R.rigTierOf(id) : 0 });
+      out.push({ key: id, id: id, n: n, def: def, tier: R ? R.rigTierOf(id) : 0, uid: null, affixes: [], level: 0 });
+    }
+    const EI = (window.NSK && window.NSK.Core) ? window.NSK.Core.EquipInstances : null;
+    if (EI && EI.looseInstances) {
+      for (const it of EI.looseInstances(st)) {
+        const def = EI.defOf ? EI.defOf(it.itemId) : null;
+        if (!def || def.slot !== "rig") continue;
+        out.push({
+          key: "uid:" + it.uid, id: it.itemId, n: 1, def: def, tier: R ? R.rigTierOf(it.itemId) : 0,
+          uid: it.uid, affixes: it.affixes || [], level: it.level || 0,
+        });
+      }
     }
     out.sort(function (a, b) {
       return (b.tier - a.tier) || String(a.def.name).localeCompare(String(b.def.name));
@@ -1129,14 +1142,25 @@
     // 两段式 pending：必须先处置，才能开下一次尝试
     if (pend) {
       const a = pend.affix || {};
-      const affixes = (pend.targetKind === "instance") ? 2 : 0;  // 实例才有既有词条可覆盖
+      // 实例才有既有词条可覆盖；按实例**实际**词条数给按钮（原来写死 2，0 词条时点「覆盖」会被引擎拒）
+      let affixes = 0;
+      if (pend.targetKind === "instance") {
+        const EIm = (window.NSK && window.NSK.Core) ? window.NSK.Core.EquipInstances : null;
+        const rr = EIm && EIm.resolve ? EIm.resolve(st, pend.uid) : null;
+        affixes = (rr && rr.affixes) ? rr.affixes.length : 0;
+      }
+      const EIm2 = (window.NSK && window.NSK.Core) ? window.NSK.Core.EquipInstances : null;
+      const pdef = EIm2 && EIm2.defOf ? EIm2.defOf(pend.itemId) : null;
       h += '<div class="rg-pending">'
         + '<div class="rg-pending-top"><b>强化成功 · 待定词条</b>'
-        + '<span class="dim">' + CTX.esc(String(pend.itemId)) + ' · T' + (pend.tier || 1) + '</span></div>'
+        + '<span class="dim">' + CTX.esc(pdef ? pdef.name : String(pend.itemId)) + ' · T' + (pend.tier || 1)
+        + (pend.targetKind === "instance" ? " · 实例（已有词条 " + affixes + "）" : " · 库存件") + '</span></div>'
         + '<div class="rg-affix-line"><b>' + CTX.esc(a.label || a.series || "") + '</b>'
         + '<span class="rg-q">' + CTX.esc(a.quality || "") + '</span>'
         + '<span class="rg-v">+' + pctText(a.value) + '</span></div>'
-        + '<div class="dim">落地会扣 1 件库存并生成带词条的实例；放弃不损件，但已扣资源不退。</div>'
+        + '<div class="dim">' + (pend.targetKind === "instance"
+          ? "落地会直接写进这件实例的词条；放弃不损件，但已扣资源不退。"
+          : "落地会扣 1 件库存并生成带词条的实例；放弃不损件，但已扣资源不退。") + '</div>'
         + '<div class="rg-btns">'
         + '<button class="wb-add" data-act="workbench:rig:place:append">放入空槽</button>'
         + (affixes >= 1 ? '<button class="wb-add" data-act="workbench:rig:place:0">覆盖词条 1</button>' : "")
@@ -1154,15 +1178,19 @@
       return h;
     }
     h += '<div class="rg-list">' + inv.map(function (it) {
-      const cls = (it.id === cur.rigTarget) ? " sel" : "";
-      return '<div class="rg-item' + cls + '" data-act="workbench:rig:sel:' + it.id + '">'
-        + '<b>' + CTX.esc(it.def.name) + '</b>'
-        + '<span class="rg-tier">T' + it.tier + '</span>'
-        + '<span class="dim">×' + it.n + '</span>'
+      const cls = (it.key === cur.rigTarget) ? " sel" : "";
+      const tag = it.uid
+        ? '<span class="rg-tier">实例</span>'
+          + (it.level > 0 ? '<span class="dim">Lv' + it.level + "</span>" : "")
+          + '<span class="dim">词条 ' + (it.affixes.length) + "</span>"
+        : '<span class="rg-tier">T' + it.tier + '</span><span class="dim">×' + it.n + "</span>";
+      return '<div class="rg-item' + cls + '" data-act="workbench:rig:sel:' + it.key + '">'
+        + '<b>' + CTX.esc(it.def.name) + "</b>"
+        + tag
         + '</div>';
     }).join("") + '</div>';
 
-    const sel = cur.rigTarget ? inv.find(function (x) { return x.id === cur.rigTarget; }) : null;
+    const sel = cur.rigTarget ? inv.find(function (x) { return x.key === cur.rigTarget; }) : null;
     if (!sel) {
       h += '<div class="wb-rd-hint">点上方一件改装件 → 显示成功率、成本与焦点选项</div>';
       return h;
@@ -1176,7 +1204,7 @@
     const calibHave = Number(A[cost.calibId] || 0);
     const isk = Number(st.res.credits || 0);
     const bp = Number(st.res.bp || 0);
-    const chk = R.check(st, { itemId: sel.id });
+    const chk = R.check(st, sel.uid ? { uid: sel.uid } : { itemId: sel.id });
 
     h += '<div class="wb-sec">本次强化</div>'
       + '<div class="rg-quote">'
@@ -2605,7 +2633,11 @@
       if (cmd === "go") {
         if (!R || !st) return;
         if (!cur.rigTarget) { CTX.toast("请先选择一件改装件"); return; }
-        const r = R.enhance(st, { itemId: cur.rigTarget, focus: cur.rigFocus || null });
+        // 目标既可能是库存计数件（itemId），也可能是游离实例（"uid:<uid>"）
+        const opt = cur.rigTarget.indexOf("uid:") === 0
+          ? { uid: cur.rigTarget.slice(4) }
+          : { itemId: cur.rigTarget };
+        const r = R.enhance(st, Object.assign({ focus: cur.rigFocus || null }, opt));
         if (!r.ok) { CTX.toast("无法强化：" + rigReasonCn(r)); return; }
         if (r.success) {
           CTX.toast("强化成功 · " + (r.affix ? (r.affix.label + " " + r.affix.quality) : "") + "，请选择落地方式");
