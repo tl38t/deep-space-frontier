@@ -24,11 +24,11 @@
 })(typeof self !== "undefined" ? self : this, function () {
   "use strict";
 
-  // ---- 数值（全部 1 代原值，禁标定漂移）----
+  // ---- 数值（1 代原值，除 DAILY_CAP 按用户 12-22 定案上调）----
   const MULTIPLIER = 1.3;                     // 独立乘区（ad-buff.js:17）
   const LARGE_MS = 30 * 60 * 1000;            // 大型提取剂 30 分钟（:19）
   const SMALL_MS = 5 * 60 * 1000;             // 小型提取剂 5 分钟（:20）
-  const DAILY_CAP = 20;                       // 每日共享额度（:13）
+  const DAILY_CAP = 30;                       // 每日共享额度：1 代原值 20，用户定案 30（12-22）
   const INTERVAL_MS = 60 * 1000;               // 最小间隔（:14）
 
   function now_(atTime) {

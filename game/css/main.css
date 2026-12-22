@@ -32,14 +32,14 @@ body { background: radial-gradient(ellipse at 50% -12%,rgba(35,105,121,.13),tran
 .raid-pick.on { background: rgba(90, 209, 160, .16); box-shadow: inset 0 0 0 1px rgba(90, 209, 160, .45); }
 @media (hover: none) { .raid-pick:active { background: rgba(90, 209, 160, .18); } }
 
-/* ---- 首页红线声明横幅（§14.5，最醒目处） ---- */
-.redline-banner {
-  background: linear-gradient(90deg,rgba(68,49,21,.72),rgba(42,34,21,.72));
-  color: #e7c787; border-bottom: 1px solid rgba(201,161,83,.3);
+/* ---- 首页脑突触/科研广告说明横幅（12-22 替换离线结算铁律横幅） ---- */
+.ad-info-banner {
+  background: linear-gradient(90deg,rgba(48,36,66,.72),rgba(24,40,52,.72));
+  color: #cbb8ef; border-bottom: 1px solid rgba(183,156,240,.3);
   font-size: 11px; line-height: 1.5; padding: 5px 12px; text-align: center;
   letter-spacing: .025em; font-weight: 500;
 }
-@media (max-width: 520px) { .redline-banner { font-size: 11px; padding: 4px 8px; } }
+@media (max-width: 520px) { .ad-info-banner { font-size: 11px; padding: 4px 8px; } }
 
 /* ---- HUD 资源条（桌面吸顶，手机横向滚动） ---- */
 #nsk-hud {

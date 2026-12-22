@@ -220,18 +220,22 @@
     // 在勤成员数（有派遣任务）= 实时红点提示，点开抽屉看每个人在干什么
     const busy = state.members.filter(m => !m.destroyed && m.assignment).length;
     // 脑突触加速（2026-11-30 广告系统）：顶栏常驻状态条（照 1 代 ad-buff-widget 入口）。
-    // 只在「生效中 / 已暂停 / 有提取剂库存」时出现，避免开局挂一个无意义按钮。
+    // 12-22 修死循环：TapTap 真机（realAdAvailable）下入口常驻，否则新档没库存 ⇒ chip 不显示
+    // ⇒ 进不去弹窗 ⇒ 领不到第一次广告 ⇒ 永远没库存。与 1 代「TapTap 环境入口常驻可见」同口径。
+    // 非 TapTap 仍只在「生效中 / 已暂停 / 有提取剂库存」时出现，避免网页端挂无意义按钮。
     let adTxt = null, adOn = false;
     const AdB = (window.NSK && window.NSK.Engine && window.NSK.Engine.AdBuff) ? window.NSK.Engine.AdBuff : null;
+    const AdUI = (window.NSK && window.NSK.UI && window.NSK.UI.AdBuff) ? window.NSK.UI.AdBuff : null;
+    const adReady = !!(AdUI && AdUI.realAdAvailable && AdUI.realAdAvailable());
     if (AdB) {
       const s = AdB.status(state);
       const hasEx = (s.extractors.large + s.extractors.small) > 0;
-      if (s.active || s.paused || hasEx) {
+      if (s.active || s.paused || hasEx || adReady) {
         const sec = Math.floor(s.remainingMs / 1000);
         const mm = Math.floor(sec / 60), ss = sec % 60;
         adTxt = s.active
           ? (mm >= 60 ? (Math.floor(mm / 60) + "h" + (mm % 60) + "m") : (mm + ":" + (ss < 10 ? "0" : "") + ss))
-          : (s.paused ? "已暂停" : "待注入");
+          : (s.paused ? "已暂停" : (hasEx ? "待注入" : "看广播"));
         adOn = !!s.active;
       }
     }

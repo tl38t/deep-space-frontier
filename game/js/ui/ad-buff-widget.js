@@ -125,6 +125,12 @@
       + '看完<b>联盟泛银河娱乐广播</b>可得大型提取剂（30 分钟）；重复获得的宇宙奇珍自动转小型提取剂（5 分钟）。<br>'
       + '注入后生效：<b>采矿 / 采气 / 冶炼效率、玩家战斗伤害、战斗技能经验、发明速度 ×' + A.MULTIPLIER + '</b>。'
       + "</div>";
+    // 12-22 两个奖励各自的用途说明（同一份额度池，玩家常问「这俩有啥用」）
+    h += '<div style="font-size:11px;color:#8b9daa;line-height:1.7;margin-bottom:10px;padding:8px 10px;background:#0e1a23;border:1px solid #1e3542;border-radius:8px;">'
+      + '<div>📺 <b>脑突触加速</b>：看广告拿提取剂，注入后限时 ×' + A.MULTIPLIER + ' 全效率 —— 赶工期、冲战斗收益时用。</div>'
+      + '<div style="margin-top:4px;">🔬 <b>科研工时</b>：看广告直接 +1 小时，存进工时可以抵扣开研耗时 —— 缺工时开研究时用。</div>'
+      + '<div style="margin-top:4px;">两者共用每日 ' + s.dailyCap + ' 次广播额度，看一次广告二选一。</div>'
+      + "</div>";
 
     h += '<div style="background:#0e1a23;border:1px solid #1e3542;border-radius:8px;padding:9px 11px;margin-bottom:9px;font-size:12px;">'
       + '<div>状态：' + stateLine + "</div>"
