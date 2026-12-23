@@ -59,8 +59,23 @@
     return !!(t && typeof t.setStorageSync === "function" && typeof t.getStorageSync === "function");
   }
   function hasTap() { return hasTapAsync() || hasTapSync(); }
+  function fsObj() {
+    try {
+      const t = tapObj();
+      return t && typeof t.getFileSystemManager === "function" ? t.getFileSystemManager() : null;
+    } catch (e) { return null; }
+  }
+  function hasTapFs() {
+    const t = tapObj(), fs = fsObj();
+    return !!(t && t.env && typeof t.env.USER_DATA_PATH === "string"
+      && fs && typeof fs.writeFile === "function" && typeof fs.readFile === "function");
+  }
   function detect() {
     if (hasTap()) return "tap";
+    // ★ 2026-12-23：TapTap 云存档官方链路是「先写 tapfile://usr 本地文件，再同步云端」。
+    //   部分分发容器只给了 getCloudSaveManager + getFileSystemManager，未给 setStorage；
+    //   此时用文件系统作本地存档后端，彻底绕开容量极小的浏览器 localStorage。
+    if (hasTapFs()) return "tapfile";
     // TapTap 只注入了一半存储接口 → 用内存兜底，绝不落 localStorage（避免配额误判）
     const t = tapObj();
     if (t && (t.getStorage || t.setStorage || t.getStorageSync || t.setStorageSync)) return "memory";
@@ -72,8 +87,53 @@
     // ★ 2026-12-23：TapTap 运行时注入 window.tap 的时机可能晚于游戏脚本初始化。
     //   一旦补全了 tap 本地存储接口就切过去，不再永久钉死在 localStorage；
     //   前提是尚未 preload，避免把旧后端的存档与 tap 存档混用。
-    else if (backendName !== "tap" && !preloaded && hasTap()) backendName = "tap";
+    else if (backendName !== "tap" && backendName !== "tapfile" && !preloaded && (hasTap() || hasTapFs()))
+      backendName = detect();
     return backendName;
+  }
+  function fsPath(key) {
+    const t = tapObj();
+    const base = (t && t.env && t.env.USER_DATA_PATH) || "tapfile://usr";
+    return base + "/nsk_" + String(key).replace(/[^a-zA-Z0-9_.-]/g, "_") + ".dat";
+  }
+  function fsCall(method, args) {
+    const fs = fsObj();
+    if (!fs) return Promise.reject(Error("tap fs unavailable"));
+    if (typeof fs[method] === "function") {
+      return new Promise((resolve, reject) => {
+        try {
+          const timer = setTimeout(() => reject(Error(method + " timeout")), 8000);
+          fs[method](Object.assign({}, args, {
+            success: v => { clearTimeout(timer); resolve(v); },
+            fail: e => { clearTimeout(timer); reject(e); }
+          }));
+        } catch (e) { reject(e); }
+      });
+    }
+    const sync = method + "Sync";
+    if (typeof fs[sync] === "function") {
+      try { return Promise.resolve(fs[sync](args)); } catch (e) { return Promise.reject(e); }
+    }
+    return Promise.reject(Error(method + " unavailable"));
+  }
+  // 统一原始读写：tap 缓存 / tapfile 文件 / 无
+  function rawSet(key, value) {
+    const b = backend();
+    if (b === "tap") return tapCall("setStorage", { key, data: value });
+    if (b === "tapfile") return fsCall("writeFile", { filePath: fsPath(key), data: value, encoding: "utf8" });
+    return Promise.reject(Error("no raw backend"));
+  }
+  function rawGet(key) {
+    const b = backend();
+    if (b === "tap") return tapCall("getStorage", { key });
+    if (b === "tapfile") return fsCall("readFile", { filePath: fsPath(key), encoding: "utf8" });
+    return Promise.reject(Error("no raw backend"));
+  }
+  function rawRemove(key) {
+    const b = backend();
+    if (b === "tap") return tapCall("removeStorage", { key });
+    if (b === "tapfile") return fsCall("unlink", { filePath: fsPath(key) });
+    return Promise.reject(Error("no raw backend"));
   }
   // 统一调用 tap 存储接口：异步优先，只有同步版时直接走 Sync（官方文档 tap.setStorageSync/getStorageSync）
   function tapCall(method, args) {
@@ -92,6 +152,7 @@
   function backendLabel() {
     return backend() === "localStorage" ? "浏览器 localStorage"
       : backend() === "tap" ? "TapTap 本地缓存（tap.setStorage）"
+      : backend() === "tapfile" ? "TapTap 本地文件（tapfile://usr）"
       : "内存（仅本次会话，刷新即丢）";
   }
   function status() {
@@ -157,6 +218,18 @@
     try {
       if(b==="memory") throw Error("No persistent storage");
       if(b==="localStorage") status=localStorage.getItem(key)==null?"none":"ok";
+      else if(b==="tapfile") {
+        try {
+          const res = await rawGet(key);
+          const data = typeof res === "string" ? res : res?.data;
+          if(data!=null && data!==""){mem[key]=String(data);status="ok";}
+          else delete mem[key];
+        } catch(e) {
+          // 文件不存在 = 无档，不是读取错误
+          if(/no such file|not found|ENOENT/i.test(String(e?.errMsg||e?.message||e))) delete mem[key];
+          else throw e;
+        }
+      }
       else {
         const data=await readTap(key);
         if(data!=null && data!==""){mem[key]=String(data);status="ok";}
@@ -194,7 +267,7 @@
       .filter(Boolean);
     for (const k of keys) {
       try {
-        if (b === "tap") await tapCall("removeStorage", {key:k});
+        if (b === "tap" || b === "tapfile") await rawRemove(k);
         else if (b === "localStorage") localStorage.removeItem(k);
         delete mem[k];
       } catch (_) { /* 清一条失败不影响其余 */ }
@@ -206,7 +279,7 @@
     writePending++; lastWriteState="pending";
     job.done=writeChain.then(async()=>{
       if(value===null) {
-        await tapCall("removeStorage",{key});
+        await rawRemove(key);
         delete mem[key];
       } else {
         const bks = backups(key,value);
@@ -214,8 +287,8 @@
         let saved = false, lastErr = null;
         for (let attempt = 0; attempt < 2 && !saved; attempt++) {
           try {
-            await tapCall("setStorage",{key,data:value});
-            const read = await tapCall("getStorage",{key});
+            await rawSet(key,value);
+            const read = await rawGet(key);
             if((typeof read==="string"?read:read?.data)!==value) throw Error("TapTap readback mismatch");
             mem[key]=value;
             saved = true;
@@ -228,8 +301,8 @@
         // 备份尽力而为：逐项独立捕获，失败只丢备份，主档已安全落盘
         for(const [k,v] of bks) {
           try {
-            await tapCall("setStorage",{key:k,data:v});
-            const read = await tapCall("getStorage",{key:k});
+            await rawSet(k,v);
+            const read = await rawGet(k);
             if((typeof read==="string"?read:read?.data)!==v) continue;
             mem[k]=v;
             if(k===primary+".history") backupAt=Date.now();
@@ -250,7 +323,7 @@
     if(key===primary && locked) return false;
     const v=String(value??"");
     const b = backend();
-    if(b==="tap") return enqueue(key,v);
+    if(b==="tap"||b==="tapfile") return enqueue(key,v);
     if(b==="memory"){mem[key]=v;return true;}
     const bks = backups(key,v);
     // ★ 主档优先 + 配额满清备份重试（localStorage 分支同步执行，clearBackups 在此分支无 await）
@@ -283,7 +356,7 @@
     return Promise.all(Array.from(writes.values(),j=>j.done)).then(results=>results.every(Boolean));
   }
   function removeItem(key) {
-    if(backend()==="tap") return enqueue(key,null);
+    if(backend()==="tap"||backend()==="tapfile") return enqueue(key,null);
     try { if(backend()==="localStorage") localStorage.removeItem(key);delete mem[key];return true; }
     catch(e){lastError=e;return false;}
   }

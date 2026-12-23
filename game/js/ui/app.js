@@ -5231,6 +5231,7 @@
       + '<span class="tag">存档 ' + kb + '</span></div>'
       + '<div class="dim">存档键 <code>' + esc(storeKey) + "</code> · 格式 v8"
       + (st.backend === "tap" ? " · TapTap 沙盒单键上限 1MB / 总量 10MB，已自动写入 tap.setStorage" : "")
+      + (st.backend === "tapfile" ? " · 已写入 TapTap 本地文件（tapfile://usr），不占用浏览器存储" : "")
       + (st.backend === "memory" ? " · ⚠ 当前环境不支持持久化，进度只保留在本次会话" : "")
       + (err ? " · ⚠ 最近异常：" + esc(err) : "")
       + "</div>"
