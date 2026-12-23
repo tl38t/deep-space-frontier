@@ -50,19 +50,44 @@
   function hasLS() {
     try { return typeof localStorage !== "undefined" && !!localStorage.getItem; } catch (e) { return false; }
   }
-  function hasTap() {
+  function hasTapAsync() {
     const t = tapObj();
     return !!(t && typeof t.setStorage === "function" && typeof t.getStorage === "function");
   }
+  function hasTapSync() {
+    const t = tapObj();
+    return !!(t && typeof t.setStorageSync === "function" && typeof t.getStorageSync === "function");
+  }
+  function hasTap() { return hasTapAsync() || hasTapSync(); }
   function detect() {
     if (hasTap()) return "tap";
-    if (tapObj()?.getStorage || tapObj()?.setStorage) return "memory";
+    // TapTap 只注入了一半存储接口 → 用内存兜底，绝不落 localStorage（避免配额误判）
+    const t = tapObj();
+    if (t && (t.getStorage || t.setStorage || t.getStorageSync || t.setStorageSync)) return "memory";
     if (hasLS()) return "localStorage";
     return "memory";
   }
   function backend() {
     if (!backendName) backendName = detect();
+    // ★ 2026-12-23：TapTap 运行时注入 window.tap 的时机可能晚于游戏脚本初始化。
+    //   一旦补全了 tap 本地存储接口就切过去，不再永久钉死在 localStorage；
+    //   前提是尚未 preload，避免把旧后端的存档与 tap 存档混用。
+    else if (backendName !== "tap" && !preloaded && hasTap()) backendName = "tap";
     return backendName;
+  }
+  // 统一调用 tap 存储接口：异步优先，只有同步版时直接走 Sync（官方文档 tap.setStorageSync/getStorageSync）
+  function tapCall(method, args) {
+    const t = tapObj();
+    if (!t) return Promise.reject(Error("tap unavailable"));
+    if (typeof t[method] === "function") return request(method, args);
+    const sync = method.replace(/Storage$/, "StorageSync");
+    if (typeof t[sync] === "function") {
+      try {
+        const a = args || {};
+        return Promise.resolve(/^(?:set|remove)Storage$/.test(method) ? t[sync](a.key, a.data) : t[sync](a.key));
+      } catch (e) { return Promise.reject(e); }
+    }
+    return Promise.reject(Error(method + " unavailable"));
   }
   function backendLabel() {
     return backend() === "localStorage" ? "浏览器 localStorage"
@@ -78,6 +103,10 @@
       preloadState: preloadState,
       writeState: lastWriteState,
       writePending: writePending,
+      tapApi: (function () {
+        const t = tapObj(); if (!t) return null;
+        return Object.keys(t).filter(k => /^(?:get|set|remove)Storage|^(?:getCloudSaveManager|getFileSystemManager)$/.test(k));
+      })(),
       bytes: (function () { let n = 0; for (const k in mem) n += String(mem[k] || "").length; return n; })(),
     };
   }
@@ -158,21 +187,53 @@
     out.push([key+".recent",old]);
     return out;
   }
+  // ★ 2026-12-23 配额自救：按「最旧 → 最新」清备份腾空间，绝不碰主存档。
+  async function clearBackups() {
+    const b = backend();
+    const keys = [primary ? primary + ".history" : "", primary ? primary + ".recent" : "", "nsk_save_rescue_v1"]
+      .filter(Boolean);
+    for (const k of keys) {
+      try {
+        if (b === "tap") await tapCall("removeStorage", {key:k});
+        else if (b === "localStorage") localStorage.removeItem(k);
+        delete mem[k];
+      } catch (_) { /* 清一条失败不影响其余 */ }
+    }
+  }
   function enqueue(key,value) {
     const job={status:"pending"};
     writes.set(key,job);
     writePending++; lastWriteState="pending";
     job.done=writeChain.then(async()=>{
       if(value===null) {
-        await request("removeStorage",{key});
+        await tapCall("removeStorage",{key});
         delete mem[key];
       } else {
-        for(const [k,v] of [...backups(key,value),[key,value]]) {
-          await request("setStorage",{key:k,data:v});
-          const read=await request("getStorage",{key:k});
-          if((typeof read==="string"?read:read?.data)!==v) throw Error("TapTap readback mismatch");
-          mem[k]=v;
-          if(k===primary+".history") backupAt=Date.now();
+        const bks = backups(key,value);
+        // ★ 主档优先写：备份失败绝不能拖累主存档（旧版先写备份，备份一满主档就丢失）
+        let saved = false, lastErr = null;
+        for (let attempt = 0; attempt < 2 && !saved; attempt++) {
+          try {
+            await tapCall("setStorage",{key,data:value});
+            const read = await tapCall("getStorage",{key});
+            if((typeof read==="string"?read:read?.data)!==value) throw Error("TapTap readback mismatch");
+            mem[key]=value;
+            saved = true;
+          } catch(e) {
+            lastErr=e;
+            if (attempt === 0) await clearBackups();   // 配额满 → 清备份后再试一次
+          }
+        }
+        if (!saved) throw lastErr;
+        // 备份尽力而为：逐项独立捕获，失败只丢备份，主档已安全落盘
+        for(const [k,v] of bks) {
+          try {
+            await tapCall("setStorage",{key:k,data:v});
+            const read = await tapCall("getStorage",{key:k});
+            if((typeof read==="string"?read:read?.data)!==v) continue;
+            mem[k]=v;
+            if(k===primary+".history") backupAt=Date.now();
+          } catch(_) { /* 备份失败不影响主档 */ }
         }
       }
       reads.set(key,value===null?"none":"ok");
@@ -188,17 +249,34 @@
   function setItem(key,value) {
     if(key===primary && locked) return false;
     const v=String(value??"");
-    if(backend()==="tap") return enqueue(key,v);
-    if(backend()==="memory"){mem[key]=v;return true;}
-    try {
-      for(const [k,data] of [...backups(key,v),[key,v]]) {
-        localStorage.setItem(k,data);
-        if(localStorage.getItem(k)!==data) return false;
-        if(k===primary+".history") backupAt=Date.now();
+    const b = backend();
+    if(b==="tap") return enqueue(key,v);
+    if(b==="memory"){mem[key]=v;return true;}
+    const bks = backups(key,v);
+    // ★ 主档优先 + 配额满清备份重试（localStorage 分支同步执行，clearBackups 在此分支无 await）
+    let saved = false;
+    for (let attempt = 0; attempt < 2 && !saved; attempt++) {
+      try {
+        localStorage.setItem(key,v);
+        if(localStorage.getItem(key)!==v) throw Error("localStorage readback mismatch");
+        mem[key]=v;
+        saved = true;
+      } catch(e) {
+        lastError=e;
+        if (attempt === 0) clearBackups();
       }
-      return true;
     }
-    catch(e){lastError=e;return false;}
+    if (!saved) return false;
+    // 备份尽力而为，失败不拖累主档
+    for(const [k,data] of bks) {
+      try {
+        localStorage.setItem(k,data);
+        if(localStorage.getItem(k)!==data) continue;
+        mem[k]=data;
+        if(k===primary+".history") backupAt=Date.now();
+      } catch(e) { lastError=e; }
+    }
+    return true;
   }
   function flush(key) {
     if(key) return writes.get(key)?.done || Promise.resolve(true);
