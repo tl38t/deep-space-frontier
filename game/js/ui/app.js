@@ -1816,6 +1816,10 @@
 
   // 天体详情 popover（含选人派遣）
   function showBody(nodeId, bodyId) {
+    // ★ 2026-12-23 原生下拉保护：$pop 里的 #body-mem / #body-ore / #body-probe
+    //   在动作触发的原地刷新里会被 $pop.innerHTML 整块换掉（召回/部署/采集/拆除/续费共 8 处），
+    //   正在开的原生弹层会当场关闭。保护窗内跳过本次重建，等窗口结束后由下一次动作补画。
+    if (selGuardActive()) return;
     const node = Data.StarMap.nodeById(state.starMap, nodeId);
     if (!node) return;
     const body = (node.bodies || []).find(b => b.id === bodyId);
@@ -8795,6 +8799,8 @@
     // 天体详情里换派遣成员 → 重算考古成功率。
     // ⚠️ 必须挂在 $pop 上：#nsk-pop 是 body 直属节点、在 $view 之外，$view 的 change 委托收不到。
     $pop.addEventListener("change", function (e) {
+      // ★ 2026-12-23 原生下拉保护：天体弹窗里选完成员/探针 → 立即解除保护窗。
+      if (e.target && e.target.tagName === "SELECT") selGuardClear();
       if (e.target && e.target.id === "body-mem") {
         const hint = $("gather-hint");
         if (hint) hint.textContent = gatheringHullHint(state.members.find(m => m.id === e.target.value), hint.dataset.job);
@@ -8968,21 +8974,28 @@
     });
 
     // ★ 2026-12-22 原生下拉保护（pointerdown / touchstart / focus）。
-    //   1) 按到 <select>：武装 1.6s —— 覆盖这次点击手势本身。若节点在手势中途被整页重建换掉，
-    //      click 事件就落不到 select 上，弹层根本不弹（「要点好几次才出来」）。此窗口内不重建。
-    //   2) select 获得焦点：再延长到 8s —— 此时原生弹层正开着，这是「一闪而过」的高发期。
+    //   1) 按到 <select>：武装 10s —— 覆盖整个原生弹层交互。
+    //      ⚠️ 2026-12-23 修正：最初只有 1.6s，靠 focus 再续到 8s；但部分安卓 WebView 打开
+    //      原生弹层时**不派发 focus**，窗口 1.6s 就到期 → 1Hz 重建把节点换掉 → 玩家看到
+    //      「下拉过一秒自动消失」（势力页选派遣成员，二十多人要翻列表，1.6s 更不够）。
+    //      选择生效（change）或点到别处会立即解除，不会真冻住 10s。
+    //   2) select 获得焦点：再兜底延到 10s（与上面同档，取 max）。
     //   3) 按到别处：立即解除 —— 玩家已离开下拉交互，界面恢复实时刷新。
     const onSelGuardPointer = (e) => {
       const t = e.target;
       const sel = t && t.closest ? t.closest("select") : null;
-      if (sel) { selGuardArm(1600); return; }
+      if (sel) { selGuardArm(10000); return; }
       if (_selGuardUntil) selGuardClear();
     };
-    $view.addEventListener("pointerdown", onSelGuardPointer, true);
-    if (!window.PointerEvent) $view.addEventListener("touchstart", onSelGuardPointer, true);
-    $view.addEventListener("focus", (e) => {
+    // ★ 2026-12-23：监听挂在 document 而非 $view —— $pop（天体详情）是 body 直属节点，
+    //   挂在 $view 上时，弹窗内三个下拉（#body-mem / #body-ore / #body-probe）的指针事件
+    //   根本不经过 $view，保护窗永远不会武装。document 捕获覆盖全页所有原生下拉。
+    document.addEventListener("pointerdown", onSelGuardPointer, true);
+    // 部分 ROM / 老 WebView 只派 touchstart，两个都挂（idempotent，取 max 不会叠加）。
+    document.addEventListener("touchstart", onSelGuardPointer, true);
+    document.addEventListener("focus", (e) => {
       const t = e.target;
-      if (t && t.tagName === "SELECT") selGuardArm(8000);
+      if (t && t.tagName === "SELECT") selGuardArm(10000);
     }, true);
 
     // 星图拖拽平移 + 滚轮/双指缩放（指针事件同时覆盖鼠标/触屏）
