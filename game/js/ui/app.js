@@ -5239,6 +5239,7 @@
       + (function () {
         const Sx = (Core && typeof Core.saveStats === "function") ? Core.saveStats() : null;
         if (!Sx) return "";
+        if (Persistence && Persistence.tempReadOnly) return '<div class="dim" style="color:#e2695b">⚠ 临时只读模式：本地存储写入失败，当前进度不会保存，也不会覆盖云档。请先「导出存档」留底，重启后再试。</div>';
         if (Sx.ok === false) return '<div class="dim" style="color:#e2695b">⚠ 最近一次写入失败（本地存储已满或不可写）。请先「导出存档」留底，再清理浏览器空间。</div>';
         if (Sx.nearLimit) return '<div class="dim" style="color:#e9b57f">⚠ 存档已越过 ' + Math.round(Sx.softLimit / 1024) + " KB 异常告警线（当前 " + Sx.kb + " KB，正常约 35KB）；建议先导出备份，再检查是否混入了大块静态数据。</div>";
         return "";
@@ -9495,6 +9496,17 @@
       <div class="save-controls"></div></section>`;
     const list=panel.querySelector(".save-list"),controls=panel.querySelector(".save-controls"),status=panel.querySelector(".save-status");
     panel.querySelector("p").textContent=conflict?"本机与云端进度不同。请选择要继续的存档，后续同步以所选进度为准。":result.reason+"。自动保存和上传已暂停。";
+    // ★ 2026-12-23：展示底层写入的具体错误，方便后续定位是容量/超时/回读不一致
+    (function () {
+      const err=Core.Storage && Core.Storage.status && Core.Storage.status().lastError;
+      const detail=err?String(err.errMsg||err.message||err).replace(/NSK2\..*/g,"…").slice(0,160):"";
+      if(!detail)return;
+      const d=document.createElement("div");
+      d.className="dim";
+      d.style.cssText="margin:6px 0 0;font-size:11px;line-height:1.5;word-break:break-all;color:#e9b57f";
+      d.textContent="技术详情："+Core.Storage.backend()+" · "+detail;
+      panel.querySelector("p").after(d);
+    })();
     let resolve, busy=false;
     const done=new Promise(r=>resolve=r);
     function button(parent,label,fn,cls="ghost"){
@@ -9540,11 +9552,36 @@
       add("本机存档",result.state,()=>Persistence.resolveConflict("local"),result.conflict.localSavedAt);
       add("云端存档",Persistence._pending.payload,()=>Persistence.resolveConflict("cloud"),result.conflict.cloudSavedAt);
     }else{
-      for(const {label,raw} of [{label:"云端",raw:result.cloudRaw},{label:"TapTap 本机",raw:result.current},{label:"浏览器旧档",raw:result.legacy},...Persistence.backups()]){
+      for(const {label,raw} of [{label:"云端",raw:result.cloudRaw},{label:"本机",raw:result.current},{label:"浏览器旧档",raw:result.legacy},...Persistence.backups()]){
         if(!raw)continue;
         try {add(label,Core.decodeLocalSave(raw),()=>Persistence.recover(raw));}catch(_){}
       }
       button(menu,"重新读取",()=>location.reload(),"primary");
+      // ★ 2026-12-23 兜底：本地所有后端都写不进时，允许用完好云档临时进入游戏，
+      //   只读不保存、也不覆盖云档，并提示先备份存档码。
+      if(result.cloudRaw && result.cloudWriteFailed) button(menu,"云档临时进入（不保存）",()=>{
+        const s=Persistence.enterReadOnly(result.cloudRaw);
+        if(!s){status.textContent="云档解析失败，请改用「备份云档码」或「导入存档」。";return;}
+        panel.close?.();panel.remove();resolve(s);
+      },"primary");
+      if(result.cloudRaw) button(menu,"备份云档码",()=>{
+        const code=Persistence.recoveryCode(result.cloudRaw);
+        const input=document.createElement("textarea");
+        input.readOnly=true;input.value=code;input.setAttribute("aria-label","云存档码");
+        const row=document.createElement("div");row.className="save-menu";
+        controls.replaceChildren(input,row);
+        status.textContent="请完整复制到自己的备忘录，勿公开分享。";
+        button(row,"返回",cancel);
+        button(row,"复制存档码",async()=>{
+          input.focus();input.select();
+          try {
+            if(typeof window.tap?.setClipboardData==="function"){
+              await new Promise((success,fail)=>window.tap.setClipboardData({data:code,success,fail}));
+            } else await navigator.clipboard.writeText(code);
+            status.textContent="已复制，请粘贴到自己的备忘录保存。";
+          } catch(_) {status.textContent="请长按文本框，全选后复制。";}
+        },"primary");
+      });
       button(menu,"导入存档",()=>{
         const input=document.createElement("textarea");
         input.placeholder="粘贴存档码或存档文件内容";input.setAttribute("aria-label",input.placeholder);
@@ -9557,7 +9594,7 @@
           list.lastElementChild.click();
         },"primary");
       });
-      if(Core.Storage.backend()!=="memory"&&Core.Storage.readStatus(Core.SAVE_KEY)!=="error")
+      if(!result.cloudWriteFailed&&Core.Storage.backend()!=="memory"&&Core.Storage.readStatus(Core.SAVE_KEY)!=="error")
         button(menu,"新建存档",()=>choose("新档",()=>Persistence.recover(Core.encodeLocalSave(Engine.State.defaultState(Date.now(),Data))),null,true),"save-danger");
     }
     document.body.append(panel);
@@ -9587,6 +9624,7 @@
       if(res.blocked || !res.state) { selectSave(res); return; }
       if(res.localOnly) toast("云端暂不可用，仅保存至本机。重新启动后再同步。");
       state = res.needsChoice ? await selectSave(res) : res.state;
+      if (Persistence.tempReadOnly) toast("⚠ 临时只读模式：本地存储写入失败，本次进度不会保存，请先到「设置 · 导出存档」留底");
     } else {
       state = Core.load();
     }

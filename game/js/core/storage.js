@@ -32,7 +32,8 @@
   "use strict";
 
   const mem = Object.create(null);   // 内存镜像（tap / memory 后端共用）
-  let backendName = null;            // "localStorage" | "tap" | "memory"
+  let backendName = null;            // "localStorage" | "tap" | "tapfile" | "memory"
+  let fallbackUsed = null;           // 降级写入时实际落盘的备用后端
   let lastError = null;
   let preloaded = false;
   let preloadState = "not-run";
@@ -71,16 +72,25 @@
       && fs && typeof fs.writeFile === "function" && typeof fs.readFile === "function");
   }
   function detect() {
-    if (hasTap()) return "tap";
-    // ★ 2026-12-23：TapTap 云存档官方链路是「先写 tapfile://usr 本地文件，再同步云端」。
-    //   部分分发容器只给了 getCloudSaveManager + getFileSystemManager，未给 setStorage；
-    //   此时用文件系统作本地存档后端，彻底绕开容量极小的浏览器 localStorage。
+    // ★ 2026-12-23 彻底方案：主存档优先走 TapTap 本地文件系统（单文件上限 100MB，
+    //   且正是官方云存档链路的落盘位置）；缓存接口（1MB/10MB）作次选或降级备用。
     if (hasTapFs()) return "tapfile";
+    if (hasTap()) return "tap";
     // TapTap 只注入了一半存储接口 → 用内存兜底，绝不落 localStorage（避免配额误判）
     const t = tapObj();
     if (t && (t.getStorage || t.setStorage || t.getStorageSync || t.setStorageSync)) return "memory";
     if (hasLS()) return "localStorage";
     return "memory";
+  }
+  function candidateBackends() {
+    const out = [];
+    if (hasTapFs()) out.push("tapfile");
+    if (hasTap()) out.push("tap");
+    if (hasLS()) out.push("localStorage");
+    return out;
+  }
+  function isQuotaError(e) {
+    return /quota|storage limit|exceed|no space|disk full|空间不足|容量超限/i.test(String(e?.errMsg || e?.message || e));
   }
   function backend() {
     if (!backendName) backendName = detect();
@@ -116,24 +126,47 @@
     }
     return Promise.reject(Error(method + " unavailable"));
   }
-  // 统一原始读写：tap 缓存 / tapfile 文件 / 无
-  function rawSet(key, value) {
-    const b = backend();
+  // 统一原始读写：tapfile 文件 / tap 缓存 / 无（b 可指定后端，供降级写入）
+  function rawSet(key, value, b) {
+    b = b || backend();
     if (b === "tap") return tapCall("setStorage", { key, data: value });
     if (b === "tapfile") return fsCall("writeFile", { filePath: fsPath(key), data: value, encoding: "utf8" });
+    if (b === "localStorage") {
+      try { localStorage.setItem(key, value); return Promise.resolve(true); }
+      catch (e) { return Promise.reject(e); }
+    }
     return Promise.reject(Error("no raw backend"));
   }
-  function rawGet(key) {
-    const b = backend();
+  function rawGet(key, b) {
+    b = b || backend();
     if (b === "tap") return tapCall("getStorage", { key });
     if (b === "tapfile") return fsCall("readFile", { filePath: fsPath(key), encoding: "utf8" });
+    if (b === "localStorage") {
+      try { return Promise.resolve(localStorage.getItem(key)); }
+      catch (e) { return Promise.reject(e); }
+    }
     return Promise.reject(Error("no raw backend"));
   }
-  function rawRemove(key) {
-    const b = backend();
+  function rawRemove(key, b) {
+    b = b || backend();
     if (b === "tap") return tapCall("removeStorage", { key });
     if (b === "tapfile") return fsCall("unlink", { filePath: fsPath(key) });
+    if (b === "localStorage") {
+      try { localStorage.removeItem(key); return Promise.resolve(true); }
+      catch (e) { return Promise.reject(e); }
+    }
     return Promise.reject(Error("no raw backend"));
+  }
+  function rawData(res) { return typeof res === "string" ? res : res?.data; }
+  // 从 tap 缓存迁移旧档到文件系统（一次性，保留原缓存作回滚余地）
+  async function migrateFromCache(key) {
+    if (!hasTap()) return null;
+    try {
+      const data = rawData(await tapCall("getStorage", { key }));
+      if (typeof data !== "string" || !data) return null;
+      await fsCall("writeFile", { filePath: fsPath(key), data, encoding: "utf8" });
+      return data;
+    } catch (_) { return null; }
   }
   // 统一调用 tap 存储接口：异步优先，只有同步版时直接走 Sync（官方文档 tap.setStorageSync/getStorageSync）
   function tapCall(method, args) {
@@ -164,6 +197,7 @@
       preloadState: preloadState,
       writeState: lastWriteState,
       writePending: writePending,
+      fallbackUsed: fallbackUsed,
       tapApi: (function () {
         const t = tapObj(); if (!t) return null;
         return Object.keys(t).filter(k => /^(?:get|set|remove)Storage|^(?:getCloudSaveManager|getFileSystemManager)$/.test(k));
@@ -220,13 +254,21 @@
       if(b==="localStorage") status=localStorage.getItem(key)==null?"none":"ok";
       else if(b==="tapfile") {
         try {
-          const res = await rawGet(key);
-          const data = typeof res === "string" ? res : res?.data;
+          const data = rawData(await rawGet(key));
           if(data!=null && data!==""){mem[key]=String(data);status="ok";}
-          else delete mem[key];
+          else {
+            // 文件系统首次无档 → 尝试从原 tap 缓存迁移旧档
+            const migrated = await migrateFromCache(key);
+            if(migrated){mem[key]=migrated;status="ok";}
+            else delete mem[key];
+          }
         } catch(e) {
-          // 文件不存在 = 无档，不是读取错误
-          if(/no such file|not found|ENOENT/i.test(String(e?.errMsg||e?.message||e))) delete mem[key];
+          // 文件不存在 = 无档，先试迁移缓存旧档
+          if(/no such file|not found|ENOENT/i.test(String(e?.errMsg||e?.message||e))){
+            const migrated = await migrateFromCache(key);
+            if(migrated){mem[key]=migrated;status="ok";}
+            else delete mem[key];
+          }
           else throw e;
         }
       }
@@ -261,9 +303,13 @@
     return out;
   }
   // ★ 2026-12-23 配额自救：按「最旧 → 最新」清备份腾空间，绝不碰主存档。
+  function canFreeHistory(key, error) {
+    return key === primary && !!getItem(primary) && valid(getItem(primary)) &&
+      /quota|storage limit|no space|disk full|空间不足|容量超限/i.test(String(error?.errMsg || error?.name + " " + error?.message));
+  }
   async function clearBackups() {
     const b = backend();
-    const keys = [primary ? primary + ".history" : "", primary ? primary + ".recent" : "", "nsk_save_rescue_v1"]
+    const keys = [primary ? primary + ".history" : ""]
       .filter(Boolean);
     for (const k of keys) {
       try {
@@ -283,19 +329,28 @@
         delete mem[key];
       } else {
         const bks = backups(key,value);
-        // ★ 主档优先写：备份失败绝不能拖累主存档（旧版先写备份，备份一满主档就丢失）
+        // ★ 主档优先写 + 跨后端降级：先当前后端（仅配额错且主档有效才清 history 重试），
+        //   失败则按 tapfile → tap → localStorage 依次尝试备用后端，全部失败才抛错，
+        //   此时原有主档保持不变，供存档保护流程抢救。
         let saved = false, lastErr = null;
-        for (let attempt = 0; attempt < 2 && !saved; attempt++) {
-          try {
-            await rawSet(key,value);
-            const read = await rawGet(key);
-            if((typeof read==="string"?read:read?.data)!==value) throw Error("TapTap readback mismatch");
-            mem[key]=value;
-            saved = true;
-          } catch(e) {
-            lastErr=e;
-            if (attempt === 0) await clearBackups();   // 配额满 → 清备份后再试一次
+        const cur = backend();
+        const order = [cur, ...candidateBackends().filter(x => x !== cur)];
+        for (const b of order) {
+          for (let attempt = 0; attempt < 2 && !saved; attempt++) {
+            try {
+              await rawSet(key, value, b);
+              const read = rawData(await rawGet(key, b));
+              if (read !== value) throw Error(b + " readback mismatch");
+              if (b !== cur) fallbackUsed = b;
+              backendName = b;
+              mem[key] = value;
+              saved = true;
+            } catch(e) {
+              lastErr = e;
+              if (attempt === 0 && b === cur && canFreeHistory(key,e)) await clearBackups();
+            }
           }
+          if (saved) break;
         }
         if (!saved) throw lastErr;
         // 备份尽力而为：逐项独立捕获，失败只丢备份，主档已安全落盘
@@ -336,10 +391,13 @@
         saved = true;
       } catch(e) {
         lastError=e;
-        if (attempt === 0) clearBackups();
+        if (attempt === 0 && canFreeHistory(key,e)) clearBackups();
       }
     }
-    if (!saved) return false;
+    if (!saved) {
+      // localStorage 也写不进 → 降级到 tapfile / tap 异步队列（flush 等待核对）
+      return candidateBackends().some(x => x === "tapfile" || x === "tap") ? enqueue(key, v) : false;
+    }
     // 备份尽力而为，失败不拖累主档
     for(const [k,data] of bks) {
       try {
@@ -367,6 +425,7 @@
   function reset() {
     for (const k in mem) delete mem[k];
     backendName = null;
+    fallbackUsed = null;
     reads.clear(); writes.clear();
     preloaded = false;
     preloadState = "not-run";

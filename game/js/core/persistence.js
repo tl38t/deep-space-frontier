@@ -201,6 +201,7 @@
       S.lock(false);
       try {
         if(!await this._commitLocal(st)) throw Error("未能确认写入，请重试");
+        this.tempReadOnly = false;
         if(S.backend()==="tap") {
           try {
             const old=window.localStorage?.getItem(key);
@@ -212,6 +213,17 @@
     state: null,
     cloud: null,
     deviceId: "",
+    // ★ 2026-12-23 只读临时模式：本地写入全部失败时允许用云档先进游戏，
+    //   但禁止自动保存与云上传，避免「有完好云档却进不去」或误覆盖云档。
+    tempReadOnly: false,
+    enterReadOnly: function (cloudRaw) {
+      if (!cloudRaw || typeof Store.decodeLocalSave !== "function") return null;
+      const st = Core.normalize(checked(Store.decodeLocalSave(cloudRaw)));
+      this.state = st;
+      this.tempReadOnly = true;
+      this.uploadBlocked = true;
+      return st;
+    },
     _rev: 1,
     _pending: Pending,
 
@@ -222,6 +234,7 @@
     },
 
     _commitLocal: function (state) {
+      if (this.tempReadOnly) return Promise.resolve(false);
       let ok = false;
       try { ok = !!Store.save(state); } catch (e) { return Promise.resolve(false); }
       if (!ok) return Promise.resolve(false);
@@ -320,10 +333,20 @@
 
               if (decision.decision === "use-cloud") {
                 const cloudPayload = _expandPayload(c.envelope.payload); // 兼容将来云端也存瘦身档
+                const cloudRaw=Store.encodeLocalSave(checked(cloudPayload));
                 const selected=Core.normalize(checked(cloudPayload));
                 S.lock(false);
                 return self._commitLocal(selected).then(function (committed) {
-                  if (!committed) { S.lock(true); return blocked("云存档写入本机失败"); }
+                  if (!committed) {
+                    S.lock(true);
+                    self.uploadBlocked=true;
+                    const err=S.status().lastError;
+                    const msg=String(err?.errMsg || err?.message || err || "");
+                    const hint=/quota|exceed|space|limit|容量|空间/i.test(msg) ? "本机存储空间不足"
+                      : /timeout/i.test(msg) ? "本机存储超时" : /readback/i.test(msg) ? "本机回读不一致" : "未能确认本机写入";
+                    return {...blocked("已读取云存档，"+hint+"。请先备份存档码，再点云端重试"),
+                      cloudRaw,current:raw,cloudWriteFailed:true};
+                  }
                   local=selected;
                   self.cloud.recordLocal(cloudChecksum, Date.now());
                   self.cloud.recordCloudBaseline(c.envelope.checksum, c.meta.archiveId);
@@ -376,6 +399,7 @@
             }
           }
           self.state = result.state;
+          self.tempReadOnly = false;
           self._rev = Math.max(1, (self.cloud && self.cloud.getSyncMeta && self.cloud.getSyncMeta().localRevision) || 1);
           return result;
         }
@@ -426,6 +450,7 @@
 
     // 常规保存：写本地 NSK2 + 标记云脏
     save: function (state) {
+      if(this.tempReadOnly) return false;   // 只读临时模式：绝不写本机、绝不标脏云档
       if(this.switching || this.deleting) return false;
       this.state = state || this.state;
       if (!this.state) return false;
@@ -474,6 +499,7 @@
       return this.cloud ? this.cloud.status() : { available: false, state: "local-only" };
     },
 
+    recoveryCode(raw) { return encodeSaveCode(checked(Store.decodeLocalSave(raw)), false); },
     exportCode: function (plain) { return encodeSaveCode(this.state, !!plain); },
     exportFileText: function () { return exportFileText(this.state); },
     importFromText: function (text) {
