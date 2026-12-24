@@ -5356,8 +5356,6 @@
   function settingsSummary() {
     const S = (typeof window !== "undefined" && window.NSK.Core) ? window.NSK.Core.Storage : null;
     const Audio = (typeof window !== "undefined" && window.NSK.Core) ? window.NSK.Core.Audio : null;
-    const AdFree = Engine.AdFree;
-    const adFreeOn = !!(AdFree && AdFree.isActive(state, Persistence && Persistence.deviceId));
     const audio = Audio && Audio.getSettings ? Audio.getSettings() : { bgmEnabled: true, bgmVolume: 60, sfxEnabled: true, sfxVolume: 55 };
     const displayScale = currentDisplayScale();
     const st = S ? S.status() : { backend: "localStorage", label: "浏览器 localStorage", lastError: null };
@@ -5408,13 +5406,12 @@
       })()
       + "</div>";
 
-    // —— 免广授权兑换 ——
-    html += '<div class="panel nsk-adfree-panel"><div class="row"><b>礼包码</b>'
-      + (adFreeOn ? '<span class="tag good">免广已启用</span>' : '') + '</div>'
-      + '<div class="dim">每份礼包限当前存档领取一次。此处也可兑换本机免广授权。</div>'
+    // —— 礼包码兑换 ——
+    html += '<div class="panel nsk-adfree-panel"><div class="row"><b>礼包码</b></div>'
+      + '<div class="dim">每份礼包限当前存档领取一次。</div>'
       + '<form id="nsk-adfree-form" class="nsk-adfree-form">'
-      + '<label class="sr-only" for="nsk-adfree-code">礼包码或免广兑换码</label>'
-      + '<input id="nsk-adfree-code" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="输入礼包码或免广兑换码">'
+      + '<label class="sr-only" for="nsk-adfree-code">礼包码</label>'
+      + '<input id="nsk-adfree-code" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="输入礼包码">'
       + '<button id="nsk-adfree-redeem" class="sm primary" type="submit">兑换</button>'
       + '</form></div>';
 
@@ -9655,7 +9652,7 @@
     const installId = Persistence && Persistence.deviceId;
     if (!input || !button || button.disabled || !state) return;
     const code = input.value.trim();
-    if (!code) { hintSettings("请输入礼包码或免广兑换码。"); input.focus(); return; }
+    if (!code) { hintSettings("请输入礼包码。"); input.focus(); return; }
     if (code.toUpperCase() === "DSF50000") {
       const st = state;
       if (st.giftClaims?.galeWelcome) return hintSettings("当前存档已领取疾风级礼包。");
@@ -9717,8 +9714,8 @@
       return;
     }
     $("nsk-settings-summary").innerHTML = settingsSummary();
-    hintSettings("免广授权已启用：广告奖励按钮现在会直接发奖。");
-    toast("免广授权已启用");
+    hintSettings("兑换成功，奖励已生效。");
+    toast("兑换成功");
     refreshRecruitHubBody();
   }
 
