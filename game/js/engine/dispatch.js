@@ -42,9 +42,15 @@
     const m = findMember(state, memberId);
     if (!m) return { ok: false, err: "成员不存在" };
     if (m.destroyed) return { ok: false, err: "成员已阵亡" };
+    opts = opts || {};
+    if (type !== "station" && (m.shipRepairing || m.status === "repairing"))
+      return { ok: false, err: "该舰船正在维修，无法离舰" };
+    if (m.status === "repairing") {
+      m.shipRepairing = true;
+      m.status = (m.assignment && m.assignment.type === "station") ? "stationed" : "idle";
+    }
     // 12-19 玩家手动改派即取消「修好回原据点」的待复战标记（维修完成自动派遣也走这里，幂等）。
     delete m.repairReturnNodeId;
-    opts = opts || {};
     // ===== 驻舱（2026-11-01 技能体系）：一人一岗，与出征互斥 =====
     // 驻舱不离开舰基，所以不走下面 nodeId 那一套；单独处理，避免和采矿/剿匪混在一条分支里。
     if (type === "station") {

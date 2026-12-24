@@ -85,6 +85,9 @@
     return m.hp.shield < max.shield || m.hp.armor < max.armor || m.hp.structure < max.structure;
   }
 
+  // 舰船维修独立于船员岗位状态；兼容旧档中 status="repairing" 的写法。
+  function isRepairing(m) { return !!(m && (m.shipRepairing || m.status === "repairing")); }
+
   // 当前三防已损比例（0–1），用于排队优先级（越残越优先）
   function damageRatio(m, state) {
     const max = Data.Ships.maxHpOf(m, state);
@@ -105,10 +108,17 @@
   // 每 tick 推进修复（settle 调用）。O(members)，幂等。
   function tick(state, dt, onWork) {
     const bays = repairBays(state);
+    // 迁移旧档：维修进度仍挂在成员身上，但不再占用船员的 idle / stationed 状态。
+    for (const m of (state.members || [])) {
+      if (m.status !== "repairing") continue;
+      m.shipRepairing = true;
+      m.status = (m.assignment && m.assignment.type === "station") ? "stationed" : "idle";
+    }
     // 1) 正在修复的成员继续回血（按 shield→armor→structure 顺序）
     let active = 0;
     for (const m of state.members) {
-      if (m.status !== "repairing" || m.destroyed) continue;
+      if (!isRepairing(m) || m.destroyed || m.status === "dispatched" || m.status === "traveling") continue;
+      m.shipRepairing = true;
       active++;
       const max = Data.Ships.maxHpOf(m, state);
       const rate = totalMaxHp(m, state) / repairDuration(m.shipId, state); // 每秒回血量（按总三防均摊）
@@ -127,6 +137,7 @@
       if (m.hp.shield >= max.shield && m.hp.armor >= max.armor && m.hp.structure >= max.structure) {
         m.hp.shield = max.shield; m.hp.armor = max.armor; m.hp.structure = max.structure;
         if (m.achievementRecovery === "damaged") m.achievementRecovery = "ready";
+        m.shipRepairing = false;
         m.status = (m.assignment && m.assignment.type === "station") ? "stationed" : "idle"; // 驻舱的人修好回 stationed，不能变 idle
         // 12-19 死亡空间战败返港：修好后自动回原节点**普通据点**继续剿匪（死亡空间本身不续、密钥不返还）。
         //   编制门禁仍走 Dispatch.assign 唯一入口；玩家若在维修期间另行派遣，标记已被 assign 清掉。
@@ -150,10 +161,10 @@
     const free = bays - active;
     if (free > 0) {
       const waiting = state.members
-        .filter(m => needsRepair(m, state) && m.status !== "repairing")
+        .filter(m => needsRepair(m, state) && !isRepairing(m))
         .sort((a, b) => damageRatio(b, state) - damageRatio(a, state))
         .slice(0, free);
-      for (const m of waiting) m.status = "repairing";
+      for (const m of waiting) m.shipRepairing = true;
     }
   }
 
@@ -168,7 +179,7 @@
     const repairing = [];
     const waiting = [];
     for (const m of (state.members || [])) {
-      if (m.status === "repairing") {
+      if (isRepairing(m)) {
         repairing.push({ id: m.id, name: m.name, shipId: m.shipId, ratio: damageRatio(m, state), eta: repairETA(m, state) });
       } else if (needsRepair(m, state)) {
         waiting.push({ id: m.id, name: m.name, shipId: m.shipId, ratio: damageRatio(m, state), eta: repairETA(m, state) });
@@ -183,6 +194,6 @@
 
   return {
     REPAIR_TIME_BASE, repairDuration, repairBays, needsRepair, damageRatio, repairETA, tick, repairInfo,
-    fuelSaveOf, FUEL_SAVE_PER_LEVEL, FUEL_SAVE_CAP,
+    fuelSaveOf, FUEL_SAVE_PER_LEVEL, FUEL_SAVE_CAP, isRepairing,
   };
 });

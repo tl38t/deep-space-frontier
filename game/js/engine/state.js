@@ -630,7 +630,8 @@
       factionAffinity: (bs.childhood && bs.childhood.factionAffinity) || null, // 出身绑定势力（突发任务+成功率/缴纳+声望收入）
       affinity: affinity,                          // 预聚合势力任务加成（O(1)）
       assignment: null,                            // {type, nodeId, startedAt} 见 dispatch
-      status: "idle",                              // idle | dispatched | traveling | repairing
+      status: "idle",                              // idle | dispatched | traveling | stationed；舰船维修见 shipRepairing
+      shipRepairing: false,
       shipId: shipId,                              // 绑定舰船（EVE-IDLE 解耦名）
       // 待配船（2026-12-07 用户定稿：**招人不送船**）：生成即无舰，true 为默认。
       //   · 新档：defaultState 给前 START_HULLS 人发船后清 false，其余保持 true；

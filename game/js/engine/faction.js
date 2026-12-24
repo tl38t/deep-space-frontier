@@ -504,7 +504,7 @@
   // 已装配的装备 uid（1 代 availableEquipment 排除 installedOn；本作对应 member.fitted）
   function fittedUidsOf(state) {
     const set = new Set();
-    for (const m of (state && state.members) || []) {
+    for (const m of (state?.members || []).concat(state?.ships || [])) {
       const f = m && m.fitted || {};
       for (const k of ["high", "mid", "low", "rig"]) {
         for (const uid of (Array.isArray(f[k]) ? f[k] : [])) if (uid) set.add(String(uid));
@@ -540,6 +540,7 @@
     return Math.max(0, Number(state.res && state.res[q.item]) || 0);
   }
   function shipHasFitted(state, ship) {
+    if (Object.values(ship.fitted || {}).some(arr => Array.isArray(arr) && arr.length)) return true;
     for (const m of (state.members || [])) {
       if (m.shipUid !== ship.id || m.destroyed) continue;
       const f = m.fitted || {};

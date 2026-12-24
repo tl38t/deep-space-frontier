@@ -23,3 +23,6 @@ tmp/
 
 # TapTap 上传暂存产物（由 game/ 打包生成，不入库）
 DSF-TAPTAP-UPLOAD/
+
+# 免广告兑换码签发私钥（只保存在开发机，不进入游戏包或版本库）
+.local-secrets/

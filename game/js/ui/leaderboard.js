@@ -13,6 +13,7 @@
   NSK.UI.Leaderboard = VIEW;
 
   var LB_LOCAL_KEY = "nsk_leaderboard_local_v1";
+  var LB_AUTO_SYNC_KEY = "nsk_leaderboard_auto_sync_v1";
   var SNAP_VERSION = 1;
 
   var ctx = { getState: function () { return null; }, renderView: function () {}, toast: function () {} };
@@ -21,6 +22,7 @@
   var platformDone = Object.create(null);   // boardId -> true（避免重复拉取）
   var diag = null;                          // { boardId, ok, count, code }
   var _svc = null;
+  var autoSyncInFlight = false;
 
   var GROUP_ORDER = ["total", "gathering", "production", "combat", "research", "other"];
   var GROUP_LABEL = { total: "总榜", gathering: "采集", production: "生产", combat: "战斗", research: "研究", other: "其他" };
@@ -80,6 +82,35 @@
   }
   function clearLocalSnapshot() {
     try { if (typeof localStorage !== "undefined" && localStorage) localStorage.removeItem(LB_LOCAL_KEY); } catch (e) { /* ignore */ }
+  }
+  function loadAutoSyncState() {
+    try {
+      if (typeof localStorage === "undefined" || !localStorage) return { scores: {} };
+      var d = JSON.parse(localStorage.getItem(LB_AUTO_SYNC_KEY) || "null");
+      return d && d.version === 1 && d.scores && typeof d.scores === "object" ? d : { scores: {} };
+    } catch (e) { return { scores: {} }; }
+  }
+  function saveAutoSyncState(value) {
+    try {
+      if (typeof localStorage === "undefined" || !localStorage) return false;
+      localStorage.setItem(LB_AUTO_SYNC_KEY, JSON.stringify({ version: 1, scores: value.scores || {} }));
+      return true;
+    } catch (e) { return false; }
+  }
+  function rememberSuccessfulSubmissions(snapshot, result) {
+    if (!result || !Array.isArray(result.results)) return;
+    var succeeded = Object.create(null);
+    for (var i = 0; i < result.results.length; i++) {
+      var row = result.results[i];
+      if (row && row.ok && row.boardId) succeeded[row.boardId] = true;
+    }
+    if (!Object.keys(succeeded).length) return;
+    var saved = loadAutoSyncState();
+    for (var j = 0; j < snapshot.length; j++) {
+      var entry = snapshot[j];
+      if (entry && succeeded[entry.boardId]) saved.scores[entry.boardId] = Number(entry.score) || 0;
+    }
+    saveAutoSyncState(saved);
   }
 
   // ---------------- 同步服务（懒建单例） ----------------
@@ -253,13 +284,15 @@
     var state = ctx.getState ? ctx.getState() : null;
     if (!state) return;
     var svc = getSvc();
-    if (!svc || !svc.recordLocalSnapshot) {
+    var snapshot = svc && svc.buildSnapshot ? svc.buildSnapshot(state) : null;
+    if (!svc || !svc.submitSnapshot || !snapshot) {
       saveLocalSnapshot(state);
       if (ctx.renderView) ctx.renderView();
       if (ctx.toast) ctx.toast("已记录本地排行榜数据");
       return;
     }
-    Promise.resolve(svc.recordLocalSnapshot(state)).then(function (res) {
+    Promise.resolve(svc.submitSnapshot(snapshot)).then(function (res) {
+      rememberSuccessfulSubmissions(snapshot, res);
       if (ctx.renderView) ctx.renderView();
       if (res && res.ok && res.status === "submitted") ctx.toast("已记录并上传至 TapTap 排行榜");
       else if (res && res.reason === "config-missing") ctx.toast("已记录本地数据（TapTap 榜单未配置，未上传）");
@@ -276,8 +309,35 @@
       if (r && typeof r.catch === "function") r.catch(function () {});
     }
     clearLocalSnapshot();
+    try { if (typeof localStorage !== "undefined" && localStorage) localStorage.removeItem(LB_AUTO_SYNC_KEY); } catch (e) { /* ignore */ }
     if (ctx.renderView) ctx.renderView();
     if (ctx.toast) ctx.toast("已删除本地排行榜数据");
+  }
+
+  // 十分钟自动记录：本地快照每轮更新；TapTap 只提交有新分数的榜单。
+  function autoRecord() {
+    var state = ctx.getState ? ctx.getState() : null;
+    if (!state) return;
+    saveLocalSnapshot(state);
+    if (autoSyncInFlight) return;
+    var svc = getSvc();
+    if (!svc || !svc.buildSnapshot || !svc.submitSnapshot || !svc.getProviderStatus) return;
+    var status = svc.getProviderStatus();
+    if (!status || status.platformName !== "TapTap") return;
+    var snapshot = svc.buildSnapshot(state);
+    if (!snapshot || !snapshot.length) return;
+    var saved = loadAutoSyncState();
+    var changed = snapshot.filter(function (entry) {
+      var score = Number(entry && entry.score) || 0;
+      return entry && entry.boardId && score > 0 && Number(saved.scores[entry.boardId]) !== score;
+    });
+    if (!changed.length) return;
+    autoSyncInFlight = true;
+    Promise.resolve(svc.submitSnapshot(changed)).then(function (res) {
+      rememberSuccessfulSubmissions(changed, res);
+      autoSyncInFlight = false;
+      if (typeof ctx.renderView === "function") ctx.renderView();
+    }, function () { autoSyncInFlight = false; });
   }
 
   function handleAction(act) {
@@ -299,4 +359,5 @@
   VIEW.html = html;
   VIEW.afterRender = afterRender;
   VIEW.handleAction = handleAction;
+  VIEW.autoRecord = autoRecord;
 })(typeof window !== "undefined" ? window : globalThis);

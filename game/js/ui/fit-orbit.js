@@ -55,6 +55,7 @@
 
   let deps = null;          // { getState, toast, onChanged }
   let openMemberId = null;
+  let openShipUid = null;
   let selectedIndex = null;
   let bound = false;
 
@@ -184,6 +185,13 @@
     if (!Data.Ships || !Data.Equipment) return null;
     const m = (st.members || []).find(x => x.id === memberId);
     if (!m) return null;
+    const ship = (st.ships || []).find(s => s.id === m.shipUid);
+    if (openShipUid && memberId === openMemberId &&
+        (m.shipUid !== openShipUid || !ship || ship.memberId !== memberId)) {
+      close();
+      toast("驾驶员已换船，请重新打开舰船装配");
+      return null;
+    }
     const def = Data.Ships.shipById(m.shipId) || null;
     const layout = Data.Ships.slotLayout(m.shipId, st);
     const maxHp = Data.Ships.maxHpOf(m, st);
@@ -217,7 +225,7 @@
       }
     }
     return {
-      memberId: m.id, member: m, def: def, layout: layout, maxHp: maxHp,
+      memberId: m.id, member: m, ship: ship, def: def, layout: layout, maxHp: maxHp,
       orbitSlots: orbitSlots,
       total: orbitSlots.length,
       filled: orbitSlots.filter(s => s.equipmentId).length,
@@ -226,6 +234,7 @@
 
   function subText(display) {
     const parts = [];
+    if (display.ship) parts.push(window.NSK.Engine.Fleet.label(display.ship.id));
     if (display.def) {
       const S = D().Ships;
       parts.push(S && S.shipClassName ? S.shipClassName(display.def.id) : "舰船");
@@ -566,7 +575,7 @@
     const d = buildDisplay(state(), openMemberId);
     if (!d) { close(); return; }
     const title = el("fitOrbitTitle");
-    if (title) title.textContent = d.def ? d.def.name : "舰船装配";
+    if (title) title.textContent = d.ship?.customName || d.def?.name || "舰船装配";
     const sub = el("fitOrbitSub");
     if (sub) sub.textContent = subText(d);
     buildOrbit(d);
@@ -578,11 +587,16 @@
     }
   }
 
-  function open(memberId) {
+  function open(memberId, shipUid) {
     if (!bound) bind();
     const d = buildDisplay(state(), memberId);
     if (!d) { toast("找不到该舰船的驾驶者"); return; }
+    if (shipUid && (d.ship?.id !== shipUid || d.ship.memberId !== memberId)) {
+      toast("舰船配属已变化，请重新选择");
+      return;
+    }
     openMemberId = memberId;
+    openShipUid = shipUid || d.member.shipUid;
     selectedIndex = null;
     const panel = el("fitOrbitPanel");
     if (panel) panel.classList.remove("active");
@@ -605,6 +619,7 @@
     if (panel) panel.classList.remove("active");
     document.body.style.overflow = "";
     openMemberId = null;
+    openShipUid = null;
     selectedIndex = null;
   }
 

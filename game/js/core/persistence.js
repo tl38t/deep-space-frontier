@@ -190,6 +190,12 @@
     try { return !!checked(Store.decodeLocalSave(raw)); } catch (_) { return false; }
   }
   const Persistence = {
+    async diagnose() {
+      const report=await platformStorage().scan(key,valid);
+      const cloud=this.getCloudStatus();
+      return report+"\n云端="+(cloud.available?"可用":"未连接")+" 状态="+cloud.state+
+        " 上传="+(this.uploadBlocked?"暂停":"允许");
+    },
     backups() {
       const S=platformStorage();
       return [[key+".recent","最近备份"],[key+".history","历史备份"],["nsk_save_rescue_v1","抢救副本"]]
@@ -266,7 +272,7 @@
       const blocked=reason=>({blocked:true,reason,state:null});
       if(reads[0].status==="error") return blocked("本机存档读取失败，请重试"+diagnostic(reads[0]));
       if(reads.slice(1,3).some(x=>x.status==="error")) return blocked("无法确认备份状态，请重试"+diagnostic(reads.slice(1,3).find(x=>x.status==="error")));
-      if(S.backend()==="tap") {
+      if(S.backend()==="tap" || (S.backend()==="tapfile" && !raw)) {
         let legacy;
         try {
           legacy=window.localStorage?.getItem(key);

@@ -177,6 +177,34 @@
     cur = null;
   }
 
+  function countInput() {
+    return '<input class="wb-count" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" aria-label="批次或次数" value="' + cur.count + '">';
+  }
+
+  function bindCountInput(root) {
+    root.addEventListener("focusin", e => {
+      if (e.target.matches("input.wb-count")) e.target.select();
+    });
+    root.addEventListener("input", e => {
+      const field = e.target;
+      if (!cur || !field.matches("input.wb-count") || e.isComposing) return;
+      const digits = field.value.normalize("NFKC").replace(/[^0-9]/g, "");
+      const value = digits ? String(Math.min(MAX_CONTINUOUS, Number(digits))) : "";
+      if (field.value !== value) field.value = value;
+      cur.count = clampN(Number(value));
+      patch("count");
+    });
+    root.addEventListener("focusout", e => {
+      if (cur && e.target.matches("input.wb-count")) e.target.value = String(cur.count);
+    });
+    root.addEventListener("keydown", e => {
+      if (!e.target.matches("input.wb-count") || e.isComposing || e.key !== "Enter") return;
+      e.preventDefault();
+      e.stopPropagation();
+      e.target.blur();
+    });
+  }
+
   function ensureOverlay() {
     if (cur.overlay && cur.overlay.parentNode) return;
     const ov = document.createElement("div");
@@ -195,6 +223,7 @@
       const panel = ov.querySelector(".wb-panel");
       if (panel) updateRecipeAffordability(panel);
     });
+    bindCountInput(ov);
     document.body.appendChild(ov);
     cur.overlay = ov;
   }
@@ -744,7 +773,7 @@
     return '<div class="wb-sec">' + (cur.type === "smelt" ? "连续冶炼数量" : isStudy() ? "连续研究次数" : "连续生产数量") + '</div>'
       + '<div class="wb-stepper">'
       + '<button class="wb-step" data-act="workbench:count:-1">−</button>'
-      + '<div class="wb-count">' + CTX.fmt(cur.count) + '</div>'
+      + countInput()
       + '<button class="wb-step" data-act="workbench:count:1">+</button>'
       + '<span class="wb-chips">'
       + '<span class="wb-chip" data-act="workbench:chip:1">×1</span>'
@@ -935,6 +964,7 @@
     panel.setAttribute("role", "dialog");
     rdOverlay.appendChild(panel);
     rdOverlay.addEventListener("click", function (e) { if (e.target === rdOverlay) closeRecipeDetail(); });
+    bindCountInput(rdOverlay);
     document.body.appendChild(rdOverlay);
   }
 
@@ -1425,7 +1455,7 @@
     h += '<div class="wb-sec">连续强化次数（每次独立掷骰）</div>';
     h += '<div class="wb-stepper">'
       + '<button class="wb-step" data-act="workbench:count:-1">−</button>'
-      + '<div class="wb-count">' + CTX.fmt(cur.count) + '</div>'
+      + countInput()
       + '<button class="wb-step" data-act="workbench:count:1">+</button>'
       + '<span class="wb-chips">'
       + '<span class="wb-chip" data-act="workbench:chip:1">×1</span>'
@@ -1460,7 +1490,7 @@
       for (const m of members) {
         const ship = Data().Ships.shipById(m.shipId);
         const sel = cur.enhMember === m.id ? ' sel' : '';
-        const busy = (m.status === 'dispatched' || m.status === 'traveling' || m.status === 'repairing');
+        const busy = (m.status === 'dispatched' || m.status === 'traveling' || m.status === 'repairing' || m.shipRepairing);
         const dis = busy ? ' dis' : '';
         h += '<button class="wb-recipe' + sel + dis + '" data-act="workbench:enhsel:' + m.id + '">'
           + '<div class="wb-r1">' + CTX.esc(m.name) + ' · ' + (ship ? CTX.esc(ship.name) : '?') + '</div>'
@@ -1483,7 +1513,7 @@
     for (const s of ships) {
       const ship = Data().Ships.shipById(s.shipId);
       const owner = s.memberId ? members.find(x => x.id === s.memberId) : null;
-      const busy = !!(owner && (owner.status === 'dispatched' || owner.status === 'traveling' || owner.status === 'repairing'));
+      const busy = !!(owner && (owner.status === 'dispatched' || owner.status === 'traveling' || owner.status === 'repairing' || owner.shipRepairing));
       const sel = cur.enhShip === s.id ? ' sel' : '';
       const lv = Math.max(0, Math.floor(Number(s.enhancementLevel) || 0));
       const sub = !owner ? '库存舰（无人驾驶） · 点击选择'
@@ -1521,7 +1551,7 @@
     h += '<div class="wb-sec">连续强化次数（每次独立掷骰）</div>';
     h += '<div class="wb-stepper">'
       + '<button class="wb-step" data-act="workbench:count:-1">−</button>'
-      + '<div class="wb-count">' + CTX.fmt(cur.count) + '</div>'
+      + countInput()
       + '<button class="wb-step" data-act="workbench:count:1">+</button>'
       + '<span class="wb-chips">'
       + '<span class="wb-chip" data-act="workbench:chip:1">×1</span>'
@@ -1994,9 +2024,13 @@
   // 头部（标题 / 槽位统计 / 增强剂条）与左栏（舱段明细 / 驻舱 / 队列）内容完全不变，
   // 让 render("right") 能把它们原样留着，不必整块 innerHTML 重造。
   // 三段各自调 headStats()：纯读、无副作用，重复算一次远比重建 DOM 便宜。
+  function workbenchSummary(hs) {
+    const pct = hs.speedPct;
+    return "槽位 " + hs.used + "/" + hs.total + (pct ? " · 耗时 " + (pct > 0 ? "−" : "+") + Math.abs(pct) + "%" : "");
+  }
   function headHtml() {
     const hs = headStats();
-    return '<div class="wb-head"><div><b>' + CTX.esc(hs.name) + '</b><span class="wb-sub">槽位 ' + hs.used + ' / ' + hs.total + ' · 耗时 −' + hs.speedPct + '%</span></div>'
+    return '<div class="wb-head"><div><b>' + CTX.esc(hs.name) + '</b><span class="wb-sub">' + workbenchSummary(hs) + '</span></div>'
       + '<span class="wb-close" data-act="workbench:close">×</span></div>'
       // 本舱段对应的增强剂组（2026-12-12）：冶炼 / 舰船工程 / 装备制造 / 增幅剂制造
       // 各在自家工作台顶部装卸，瓶子本来就只在这条产线烧（Booster.activeCategories 常驻）。
@@ -2146,7 +2180,7 @@
         ? ('<div class="wb-sec">' + (isStudy() ? "连续研究次数" : "连续生产数量") + '</div>'
       + '<div class="wb-stepper">'
       + '<button class="wb-step" data-act="workbench:count:-1">−</button>'
-      + '<div class="wb-count">' + CTX.fmt(cur.count) + '</div>'
+      + countInput()
       + '<button class="wb-step" data-act="workbench:count:1">+</button>'
       + '<span class="wb-chips">'
       + '<span class="wb-chip" data-act="workbench:chip:1">×1</span>'
@@ -2330,11 +2364,11 @@
         }
       }
       if (kind === "count") {
-        const txt = CTX.fmt(cur.count);
+        const txt = String(cur.count);
         const panels = rp ? [panel, rp] : [panel];
         panels.forEach(function (pl) {
-          pl.querySelectorAll(".wb-count").forEach(function (el) {
-            if (el.textContent !== txt) el.textContent = txt;
+          pl.querySelectorAll("input.wb-count").forEach(function (el) {
+            if (el !== document.activeElement && el.value !== txt) el.value = txt;
           });
         });
         syncEnhanceAdd(panel);
@@ -2358,7 +2392,7 @@
     const full = hs.used >= hs.total;
 
     const sub = panel.querySelector(".wb-sub");
-    const subTxt = "槽位 " + hs.used + " / " + hs.total + " · 耗时 −" + hs.speedPct + "%";
+    const subTxt = workbenchSummary(hs);
     if (sub && sub.textContent !== subTxt) sub.textContent = subTxt;
 
     const qsec = panel.querySelector(".wb-queue-sec");

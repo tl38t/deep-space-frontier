@@ -158,15 +158,60 @@
     return Promise.reject(Error("no raw backend"));
   }
   function rawData(res) { return typeof res === "string" ? res : res?.data; }
+  const trace = [];
+  function missingFile(e) {
+    return /no such file|not found|ENOENT|not exist/i.test(String(e?.errMsg||e?.message||e));
+  }
+  function fault(e) {
+    const msg=String(e?.errMsg||e?.message||e);
+    const code=Number(e?.errCode??e?.errno??e?.code);
+    const type=isQuotaError(e)?"容量不足":/timeout|超时/i.test(msg)?"超时":
+      /permission|denied|security/i.test(msg)?"权限拒绝":
+      missingFile(e)?"未找到":
+      /mismatch/i.test(msg)?"回读不一致":/unavailable|not a function/i.test(msg)?"接口不可用":"接口异常";
+    return type+(Number.isInteger(code)?"("+code+")":"");
+  }
+  function record(s) { trace.push(s); if(trace.length>12) trace.shift(); }
+  async function scan(key,check) {
+    const lines=["DSF-D4 当前="+backend()+" 降级="+(fallbackUsed||"无")+" 写入="+(writes.get(key)?.status||"未尝试"),
+      ...trace];
+    const t=tapObj();
+    if(t) {
+      try {
+        const info=typeof t.getStorageInfoSync==="function"?t.getStorageInfoSync():await request("getStorageInfo",{});
+        lines.push("缓存用量/限额 KB "+[info.currentSize,info.limitSize].map(x=>Number.isFinite(x)?x:"?").join("/"));
+      } catch(e){lines.push("缓存信息 "+fault(e));}
+    }
+    const stores=[...new Set([...candidateBackends(),...(t?.getStorage||t?.getStorageSync?["tap"]:[])])];
+    if(!stores.length) lines.push("无可用持久存储");
+    const rows=await Promise.all(stores.map(async b=>{
+      const cells=await Promise.all([key,key+".recent",key+".history","nsk_save_rescue_v1"].map(async k=>{
+        try {
+          const v=b==="tap"?await readTap(k):rawData(await rawGet(k,b));
+          if(v==null)return "无";
+          if(typeof v!=="string")return "格式异常";
+          return (check(v)?"有效":"损坏")+"("+v.length+")";
+        }catch(e){return fault(e);}
+      }));
+      return b+" "+cells.join(" / ");
+    }));
+    return lines.concat("主档 / 最近 / 历史 / 抢救（字符数）",rows).join("\n");
+  }
   // 从 tap 缓存迁移旧档到文件系统（一次性，保留原缓存作回滚余地）
   async function migrateFromCache(key) {
     if (!hasTap()) return null;
     try {
-      const data = rawData(await tapCall("getStorage", { key }));
+      const data = key===primary ? await readTap(key) : rawData(await tapCall("getStorage", { key }));
       if (typeof data !== "string" || !data) return null;
-      await fsCall("writeFile", { filePath: fsPath(key), data, encoding: "utf8" });
+      if(key===primary && valid && !valid(data)) return data;
+      try { await fsCall("writeFile", { filePath: fsPath(key), data, encoding: "utf8" }); }
+      catch(e) { record("缓存转文件失败 "+fault(e)); }
       return data;
-    } catch (_) { return null; }
+    } catch (e) {
+      record("迁移读缓存 "+fault(e));
+      if(key===primary) throw e;
+      return null;
+    }
   }
   // 统一调用 tap 存储接口：异步优先，只有同步版时直接走 Sync（官方文档 tap.setStorageSync/getStorageSync）
   function tapCall(method, args) {
@@ -246,38 +291,63 @@
     if(/^(?:getStorage:fail\s*)?(?:data|key) not (?:found|exist)$/i.test(reason.trim())) return null;
     throw failure;
   }
+  let browserSource=false;
+  // 仅在文件缺失或上次写入明确降级时使用浏览器副本。先标记再写，防止半写文件遮住旧档。
+  async function migrateBrowser(key,old) {
+    const marker=key+".pendingFile";
+    browserSource=true;
+    try {
+      localStorage.setItem(marker,"1");
+      await rawSet(key,old,"tapfile");
+      if(rawData(await rawGet(key,"tapfile"))!==old) throw Error("readback mismatch");
+      localStorage.removeItem(marker);
+      mem[key]=old;
+      record("浏览器主档已迁移，回读一致");
+    } catch(e) {
+      backendName=fallbackUsed="localStorage";
+      record("浏览器主档迁移失败 "+fault(e));
+    }
+    return backendName;
+  }
   async function preload(key) {
-    const b=backend();
+    let b=backend();
     let status="none", error=null;
     try {
       if(b==="memory") throw Error("No persistent storage");
       if(b==="localStorage") status=localStorage.getItem(key)==null?"none":"ok";
       else if(b==="tapfile") {
-        try {
-          const data = rawData(await rawGet(key));
-          if(data!=null && data!==""){mem[key]=String(data);status="ok";}
-          else {
-            // 文件系统首次无档 → 尝试从原 tap 缓存迁移旧档
-            const migrated = await migrateFromCache(key);
-            if(migrated){mem[key]=migrated;status="ok";}
-            else delete mem[key];
-          }
-        } catch(e) {
-          // 文件不存在 = 无档，先试迁移缓存旧档
-          if(/no such file|not found|ENOENT/i.test(String(e?.errMsg||e?.message||e))){
-            const migrated = await migrateFromCache(key);
-            if(migrated){mem[key]=migrated;status="ok";}
-            else delete mem[key];
-          }
-          else throw e;
+        let data;
+        try { data=rawData(await rawGet(key)); }
+        catch(e) { if(!missingFile(e)) throw e; }
+        let pending=false;
+        if(key===primary && hasLS()) {
+          try { pending=localStorage.getItem(key+".pendingFile")==="1"; } catch(e){if(!data)throw e;}
         }
+        if(!data && !pending) data=await migrateFromCache(key);
+        if(key===primary && (!data || pending) && hasLS()) {
+          const old=localStorage.getItem(key);
+          if(old && valid(old) && (pending || old!==localStorage.getItem(key+".migrated"))) {
+            b=await migrateBrowser(key,old);
+            data=old;
+          } else if(pending) throw Error("pending browser save unavailable");
+        }
+        if(!data && browserSource && key!==primary && hasLS()) {
+          const old=localStorage.getItem(key);
+          if(old && (!key.startsWith(primary+".") || valid(old))) {
+            data=old;
+            try { await rawSet(key,old,"tapfile"); }
+            catch(e){record("辅助档迁移失败 "+fault(e));}
+          }
+        }
+        if(data!=null && data!==""){mem[key]=String(data);status="ok";}
+        else delete mem[key];
       }
       else {
         const data=await readTap(key);
         if(data!=null && data!==""){mem[key]=String(data);status="ok";}
         else delete mem[key];
       }
-    } catch(e){status="error";lastError=error=e;}
+    } catch(e){status="error";lastError=error=e;record(b+" 读取 "+(key===primary?"主档":"辅助档")+" "+fault(e));}
     reads.set(key,status);preloaded=true;preloadState=status;
     return {backend:b,status,error};
   }
@@ -337,15 +407,21 @@
         const order = [cur, ...candidateBackends().filter(x => x !== cur)];
         for (const b of order) {
           for (let attempt = 0; attempt < 2 && !saved; attempt++) {
+            let stage="写入";
             try {
               await rawSet(key, value, b);
+              stage="回读";
               const read = rawData(await rawGet(key, b));
               if (read !== value) throw Error(b + " readback mismatch");
-              if (b !== cur) fallbackUsed = b;
-              backendName = b;
+              if(key===primary) {
+                if(b==="localStorage" && hasTapFs()) localStorage.setItem(key+".pendingFile","1");
+                if (b !== cur) fallbackUsed = b;
+                backendName = b;
+              }
               mem[key] = value;
               saved = true;
             } catch(e) {
+              if(key===primary) record(b+" "+stage+" "+fault(e));
               lastErr = e;
               if (attempt === 0 && b === cur && canFreeHistory(key,e)) await clearBackups();
             }
@@ -391,6 +467,7 @@
         saved = true;
       } catch(e) {
         lastError=e;
+        if(key===primary) record("localStorage 写入核对 "+fault(e));
         if (attempt === 0 && canFreeHistory(key,e)) clearBackups();
       }
     }
@@ -425,6 +502,8 @@
   function reset() {
     for (const k in mem) delete mem[k];
     backendName = null;
+    browserSource=false;
+    trace.length=0;
     fallbackUsed = null;
     reads.clear(); writes.clear();
     preloaded = false;
@@ -433,5 +512,5 @@
     lastError = null;
   }
 
-  return { protect, lock:on=>{locked=on}, readStatus:k=>reads.get(k), writeStatus:k=>writes.get(k)?.status, backend, backendLabel, status, preload, getItem, setItem, removeItem, flush, peek, detect, reset };
+  return { scan, protect, lock:on=>{locked=on}, readStatus:k=>reads.get(k), writeStatus:k=>writes.get(k)?.status, backend, backendLabel, status, preload, getItem, setItem, removeItem, flush, peek, detect, reset };
 });

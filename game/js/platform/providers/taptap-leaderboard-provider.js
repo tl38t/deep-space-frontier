@@ -14,7 +14,7 @@
    - 不改 state / 存档 / skills。
    - 不写 AppKey/Secret；仅经 window.tap 调用。
    - 所有异常安全捕获，结构化返回，绝不抛未处理异常。
-   - 不建定时器，不自动上传，不做后台轮询。
+   - Provider 不自行建定时器；由上层按需触发提交，不做后台轮询。
    - 分数一律经 config.sanitizeScore 转安全整数；只上报已配置真实 ID 的榜。
    ================================================================ */
 (function (root) {
@@ -71,22 +71,32 @@
     if (!snapshot || !Array.isArray(snapshot) || snapshot.length === 0) return false;
     try {
       if (typeof localStorage === "undefined" || !localStorage) return false;
+      const entriesByBoard = Object.create(null);
+      try {
+        const previous = JSON.parse(localStorage.getItem(this._fallbackLocalKey) || "null");
+        if (previous && Array.isArray(previous.entries)) {
+          previous.entries.forEach(function (e) { if (e && e.boardId) entriesByBoard[e.boardId] = e; });
+        }
+      } catch (e) { /* invalid old snapshot is replaced */ }
+      snapshot.forEach(function (e) {
+        if (!e || !e.boardId) return;
+        entriesByBoard[e.boardId] = {
+          boardId: e.boardId,
+          playerName: e.playerName || "指挥官",
+          score: e.score,
+          level: e.level,
+          xp: e.xp,
+          updatedAt: e.updatedAt,
+          platformGroup: e.platformGroup || "standard",
+        };
+      });
+      const entries = Object.keys(entriesByBoard).map(function (boardId) { return entriesByBoard[boardId]; });
       const payload = {
         version: 1,
         platformGroup: "standard",
         snapshotAt: Date.now(),
         officerName: (snapshot[0] && snapshot[0].playerName) || "指挥官",
-        entries: snapshot.map(function (e) {
-          return {
-            boardId: e.boardId,
-            playerName: e.playerName || "指挥官",
-            score: e.score,
-            level: e.level,
-            xp: e.xp,
-            updatedAt: e.updatedAt,
-            platformGroup: e.platformGroup || "standard",
-          };
-        }),
+        entries: entries,
       };
       localStorage.setItem(this._fallbackLocalKey, JSON.stringify(payload));
       return true;
@@ -140,6 +150,7 @@
             mode: "taptap",
             submittedAt: Date.now(),
             entries: results.length,
+            results: results,
             message: "已上报 TapTap 排行榜",
           });
         }

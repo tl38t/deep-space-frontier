@@ -641,12 +641,20 @@
   }
 
   // 移动舰基（消耗燃料，跃迁）
-  function moveBase(state, toNodeId) {
+  const GATE_FUEL = 3000;
+  const GATE_IDS = Object.freeze(["node_0", "node_33", "node_43"]);
+  function isGate(n) {
+    const i = n ? GATE_IDS.indexOf(n.id) : -1;
+    return i >= 0 && n.region === "region_" + i && n.trialOpen !== false;
+  }
+  function moveBase(state, toNodeId, viaGate = false) {
     if (toNodeId === state.base.nodeId) return { ok: false, err: "已在目标节点" };
     const adj = Data.StarMap.adjacency(state.starMap);
     const edge = (adj[state.base.nodeId] || []).find(e => e.to === toNodeId);
-    if (!edge) return { ok: false, err: "无直达航线" };
+    if (!viaGate && !edge) return { ok: false, err: "无直达航线" };
     const node = Data.StarMap.nodeById(state.starMap, toNodeId);
+    if (viaGate && (!isGate(Data.StarMap.nodeById(state.starMap, state.base.nodeId)) || !isGate(node)))
+      return { ok: false, err: "请从高安星门前往另一座高安星门" };
     if (node && node.trialOpen === false) {
       const region = (state.starMap.regions || []).find(r => r && r.id === node.region);
       return { ok: false, err: region && Number(region.stage) === 2
@@ -660,7 +668,7 @@
     // 战斗 / 考古 / 死亡空间燃油不接这里：已归电容管理，避免双源。
     const R = E ? E.Repair : null;
     const save = (R && R.fuelSaveOf) ? R.fuelSaveOf(state) : 0;
-    const need = edge.fuelCost * (1-Data.Ships.hullBonus(state,"warp")) * WARP_FUEL_MULT * fuelMult * (1 - save);
+    const need = viaGate ? GATE_FUEL : edge.fuelCost * (1-Data.Ships.hullBonus(state,"warp")) * WARP_FUEL_MULT * fuelMult * (1 - save);
     if (state.base.fuel < need) return { ok: false, err: "燃料不足" };
     _setFuel(state, state.base.fuel - need);
     state.base.nodeId = toNodeId;
@@ -1010,7 +1018,8 @@
 
   function settle(state, now, output) {
     const raw = Math.max(0, (now - state.lastSeen) / 1000);
-    const dt = Math.min(raw, MAX_OFFLINE_SECONDS); // 封顶：超出部分丢弃（标准放置做法）
+    const totalDt = Math.min(raw, MAX_OFFLINE_SECONDS);
+    let dt = totalDt;
     if (dt <= 0) return { dt: 0, produced: [], events: [] };
     const achievements = globalThis.window?.NSK?.Engine?.Achievements;
     const away = achievements?.wasAway(state) && { ...state.res };
@@ -1028,6 +1037,20 @@
     } : null;
     const produced = [];
     const events = [];
+    // 离线跨越租期时，先结算到期前的工作；外层保留整段报告和原离线上限。
+    const rental = globalThis.window?.NSK?.Engine?.Rental;
+    if (rental && state.rental && state.rental.day !== rental.dayKey(now) && !state.rentedNpc)
+      rental.ensure(state, now);
+    const end = state.rentedNpc?.expiresAt;
+    if (rental && end < now) {
+      if (end > state.lastSeen && end - state.lastSeen < totalDt * 1000) {
+        const first = settle(state, end, output);
+        produced.push(...first.produced);
+        events.push(...first.events);
+        dt -= first.dt;
+      }
+      rental.expire(state, now);
+    }
     // ★ 工资结算（2026-12-07）：24h 周期、全团一起判定。先扣薪/定欠薪态，再算本 tick 产出乘区。
     //   dt<=0 已提前返回 —— 工资锚点靠 now 推进，不依赖 dt，故无产物空转时也不漏结算
     //   （下次有 dt 的 settle 会用 now 追平所有到期周期，O(周期数)）。
@@ -1839,6 +1862,7 @@
     }
 
     state.lastSeen = now;
+    if (end === now) rental?.expire(state, now);
     if (achievements) {
       if (away && raw > 28800) achievements.mark(state,"H15");
       if (away && (produced.some(x => !x.protocol && x.ok !== false && x.qty !== 0) || Object.keys(state.res).some(k => state.res[k] > (away[k] || 0)))) achievements.mark(state,"J03");
@@ -1895,9 +1919,9 @@
       if (combat.waves > 0) gainMap.combat = combat.waves;
       if (combat.dsClears > 0) gainMap.deathspace = combat.dsClears;
       report = {
-        seconds: dt,
+        seconds: totalDt,
         rawSeconds: raw,
-        capped: raw > dt + 1e-6,
+        capped: raw > totalDt + 1e-6,
         gained: gained,
         consumed: consumed,
         combat: combat,
@@ -1905,7 +1929,7 @@
         produced: produced.filter(x => x && x.qty > 0).map(x => ({ out: x.out, qty: x.qty, outType: x.outType || "" })),
       };
     }
-    return { dt: dt, produced: produced, events: events, report: report };
+    return { dt: totalDt, produced: produced, events: events, report: report };
   }
 
   // 兼容旧调用：事件结算统一委托 Narrative（已修复「顶层 skillKey/skill 不生效」的历史 bug）
@@ -1991,6 +2015,7 @@
   }
 
   return {
+    GATE_FUEL, isGate,
     settle, moveBase, levelOf, skillBonus, skillLvOf, skillBonusOf, skillBuffLv, xpForLevel, XP_RATE, COLLECT_SEC, collectSecOf, LV_THRESHOLD, MAX_OFFLINE_SECONDS,
     defenseCapBonus, DEFENSE_CAP_PER_LEVEL, nextGoalCut,
     // ★ 12-06 导出：三防写回成员的唯一咽喉（探针要能对账「舰队合计 === 引擎 hpAfter」）

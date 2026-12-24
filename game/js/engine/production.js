@@ -1548,7 +1548,7 @@
     if (shipInst.status === "lost") return { ok: false, err: "该舰已在战斗中损失，无法强化" };
     const pilot = shipInst.memberId ? (state.members || []).find(x => x.id === shipInst.memberId) || null : null;
     const crew = pilot || m;
-    if (crew && (crew.status === "dispatched" || crew.status === "traveling" || crew.status === "repairing"))
+    if (crew && (crew.status === "dispatched" || crew.status === "traveling" || crew.status === "repairing" || crew.shipRepairing))
       return { ok: false, err: "驾驶员正在出勤/维修，回港后才能强化" };
     if ((state.base.industry.enhanceQueue || []).some(it => it.shipUid === shipInst.id))
       return { ok: false, err: "该舰船已有强化任务，请在原任务中连续强化" };
@@ -1699,7 +1699,7 @@
     const unit = unitStats(state, "manufacture", slotId);
     const m = (state.members || []).find(x => x.id === memberId);
     if (!m) return { ok: false, err: "成员不存在" };
-    if (m.status === "dispatched" || m.status === "traveling" || m.status === "repairing")
+    if (m.status === "dispatched" || m.status === "traveling" || m.status === "repairing" || m.shipRepairing)
       return { ok: false, err: "成员正在出勤/维修，回港后才能强化" };
     const EI = _EI(), EE = _EE();
     if (!EI || !EE) return { ok: false, err: "装备强化系统未就绪" };
@@ -1835,6 +1835,7 @@
     if (Eq.slot !== slot) return { ok: false, err: "装备槽位不匹配（需 " + (SLOT_CN[Eq.slot] || Eq.slot) + "）" };
     const m = (state.members || []).find(x => x.id === memberId);
     if (!m) return { ok: false, err: "成员不存在" };
+    if (m.shipRepairing || m.status === "repairing") return { ok: false, err: "舰船正在维修，完成后才能装配装备" };
     const layout = (Data.Ships && Data.Ships.slotLayout) ? Data.Ships.slotLayout(m.shipId, state) : {};
     const cap = layout[slot] || 0;
     if (cap <= 0) return { ok: false, err: "该舰无「" + (SLOT_CN[slot] || slot) + "」槽位" };
@@ -1865,13 +1866,14 @@
     if (Eq.slot !== slot) return { ok: false, err: "装备槽位不匹配（需 " + (SLOT_CN[Eq.slot] || Eq.slot) + "）" };
     const m = (state.members || []).find(x => x.id === memberId);
     if (!m) return { ok: false, err: "成员不存在" };
+    if (m.shipRepairing || m.status === "repairing") return { ok: false, err: "舰船正在维修，完成后才能装配装备" };
     const layout = (Data.Ships && Data.Ships.slotLayout) ? Data.Ships.slotLayout(m.shipId, state) : {};
     const cap = layout[slot] || 0;
     if (cap <= 0) return { ok: false, err: "该舰无「" + (SLOT_CN[slot] || slot) + "」槽位" };
     const cur = (m.fitted && m.fitted[slot]) || [];
     if (cur.length >= cap) return { ok: false, err: "该槽位已满（" + cap + "）" };
     // 已装配在别处则拒绝（同一实例不能同时装两处）
-    for (const mm of (state.members || [])) {
+    for (const mm of (state.members || []).concat(state.ships || [])) {
       const f = mm && mm.fitted;
       if (!f) continue;
       for (const sl in f) {
@@ -1889,6 +1891,7 @@
     if (FIT_SLOTS.indexOf(slot) < 0) return { ok: false, err: "槽位类型非法" };
     const m = (state.members || []).find(x => x.id === memberId);
     if (!m) return { ok: false, err: "成员不存在" };
+    if (m.shipRepairing || m.status === "repairing") return { ok: false, err: "舰船正在维修，完成后才能卸下装备" };
     const arr = (m.fitted && m.fitted[slot]) || [];
     // 兼容两种入参：实例 uid（新 UI 传 fitted 里的值）或裸 itemId（旧探针/旧调用）。
     const EI = _EI();

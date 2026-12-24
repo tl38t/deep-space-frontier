@@ -158,7 +158,7 @@
   function looseInstances(s) {
     const used = Object.create(null);
     if (s && Array.isArray(s.members)) {
-      for (const m of s.members) {
+      for (const m of s.members.concat(s.ships || [])) {
         if (!m || !m.fitted) continue;
         for (const slot of SLOTS) for (const ref of (m.fitted[slot] || [])) used[ref] = 1;
       }

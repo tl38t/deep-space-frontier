@@ -60,6 +60,7 @@
     for (let i = 0; i < list.length; i++) {
       const m = list[i];
       if (!m) continue;
+      if (m.rented) m.salaryState = "paid";
       if (m.salaryState !== "paid" && m.salaryState !== "overdue") m.salaryState = "paid";
     }
   }
@@ -76,13 +77,17 @@
     return state.wage;
   }
 
-  function isOverdue(m) { return !!m && m.salaryState === "overdue"; }
+  function isOverdue(m) { return !!m && !m.rented && m.salaryState === "overdue"; }
 
   // 免费名额判定：名册顺序前 freeSlotsOf(state) 名（默认 3；军团编制生效时 5）。
   //   state 省略时退回静态 3（兼容旧探针）。
   function isFreeAt(index, state) {
     if (!(index >= 0)) return false;
-    return index < (state ? freeSlotsOf(state) : FREE_SLOTS);
+    const members = state?.members || [];
+    if (members[index]?.rented) return true;
+    let rank = index;
+    for (let i=0; i<index && i<members.length; i++) if (members[i]?.rented) rank--;
+    return rank < (state ? freeSlotsOf(state) : FREE_SLOTS);
   }
 
   // 应付薪成员 = 非免费名额；另保留「曾欠薪的免费成员」以便偿还旧欠款
@@ -93,7 +98,7 @@
     for (let i = 0; i < list.length; i++) {
       const m = list[i];
       if (!m) continue;
-      if (!isFreeAt(i, state) || m.salaryState === "overdue") out.push(m);
+      if (!m.rented && (!isFreeAt(i, state) || isOverdue(m))) out.push(m);
     }
     return out;
   }
@@ -112,6 +117,7 @@
   // 本期应付总额 = 应付薪人数 × 日薪（免费名额不计）。
   //   军团管理·薪资管理：日薪 ×(1−3%×级)，与人物词条 wage 独立相乘。
   function salary(m, state) {
+    if (m?.rented) return 0;
     const M = _Mastery();
     const mg = (M && M.wageMult) ? M.wageMult(state) : 1;
     return Math.max(0, Math.round(WAGE_PER_MEMBER * (1+(m?.mods?.wage||0)) * mg));
@@ -194,7 +200,7 @@
       paidCount: paidCount,
       overdueCount: overdueCount,
       payingCount: paying.length,
-      freeCount: Math.min(members.length, fs),
+      freeCount: Math.min(members.filter(m=>!m.rented).length, fs),
       freeSlots: fs,
       periodMs: SETTLEMENT_MS,
       wagePerMember: WAGE_PER_MEMBER,

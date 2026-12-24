@@ -237,7 +237,7 @@
   }
   // uid 是否已装配（遍历成员 fitted）
   function isFitted(state, uid) {
-    for (const m of ((state && state.members) || [])) {
+    for (const m of (state?.members || []).concat(state?.ships || [])) {
       const f = m && m.fitted;
       if (!f) continue;
       for (const slot in f) {

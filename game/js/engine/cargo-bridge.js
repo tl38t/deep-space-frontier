@@ -225,7 +225,7 @@
         markSmallExtractor(state, g);
         g.converted = true;
       } else if (g.loot) {
-        g.note = "具名战利品，已入库（" + (g.kind === "isk" ? "可出售换星币" : "可兑换功勋") + "）";
+        g.note = "具名战利品，已入库至仓库「交易品」（" + (g.kind === "isk" ? "可出售换星币" : "可兑换功勋") + "）";
       }
     }
     return res;

@@ -25,6 +25,60 @@
     { id: "achievements", name: "成就" },
     { id: "leaderboard", name: "排行" },
   ];
+  const PAGE_HELP = {
+    starmap: "点选星系，查看资源、安全等级和航线。选好目的地后，消耗燃料让母舰跃迁。要派团员作业，请打开「星系」。",
+    system: "点选小行星带、气云或残骸场，派团员采矿、采气或考古。点据点可派舰队作战，点行星可部署采集基地。",
+    base: "点舱段安排精炼、制造或造船，也可以派团员驻舱。升级母舰核心后，才能继续提升舱段阶级。",
+    fleet: "把舰船交付给团员，再为座舰装配装备、补充弹药或强化舰体。没有座舰的团员无法出航。",
+    warehouse: "按分类查找物资，点物品查看来源和用途。还可以开启货柜、使用消耗品，或回收战利品。",
+    archaeology: "查看已取得的文物和凭证，兑换星币与功勋，管理考古协议。要开始考古，请到「星系」选择残骸场。",
+    members: "招募团员，查看技能、特质和人生志向。点开个人档案可以改名。新团员入职后，记得去「舰队」交付座舰。",
+    factions: "完成势力委托可提升声望。声望越高，势力商店开放的商品越多，包括专属装备和舰船蓝图。",
+    tech: "点选科技节点，查看研究效果和前置条件，再安排研究。已有的科研工时会在开研时自动抵扣。",
+    quest: "跟随新手引导熟悉军团运作，完成拓荒许可任务，解锁低安和 0.0 星域。已解锁的剧情可在这里回看。",
+    report: "在这里处理待决的突发事件，回看团员行动、战斗结果和生产记录。",
+    achievements: "达成成就可获得科研工时。切换到「军团精通」，可分配精通点数，强化军团的专长。",
+    leaderboard: "切换技能榜，查看指挥官的等级、经验和排名。未连接 TapTap 时，页面仅显示本地预览。"
+  };
+  function attachPageHelp(page) {
+    const heading = $view.querySelector("h2");
+    const title = TABS.find(t => t.id === page)?.name;
+    if (!heading || !title || !PAGE_HELP[page]) return;
+    const trigger = document.createElement("button");
+    trigger.type = "button";
+    trigger.className = "page-help-btn";
+    trigger.setAttribute("aria-label", title + "功能说明");
+    trigger.setAttribute("aria-haspopup", "dialog");
+    trigger.textContent = "?";
+    trigger.onclick = e => {
+      e.stopPropagation();
+      const dialog = document.createElement("dialog");
+      dialog.className = "page-help";
+      dialog.setAttribute("aria-labelledby","page-help-title");
+      dialog.setAttribute("aria-describedby","page-help-copy");
+      dialog.innerHTML = '<header><h2 id="page-help-title"></h2><button type="button" aria-label="关闭说明" autofocus>✕</button></header><p id="page-help-copy"></p>';
+      dialog.querySelector("h2").textContent = title + " · 功能说明";
+      dialog.querySelector("p").textContent = PAGE_HELP[page];
+      if (page === "base") {
+        const m = Engine.Base.maintenance(state);
+        const info = document.createElement("p");
+        info.textContent = "每小时维护消耗 " + m.hourly + " 燃料（核心 " + m.core + "，能源舱 " + m.generators + "）。仅计维护可用 " + fmtSpan(Math.ceil(m.hours * 3600)) + "。断油后工业速度降至 30%，可在制造车间生产燃料。";
+        dialog.append(info);
+      }
+      dialog.querySelector("button").onclick = () => dialog.close();
+      dialog.onclick = event => {
+        event.stopPropagation();
+        if (event.target === dialog) dialog.close();
+      };
+      dialog.onclose = () => {
+        dialog.remove();
+        if (tab === page) $view.querySelector(".page-help-btn")?.focus({preventScroll:true});
+      };
+      document.body.append(dialog);
+      dialog.showModal();
+    };
+    heading.append(trigger);
+  }
   const TAB_GROUPS = [
     { name: "航行", tabs: ["starmap", "system"] },
     { name: "运营", tabs: ["base", "fleet", "warehouse", "archaeology"] },
@@ -144,6 +198,23 @@
   // ---------- 工具 ----------
   function fmt(n) { return Core.fmtNum(Math.floor(n * 100) / 100); }
   function esc(s) { return String(s).replace(/[&<>]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c])); }
+  function isCompatPopoverOpen(pop) { return !!(pop && pop.classList.contains("nsk-popover-open")); }
+  function showCompatPopover(pop) {
+    if (!pop) return;
+    pop.classList.remove("nsk-popover-fallback");
+    pop.classList.add("nsk-popover-open");
+    if (typeof pop.showPopover === "function") {
+      try { pop.showPopover(); return; } catch (_) { /* use the CSS fallback below */ }
+    }
+    pop.classList.add("nsk-popover-fallback");
+  }
+  function hideCompatPopover(pop) {
+    if (!pop) return;
+    if (typeof pop.hidePopover === "function") {
+      try { pop.hidePopover(); } catch (_) { /* fallback popup may not be a native popover */ }
+    }
+    pop.classList.remove("nsk-popover-open");
+  }
   // 该档海盗编队的等级区间（直接读 1 代 ENEMY_DATABASE 的每艘敌舰 level）
   // ⚠️ 2026-11-01：此前这里显示的是自创的「推荐战斗等级 requiredCL」（1/15/35/55/80），
   //    与 1 代敌舰真实等级（1/20/40/60/80）不符，且从未影响任何结算。现改为显示真实编队等级。
@@ -600,7 +671,7 @@
 
     let html = "<h2>星图 · 当前舰基位于「" + esc(curNode.name) + "」</h2>";
     html += '<div class="panel map-hint"><span class="dim">燃料 <b>' + fmt(fuelOf(state)) +
-      '</b></span><span class="dim">拖拽平移 · 滚轮/双指缩放（最高 6×） · 点星系弹出查看 / 跃迁</span></div>';
+      '</b></span><span class="dim">拖拽平移 · 滚轮/双指缩放 · 六边形为高安星门，抵达后点选通行</span></div>';
 
     // 空间星图（SVG viewBox 自适应；pan/zoom 由 UI 层 transform 控制）
     html += '<div class="starmap-wrap" id="nsk-map"><div class="starmap-canvas" id="nsk-map-canvas"><svg viewBox="0 0 ' + W + " " + H + '" preserveAspectRatio="xMidYMid meet">';
@@ -621,6 +692,9 @@
       const col = regColor(con.regionId);
       html += '<text class="constellation-label" x="' + con.cx + '" y="' + con.cy + '" fill="' + col + '">' + esc(con.name) + '</text>';
     }
+    const gates = displayNodes.filter(Engine.Settle.isGate);
+    if (gates.length === 3) html += '<polygon points="' + gates.map(n => n.x + ',' + n.y).join(' ')
+      + '" fill="none" stroke="#7eeaff" stroke-width="3" stroke-opacity=".52" stroke-dasharray="14 12" pointer-events="none"/>';
     // 节点：已探明按星域着色；未探明雾灰；低安由拓荒许可解锁，0.0 保留后续门禁。
     for (const n of displayNodes) {
       const isCur = n.id === cur;
@@ -638,6 +712,10 @@
       // 据点名仍保留，只在 hover / 当前节点 / 可达节点时淡入，作为悬停信息使用。
       html += '<circle r="' + r + '" fill="' + fill + '" />';
       if (isCur) html += '<circle class="pulse" r="' + r + '" />';
+      if (Engine.Settle.isGate(n)) {
+        html += '<path d="M0 -29 L25 -14 V14 L0 29 L-25 14 V-14 Z" fill="none" stroke="#85f4ff" stroke-width="4"/>'
+          + '<text y="-36" text-anchor="middle" fill="#adf8ff" stroke="#081727" stroke-width="5" paint-order="stroke" font-size="18" pointer-events="none">星门</text>';
+      }
       // 未探明只留雾点（不写文字，避免「?」铺屏）；已探明才标注名称
       if (n.discovered) {
         // 行距必须按字号算：.nlabel 18px（当前节点 20px），新增 .nsec 11px 安等行，.nraid 12px。
@@ -2156,8 +2234,55 @@
     return '<div class="base-inventory-strip">' + ids.map(k => '<span class="base-stock">' + resIcon(k) + '<b data-live="res:' + k + '"></b><em>' + esc(resName(k)) + '</em></span>').join("") + '</div>';
   }
 
+  let editingDeck = false;
+  function hullSpec(hull) {
+    const deck = Data.Ships.hullCells(hull);
+    return '<div class="panel hull-spec"><div class="row"><b>'+hull.tier+' · '+esc(hull.name)+'</b><span class="tag">'+(deck.length-1)+' 可用格 · 含 '+deck.filter(c=>c.special).length+' 特殊格</span>'
+      + (!state.base.ownedHullBlueprints.includes(hull.id)?'<button class="sm" data-act="hullShop:'+hull.id+'">前往势力商店</button>':'')
+      + '</div><div>'+esc(hull.tagline)+'</div><div class="row">'+[...new Set(deck.filter(c=>c.special).map(c=>c.special.id))].map(id=>{
+        const cells=deck.filter(c=>c.special?.id===id),sp=cells[0].special;
+        return '<span style="color:'+sp.color+'">✦ '+sp.name+' ×'+cells.length+' · '+sp.effect+'</span>';
+      }).join("")+'</div></div>';
+  }
+
+  function openShipyard() {
+    const dialog = document.createElement("dialog");
+    dialog.className = "page-help shipyard-picker";
+    dialog.setAttribute("aria-label", "切换母舰");
+    dialog.innerHTML = '<header><h2>切换母舰</h2><button aria-label="关闭" autofocus>✕</button></header>'
+      + baseHullSelector() + '<section class="shipyard-detail"></section>';
+    const detail = dialog.querySelector(".shipyard-detail");
+    function select(hull) {
+      for (const card of dialog.querySelectorAll(".base-hull-card")) {
+        const selected = card.dataset.act === "baseHullView:" + hull.id;
+        card.classList.toggle("viewing", selected);
+        card.setAttribute("aria-pressed", String(selected));
+      }
+      const cells = Data.Ships.hullCells(hull);
+      const grid = cells.map(c => '<i style="grid-area:' + (c.y+1) + '/' + (c.x+1) + ';color:' + (c.special?.color || hull.accent) + '">' + (c.core ? '◆' : c.special ? '✦' : '') + '</i>').join("");
+      const current = hull.id === state.base.hullId;
+      const wait = Math.ceil((state.base.switchReadyAt-Date.now())/1000);
+      detail.innerHTML = '<div class="shipyard-grid" style="grid-template-columns:repeat(' + hull.grid[0].length + ',1fr);grid-template-rows:repeat(' + hull.grid.length + ',1fr)" aria-label="船体格位预览">' + grid + '</div><div>'
+        + hullSpec(hull) + (wait > 0 ? '<p>迁移冷却剩余 ' + fmtSpan(wait) + '</p>' : '')
+        + '<button class="sm primary" data-act="baseHullView:' + hull.id + '">' + (current ? '返回当前母舰' : '查看完整布局') + '</button></div>';
+    }
+    select(viewHull());
+    dialog.onclick = e => {
+      e.stopPropagation();
+      const btn = e.target.closest("button");
+      if (!btn && e.target !== dialog) return;
+      if (btn?.classList.contains("base-hull-card")) return select(Data.Ships.baseHullById(btn.dataset.act.split(":")[1]));
+      dialog.close();
+      if (btn?.dataset.act) onAction(btn.dataset.act, e);
+    };
+    dialog.onclose = () => dialog.remove();
+    document.body.append(dialog);
+    dialog.showModal();
+    dialog.querySelector(".viewing")?.scrollIntoView({block:"nearest",inline:"nearest"});
+  }
+
   function baseHullSelector() {
-    let html = '<section class="base-hull-selector"><div class="base-hull-selector-head"><div><b>母舰船坞</b><small>选择船体预览布局，点击中央核心迁移 · 冷却 30 分钟</small></div><span class="tag">已拥有 ' + state.base.ownedHullBlueprints.length + ' / ' + Data.Ships.BASE_HULLS.length + '</span></div><div class="base-hull-cards">';
+    let html = '<section class="base-hull-selector"><div class="base-hull-selector-head"><div><b>母舰船坞</b><small>选择船体后查看完整布局，点击核心迁移 · 冷却 30 分钟</small></div><span class="tag">已拥有 ' + state.base.ownedHullBlueprints.length + ' / ' + Data.Ships.BASE_HULLS.length + '</span></div><div class="base-hull-cards">';
     for (const hull of Data.Ships.BASE_HULLS) {
       const faction = Data.Factions.factionById(hull.factionId) || { name: "未知势力", color: "#7893aa" };
       const status = Engine.Base.hullStatus(state, hull);
@@ -2173,7 +2298,7 @@
       html += '<button class="base-hull-card' + (current ? " current" : "") + (isViewing ? " viewing" : "") + '" style="--hull-accent:' + esc(hull.accent) + '" data-act="' + action + '">'
         + '<span class="base-hull-card-faction" style="color:' + esc(faction.color) + '">' + esc(faction.name) + '</span>'
         + '<b>' + esc(hull.name) + '</b><small>' + hull.tier + " · " + (Data.Ships.hullCells(hull).length-1) + " 格" + '</small>'
-        + '<em>' + (current ? "核心已搭载" : status.owned ? (status.coreReady ? (isViewing ? "查看中" : "查看布局") : status.label) : "预览船体") + '</em>'
+        + '<em>' + (current ? "核心已搭载" : status.owned ? (status.coreReady ? "已拥有" : status.label) : "未拥有") + '</em>'
         + (!status.owned ? '<small class="base-hull-cost">声望「' + esc(_relName(rel)) + '」' + (cost ? " · " + cost : " · 免费") + ' · 核心 Lv.' + (hull.bodyLevelReq + 1) + '</small>' : "")
         + '</button>';
     }
@@ -2400,23 +2525,33 @@
         return Math.round(out * gm) + (gm > 1 ? '（2 级通用 ×1.2）' : '') + ' · 每小时消耗 ' + (out / 10) + ' 燃料';
       })()
         : '电力占用 ' + (def.energy || 0));
-    let html = '<span class="eyebrow">' + (slot.special ? "✦ SPECIAL CELL" : "CELL") + ' / ' + esc(slot.x + "·" + slot.y) + '</span><h3>' + esc(installed ? def.name : "空位") + '</h3>';
-    html += '<div class="base-focus-title">' + (installed ? "已装配" : "空位") + ' · ' + esc(hull.name) + '</div>';
-    html += '<div class="dim">' + esc(def.desc || "") + '</div>';
-    html += '<div class="base-focus-energy">⚡ ' + energyLine + '　·　电网 ' + Engine.Base.energyUsed(state) + ' / ' + Engine.Base.energyBudget(state) + '</div>';
-    if (slot.special) html += '<div class="base-special-card"><b>✦ 特化格 · ' + esc(slot.special.name) + '</b><span>' + esc(slot.special.effect) + (Engine.Base.specialMatch(slot,inst?.type) ? ' · 效果已激活' : ' · 匹配舱段后生效') + '</span></div>';
-    if (effects.length) html += '<div class="base-focus-effect">' + effects.map(x => esc(x.text)).join('<br>') + '</div>';
-    else if (installed) html += '<div class="base-focus-effect muted">未点亮成套组合；把指定舱段聚拢到 ≤2 格即可激活。</div>';
     if (installed) {
-      const instance = state.base.modules.owned.find(m => m.id === (state.base.modules.installed.find(x => x.slotId === slot.id) || {}).moduleId);
-      html += '<div class="base-module-instance">模块编号 <code>' + esc(instance ? instance.id : "—") + '</code></div>';
-      // 驻舱（2026-11-01 技能体系）：一人一岗，驻舱只提供技能倍率，不产经验。
-      html += stationPanel(state, slot);
-      // 增强剂（新系统）：全局 16 槽 + 反应实验室制造，统一在舰基页「增强剂」面板装载/续瓶，此处仅提示生效数。
-      const bCount = (state.boosters && state.boosters.active) ? Object.keys(state.boosters.active).length : 0;
-      if (bCount > 0) html += '<div class="base-focus-effect">全局增强剂生效中 · ' + bCount + ' 槽</div>';
-      html += '<button class="sm ghost base-module-action" data-act="moduleRemove:' + slot.id + '">拆卸并收入模块库</button>';
-      } else {
+      const industrial = window.NSK.UI.Workbench?.slotIfIndustrial(state, slot.id);
+      const power = Engine.Base.powerReport(state);
+      const moduleId = state.base.modules.installed.find(x => x.slotId === slot.id)?.moduleId;
+      const combo = Engine.Base.activeCombos(state).filter(x => x.cells.includes(slot.id)).map(x => x.combo.name);
+      const boosters = Object.keys(state.boosters?.active || {}).length;
+      let h = '<section class="slot-brief"><div class="slot-tools">'
+        + (industrial ? '' : '<b>' + esc(def.name) + '</b>')
+        + '<span class="slot-watts">⚡ ' + (t === "energy" ? energyLine : def.energy || 0) + '</span>'
+        + '<details class="slot-help"><summary aria-label="舱段说明">?</summary><div>'
+        + esc(def.desc || "") + '<p>将成套舱段放在相距不超过 2 格的位置即可激活组合。</p>'
+        + (slot.special ? '<p>✦ ' + esc(slot.special.name) + ' · ' + esc(slot.special.effect) + (Engine.Base.specialMatch(slot,t) ? '（已激活）' : '（需匹配舱段）') + '</p>' : '')
+        + (boosters ? '<p>全局增强剂生效中 · ' + boosters + ' 槽</p>' : '')
+        + '</div></details>'
+        + '<details class="slot-admin"><summary>管理</summary><div>'
+        + '<p>母舰　' + esc(hull.name) + ' · 格位 ' + slot.x + '·' + slot.y + '</p>'
+        + '<p>' + energyLine + ' · 电网 ' + power.consumed + ' / ' + power.produced + '</p>'
+        + '<p>成套组合　' + (combo.length ? esc(combo.join("、")) : "未激活") + '</p>'
+        + '<p>模块编号　<code>' + esc(moduleId || "—") + '</code></p>'
+        + '<button class="sm ghost base-module-action" data-act="moduleRemove:' + slot.id + '">拆卸并收入模块库</button></div></details></div>';
+      if (!power.ok) h += '<div class="warn">电网超载 · ' + power.consumed + ' / ' + power.produced + '</div>';
+      if (effects.length) h += '<div class="good">' + effects.map(x => esc(x.text)).join(' · ') + '</div>';
+      return h + stationPanel(state, slot) + '</section>';
+    }
+    let html = '<h3>空位 · ' + esc(hull.name) + '</h3>';
+    if (slot.special) html += '<div class="base-special-card">✦ ' + esc(slot.special.name) + ' · ' + esc(slot.special.effect) + '</div>';
+    {
       // 2026-11-03：原先这里是一列「模块库 · N 个兼容模块 / 安装到该舱位」按钮。
       // 右侧舱段库上线后两套入口会状态不同步，按用户决策 ④ 收成一行指引。
       const choices = Engine.Base.availableModules(state, slot.id);
@@ -2471,7 +2606,7 @@
     const L = Engine.Logistics, R = Engine.Repair;
     const lvOf = (mm, key) => S.levelOf(((mm && mm.skills) || {})[key] || 0);
     let h = '<div class="base-station dock-duty-panel">';
-    h += '<div class="base-station-head"><b>舰队泊位 · 双岗位</b><span class="dim">两岗可同时驻人</span></div>';
+
     ["logistics", "maintain"].forEach(function (dutyId) {
       const def = B.DOCK_DUTIES[dutyId];
       const sk = def.skill;
@@ -2485,13 +2620,13 @@
       } else {
         h += '<div class="base-station-none">空缺</div>';
         const cands = (st.members || [])
-          .filter(mm => !mm.destroyed && !mm.assignment && mm.status !== "repairing")
+          .filter(mm => !mm.destroyed && !mm.assignment)
           .map(mm => ({ mm: mm, lv: lvOf(mm, sk) }))
           .sort((x, y) => y.lv - x.lv);
         h += cands.length
-          ? '<div class="base-station-pick">' + cands.map(c =>
+          ? '<details class="slot-pick"><summary>安排驻舱</summary><div class="base-station-pick">' + cands.map(c =>
               '<button class="base-station-mem" data-act="station:put:' + slot.id + ':' + c.mm.id + ':' + dutyId + '">'
-              + esc(c.mm.name) + '<small>' + esc(skName) + ' Lv.' + c.lv + passionStar(c.mm, sk) + '</small></button>').join('') + '</div>'
+              + esc(c.mm.name) + '<small>' + esc(skName) + ' Lv.' + c.lv + passionStar(c.mm, sk) + '</small></button>').join('') + '</div></details>'
           : '<div class="dim base-station-tip">没有待命成员（都在外面干活）。</div>';
       }
       h += '</div>';
@@ -2499,10 +2634,10 @@
     const comp = L ? L.compensationOf(st) : 0;
     const save = R ? R.fuelSaveOf(st) : 0;
     const capTxt = (L && L.compCapOf) ? L.compCapOf(st) : (L ? L.COMP_CAP : 40);
-    h += '<div class="dim base-station-tip">星际物流：解锁远程提取 · 瞬时补偿 +' + comp + '%（每级驾驶 +'
+    h += '<details class="slot-pick"><summary>岗位加成</summary><div class="dim base-station-tip">星际物流：解锁远程提取 · 瞬时补偿 +' + comp + '%（每级驾驶 +'
       + (L ? L.COMP_PER_LEVEL : 1) + '%，软顶 ' + capTxt + '%），撤员即失效。'
-      + '<br>维修整备：修船时长 ÷(1+制造Lv×0.02) · 四类油耗（战斗/死亡空间/考古/跃迁）均 −' + (save * 100).toFixed(1)
-      + '%（制造 L100 封顶 −30%）。</div>';
+      + '<br>维修整备：修船时长 ÷(1+制造Lv×0.02) · 跃迁油耗 −' + (save * 100).toFixed(1)
+      + '%（制造 L100 封顶 −30%）。</div></details>';
     return h + '</div>';
   }
 
@@ -2566,14 +2701,14 @@
     if (!worker) {
       const key = isTrain ? habitatSkill : fixedSkill;
       const cands = (st.members || [])
-        .filter(mm => !mm.destroyed && !mm.assignment && mm.status !== "repairing")
+          .filter(mm => !mm.destroyed && !mm.assignment)
         .map(mm => ({ mm, lv: isCmd ? Engine.State.Traits.combatKeys.reduce((n,k)=>n+S.skillLvOf(st,mm,k),0)/6 : key ? lvOf(mm, key) : 0 }))
         .sort((x, y) => y.lv - x.lv);
       // 候选按钮写明「对应技能 Lv.x + 专精星」，与天体派遣下拉、已驻舱标签同一口径。
       h += cands.length
-        ? '<div class="base-station-pick">' + cands.map(c =>
+        ? '<details class="slot-pick"><summary>安排驻舱</summary><div class="base-station-pick">' + cands.map(c =>
             '<button class="base-station-mem" data-act="station:put:' + slot.id + ':' + c.mm.id + '">'
-            + esc(c.mm.name) + (isCmd ? '<small>指挥值 '+c.lv.toFixed(1)+' · '+esc([...(c.mm.profile?.main||[]),c.mm.profile?.diplomacy].map(id=>Engine.State.Traits.defs[id]).filter(d=>d && ["command","diplomacy"].includes(d.group)).map(d=>d.name).join("、")||"无指挥特长")+'</small>' : key ? '<small>' + (SKILL_CN[key] || key) + ' Lv.' + c.lv + passionStar(c.mm, key) + '</small>' : '') + '</button>').join('') + '</div>'
+            + esc(c.mm.name) + (isCmd ? '<small>指挥值 '+c.lv.toFixed(1)+' · '+esc([...(c.mm.profile?.main||[]),c.mm.profile?.diplomacy].map(id=>Engine.State.Traits.defs[id]).filter(d=>d && ["command","diplomacy"].includes(d.group)).map(d=>d.name).join("、")||"无指挥特长")+'</small>' : key ? '<small>' + (SKILL_CN[key] || key) + ' Lv.' + c.lv + passionStar(c.mm, key) + '</small>' : '') + '</button>').join('') + '</div></details>'
         : '<div class="dim base-station-tip">没有待命成员（都在外面干活）。</div>';
     }
     h += '</div>';
@@ -2593,24 +2728,18 @@
     const upkeep = Engine.Base.maintenance(state);
     const pwPct = pw.produced ? Math.round(pw.consumed / pw.produced * 100) : 0;
     const powerChip = '<span class="base-stage-power' + (pw.ok ? '' : ' over') + '">⚡ ' + pw.consumed + ' / ' + pw.produced + ' <b>' + pwPct + '%</b></span>';
-    let html = '<div class="base-view-head"><div><h2>舰基 · ' + esc(hull.name) + (vOther ? ' <span class="tag warn">预览 · 核心在「' + esc(activeHull.name) + '」</span>' : '') + '</h2><div class="dim">唯一舰基核心 · ' + esc(plan.name) + ' Lv.' + plan.lv + ' · ' + esc((Data.Factions.factionById(hull.factionId) || {}).name || "独立") + '</div></div>';
-    if (vOther) {
-      html += '<button class="sm ghost" data-act="baseHullView:' + esc(activeHull.id) + '">返回「' + esc(activeHull.name) + '」</button>';
-    } else if (up) {
-      html += '<button class="sm base-upgrade" data-act="upgrade">母舰核心升级 · Lv.' + (plan.lv + 1) + '</button>';
-    } else html += '<span class="tag good">已达终级</span>';
-    html += '</div>';
-    if (!vOther) html += '<div class="' + (upkeep.speed < 1 ? 'warn' : 'dim') + '">母舰维护 ' + upkeep.hourly +
-      ' 燃料/小时（核心 ' + upkeep.core + ' · 能源舱 ' + upkeep.generators + '） · ' +
-      (upkeep.speed < 1 ? '燃料耗尽，工业速度 30% · 可在制造车间生产燃料' :
-        '仅计维护可用 <span data-live="maint"></span> · 断油后工业速度 30%') + '</div>';
     const deck = Data.Ships.hullCells(hull);
-    html += baseDragHint() + baseHullSelector() + '<div class="panel hull-spec"><div class="row"><b>'+hull.tier+' · '+esc(hull.name)+'</b><span class="tag">'+(deck.length-1)+' 可用格 · 含 '+deck.filter(c=>c.special).length+' 特殊格</span>'
-      + (!state.base.ownedHullBlueprints.includes(hull.id)?'<button class="sm" data-act="hullShop:'+hull.id+'">前往势力商店</button>':'')
-      + '</div><div>'+esc(hull.tagline)+'</div><div class="row">'+[...new Set(deck.filter(c=>c.special).map(c=>c.special.id))].map(id=>{
-        const cells=deck.filter(c=>c.special?.id===id),sp=cells[0].special;
-        return '<span style="color:'+sp.color+'">✦ '+sp.name+' ×'+cells.length+' · '+sp.effect+'</span>';
-      }).join("")+'</div></div>' + baseInventoryStrip();
+    let html = '<div class="deck-heading"><h2>舰基 · ' + esc(hull.name) + ' <small>' + esc(hull.tier) + '</small></h2>'
+      + '<div><button class="sm" data-act="openShipyard">切换母舰</button>';
+    if (vOther) html += '<button class="sm" data-act="baseHullView:' + esc(activeHull.id) + '">结束预览</button>';
+    else if (up) html += '<button class="sm" data-act="upgrade">核心升级</button>';
+    else html += '<span class="tag good">核心满级</span>';
+    html += '</div></div>';
+    if (vOther) html += '<div class="warn">预览中 · 核心在「' + esc(activeHull.name) + '」</div>' + hullSpec(hull);
+    else html += '<div class="deck-summary">核心 Lv.' + plan.lv + ' · ' + (deck.length-1) + ' 格 · 维护 ' + upkeep.hourly + ' 燃料/小时'
+      + (upkeep.speed < 1 ? ' <b class="warn">断油 · 工业速度 30%</b>' : '') + '</div>' + baseInventoryStrip()
+      + '<div class="deck-toolbar"><b>舱段布局</b><button class="sm" data-act="editDeck">' + (editingDeck ? '完成编辑' : '编辑布局') + '</button></div>'
+      + (editingDeck ? baseDragHint() : '');
 
     const slots = vOther ? Data.Ships.baseHullSlots(vh) : Engine.Base.stateSlots(state);
     const coreSlot = slots.find(s => s.core);
@@ -2620,7 +2749,7 @@
       return industryTypes.includes(type) ? [{type,...Engine.Production.unitStats(state,type,e.slotId)}] : [];
     });
     const sumUnits = (items,key) => items.reduce((n,x)=>n+x[key],0);
-    html += '<div class="base-layout-panel"><div class="base-stage hull-' + esc(hull.shape) + (vOther ? ' preview' : ' has-stock') + '" style="--hull-accent:' + esc(hull.accent) + '"><div class="base-blueprint-title"><b>SHIPYARD / DECK PLAN</b><span>' + esc(hull.name) + '</span></div><div class="base-blueprint-meta"><b>TOP VIEW</b><span>GRID 07 × 07</span><span>FRAME 00—48</span></div><div class="base-hull hull-' + esc(hull.shape) + '"><img class="base-blueprint-art" src="assets/base-hull-blueprint.svg?v=2" alt="" aria-hidden="true"></div><div class="base-layout">' + baseConnectionsSvg(vOther ? vh : null, vOther);
+    html += '<div class="base-layout-panel' + (editingDeck && !vOther ? ' editing' : '') + '"><div class="base-stage hull-' + esc(hull.shape) + (vOther ? ' preview' : ' has-stock') + '" style="--hull-accent:' + esc(hull.accent) + '"><div class="base-blueprint-title"><b>SHIPYARD / DECK PLAN</b><span>' + esc(hull.name) + '</span></div><div class="base-blueprint-meta"><b>TOP VIEW</b><span>GRID 07 × 07</span><span>FRAME 00—48</span></div><div class="base-hull hull-' + esc(hull.shape) + '"><img class="base-blueprint-art" src="assets/base-hull-blueprint.svg?v=2" alt="" aria-hidden="true"></div><div class="base-layout">' + baseConnectionsSvg(vOther ? vh : null, vOther);
     if (vOther) {
       // 预览船体：核心还在另一条船上 → 核心舱位（固定位置）显示为「转移核心至此」入口。
       html += '<button class="base-module base-core transfer' + (baseFocus === "core" ? " selected" : "") + '" style="grid-column:' + (coreSlot.x+1) + ';grid-row:' + (coreSlot.y+1) + '" data-act="baseHullPick:' + esc(vh.id) + '"><span class="base-module-icon">✦</span><b>转移核心</b><small>' + esc(hull.name) + '</small><span class="base-module-status">点此装载核心</span></button>';
@@ -2953,11 +3082,11 @@
   function fleetDutyOf(m) {
     if (!m) return "—";
     if (m.destroyed) return "阵亡";
-    if (m.status === "repairing") return "维修中";
     if (m.assignment) {
       const nd = Data.StarMap.nodeById(state.starMap, m.assignment.nodeId);
       return jobName(m.assignment.type, m.assignment) + (nd ? " · " + nd.name : "");
     }
+    if (m.status === "repairing" || m.shipRepairing) return "舰船维修中";
     return "舰基待命";
   }
 
@@ -3011,7 +3140,7 @@
       const tierCn = (Data.Ships.SHIP_CLASS_CN && Data.Ships.SHIP_CLASS_CN[r.tier]) || "舰船";
       let tag = lost ? '<span class="tag bad">已损失</span>'
         : r.owner ? '<span class="tag good">在役</span>' : '<span class="tag">库存</span>';
-      if (!lost && r.owner && r.owner.status === "repairing") tag += '<span class="tag warn">维修中</span>';
+      if (!lost && r.owner && (r.owner.status === "repairing" || r.owner.shipRepairing)) tag += '<span class="tag warn">舰船维修中</span>';
       if (!lost && dmg) tag += '<span class="tag warn">受损</span>';
 
       html += '<article class="fleet-card t' + r.tier + (lost ? " lost" : "") + (dmg && !lost ? " dmg" : "") + '">'
@@ -3047,7 +3176,7 @@
       if (lost) html += '<span class="fc-note">残骸已登记，不可再配属</span>';
       else if (r.owner) {
         html += '<button class="sm ghost" data-act="fleetPick:' + r.id + '">更换驾驶者</button>';
-        // 装配入口（2026-11-01 从成员档案迁入）：装备由驾驶者带上舰，所以只有在役舰可装配。
+        // 库存舰保留装配，配属驾驶员后可编辑。
         html += '<button class="sm fit' + (r.fittedCount < r.slotTotal ? " warn" : "") + '" data-act="fleetFit:' + r.id + '">'
           + '装配 ' + r.fittedCount + "/" + r.slotTotal + '</button>';
         html += '<button class="sm ghost" data-act="fleetRename:' + r.id + '" title="给这艘船改名">改名</button>';
@@ -3109,7 +3238,7 @@
       + '<p>选择接收这艘舰船的成员。若对方已在驾驶另一艘舰，两舰将对调，对方的旧舰回库存。</p></div>'
       + '<div class="fp-list">' + rows + "</div>"
       + '<div class="fp-foot">换乘后三防按<b>当前损伤比例</b>迁移到新舰上限（不会自动修满）；'
-      + "新舰槽位不足时，多余装备自动退回仓库。</div>"
+      + "装备保留在原舰上，换驾驶员或入库均不转移。</div>"
       + "</div>";
     el.addEventListener("click", function (ev) {
       if (ev.target.closest(".wh-detail") && !ev.target.closest("[data-whclose]")) return;
@@ -3186,7 +3315,7 @@
   // 面板本体已迁移为 1 代环带界面，实现在 js/ui/fit-orbit.js（NSK.UI.FitOrbit）。
   // 本处只负责「哪艘船 → 谁在开 → 交给环带面板」，不参与渲染。
   // 数据层不变：仍写驾驶者的 m.fitted（combat / archaeology / repair / equipment
-  // 四条链路直读它）；库存舰没有驾驶者 = 没人把装备带上来 → 先配属成员再装配。
+  // 四条链路直读它）；库存舰由船实例保管装配。
   function fleetFitRow(shipUid) {
     if (!shipUid || !Engine.Fleet) return null;
     return Engine.Fleet.rows(state).find(r => r.id === shipUid) || null;
@@ -3205,7 +3334,7 @@
     if (!row.owner) { toast("该舰还没有驾驶者，先配属成员再装配"); return; }
     const FO = NSK.UI && NSK.UI.FitOrbit;
     if (!FO) { toast("装配界面未加载（js/ui/fit-orbit.js 缺失）"); return; }
-    FO.open(row.owner.id);
+    FO.open(row.owner.id, shipUid);
   }
 
   // ---- 舰船漂浮动效弹窗（2026-12-17 方案 B）----
@@ -3272,7 +3401,7 @@
     if(!p) return "";
     const idx=state.members.indexOf(m);
     const free=Engine.Wage?.isFreeAt(idx<0?state.members.length:idx, state);
-    const pay=free?"免薪":"日薪 "+fmt(Engine.Wage.salary(m, state));
+    const pay=m.rented?"借用免薪":free?"免薪":"日薪 "+fmt(Engine.Wage.salary(m, state));
     const names=[...p.main,...p.nature,p.diplomacy].filter(id=>T.defs[id]).map(id=>
       '<button type="button" class="trait-name" data-trait="'+esc(id)+'" data-member-index="'+(candidate?-1:idx)+'" aria-haspopup="dialog">'+esc(T.defs[id].name)+'</button>');
     return '<section class="trait-panel rank-'+p.rank+'"><header><b>'+T.quality[p.rank]+'</b><span>'+T.careers[p.role][0]+'</span><small>'+pay+'</small></header>'+
@@ -3289,11 +3418,16 @@
       pop.setAttribute("role","dialog");
       pop.setAttribute("aria-labelledby","trait-title");
       document.body.appendChild(pop);
-      const dismiss=()=>{if(pop.matches(":popover-open"))pop.hidePopover();};
+      const dismiss=()=>hideCompatPopover(pop);
+      pop.addEventListener("click",function(e){if(e.target.closest('[aria-label="关闭词条详情"]'))dismiss();});
+      document.addEventListener("click",function(e){
+        if(!isCompatPopoverOpen(pop)||pop.contains(e.target)||(e.target.closest&&e.target.closest(".trait-name")))return;
+        dismiss();
+      },true);
       window.addEventListener("resize",dismiss);
       document.addEventListener("scroll",e=>{if(!pop.contains(e.target))dismiss();},true);
       document.addEventListener("keydown",e=>{
-        if(e.key==="Escape"&&pop.matches(":popover-open")){
+        if(e.key==="Escape"&&isCompatPopoverOpen(pop)){
           e.stopPropagation(); dismiss();
         }
       },true);
@@ -3303,7 +3437,7 @@
         (status?'<small class="'+(status==="已生效"?"trait-on":"")+'">'+status+'</small>':'')+
         '</div><div>'+esc(text)+'</div>').join("");
     const r=btn.getBoundingClientRect();
-    pop.showPopover();
+    showCompatPopover(pop);
     const h=pop.offsetHeight,top=r.bottom+6+h<=innerHeight-8?r.bottom+6:r.top-h-6;
     pop.style.left=Math.max(8,Math.min(innerWidth-pop.offsetWidth-8,r.left))+"px";
     pop.style.top=Math.max(8,Math.min(innerHeight-h-8,top))+"px";
@@ -3420,11 +3554,12 @@
   function rentalPanelHtml() {
     const R = Engine.Rental; R.ensure(state); R.expire(state, Date.now()); const r = state.rental;
     const rented = state.rentedNpc && state.rentedNpc.expiresAt > Date.now() ? state.rentedNpc : null;
-    let h = '<section class="panel" style="padding:16px"><h3>出租与借用</h3><p class="dim">角色码有效 1 小时。每日前 3 次回执奖励 0.5 精通点，之后返还 10,000 星币。</p>';
+    let h = '<section class="panel" style="padding:16px"><h3>出租与借用</h3><p class="dim">角色码有效 24 小时，每个存档限用一次。支付 10,000 星币，从兑换起借用 1 小时。每天限借同一团员一次，北京时间零点重置。借入期间免薪，不占免薪名额。不可自借或转租。</p>'
+      + '<p class="dim">每个角色码只能领取一次回执奖励，请在角色码到期后 24 小时内领完。每日前 3 次各得 0.5 精通点，之后每次得 10,000 星币。</p>';
     h += '<div class="row" style="gap:8px;flex-wrap:wrap"><b>今日回执 ' + r.claims + ' / 3</b><button class="sm" data-act="rental:borrow">输入角色码借用</button><button class="sm" data-act="rental:redeem">输入回执码领奖</button></div>';
-    if (rented) h += '<div class="notice" style="margin-top:12px">当前借用：' + esc(rented.name) + ' · 剩余约 ' + Math.ceil((rented.expiresAt-Date.now())/60000) + ' 分钟</div>';
+    if (rented) h += '<div class="notice" style="margin-top:12px">当前借用：' + esc(state.members.find(m=>m.id===rented.id)?.name || rented.name || "借入团员") + ' · 剩余约 ' + Math.ceil((rented.expiresAt-Date.now())/60000) + ' 分钟</div>';
     h += '<hr><h4>我的角色码</h4><div class="member-grid">';
-    for (const m of (state.members || [])) if (!m.destroyed) h += '<div class="row" style="justify-content:space-between;border-bottom:1px solid var(--line,#334);padding:8px 0"><span>' + esc(m.name) + ' · ' + esc((m.profile&&m.profile.role)||"成员") + '</span><button class="sm ghost" data-act="rental:issue:' + esc(m.id) + '">生成角色码</button></div>';
+    for (const m of (state.members || [])) if (!m.destroyed && !m.rented) h += '<div class="row" style="justify-content:space-between;border-bottom:1px solid var(--line,#334);padding:8px 0"><span>' + esc(m.name) + ' · ' + esc((m.profile&&m.profile.role)||"成员") + '</span><button class="sm ghost" data-act="rental:issue:' + esc(m.id) + '">生成角色码</button></div>';
     return h + '</div></section>';
   }
 
@@ -5203,11 +5338,28 @@
   // ============================================================
 
   let lastManualSaveAt = 0;
+  const DISPLAY_SCALE_KEY = "nsk_display_scale_v1";
+  const DISPLAY_SCALE_OPTIONS = [80, 90, 100, 110, 120];
+
+  function currentDisplayScale() {
+    const S = Core && Core.Storage;
+    let value = 100;
+    try { value = Number(S && S.getItem ? S.getItem(DISPLAY_SCALE_KEY) : 100); } catch (_) {}
+    return DISPLAY_SCALE_OPTIONS.includes(value) ? value : 100;
+  }
+  function applyDisplayScale(value) {
+    const scale = DISPLAY_SCALE_OPTIONS.includes(Number(value)) ? Number(value) : 100;
+    if (document.documentElement) document.documentElement.style.zoom = String(scale / 100);
+    return scale;
+  }
 
   function settingsSummary() {
     const S = (typeof window !== "undefined" && window.NSK.Core) ? window.NSK.Core.Storage : null;
     const Audio = (typeof window !== "undefined" && window.NSK.Core) ? window.NSK.Core.Audio : null;
+    const AdFree = Engine.AdFree;
+    const adFreeOn = !!(AdFree && AdFree.isActive(state, Persistence && Persistence.deviceId));
     const audio = Audio && Audio.getSettings ? Audio.getSettings() : { bgmEnabled: true, bgmVolume: 60, sfxEnabled: true, sfxVolume: 55 };
+    const displayScale = currentDisplayScale();
     const st = S ? S.status() : { backend: "localStorage", label: "浏览器 localStorage", lastError: null };
     const storeKey = (Core && Core.SAVE_KEY) || "nsk_save_v7";
     let bytes = 0;
@@ -5224,6 +5376,16 @@
       + '<div class="nsk-audio-line"><div><strong>战斗音效</strong><button class="sm ghost nsk-audio-toggle" data-audio-toggle="sfx">' + (audio.sfxEnabled ? "已开启 · 点击关闭" : "已关闭 · 点击开启") + '</button></div>'
       + '<label><span class="sr-only">战斗音效音量</span><input type="range" min="0" max="100" step="1" value="' + audio.sfxVolume + '" data-audio-volume="sfx" aria-label="战斗音效音量"><output data-audio-value="sfx">' + audio.sfxVolume + '%</output></label></div>'
       + '<div class="dim">浏览器会在首次操作后开始播放；按键有轻提示音，战斗音效随开火、命中和击毁触发。</div></div>';
+
+    // —— 桌面显示比例 ——
+    html += '<div class="panel nsk-display-panel"><div class="row"><b>显示</b><span class="tag">桌面适配</span></div>'
+      + '<label class="nsk-display-line" for="nsk-display-scale"><span><strong>界面比例</strong><small>调整游戏内容在当前窗口中的大小</small></span>'
+      + '<select id="nsk-display-scale" class="nsk-display-select" aria-label="界面比例">'
+      + DISPLAY_SCALE_OPTIONS.map(function (scale) {
+        return '<option value="' + scale + '"' + (displayScale === scale ? ' selected' : '') + '>'
+          + (scale === 100 ? '标准 · 100%' : scale + '%') + '</option>';
+      }).join("")
+      + '</select></label><div class="dim">缩小可在窗口内看到更多内容，放大便于阅读；不会更改系统显示器分辨率。</div></div>';
 
     // —— 存储后端 ——
     html += '<div class="panel"><div class="row"><b>存储</b>'
@@ -5246,6 +5408,16 @@
       })()
       + "</div>";
 
+    // —— 免广授权兑换 ——
+    html += '<div class="panel nsk-adfree-panel"><div class="row"><b>礼包码</b>'
+      + (adFreeOn ? '<span class="tag good">免广已启用</span>' : '') + '</div>'
+      + '<div class="dim">每份礼包限当前存档领取一次。此处也可兑换本机免广授权。</div>'
+      + '<form id="nsk-adfree-form" class="nsk-adfree-form">'
+      + '<label class="sr-only" for="nsk-adfree-code">礼包码或免广兑换码</label>'
+      + '<input id="nsk-adfree-code" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="输入礼包码或免广兑换码">'
+      + '<button id="nsk-adfree-redeem" class="sm primary" type="submit">兑换</button>'
+      + '</form></div>';
+
     // —— 手动存档 ——
     html += '<div class="panel"><div class="row"><b>手动存档</b>'
       + (lastManualSaveAt
@@ -5253,11 +5425,12 @@
         : '<span class="tag">本次会话未手动保存</span>')
       + "</div>"
       + '<div class="dim">游戏每 5 秒自动保存；切设备、关页面前建议点一次立即保存。</div>'
-      + '<button class="sm" id="nsk-save-now">立即保存</button></div>';
+      + '<button class="sm" id="nsk-save-now">立即保存</button><button class="sm" id="nsk-save-scan">存档诊断</button></div>';
     return html;
   }
 
   let achGroup = 0, achStatus = 0;
+  let bronzeSecretTapCount = 0, bronzeSecretTapStartedAt = 0, bronzeSecretTapLastAt = 0;
   // 排行（2026-12-22，参考 1 代标准服技能排行榜）：页面/交互在 js/ui/leaderboard.js
   function viewLeaderboard() {
     const LBv = window.NSK && NSK.UI && NSK.UI.Leaderboard;
@@ -5312,6 +5485,43 @@
       }).join("") || '<div class="panel dim">当前筛选下没有成就。</div>'}</div>`;
   }
 
+  function showAdFreeRequestCode() {
+    const AdFree = Engine.AdFree;
+    const installId = Persistence && Persistence.deviceId;
+    if (AdFree && AdFree.isSupported && !AdFree.isSupported()) {
+      toast("当前运行环境暂不支持离线授权码验证"); return;
+    }
+    const request = AdFree && AdFree.requestCode ? AdFree.requestCode(installId) : "";
+    if (!request) { toast("当前设备申请码暂不可用，请稍后重试"); return; }
+    const d = document.createElement("dialog");
+    d.className = "save-picker";
+    d.setAttribute("aria-labelledby", "adfree-request-title");
+    d.innerHTML = '<header><h2 id="adfree-request-title">免广授权申请码</h2></header>'
+      + '<section><p>把这串申请码发给开发者，收到对应兑换码后，在设置的「礼包码」中输入。</p>'
+      + '<textarea id="adfree-request-code" readonly spellcheck="false" aria-label="免广授权申请码"></textarea>'
+      + '<div class="save-status" id="adfree-request-status" role="status" aria-live="polite"></div>'
+      + '<div class="save-menu"><button class="sm primary" id="adfree-request-copy" type="button">复制申请码</button>'
+      + '<button class="sm" id="adfree-request-close" type="button">关闭</button></div></section>';
+    document.body.appendChild(d);
+    d.querySelector("#adfree-request-code").value = request;
+    d.onclose = () => d.remove();
+    d.querySelector("#adfree-request-close").onclick = () => { d.close?.(); d.remove(); };
+    d.querySelector("#adfree-request-copy").onclick = async function () {
+      const field = d.querySelector("#adfree-request-code");
+      const status = d.querySelector("#adfree-request-status");
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(request);
+          status.textContent = "申请码已复制";
+          return;
+        }
+      } catch (_) { /* TapTap / file 环境可能禁用剪贴板，下面提供手动复制 */ }
+      field.focus(); field.select();
+      status.textContent = "已选中申请码，请复制后发送给开发者";
+    };
+    if (d.showModal) d.showModal(); else d.setAttribute("open", "");
+  }
+
   // 任务页签（2026-12-08）：二级切换「新手引导 / 剧情回放」。
   // 新手引导、拓荒许可、剧情回放并列；三页共用任务档案入口。
   // ============================================================
@@ -5327,8 +5537,7 @@
     const guideDot = (Tm && Tm.hasBadge(state)) ? '<i class="tab-dot"></i>' : "";
     const permitDot = ((Pv && Pv.friendly && !Pv.unlocked)
       || (Dv && Dv.lowsecOpen && Dv.rep >= Dv.target && !Dv.unlocked)) ? '<i class="tab-dot"></i>' : "";
-    let h = '<div class="row" style="align-items:center;gap:10px;margin-bottom:8px"><h2 style="margin:0">任务</h2>'
-      + '<span class="dim">拓殖培训、航路许可与剧情档案。</span></div>';
+    let h = '<h2 style="margin:0 0 8px">任务</h2>';
     h += '<div class="seg-tabs" role="tablist" aria-label="任务页二级切换">'
       + '<button class="sm' + (questSub === "guide" ? "" : " ghost") + '" data-act="questSub:guide">新手引导' + guideDot + '</button>'
       + '<button class="sm' + (questSub === "permit" ? "" : " ghost") + '" data-act="questSub:permit">拓荒许可' + permitDot + '</button>'
@@ -5893,6 +6102,11 @@
     }
     html += "</div>";
 
+    if (lootCount > 0) {
+      html += '<div class="wh-loot-shortcut"><span>📦 仓库中有 <b>' + lootCount + '</b> 件货柜具名战利品，位于「交易品」分类。</span>'
+        + '<button class="sm primary" data-act="wh:trade">查看并回收 ›</button></div>';
+    }
+
     // 分段标签（带各类条目数）
     const catCount = function (id) {
       if (id === "all") return totalKinds + eqTotal + lootCount;
@@ -5950,7 +6164,7 @@
           continue;
         }
         shown++;
-        html += '<div class="wh-sec" data-cat="trade"><span class="nm">交易品</span>'
+        html += '<div class="wh-sec" data-cat="trade"><span class="nm">具名战利品与考古文物</span>'
           + '<span class="cnt">' + tradeQuote.pieces + ' 件在库</span><span class="ln"></span></div>';
         html += '<div class="trade-toolbar">'
           + '<button class="sm primary" data-act="tradeRecycleAll"' + (tradeQuote.stacks ? '' : ' disabled') + '>♻ 一键回收全部（' + tradeQuote.stacks + ' 件）</button>'
@@ -5960,15 +6174,16 @@
         if (visArt.length || lootCount) {
           html += '<div class="wh-grid">';
           for (const e of visArt) html += whCardHtml(e, "trade");
+          if (lootCount) html += '<div class="wh-subhd" style="grid-column:1/-1"><span>货柜具名战利品</span><i>' + lootCount + ' 件 · 单件显示回收价值</i></div>';
           for (const it of lootItems) {
             const isLp = it.kind === "lp";
             const val = Math.max(0, Number(it.value) || 0);
-            const rate = isLp ? ("折算 " + fmt(val) + " 🎖/件")
-              : ("回收 " + fmt(Math.round(val / ((Cg && Cg.ISK_TO_CREDITS) || 46))) + " ⛁/件");
+            const rate = isLp ? ("单件折算 " + fmt(val) + " 功勋")
+              : ("单件面值 " + fmt(val) + " ISK · 回收 " + fmt(Math.round(val / ((Cg && Cg.ISK_TO_CREDITS) || 46))) + " 星币");
             html += '<div class="wh-item" data-cat="trade">'
               + '<div class="wh-top"><span class="wh-ic">' + (isLp ? "🎖" : "💰") + "</span>"
               + '<span class="wh-nm">' + esc(it.name || (isLp ? "功勋战利品" : "星币战利品")) + "</span></div>"
-              + '<div class="wh-q">×1 <small>' + rate + "</small></div></div>";
+              + '<div class="wh-q">持有 ×1 <small>' + rate + "</small></div></div>";
           }
           html += "</div>";
         } else if (warehouseFilter === "trade") {
@@ -6848,7 +7063,7 @@
   let goalPopRef = null, goalPopAnchor = null, goalPopPosRaf = 0;
   function hideGoalDetail() {
     const pop = document.getElementById("goal-detail");
-    if (pop && pop.matches(":popover-open")) pop.hidePopover();
+    hideCompatPopover(pop);
   }
   function positionGoalPop(pop, anchor) {
     pop.style.left = "8px";
@@ -6876,7 +7091,7 @@
     goalPopPosRaf = raf(function () {
       goalPopPosRaf = 0;
       const p = document.getElementById("goal-detail");
-      if (p && p.matches(":popover-open")) positionGoalPop(p, goalPopAnchor);
+      if (isCompatPopoverOpen(p)) positionGoalPop(p, goalPopAnchor);
     });
   }
   function showGoalDetail(ref, anchor) {
@@ -6903,30 +7118,30 @@
       });
       // Esc 先关内层，不连带关闭外层档案 / 招募弹层
       document.addEventListener("keydown", function (ev) {
-        if (ev.key === "Escape" && pop.matches(":popover-open")) {
+        if (ev.key === "Escape" && isCompatPopoverOpen(pop)) {
           ev.preventDefault(); ev.stopPropagation(); hideGoalDetail();
         }
       }, true);
       // 点外部：只关内层并吞掉这次点击，不连带关闭外层弹层或丢列表滚动位置
       document.addEventListener("click", function (ev) {
-        if (!pop.matches(":popover-open")) return;
+        if (!isCompatPopoverOpen(pop)) return;
         if (pop.contains(ev.target)) return;
         if (ev.target && ev.target.closest && ev.target.closest(".goal-toggle")) return;
         ev.preventDefault(); ev.stopPropagation();
         hideGoalDetail();
       }, true);
-      window.addEventListener("resize", function () { if (pop.matches(":popover-open")) scheduleGoalPopPosition(); }, { passive: true });
+      window.addEventListener("resize", function () { if (isCompatPopoverOpen(pop)) scheduleGoalPopPosition(); }, { passive: true });
       if (window.visualViewport && window.visualViewport.addEventListener) {
-        window.visualViewport.addEventListener("resize", function () { if (pop.matches(":popover-open")) scheduleGoalPopPosition(); }, { passive: true });
+        window.visualViewport.addEventListener("resize", function () { if (isCompatPopoverOpen(pop)) scheduleGoalPopPosition(); }, { passive: true });
       }
       document.addEventListener("scroll", function (ev) {
-        if (!pop.matches(":popover-open")) return;
+        if (!isCompatPopoverOpen(pop)) return;
         if (ev.target && ev.target.nodeType && pop.contains(ev.target)) return;
         scheduleGoalPopPosition();               // scroll 不再关闭浮窗（仅重定位），避免手机误关
       }, true);
     }
     pop.innerHTML = goalPopHtml(got.m, got.candidate);
-    if (!pop.matches(":popover-open")) pop.showPopover();
+    if (!isCompatPopoverOpen(pop)) showCompatPopover(pop);
     positionGoalPop(pop, anchor || goalPopAnchor);
   }
   function goalArchiveInner(m) {
@@ -7082,7 +7297,7 @@
     const R = Engine.Repair;
     if (!R) return "";
     if (m.destroyed) return '<div class="npc-repair bad">阵亡 · 不可修复</div>';
-    if (m.status === "repairing") return '<div class="npc-repair warn">修复中 · 预计 ' + fmtDur(R.repairETA(m, state)) + ' 回满</div>';
+    if (R.isRepairing(m)) return '<div class="npc-repair warn">舰船维修中 · 预计 ' + fmtDur(R.repairETA(m, state)) + ' 回满</div>';
     if (R.needsRepair(m, state)) {
       const info = R.repairInfo(state);
       const me = info.waiting.find(w => w.id === m.id);
@@ -7162,7 +7377,7 @@
     const WageE = Engine.Wage;
     const isFreeSlot = !!(WageE && WageE.isFreeAt && WageE.isFreeAt(state.members.indexOf(m), state));
     const wageCls = isFreeSlot ? "wage-free" : (WageE && WageE.isOverdue(m) ? "wage-overdue" : "wage-paid");
-    const wageText = isFreeSlot ? "免薪 · 军团前 3 名" : (WageE && WageE.isOverdue(m) ? "欠薪 · 产出减半" : "已付薪");
+    const wageText = m.rented ? "借用免薪 · 不占名额" : isFreeSlot ? "免薪 · 军团前 " + WageE.freeSlotsOf(state) + " 名" : (WageE && WageE.isOverdue(m) ? "欠薪 · 产出减半" : "已付薪");
     const memberCode = String(m.id || "UNREGISTERED").replace(/^m_/, "").toUpperCase();
     const el = document.createElement("div");
     el.className = "wh-detail-mask npc-detail-mask";
@@ -7183,7 +7398,8 @@
       + '</aside>'
       + '<section class="npc-record">'
       + '<div class="npc-record-kicker">军团成员 · 个人履历 <span>FILE NO. ' + esc(memberCode.slice(-8)) + '</span></div>'
-      + '<div class="npc-name-line"><div><h2>' + esc(m.name) + '</h2><p>' + esc(bs.childhood ? bs.childhood.title : "身份来源未登记") + ' <span>/</span> ' + esc(shipName) + '</p></div><span class="npc-status ' + statusClass + '">' + esc(statusLabel) + '</span></div>'
+      + '<div class="npc-name-line"><div><div class="npc-name-view"><h2>' + esc(m.name) + '</h2><button class="sm ghost npc-rename" type="button">改名</button></div><p>' + esc(bs.childhood ? bs.childhood.title : "身份来源未登记") + ' <span>/</span> ' + esc(shipName) + '</p></div><span class="npc-status ' + statusClass + '">' + esc(statusLabel) + '</span></div>'
+      + '<form class="npc-rename-form" hidden><label>团员新名字<input autocomplete="off" placeholder="输入 1–16 个字符"></label><div class="dim" role="status"></div><div><button type="button" class="sm ghost">取消</button><button type="submit" class="sm primary">确认改名</button></div></form>'
       + '<blockquote class="npc-quote">' + lineSayHtml(m) + '</blockquote>'
       + traitPanel(m)
       + '<div class="npc-facts">'
@@ -7230,7 +7446,55 @@
       if (ev.target.closest(".wh-detail") && !ev.target.closest("[data-whclose]")) return;
       closeNpcDetail();
     });
-    el.addEventListener("keydown", function (ev) { if (ev.key === "Escape") closeNpcDetail(); });
+    const rename = el.querySelector(".npc-rename"), form = el.querySelector(".npc-rename-form");
+    const input = form.querySelector("input"), hint = form.querySelector('[role="status"]');
+    function cancelRename() { form.hidden = true; rename.disabled = false; rename.focus(); }
+    rename.onclick = event => {
+      event.stopPropagation();
+      form.hidden = false;
+      rename.disabled = true;
+      input.value = m.name;
+      hint.textContent = "1–16 个字符，改名免费";
+      input.focus();
+      input.select();
+    };
+    form.addEventListener("click", event => event.stopPropagation());
+    form.querySelector('button[type="button"]').onclick = cancelRename;
+    form.onsubmit = ev => {
+      ev.preventDefault();
+      const name = input.value.trim().normalize("NFC");
+      if (name === m.name) return cancelRename();
+      if (!name || Array.from(name).length > 16) {
+        hint.textContent = "请输入 1–16 个字符"; return;
+      }
+      if (!/^[\p{L}\p{N}][\p{L}\p{N}\p{M} ·・._-]*$/u.test(name)) {
+        hint.textContent = "请以文字或数字开头，可用空格、间隔号、点、横线和下划线"; return;
+      }
+      if (!state.members.includes(m)) { closeNpcDetail(); return; }
+      if (state.members.some(other => other !== m && other.name === name)) {
+        hint.textContent = "军团中已有同名团员，请换个名字"; return;
+      }
+      const old = m.name;
+      m.name = name;
+      if (!(Persistence ? Persistence.save(state) : Core.save(state))) {
+        m.name = old;
+        hint.textContent = "当前无法保存，已保留原名"; return;
+      }
+      el.querySelector(".npc-name-view h2").textContent = name;
+      el.querySelector(".npc-portrait img").alt = name + " 的登记影像";
+      el.setAttribute("aria-label", "成员档案：" + name);
+      cancelRename();
+      renderView();
+      if ($actDrawer.classList.contains("show")) renderActivityDrawer();
+      Promise.resolve(Core.Storage?.flush(Core.SAVE_KEY) ?? true).then(ok => {
+        if (m.name === name) toast(ok ? "已改名为「" + name + "」" : "名字已更改，但本机保存失败，请重试保存");
+      });
+    };
+    el.addEventListener("keydown", function (ev) {
+      if (ev.key !== "Escape" || ev.isComposing) return;
+      if (!form.hidden) { ev.stopPropagation(); cancelRename(); }
+      else closeNpcDetail();
+    });
     document.body.appendChild(el);
     npcDetailEl = el;
     el.focus();
@@ -7327,6 +7591,7 @@
 
   function recruitHubInner() {
     if (!Engine.Recruit) return "";
+    const adFree = !!(Engine.AdFree && Engine.AdFree.isActive(state, Persistence && Persistence.deviceId));
     const rs = Engine.Recruit.getState(state);
     const cards = rs.candidates.length
       ? rs.candidates.map((m, i) => recruitCardHtml(m, i)).join("")
@@ -7352,7 +7617,7 @@
       + '<button class="sm" data-act="recruit_reroll_lp" ' + (rs.canAffordLp ? '' : 'disabled') + '>'
       + '换一批 · ' + fmt(rs.costLp) + ' 功勋 <span class="recruit-mult">×' + rs.multLp + '</span></button>'
       + '<button type="button" class="recruit-ad" data-act="recruit_ad"' + (recruitAdBusy ? ' disabled' : '') + '>'
-      + '<span class="ad-tag">广告位 · AD</span><span class="ad-body">' + (recruitAdBusy ? '广告加载中…' : '▶ 观看广告 · 免费换一批') + '</span></button>'
+      + '<span class="ad-tag">' + (adFree ? '免广授权' : '广告位 · AD') + '</span><span class="ad-body">' + (recruitAdBusy ? '广告加载中…' : adFree ? '◆ 免广领取 · 免费换一批' : '▶ 观看广告 · 免费换一批') + '</span></button>'
       + '<div class="recruit-countdown">免费刷新倒计时 <span id="recruit_cd">' + fmtCountdown(remainMs) + '</span></div>'
       + '</div>';
   }
@@ -7360,6 +7625,14 @@
   let recruitAdBusy = false;
   async function watchRecruitAd() {
     if (recruitAdBusy || !Engine.Recruit) return;
+    if (Engine.AdFree && Engine.AdFree.isActive(state, Persistence && Persistence.deviceId)) {
+      const r = Engine.Recruit.reroll(state, Data, Date.now(), { free: true });
+      if (!r.ok) return toast("候选人刷新失败");
+      toast("免广领取成功：已免费更换一批候选人");
+      if (Persistence) Persistence.save(state); else Core.save(state);
+      refreshRecruitHubBody();
+      return;
+    }
     const owner = state;
     recruitAdBusy = true;
     try {
@@ -7532,12 +7805,6 @@
       const k = resNodes[i].getAttribute("data-live").slice(4);
       resNodes[i].textContent = fmt(k === "fuel" ? fuelOf(state) : (state.res[k] || 0));
     }
-    // 2) 母舰维护倒计时
-    const maint = $view.querySelector('[data-live="maint"]');
-    if (maint) {
-      const m = Engine.Base.maintenance(state);
-      maint.textContent = m.speed < 1 ? "燃料耗尽" : fmtSpan(Math.ceil(m.hours * 3600));
-    }
     // 3) 舱段队列百分比与进度条宽度（按 slot 定位，复用 baseModuleLiveOf）
     const slots = Engine.Base.stateSlots(state);
     for (let i = 0; i < slots.length; i++) {
@@ -7638,6 +7905,7 @@
     const mvDetail = tab === "achievements" ? (function () { const d = $view.querySelector(".mv-detail"); return d ? { top: d.scrollTop, left: d.scrollLeft } : null; })() : null;
     const innerScroll = captureInnerScroll();
     $view.innerHTML = html;
+    attachPageHelp(tab);
     const FSVr = window.NSK && NSK.UI && NSK.UI.FactionShopView;
     if (FSVr && FSVr.afterRender) FSVr.afterRender();
     const LBVr = window.NSK && NSK.UI && NSK.UI.Leaderboard;
@@ -7786,6 +8054,9 @@
     }
     // ---- 势力商店（2026-11-28）：切换势力页 / 购买蓝图 ----
     if (cmd === "shopFaction") { shopFaction = a || "federation"; const FSVf = window.NSK && NSK.UI && NSK.UI.FactionShopView; if (FSVf && FSVf.selectStore) FSVf.selectStore(shopFaction); renderView(); return; }
+    if (cmd === "openShipyard") return openShipyard();
+    if (cmd === "editDeck") { editingDeck = !editingDeck; baseStockPick = null; renderView(); return; }
+    if (cmd === "baseHullView" || cmd === "hullPreview") editingDeck = false;
     if (cmd === "hullPreview" || cmd === "hullShop") {
       const h=Data.Ships.baseHullById(a); if(!h) return;
       pendingHullId=null; baseStockPick=null; baseFocus="core";
@@ -7822,17 +8093,23 @@
         const out = R.issue(state, b, Date.now());
         if (!out.ok) { toast(out.err); return; }
         try { navigator.clipboard && navigator.clipboard.writeText(out.code); } catch (_) {}
+        if (Persistence) Persistence.save(state);
         window.prompt("角色码已生成，可复制给其他玩家", out.code);
       } else if (a === "borrow") {
         const code = window.prompt("请输入角色码"); if (!code) return;
         const out = R.borrow(state, code, Date.now()); toast(out.ok ? "借用成功，回执码已生成" : out.err);
-        if (out.ok) { try { navigator.clipboard && navigator.clipboard.writeText(out.receipt); } catch (_) {} window.prompt("请把回执码发回出租方", out.receipt); if (Persistence) Persistence.save(state); renderView(); }
+        if (out.ok) {
+          if (Persistence) Persistence.save(state); else Core.save(state);
+          try { navigator.clipboard && navigator.clipboard.writeText(out.receipt); } catch (_) {}
+          window.prompt("请把回执码发回出租方", out.receipt);
+          renderView();
+        }
       } else if (a === "redeem") {
         const code = window.prompt("请输入回执码"); if (!code) return;
         const out = R.redeem(state, code, Date.now());
         if (out.ok && state.mastery && Engine.Mastery) Engine.Mastery.refresh(state);
         toast(out.ok ? (out.reward === "mastery" ? "获得 0.5 精通点" : "获得 10,000 星币") : out.err);
-        if (out.ok) { if (Persistence) Persistence.save(state); renderView(); }
+        if (out.ok) { if (Persistence) Persistence.save(state); else Core.save(state); renderView(); }
       }
       return;
     }
@@ -8094,7 +8371,35 @@
       }
       hidePop();
     }
-    if (cmd === "move") Engine.Settle.moveBase(state, a);
+    if (cmd === "gate") {
+      const dest = Data.StarMap.nodeById(state.starMap, a);
+      if (!Engine.Settle.isGate(dest)) return toast("星门不可用");
+      const region = state.starMap.regions.find(r => r.id === dest.region);
+      const origin = Data.StarMap.nodeById(state.starMap, state.base.nodeId);
+      const cost = Engine.Settle.GATE_FUEL;
+      if (!Engine.Settle.isGate(origin)) return toast("请先抵达高安星门");
+      if (state.base.fuel < cost) return toast("燃料不足");
+      return confirmBox({
+        kicker: "高安星门 / 母舰传送",
+        title: origin.name + " → " + dest.name,
+        lines: [
+          "目的地 · " + region.name + " · " + dest.name,
+          { html: '燃料消耗　<b class="warn">' + cost.toLocaleString("zh-CN") + '</b>' },
+          "预计剩余　" + Math.floor(state.base.fuel - cost).toLocaleString("zh-CN") + " 燃料"
+        ],
+        okText: "确认传送",
+        onOk() {
+          if (state.base.nodeId !== origin.id) return toast("母舰位置已变化，请重新选择星门");
+          const result = Engine.Settle.moveBase(state, a, true);
+          if (!result.ok) return toast(result.err);
+          curSystem = a;
+          mapView._key = null;
+          toast("已抵达「" + dest.name + "」 · 消耗 " + result.fuelCost + " 燃料");
+          finishAction();
+        }
+      });
+    }
+    else if (cmd === "move") Engine.Settle.moveBase(state, a);
     // —— 据点派遣（取代旧的 squad* 命令）——
     else if (cmd === "raidOpen") openRaidDispatch(a);
     else if (cmd === "raidOut") { Engine.Dispatch.recall(state, a); renderView(); }
@@ -8659,6 +8964,10 @@
       toast((r.success === false ? "失败 · " : r.success === true ? "成功 · " : "") + r.title);
     }
 
+    finishAction();
+  }
+
+  function finishAction() {
     Engine.Achievements.sync(state);
     // 立即结算一次 + 刷新，避免等待下一 tick
     activityOutput.settle(state, Date.now());
@@ -8702,6 +9011,7 @@
       baseDragState = { el: stockEl, kind: "stock", moduleId: mid, pid: e.pointerId, sx: e.clientX, sy: e.clientY, active: false };
       return;
     }
+    if (!editingDeck) return;
     const el = e.target && e.target.closest ? e.target.closest(".base-module") : null;
     if (!el || !el.closest(".base-layout")) return;
     if (el.classList.contains("base-core")) return;   // 唯一核心固定
@@ -8830,6 +9140,29 @@
       // 它不在 starmap-wrap 之内，反而会一路走到 hideNodeMenu() 把刚打开的菜单秒关。
       // 故改为「窗口内且目标不在菜单内则抑制」，菜单按钮（在 $nodePop 内）不受影响。
       if (Date.now() < suppressClickUntil && !$nodePop.contains(e.target)) return;
+      const copperBadge = e.target.closest && e.target.closest('.ach-summary .ach-grade[data-tier="铜"]');
+      if (tab === "achievements" && copperBadge) {
+        const now = Date.now();
+        if (!bronzeSecretTapCount || now - bronzeSecretTapLastAt > 1800 || now - bronzeSecretTapStartedAt > 7000) {
+          bronzeSecretTapCount = 0;
+          bronzeSecretTapStartedAt = now;
+        }
+        bronzeSecretTapCount++;
+        bronzeSecretTapLastAt = now;
+        if (bronzeSecretTapCount >= 5) {
+          bronzeSecretTapCount = 0;
+          bronzeSecretTapStartedAt = 0;
+          bronzeSecretTapLastAt = 0;
+          e.preventDefault();
+          e.stopPropagation();
+          showAdFreeRequestCode();
+          return;
+        }
+      } else {
+        bronzeSecretTapCount = 0;
+        bronzeSecretTapStartedAt = 0;
+        bronzeSecretTapLastAt = 0;
+      }
       // ⓘ（方案 C）必须先于 [data-act] 判定：蓝图卡等容器自身带 data-act，
       // 嵌在里面的 ⓘ 若走 closest("[data-act]") 会命中父卡片，误触发选卡而不是弹浮层。
       const trait=e.target.closest(".trait-name");
@@ -8840,7 +9173,7 @@
         e.preventDefault();
         const ref=goalBtn.getAttribute("data-goal-open");
         const gpop=document.getElementById("goal-detail");
-        if(gpop && gpop.matches(":popover-open") && goalPopRef===ref) hideGoalDetail();
+        if(isCompatPopoverOpen(gpop) && goalPopRef===ref) hideGoalDetail();
         else showGoalDetail(ref, goalBtn);
         return;
       }
@@ -9197,6 +9530,17 @@
       html += '<div class="np-sub"><span class="tag bad">⚔ ' + esc(node.raid.name) + "</span>" +
         '<span class="tag">赏金 ×' + node.raid.iskMult + "</span></div>";
     }
+    if (Engine.Settle.isGate(node)) {
+      const cost = Engine.Settle.GATE_FUEL;
+      const short = state.base.fuel < cost;
+      html += '<div class="np-sub"><b>高安星门 · ' + cost + ' 燃料</b>'
+        + (!isCur ? " · 母舰抵达后可用" : short ? " · 燃料不足" : "") + '</div>';
+      if (isCur) for (const dest of map.nodes.filter(Engine.Settle.isGate)) {
+        if (dest.id === cur) continue;
+        const target = map.regions.find(r => r.id === dest.region);
+        html += '<button class="sm" style="width:100%;margin-bottom:5px" data-act="gate:' + dest.id + '"' + (short ? ' disabled' : '') + '>前往 ' + esc(target.name) + ' · ' + esc(dest.name) + '</button>';
+      }
+    }
     // 天体快捷作业 + 清单（2026-12-05）：不用点进星系，直接跳对应天体详情浮窗。
     // 空间站不列（无派遣内容）；行星写种类+产物、已部署基地挂 ⌂ 标记。
     // bodies 由星图展开时的完整基线带来，与系统页同源，这里只读不补、不碰存档。
@@ -9304,6 +9648,80 @@
   }
   function hintSettings(msg) { const el = $("nsk-settings-hint"); if (el) el.textContent = msg; }
 
+  async function redeemAdFreeForm(form) {
+    const input = $("nsk-adfree-code");
+    const button = $("nsk-adfree-redeem");
+    const AdFree = Engine.AdFree;
+    const installId = Persistence && Persistence.deviceId;
+    if (!input || !button || button.disabled || !state) return;
+    const code = input.value.trim();
+    if (!code) { hintSettings("请输入礼包码或免广兑换码。"); input.focus(); return; }
+    if (code.toUpperCase() === "DSF50000") {
+      const st = state;
+      if (st.giftClaims?.galeWelcome) return hintSettings("当前存档已领取疾风级礼包。");
+      if (Persistence?.tempReadOnly || Persistence?.switching || Persistence?.deleting)
+        return hintSettings("当前无法保存，请恢复正常存档后再领取。");
+      const ship = Engine.Fleet.newShip(st, "gale", null);
+      button.disabled = true;
+      button.textContent = "领取中…";
+      st.giftClaims ||= {};
+      st.giftClaims.galeWelcome = true;
+      st.res.credits += 50000;
+      st.ships.push(ship);
+      let saved = false;
+      try { saved = Persistence ? Persistence.save(st) : Core.save(st); } catch (_) {}
+      if (!saved) {
+        st.ships.pop();
+        st.res.credits -= 50000;
+        delete st.giftClaims.galeWelcome;
+      }
+      button.disabled = false;
+      button.textContent = "兑换";
+      if (!saved) return hintSettings("存档写入失败，礼包未领取，请稍后重试。");
+      input.value = "";
+      renderHUD();
+      renderView();
+      const message = "获得 50,000 星币和疾风级驱逐舰 ×1，请到「舰队 → 库存」配属驾驶员。";
+      toast(message);
+      hintSettings(message);
+      try {
+        if (Core.Storage?.flush && !await Core.Storage.flush(Core.SAVE_KEY) && state === st)
+          hintSettings("礼包已到账，但本地保存未完成，请立即手动保存。");
+      } catch (_) { hintSettings("礼包已到账，请手动保存存档。"); }
+      return;
+    }
+    if (!AdFree) return hintSettings("礼包码无效，请检查后重试。");
+    const previous = state.adFreeLicense || "";
+    button.disabled = true;
+    button.textContent = "验证中…";
+    const result = await AdFree.redeem(state, code, installId);
+    if (!result.ok) {
+      const message = result.reason === "device" ? "这串兑换码不属于当前安装。"
+        : result.reason === "signature" ? "兑换码校验失败，请检查是否完整复制。"
+          : result.reason === "crypto-unavailable" ? "当前运行环境暂不支持授权码验证。"
+            : "兑换码格式无效，请检查后重试。";
+      $("nsk-settings-summary").innerHTML = settingsSummary();
+      hintSettings(message);
+      return;
+    }
+    let saved = false;
+    try { saved = Persistence ? Persistence.save(state) : Core.save(state); } catch (_) {}
+    if (saved && Core.Storage && Core.Storage.flush) {
+      try { saved = await Core.Storage.flush(Core.SAVE_KEY); } catch (_) { saved = false; }
+    }
+    if (!saved) {
+      state.adFreeLicense = previous;
+      await AdFree.restore(state, installId);
+      $("nsk-settings-summary").innerHTML = settingsSummary();
+      hintSettings("兑换验证成功，但本机保存失败，请检查存储空间后重试。");
+      return;
+    }
+    $("nsk-settings-summary").innerHTML = settingsSummary();
+    hintSettings("免广授权已启用：广告奖励按钮现在会直接发奖。");
+    toast("免广授权已启用");
+    refreshRecruitHubBody();
+  }
+
   function bindSettings() {
     const sc = $("nsk-settings-close"); if (sc) sc.addEventListener("click", closeSettings);
     $("nsk-code-area").addEventListener("input", function () {
@@ -9322,6 +9740,7 @@
         hintSettings("音频设置已保存。");
         return;
       }
+      if (e.target.closest("#nsk-save-scan")) return showSaveScan();
       if (!e.target.closest("#nsk-save-now")) return;
       let ok = false;
       try { ok = Persistence ? Persistence.save(state) : Core.save(state); } catch (_) {}
@@ -9329,6 +9748,12 @@
       if (ok) lastManualSaveAt = Date.now();
       this.innerHTML = settingsSummary();
       hintSettings(ok ? "已保存到本地" : "本地保存失败，请导出存档备份。");
+    });
+    $("nsk-settings-summary").addEventListener("submit", function (e) {
+      const form = e.target.closest("#nsk-adfree-form");
+      if (!form) return;
+      e.preventDefault();
+      redeemAdFreeForm(form);
     });
     $("nsk-settings-summary").addEventListener("input", function (e) {
       const input = e.target.closest("[data-audio-volume]");
@@ -9341,7 +9766,32 @@
       const output = this.querySelector('[data-audio-value="' + key + '"]');
       if (output) output.textContent = value + "%";
     });
-    $("nsk-settings-summary").addEventListener("change", function (e) {
+    $("nsk-settings-summary").addEventListener("change", async function (e) {
+      const displaySelect = e.target.closest("#nsk-display-scale");
+      if (displaySelect) {
+        const S = Core && Core.Storage;
+        const previous = currentDisplayScale();
+        const next = Number(displaySelect.value);
+        if (!S || !S.setItem || !S.setItem(DISPLAY_SCALE_KEY, String(next))) {
+          displaySelect.value = String(previous);
+          hintSettings("界面比例保存失败。");
+          return;
+        }
+        let saved = true;
+        if (S.flush) {
+          try { saved = await S.flush(DISPLAY_SCALE_KEY); } catch (_) { saved = false; }
+        }
+        if (!saved) {
+          S.setItem(DISPLAY_SCALE_KEY, String(previous));
+          if (S.flush) { try { await S.flush(DISPLAY_SCALE_KEY); } catch (_) {} }
+          displaySelect.value = String(previous);
+          hintSettings("界面比例保存失败，已恢复原设置。");
+          return;
+        }
+        applyDisplayScale(next);
+        hintSettings("界面比例已保存。");
+        return;
+      }
       if (!e.target.closest("[data-audio-volume]")) return;
       const Audio = (NSK.Core && NSK.Core.Audio) || null;
       if (Audio && Audio.saveSettings) Audio.saveSettings();
@@ -9463,6 +9913,7 @@
       try { if(!await Persistence._commitLocal(st)) throw Error("本机写入失败"); } finally { Persistence.switching=false; }
       state = st;
       lastManualSaveAt = 0;
+      if (Engine.AdFree) await Engine.AdFree.restore(state, Persistence.deviceId);
       Engine.Achievements.sync(state);
       curSystem = st.base.nodeId;
       Persistence.state=state;
@@ -9483,6 +9934,18 @@
   }
 
   // 启动存档冲突（本地 vs 云端）弹窗
+  async function showSaveScan() {
+    const d=document.createElement("dialog");
+    d.className="save-picker";
+    d.innerHTML='<header><h2>存档诊断</h2></header><section><p>只读检查，不会修改存档。请将结果截图发给开发者。</p><pre style="white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.6 monospace;user-select:text">正在检查本机文件、缓存和备份…</pre><div class="save-menu"><button type="button">关闭</button></div></section>';
+    document.body.append(d);
+    d.onclose=()=>d.remove();
+    d.querySelector("button").onclick=()=>{d.close?.();d.remove();};
+    if(d.showModal)d.showModal();else d.setAttribute("open","");
+    const out=d.querySelector("pre");
+    try { out.textContent=await Persistence.diagnose(); }
+    catch(e){out.textContent="DSF-D4 诊断服务异常，请截图反馈。";}
+  }
   function selectSave(result) {
     const conflict=result.needsChoice;
     const panel=document.createElement("dialog");
@@ -9548,6 +10011,7 @@
       const stamp=time?new Date(time).toLocaleString("zh-CN",{hour12:false}):"时间未知";
       b.innerHTML='<strong>'+esc(label)+'</strong><time>'+esc(stamp)+'</time><span>母舰核心 Lv.'+(Number(s.base.bodyLevel||0)+1)+'　团员 '+s.members.length+' 人</span><b>'+Number(s.res.credits).toLocaleString("zh-CN")+' 星币</b>';
     }
+    button(menu,"存档诊断",showSaveScan);
     if(conflict){
       add("本机存档",result.state,()=>Persistence.resolveConflict("local"),result.conflict.localSavedAt);
       add("云端存档",Persistence._pending.payload,()=>Persistence.resolveConflict("cloud"),result.conflict.cloudSavedAt);
@@ -9611,7 +10075,9 @@
     const Audio = (NSK.Core && NSK.Core.Audio) || null;
     if (!botMode && Storage && Storage.preload) {
       try { await Storage.preload("nsk_audio_prefs_v1"); } catch (_) { /* 音频偏好读取失败不影响存档启动 */ }
+      try { await Storage.preload(DISPLAY_SCALE_KEY); } catch (_) { /* 显示偏好读取失败时使用默认比例 */ }
     }
+    applyDisplayScale(botMode ? 100 : currentDisplayScale());
     if (!botMode && Audio && Audio.init) Audio.init();
     const portraits = NSK.UI && NSK.UI.Portraits;
     const portraitsReady = portraits ? portraits.loadManifest().catch(() => null) : Promise.resolve(null);
@@ -9629,6 +10095,10 @@
       state = Core.load();
     }
     await portraitsReady;
+    if (!botMode && state && Engine.AdFree) {
+      try { await Engine.AdFree.restore(state, Persistence && Persistence.deviceId); }
+      catch (_) { /* 验证服务不可用时保持未授权，不影响正常启动 */ }
+    }
     if (state) Engine.Achievements.resume(state);
     document.addEventListener("visibilitychange", () => {
       if (state) Engine.Achievements.resume(state);
@@ -9738,6 +10208,12 @@
     const BaseInfo = NSK.UI && NSK.UI.BaseInfo;
     if (BaseInfo && BaseInfo.init) BaseInfo.init({ getState: () => state, renderView: renderView, toast: toast, detailHtml: moduleDetailHtml });
     initBoosterPicker(); // 增强剂装载选择器弹窗
+    // 排行榜后台自动记录：本地快照及 TapTap 分数每 10 分钟同步一次，不依赖打开排行榜页。
+    setInterval(() => {
+      if (botMode) return;
+      const LBV = window.NSK && NSK.UI && NSK.UI.Leaderboard;
+      if (LBV && LBV.autoRecord) LBV.autoRecord();
+    }, 10 * 60 * 1000);
     // 4Hz：结算 + HUD；1Hz：视图
     setInterval(() => {
       if (Engine.Recruit) Engine.Recruit.refreshDue(state, Data, Date.now()); // 招募中心 4h 自然刷新（免费、清零手动次数）

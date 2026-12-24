@@ -18,6 +18,10 @@
 
   function AB() { return (NSK.Engine && NSK.Engine.AdBuff) ? NSK.Engine.AdBuff : null; }
   function RA() { return (NSK.Engine && NSK.Engine.ResearchAd) ? NSK.Engine.ResearchAd : null; }
+  function isAdFree(st) {
+    const A = NSK.Engine && NSK.Engine.AdFree;
+    return !!(A && A.isActive && A.isActive(st, window.Persistence && window.Persistence.deviceId));
+  }
 
   // 本地调试 / 无真实广告位时走模拟（1 代 ad-buff-widget.js:15-23 同判据）
   function isDebugAd() {
@@ -111,6 +115,7 @@
     const hasAny = (ex.large + ex.small) > 0;
     const debugAd = isDebugAd();
     const hasRealAd = realAdAvailable();
+    const adFree = isAdFree(st);
 
     const stateLine = s.active
       ? ('生效中 <b style="color:#b79cf0">×' + A.MULTIPLIER + '</b> · 剩余 <b>' + fmt(s.remainingMs) + "</b>")
@@ -122,41 +127,42 @@
       + '<div data-adact="close" style="cursor:pointer;color:#7e94a0;font-size:16px;">✕</div></div>';
 
     h += '<div style="font-size:12px;color:#9fb3be;line-height:1.7;margin-bottom:10px;">'
-      + '看完<b>联盟泛银河娱乐广播</b>可得大型提取剂（30 分钟）；重复获得的宇宙奇珍自动转小型提取剂（5 分钟）。<br>'
+      + (adFree ? '免广授权可直接领取大型提取剂（30 分钟）；重复获得的宇宙奇珍自动转小型提取剂（5 分钟）。<br>'
+        : '看完<b>联盟泛银河娱乐广播</b>可得大型提取剂（30 分钟）；重复获得的宇宙奇珍自动转小型提取剂（5 分钟）。<br>')
       + '注入后生效：<b>采矿 / 采气 / 冶炼效率、玩家战斗伤害、战斗技能经验、发明速度 ×' + A.MULTIPLIER + '</b>。'
       + "</div>";
     // 12-22 两个奖励各自的用途说明（同一份额度池，玩家常问「这俩有啥用」）
     h += '<div style="font-size:11px;color:#8b9daa;line-height:1.7;margin-bottom:10px;padding:8px 10px;background:#0e1a23;border:1px solid #1e3542;border-radius:8px;">'
-      + '<div>📺 <b>脑突触加速</b>：看广告拿提取剂，注入后限时 ×' + A.MULTIPLIER + ' 全效率 —— 赶工期、冲战斗收益时用。</div>'
-      + '<div style="margin-top:4px;">🔬 <b>科研工时</b>：看广告直接 +1 小时，存进工时可以抵扣开研耗时 —— 缺工时开研究时用。</div>'
-      + '<div style="margin-top:4px;">两者共用每日 ' + s.dailyCap + ' 次广播额度，看一次广告二选一。</div>'
+      + '<div>📺 <b>脑突触加速</b>：' + (adFree ? '免广直接领取' : '看广告领取') + '提取剂，注入后限时 ×' + A.MULTIPLIER + ' 全效率 —— 赶工期、冲战斗收益时用。</div>'
+      + '<div style="margin-top:4px;">🔬 <b>科研工时</b>：' + (adFree ? '免广直接领取' : '看广告直接领取') + ' +1 小时，存进工时可以抵扣开研耗时 —— 缺工时开研究时用。</div>'
+      + '<div style="margin-top:4px;">两者共用每日 ' + s.dailyCap + ' 次奖励额度' + (adFree ? '，免广授权仍受相同次数限制。' : '，看一次广告二选一。') + '</div>'
       + "</div>";
 
     h += '<div style="background:#0e1a23;border:1px solid #1e3542;border-radius:8px;padding:9px 11px;margin-bottom:9px;font-size:12px;">'
       + '<div>状态：' + stateLine + "</div>"
       + '<div style="color:#9fb3be;margin-top:3px;">库存：大型 ×' + ex.large + "（30 分） · 小型 ×" + ex.small + "（5 分）"
       + (hasAny ? ' · 合计 <b>' + durText(s.totalExtractorMs) + "</b>" : "") + "</div>"
-      + '<div style="color:#8b9daa;margin-top:3px;">今日广播额度 ' + s.dailyCount + "/" + s.dailyCap + " —— 与「科研工时」共用同一个池</div>"
+      + '<div style="color:#8b9daa;margin-top:3px;">今日奖励额度 ' + s.dailyCount + "/" + s.dailyCap + " —— 与「科研工时」共用同一个池</div>"
       + "</div>";
 
     // 按钮组
     h += '<div style="display:flex;flex-direction:column;gap:8px;">';
     h += '<button data-adact="inject" class="primary"' + (hasAny ? "" : " disabled") + ">💉 注入脑突触加速提取剂"
       + (hasAny ? "" : "（无库存）") + "</button>";
-    h += '<button data-adact="obtain"' + (s.canWatch ? "" : " disabled") + ">📺 获取（收看联盟泛银河娱乐广播）"
+    h += '<button data-adact="obtain"' + (s.canWatch ? "" : " disabled") + ">" + (adFree ? "📺 免广领取大型提取剂" : "📺 获取（收看联盟泛银河娱乐广播）")
       + (s.canWatch ? "" : ("（" + (s.dailyCount >= s.dailyCap ? "今日额度已用完" : "间隔中") + "）")) + "</button>";
-    h += '<button data-adact="research"' + (s.canWatch ? "" : " disabled") + ">🔬 科研工时 +1 小时（消耗同份额度）</button>";
+    h += '<button data-adact="research"' + (s.canWatch ? "" : " disabled") + ">" + (adFree ? "🔬 免广领取科研工时 +1 小时" : "🔬 科研工时 +1 小时（消耗同份额度）") + "</button>";
     if (s.active || s.paused) {
       h += '<button data-adact="' + (s.paused ? "resume" : "pause") + '" class="ghost">'
         + (s.paused ? "▶ 继续加速" : "⏸ 暂停加速") + "</button>";
     }
     h += "</div>";
 
-    if (!hasRealAd && !debugAd) {
+    if (!adFree && !hasRealAd && !debugAd) {
       h += '<div style="margin-top:9px;font-size:11px;color:#7e94a0;line-height:1.6;">'
         + "当前环境未接入广告平台，观看入口暂不可用（不发奖）。"
         + "</div>";
-    } else if (debugAd) {
+    } else if (!adFree && debugAd) {
       h += '<div style="margin-top:9px;font-size:11px;color:#7e94a0;line-height:1.6;">'
         + "🧪 调试模式：广告按模拟处理（仍扣每日额度与 60 秒间隔）。"
         + "</div>";
@@ -179,6 +185,12 @@
     const st = state(), A = AB();
     if (!st || !A) return;
     if (!A.canUse(st)) { toast("今日额度已用完或间隔未到"); return; }
+    if (isAdFree(st)) {
+      const r = A.grantLargeFromAd(st);
+      toast(r.ok ? "免广领取成功：大型脑突触加速提取剂 ×1" : "发放失败：额度不可用");
+      render();
+      return;
+    }
     // 真广告可用时永远走真广告；否则仅 debugAd 显式开启才模拟，杜绝白送。
     if (!realAdAvailable()) {
       if (!isDebugAd()) { toast("当前环境未接入广告平台，暂不可领取"); render(); return; }
@@ -208,6 +220,12 @@
     const st = state(), R = RA();
     if (!st || !R) { toast("科研工时系统未就绪"); return; }
     if (!R.canWatch(st)) { toast("今日额度已用完或间隔未到"); render(); return; }
+    if (isAdFree(st)) {
+      const r = R.grantDirect(st);
+      toast(r.ok ? "免广领取成功：科研工时 +1 小时" : (r.reason === "quota" ? "今日额度已用完或间隔未到" : "科研工时发放失败"));
+      render();
+      return;
+    }
     // 真广告可用时永远走真广告；否则仅 debugAd 显式开启才模拟，杜绝白送。
     if (!realAdAvailable()) {
       if (!isDebugAd()) { toast("当前环境未接入广告平台，暂不可领取"); render(); return; }

@@ -41,6 +41,7 @@
   // 出勤中 / 维修中不能换船：换船会改三防上限与槽位，中途换等于白嫖一次维修，
   // 也会让战斗快照与实船对不上。
   const BUSY_STATUS = { dispatched: 1, traveling: 1, repairing: 1 };
+  function isBusy(m) { return !!(m && (BUSY_STATUS[m.status] || m.shipRepairing)); }
   // 舰船自定义名（2026-12-16）：纯展示字段 customName，空/缺省回退到舰种名。
   //   与 s.name（舰种名，迁移/兼容旧逻辑用）分开存，避免和按 shipId 查表的口径混淆。
   const NAME_MAX = 12;
@@ -187,7 +188,7 @@
   // ---- 槽位缩水：溢出装备退回库存（与 store.js 旧档越界回收同口径）----
   function reclaimOverflow(state, m) {
     if (!m.fitted) return;
-    const layout = Data.Ships.slotLayout(m.shipId, state);
+    const layout = m.pendingHull ? {} : Data.Ships.slotLayout(m.shipId, state);
     for (const slot of SLOTS) {
       const cap = layout[slot] || 0;
       const arr = Array.isArray(m.fitted[slot]) ? m.fitted[slot] : [];
@@ -221,11 +222,22 @@
     const m = (state.members || []).find(x => x.id === memberId);
     if (!m) return { ok: false, err: "成员不存在" };
     if (m.destroyed) return { ok: false, err: "该成员已阵亡，无法配属舰船" };
-    if (BUSY_STATUS[m.status]) return { ok: false, err: "成员正在出勤或维修，回港后才能换乘" };
+    if (isBusy(m)) return { ok: false, err: "成员正在出勤或舰船维修，完成后才能换乘" };
     const myShip = shipsOf(state).find(s => s.id === m.shipUid) || null;
     if (myShip && myShip.id === target.id) return { ok: false, err: "该成员已经驾驶这艘船" };
 
     const prev = target.memberId ? (state.members || []).find(x => x.id === target.memberId) : null;
+    if (isBusy(prev)) return { ok: false, err: "目标舰正在出勤或维修，暂时无法换乘" };
+    // 在役时由驾驶员持有装配，入库时由船实例持有。交接只移动引用，不复制装备。
+    const emptyFit = () => ({ high: [], mid: [], low: [], rig: [] });
+    const outgoing = m.fitted || emptyFit();
+    const incoming = (prev ? prev.fitted : target.fitted) || emptyFit();
+    // 旧档可能在交出最后一艘船后仍携带装备，先退回仓库。
+    if (!myShip && SLOTS.some(k => outgoing[k]?.length)) reclaimOverflow(state, m);
+    m.fitted = incoming;
+    delete target.fitted;
+    if (prev) prev.fitted = myShip ? outgoing : emptyFit();
+    else if (myShip) myShip.fitted = outgoing;
     const oldShipId = m.shipId;
     const prevOldShipId = prev && prev.id !== m.id ? prev.shipId : null;
     // 强化等级跟着船走（2026-12-02）：记录两艘船各自的等级，迁移 hp 时各取各的上限。
@@ -288,7 +300,7 @@
       const owner = s.memberId ? ((state.members || []).find(x => x.id === s.memberId) || null) : null;
       const mx = def ? maxHp(s.shipId, s.enhancementLevel) : null;
       const layout = Data.Ships.slotLayout(s.shipId, state);
-      const fitted = owner && owner.fitted ? owner.fitted : null;
+      const fitted = owner ? owner.fitted : s.fitted;
       const used = {};
       for (const slot of SLOTS) used[slot] = fitted && Array.isArray(fitted[slot]) ? fitted[slot].length : 0;
       out.push({
@@ -331,11 +343,11 @@
 
   // 可接收舰船的成员（给「配属」选择器用）
   function assignableMembers(state) {
-    return (state.members || []).filter(m => !m.destroyed && !BUSY_STATUS[m.status]);
+    return (state.members || []).filter(m => !m.destroyed && !isBusy(m));
   }
 
   return {
-    SLOTS, BUSY_STATUS, NAME_MAX,
+    SLOTS, BUSY_STATUS, NAME_MAX, isBusy,
     ensure, assign, summary, rows, stockShips, assignableMembers,
     label, newShip, maxHp, shipOf, enhLevelOf,
     cleanCustomName, displayNameOf, setCustomName,

@@ -281,19 +281,27 @@
     try { payload = JSON.parse(JSON.stringify(payload)); } catch (e) { /* 保持原样，由 Envelope.create 抛错 */ }
     const revision = Math.max(this._syncMeta.localRevision || 0, this._cloudRevision || 0) + 1;
     const savedAt = Date.now();
-    const envelope = Envelope.create({
+    let envelope;
+    try { envelope = Envelope.create({
       payload: payload,
       revision: revision,
       deviceId: this.deviceId,
       savedAt: savedAt,
       gameSaveVersion: this._gameSaveVersion
-    });
+    }); } catch(err) {
+      self._busy=false; self._dirty=true; self._state="error"; self._lastError=err;
+      return Promise.resolve({ok:false,reason:"encode",error:err});
+    }
     const doUpload = function () {
-      return Promise.resolve(self.provider.uploadArchive({
+      let timer;
+      const deadline=new Promise((_,reject)=>{
+        timer=setTimeout(()=>reject(Object.assign(Error("upload timeout"),{code:"UPLOAD_TIMEOUT"})),30000);
+      });
+      return Promise.race([deadline,Promise.resolve().then(()=>self.provider.uploadArchive({
         slotName: self.slotName,
         envelope: envelope,
         summary: summary || self._pendingSummary || ""
-      }));
+      }))]).finally(()=>clearTimeout(timer));
     };
     return this._executeWithRetry(doUpload, "uploadArchive")
       .then(function (resultMeta) {

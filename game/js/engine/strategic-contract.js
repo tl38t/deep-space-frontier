@@ -105,6 +105,7 @@
     if (Number(ship.enhancementLevel) || 0) return false;
     if (ship.busy || ship.reserved || ship.locked || ship.inUse || ship.occupied || ship.assignment) return false;
     if (Array.isArray(ship.fitted) && ship.fitted.length) return false;
+    if (Object.values(ship.fitted || {}).some(arr => Array.isArray(arr) && arr.length)) return false;
     for (var i = 0; i < (state.members || []).length; i++) {
       var m = state.members[i];
       if (!m || m.destroyed) continue;
@@ -124,8 +125,9 @@
   }
   function fittedRefs(state) {
     var usedUids = Object.create(null), bare = Object.create(null);
-    for (var i = 0; i < (state.members || []).length; i++) {
-      var m = state.members[i], f = m && m.fitted || {};
+    var holders = (state.members || []).concat(state.ships || []);
+    for (var i = 0; i < holders.length; i++) {
+      var m = holders[i], f = m && m.fitted || {};
       ["high", "mid", "low", "rig"].forEach(function (k) {
         var arr = Array.isArray(f[k]) ? f[k] : [];
         for (var j = 0; j < arr.length; j++) {
