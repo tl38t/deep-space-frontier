@@ -29,7 +29,7 @@
   const L = (type, text) => ({ type: type, text: text });
 
   return {
-    version: 11,
+    version: 12,
     chapters: [
       {
         id: "mining", title: "新手任务：采矿", icon: "⛏", path: "星图 → 星系 → 小行星带",
@@ -48,7 +48,8 @@
           L("ai", "通过右上角的团员列表，可以随时确认其是否处于空闲状态"),
           L("ai", "点击星系中的小行星带，点击{ore}，填选采集次数，即可开始采集。")
         ],
-        steps: [{ key: "ore", label: "采集 10 个{ore}", max: 10 }],
+        steps: [{ key: "ore", label: "采集 10 个{ore}", max: 10,
+          target: { kind: "body", bodyKind: "belt", node: "home", resourceId: "fe_ore" } }],
         reward: { resources: { fe_ore: 20 } },
         doneLines: [
           L("act", "[F.I.O.N.A朝你微微欠身致意。]"),

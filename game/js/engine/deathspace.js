@@ -154,7 +154,9 @@
     return true;
   }
 
-  // 某星系是否能进死亡空间：有副本 + 有成员派在该据点 + 钥匙超过保留阈值
+  // ★ 2026-12-24 与一代一致：死亡空间入口只校验副本 + 通行密钥，与星带派遣彻底解耦。
+  //   参战成员由面板单独勾选传入（与战斗一样单独选人）；一人同时只干一份工——
+  //   进本时把所选成员从原岗位撤下并改派到本副本，出本后还原原岗位。
   function canEnter(state, nodeId) {
     ensure(state);
     const site = _siteForNode(state, nodeId);
@@ -162,35 +164,50 @@
     const have = ticketCount(state, site.ticket);
     const need = 1 + reserveOf(state);
     if (have < need) return { ok: false, reason: "通行密钥不足（需 " + need + "，保留 " + reserveOf(state) + "）", site: site, have: have, need: need };
-    const workers = (state.members || []).filter(function (m) {
-      return !m.destroyed && m.assignment && m.assignment.type === "combat" && m.assignment.nodeId === nodeId && !m.assignment.mode;
-    });
-    if (!workers.length) return { ok: false, reason: "该据点无空闲参战成员", site: site };
-    return { ok: true, site: site, workers: workers };
+    return { ok: true, site: site };
   }
 
-  // 进入副本：扣 1 钥匙，成员标记 mode:"deathspace"，建 dsRun。
-  function enter(state, nodeId) {
+  // 进入副本：按面板单独勾选的名单扣 1 钥匙、把成员从原岗位撤下改派到本副本（保存原岗位快照）。
+  function enter(state, nodeId, memberIds) {
     const chk = canEnter(state, nodeId);
     if (!chk.ok) return chk;
     const site = chk.site;
     ensure(state);
     if (state.dsRuns[nodeId]) return { ok: false, reason: "本星系已在死亡空间中" };
+    const ids = [...new Set(memberIds || [])];
+    if (!ids.length) return { ok: false, reason: "请先选择参战成员" };
+    const E = _E();
+    const cap = (E && E.Combat && E.Combat.squadCapacity) ? E.Combat.squadCapacity(state)
+      : (E && E.Dispatch && E.Dispatch.squadCapOf ? E.Dispatch.squadCapOf(state) : 99);
+    if (ids.length > cap) return { ok: false, reason: "编制上限 " + cap + " 人" };
+    const workers = [];
+    for (const id of ids) {
+      const m = (state.members || []).find(x => x.id === id);
+      if (!m || m.destroyed || m.pendingHull) return { ok: false, reason: "所选成员不可用（需未阵亡且已配船）" };
+      if (m.assignment && m.assignment.mode) return { ok: false, reason: "所选成员正在执行其它副本任务" };
+      workers.push(m);
+    }
     if (!spendTicket(state, site.ticket)) return { ok: false, reason: "扣密钥失败" };
-    for (const m of chk.workers) m.assignment.mode = "deathspace";
+    for (const m of workers) {
+      m._dsPrevAssignment = m.assignment ? Object.assign({}, m.assignment) : null;
+      m._dsPrevStatus = m.status;
+      m.assignment = Object.assign({}, m.assignment || {}, { type: "combat", nodeId: nodeId, mode: "deathspace" });
+      m.status = "dispatched";
+    }
     state.dsRuns[nodeId] = {
       siteId: site.id,
       ticket: site.ticket,
       ticketPaid: true,
       wave: 1,
+      crew: workers.map(m => m.id),
       startedAt: Date.now(),
     };
     if (state.stats.deathspace) state.stats.deathspace.lastSite = site.id;
     globalThis.window?.NSK?.Engine?.Achievements?.mark(state,"E26");
-    return { ok: true, site: site };
+    return { ok: true, site: site, workers: workers.length };
   }
 
-  // 主动撤离：退还**未打波次**不现实（逐波已结算），按 1 代「失败/撤离不返还」——只清状态、成员回据点。
+  // 主动撤离：退还**未打波次**不现实（逐波已结算），按 1 代「失败/撤离不返还」——成员还原原岗位。
   function leave(state, nodeId, reason) {
     ensure(state);
     const run = state.dsRuns[nodeId];
@@ -200,8 +217,15 @@
     if (state.combatEnemies) delete state.combatEnemies[dk];
     for (const m of (state.members || [])) {
       if (m.assignment && m.assignment.nodeId === nodeId && m.assignment.mode === "deathspace") {
-        delete m.assignment.mode;   // type 仍是 combat、nodeId 不变 → 自动回据点继续挂机
+        if (m._dsPrevAssignment) {
+          m.assignment = m._dsPrevAssignment;
+          m.status = m._dsPrevStatus || (m.assignment ? "dispatched" : "idle");
+        } else {
+          delete m.assignment.mode;
+        }
       }
+      delete m._dsPrevAssignment;
+      delete m._dsPrevStatus;
     }
     return { reason: reason || "撤离", siteId: run.siteId, wave: run.wave };
   }
@@ -635,11 +659,14 @@
         for (const m of (state.members || [])) {
           if (!m.assignment || m.assignment.type !== "combat" || m.assignment.nodeId !== nodeId || m.assignment.mode !== "deathspace") continue;
           if (exitReason === "hull" && (Number(m.hp && m.hp.structure) || 0) <= 1e-6) {
-            m.repairReturnNodeId = nodeId;
+            // 修好后回原岗位所在星系（切割后原岗位可能不在本节点）
+            m.repairReturnNodeId = (m._dsPrevAssignment && m._dsPrevAssignment.nodeId) || nodeId;
             m.achievementRecovery = "damaged";
           } else if (exitReason === "ammo") {
             m.assignment = null;
             m.status = "idle";
+            delete m._dsPrevAssignment;
+            delete m._dsPrevStatus;
           }
         }
         acc.dsExitReason = exitReason;

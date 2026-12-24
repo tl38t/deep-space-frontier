@@ -316,6 +316,27 @@
     return true;
   }
   function cancelSmelt(state,index,now) { return cancelJob(state,"smelt",index,now); }
+
+  // ★ 2026-12-24 队列调序：在同一槽位（unitId）的局部队列内交换相邻两项，
+  //   允许把正在生产的队首往后挪。已完成批次（done）保留，当前未完成批次从头计时；
+  //   材料在入队时已预付并跟队列项走，调序不扣也不退。
+  function moveJob(state, key, fromIndex, toIndex, now, slotId) {
+    const q = state.base.industry[key + "Queue"];
+    if (!q || !q[fromIndex] || !q[toIndex]) return false;
+    const it = q[fromIndex], other = q[toIndex];
+    if (it.unitId !== other.unitId) return false;   // 不跨槽位交换
+    if (slotId) {
+      const list = lines(state, key);
+      if (!list.some(e => e.slotId === slotId && e.moduleId === it.unitId)) return false;
+    }
+    q[fromIndex] = other;
+    q[toIndex] = it;
+    // 新队首从现在起表；runLines 的 qi>0 分支也会在结算时接力，这里让 UI 立即反映
+    const local = q.filter(x => x.unitId === it.unitId);
+    if (local[0]) { local[0].startedAt = now; delete local[0].boostMarkAt; }
+    if (key === "smelt") markSmelt(q);
+    return true;
+  }
   function runLines(state,key,now,run,onWork) {
     const q=state.base.industry[key+"Queue"];
     if (!q?.length) return [];
@@ -2030,5 +2051,5 @@
     });
   }
 
-  return { unitStats, cancelJob, operatorPlan, equipmentPlan, shipBuildQuote, enqueue, cancelSmelt, enqueueFuel, enqueueAmmo, enqueueStudy, boosterSpeedFor, liveDurOf, slowdownsOf, penaltySecOf, boostSecOf, applyStallOf, processWithFuel, processAll, processQueue, processBuildQueue, processModuleQueue, processEnhanceQueue, enhanceEquipment, processEquipEnhanceQueue, buildShip, enqueueModule, enhanceShip, buildEquipment, probeCostOf, fuelCostPlan, ammoCostPlan, componentCostPlan, boosterCostPlan, probeCostPlan, maxBatchesForCost, rebaseMasteryProgress, buildProbe, equipGateLevel, fitEquipment, fitInstance, unfitEquipment, buildStatus, manufactureUsed, queueStatus, canAfford, canAffordWithArt, spend, spendWithArt, gain, dismantleEquipment, dismantlePreview, recoverRate };
+  return { unitStats, cancelJob, moveJob, operatorPlan, equipmentPlan, shipBuildQuote, enqueue, cancelSmelt, enqueueFuel, enqueueAmmo, enqueueStudy, boosterSpeedFor, liveDurOf, slowdownsOf, penaltySecOf, boostSecOf, applyStallOf, processWithFuel, processAll, processQueue, processBuildQueue, processModuleQueue, processEnhanceQueue, enhanceEquipment, processEquipEnhanceQueue, buildShip, enqueueModule, enhanceShip, buildEquipment, probeCostOf, fuelCostPlan, ammoCostPlan, componentCostPlan, boosterCostPlan, probeCostPlan, maxBatchesForCost, rebaseMasteryProgress, buildProbe, equipGateLevel, fitEquipment, fitInstance, unfitEquipment, buildStatus, manufactureUsed, queueStatus, canAfford, canAffordWithArt, spend, spendWithArt, gain, dismantleEquipment, dismantlePreview, recoverRate };
 });

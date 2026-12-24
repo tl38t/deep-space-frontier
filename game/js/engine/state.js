@@ -59,6 +59,7 @@
       id: f.id,
       rep: 0,             // 势力声望：只做门槛（八档），**不可花费**；付账走全局 state.res.lp（功勋）
       lastMissionAt: 0,
+      slotReadyAt: [0, 0, 0],   // 2026-12-24：席位级独立补单计时器（老档由 Engine.Faction 一次性迁移）
       quests: [],
     }));
     const baseIdentity = Data.Ships.createInitialBase();

@@ -869,6 +869,28 @@
       : [];   // station 为工业/势力锚点，后续接入冶炼制造
   }
 
+  // 当前引导步骤可选声明一个目标天体，地图高光与采集目标选择共用这份元数据。
+  function activeTutorialObjective() {
+    const T = Engine.Tutorial;
+    if (!T || !T.current || !T.stepOf) return null;
+    const chapter = T.current(state);
+    const step = chapter && T.stepOf(chapter, state);
+    if (!step || !step.target) return null;
+    return { chapter: chapter, step: step, tracked: !!(state.tutorial && state.tutorial.track) };
+  }
+
+  function tutorialTargetForBody(objective, nodeId, body) {
+    const target = objective && objective.step && objective.step.target;
+    if (!target || target.kind !== "body" || !body) return null;
+    if (target.bodyKind && target.bodyKind !== body.kind) return null;
+    if (target.bodyId && target.bodyId !== body.id) return null;
+    if (target.node === "home" && nodeId !== state.base.nodeId) return null;
+    if (target.nodeId && target.nodeId !== nodeId) return null;
+    if (target.resourceId && !(Number(body.abundance && body.abundance[target.resourceId]) > 0)) return null;
+    return { chapter: objective.chapter, step: objective.step, tracked: objective.tracked, target: target,
+      resourceId: target.resourceId || "" };
+  }
+
   // 某天体的在岗成员：按 assignment.nodeId + bodyId 精确匹配（bodyId=null = 本星系未指定天体）。
   // 物流岗在母舰作业，不落到天体上，排除。
   // 工作类型 → 小图标（星图节点标签 / 节点浮窗天体清单同源）
@@ -1126,6 +1148,7 @@
     if (!curSystem) curSystem = state.base.nodeId;
     const node = Data.StarMap.nodeById(state.starMap, curSystem) || Data.StarMap.nodeById(state.starMap, state.base.nodeId);
     const bodies = node.bodies || [];
+    const tutorialObjective = activeTutorialObjective();
     const opts = state.starMap.nodes.filter(n => n.discovered)
       .map(n => '<option value="' + n.id + '"' + (n.id === node.id ? " selected" : "") + ">" + esc(n.name) + "</option>").join("");
     let html = "<h2>星系视图 · " + esc(node.name) + "</h2>";
@@ -1229,7 +1252,8 @@
           }
         }
         const bl = sysLabels[b.id] || { px: 200, py: 200 - b.orbit - halfW - 4, anchor: "middle" };
-        html += '<g class="sys-body belt click"' + act0 + '>'
+        const target = tutorialTargetForBody(tutorialObjective, node.id, b);
+        html += '<g class="sys-body belt click' + (target && target.tracked ? " quest-target" : "") + '"' + act0 + '>'
           + '<circle class="belt-hit" cx="200" cy="200" r="' + b.orbit + '" fill="none" stroke="transparent" stroke-width="' + (halfW * 2 + 26) + '"/>'
           + '<circle class="belt-mass" cx="200" cy="200" r="' + b.orbit + '" fill="none" stroke="' + col + '" stroke-width="' + (halfW * 1.55).toFixed(1) + '"/>'
           + '<circle class="belt-lane" cx="200" cy="200" r="' + b.orbit + '" fill="none" stroke="' + col + '" stroke-width="1"/>'
@@ -1343,8 +1367,10 @@
     html += "<h3>天体（点击派遣）</h3><div class='grid body-grid'>";
     for (const b of bodies) {
       const acts = bodyActs(b.kind);
+      const taskTarget = tutorialTargetForBody(tutorialObjective, node.id, b);
+      const showTaskTarget = !!(taskTarget && taskTarget.tracked);
       const actHtml = acts.length
-        ? acts.map(a => '<button class="sm" data-act="assignBody:' + node.id + ":" + b.id + ":" + a.type + '">' + a.label + "</button>").join(" ")
+        ? acts.map(a => '<button class="sm" type="button" data-act="body:' + node.id + ":" + b.id + '" aria-label="打开' + esc(a.label) + '配置">配置' + a.label + "</button>").join(" ")
         : '<span class="dim">工业/势力锚点（后续接入）</span>';
       let sub = "";
       if (b.kind === "belt" || b.kind === "gas") sub = Object.entries(b.abundance || {}).filter(([, v]) => v > 0).map(([o, v]) => {
@@ -1360,8 +1386,9 @@
         const pk = planetProductKey(b.planetType);
         sub = "行星 · " + planetTypeName(b.planetType) + "型" + (pk ? " → " + resIcon(pk) + " " + esc(resName(pk)) : "") + (planetAbTxt(b.abundance) ? ' <span class="tag">丰度 ' + planetAbTxt(b.abundance) + "</span>" : "");
       }
-      html += '<div class="node-card click" data-act="body:' + node.id + ":" + b.id + '"><div class="row"><b>' + esc(b.name) + '</b><span class="tag" style="color:' + colOf2(b.kind) + '">' + kindCN(b.kind) + "</span></div>" +
+      html += '<div class="node-card click' + (showTaskTarget ? " quest-target" : "") + '" data-act="body:' + node.id + ":" + b.id + '"' + (showTaskTarget ? ' data-quest-target="' + esc(taskTarget.resourceId || taskTarget.chapter.id) + '"' : "") + '><div class="row"><b>' + esc(b.name) + '</b><span class="tag" style="color:' + colOf2(b.kind) + '">' + kindCN(b.kind) + "</span></div>" +
         '<div class="dim">' + sub + "</div>" +
+        (showTaskTarget ? '<div class="task-target-tag">任务目标 · ' + esc(resName(taskTarget.resourceId)) + '</div>' : "") +
         (function () {
           const wk = bodyWorkers(node.id, b.id);
           const S = Engine.Sites;
@@ -1614,7 +1641,10 @@
 
 
     const wave = '<span class="bo-tag good">第 ' + d.wave + ' / ' + d.MAXW + ' 波' + (d.curComp === "boss" ? ' · BOSS' : '') + '</span>';
-    const tele = '我方 <b>' + fmt(Math.round(bt.squadDps || 0)) + '/s</b> · 敌方 <b>'
+    // ★ 2026-12-24：燃料耗尽停火时明示原因（与死亡空间停火提示同口径），避免误判画面卡死
+    const fuelWarn = bt.fuelStarved
+      ? '<span class="bo-warn">⚠ 燃料不足，战斗已停火 · 补足燃料后自动继续</span>' : '';
+    const tele = fuelWarn + '我方 <b>' + fmt(Math.round(bt.squadDps || 0)) + '/s</b> · 敌方 <b>'
       + (Math.round((bt.incomingDps || 0) * 10) / 10) + '/s</b> · 命中 ' + fmt(bt.hits || 0) + ' / 未中 ' + fmt(bt.misses || 0);
 
     // 战斗控件：索敌、阵型、打捞臂与弹药余量。
@@ -1902,6 +1932,7 @@
     if (!node) return;
     const body = (node.bodies || []).find(b => b.id === bodyId);
     if (!body) return;
+    const taskTarget = tutorialTargetForBody(activeTutorialObjective(), nodeId, body);
     const acts = bodyActs(body.kind);
     const sceneArt = {
       belt: { src: "assets/system-concepts/asteroid-belt-concept.webp", alt: "恒星周围的碎岩与矿尘带", stamp: "MINERAL FIELD" },
@@ -2018,10 +2049,37 @@
           const valTxt = (ore, v) => isMoon ? moonAbTxt(ore, v) : oreAbundanceTxt(ore, v);
           const ores = Object.entries(body.abundance).filter(([, v]) => v > 0).sort((x, y) =>
             oreAbundanceOf(y[0], y[1]) - oreAbundanceOf(x[0], x[1]));
-          if (ores.length) oreSel = '<div class="row"><select id="body-ore" class="mbr-sel"><option value="">自动（最丰富 ' +
-            resIconTxt(ores[0][0]) + resName(ores[0][0]) + "）</option>" +
-            ores.map(([o, v]) => '<option value="' + o + '">' + resIconTxt(o) + resName(o) + " " + valTxt(o, v) + "</option>").join("") +
-            "</select></div>";
+          if (ores.length) {
+            // ★ 2026-12-24 新手采矿任务（序号 8）：「自动」优先锁定任务所需矿种。
+            //   即使引导元数据未命中，只要新手「采集 10 个铁硅原矿」未完成，也把 fe_ore 视作任务矿种，
+            //   避免玩家直接点「自动（最丰富）」采了别的矿却不涨任务进度。
+            const T = Engine.Tutorial;
+            const miningCh = T && T.byId ? T.byId("mining") : null;
+            const miningOpen = !!(T && miningCh && !(T.chapterDone && T.chapterDone(state, miningCh)));
+            const requiredOre = (taskTarget && taskTarget.resourceId) || (miningOpen ? "fe_ore" : "");
+            const hasRequiredOre = !!(requiredOre && ores.some(([o]) => o === requiredOre));
+            const richestOre = ores[0][0];
+            const requiredName = requiredOre ? resName(requiredOre) : "";
+            const richestName = resName(richestOre);
+            const taskNote = hasRequiredOre
+              ? "新手任务要求：" + requiredName + "。" + (richestOre !== requiredOre
+                ? "「自动」已优先锁定任务矿种" + requiredName + "（高丰度矿种为" + richestName + "）；也可手动改选其它矿种。"
+                : "「自动」与任务矿种一致，可直接派遣。")
+              : requiredOre ? "当前天体没有任务要求的" + requiredName + "；请选择任务目标所在的小行星带。" : "";
+            oreSel = '<div class="ore-picker' + (hasRequiredOre ? " task-ore-picker" : "") + '">'
+              + '<label class="dim" for="body-ore">采集矿种</label>'
+              + '<select id="body-ore" class="mbr-sel"' + (hasRequiredOre ? ' aria-describedby="body-task-ore-note"' : "") + '>'
+              + '<option value=""' + (hasRequiredOre ? "" : " selected") + '>'
+              + (hasRequiredOre
+                ? "自动（优先任务矿种 " + resIconTxt(requiredOre) + requiredName + "）"
+                : "自动（最丰富 " + resIconTxt(richestOre) + richestName + "）")
+              + "</option>"
+              + ores.map(([o, v]) => '<option value="' + o + '"' + (hasRequiredOre && o === requiredOre ? " selected" : "") + '>'
+                + (hasRequiredOre && o === requiredOre ? "任务目标 · " : "") + resIconTxt(o) + resName(o) + " " + valTxt(o, v) + "</option>").join("")
+              + "</select>"
+              + (taskNote ? '<div id="body-task-ore-note" class="task-ore-note" role="status" aria-live="polite" data-required-ore="' + esc(requiredOre) + '" data-required-name="' + esc(requiredName) + '" data-recommended-name="' + esc(richestName) + '">' + esc(taskNote) + "</div>" : "")
+              + "</div>";
+          }
         }
         // 标签按天体显示对应技能 + 专精星数：残骸场全是考古等级，气云全是采气等级。
         const memSkill = bodySkillKey(body);
@@ -2057,7 +2115,7 @@
           if (firstM) html += '<div class="dim" id="body-rate-note">成功率按「' + esc(firstM.name) + '」的考古等级估算，换成员会变。</div>';
         } else {
           html += '<div class="row">' + acts.map(a =>
-            '<button class="sm" data-act="assignBody:' + nodeId + ":" + bodyId + ":" + a.type + '">' + a.label + "</button>").join(" ") + "</div>";
+            '<button class="sm' + (taskTarget && taskTarget.tracked ? " task-next-action" : "") + '" data-act="assignBody:' + nodeId + ":" + bodyId + ":" + a.type + '"' + (taskTarget && taskTarget.resourceId ? ' aria-describedby="body-task-ore-note"' : "") + '>' + a.label + "</button>").join(" ") + "</div>";
         }
       }
     }
@@ -3803,17 +3861,9 @@
   }
 
   // 原海盗星带派遣体（逻辑从 raidDispatchBody 原样拆出）
-  function raidBeltBody(nodeId, raid) {
-    const pf = (Data.Factions && Data.Factions.factionById) ? Data.Factions.factionById(raid.faction) : null;
-    const cap = Engine.Combat.squadCapacity(state);
-    const sel = raidSel.ids;
-    const here = raidFighting(nodeId).map(m => m.id);
-
-    let html = raidKeyArtHtml(nodeId, raid, here.length > 0);
-    html += raidOverviewHtml(raid, pf ? pf.name : raid.faction, sel.length, cap);
-    html += '<div class="raid-select-heading"><b>选择参战舰船</b><span>已选 ' + sel.length + ' / ' + cap +
-      ' · 确认后本据点人员按此名单重设</span></div>';
-    html += '<div class="squad-roster">';
+  // 海盗星带 / 死亡空间共用的成员勾选名单（与战斗一样单独选人；一人同一时刻只干一份工）
+  function raidRosterHtml(sel, here, hereLabel) {
+    let html = '<div class="squad-roster">';
     for (const m of state.members) {
       if (m.destroyed) continue;
       if (m.pendingHull) {
@@ -3824,9 +3874,9 @@
       const ws = Engine.Combat.weaponSkillOf(m, state);
       const cl = ws ? (SKILL_CN[ws.key] || ws.key) + " L" + ws.level : "";
       const picked = sel.indexOf(m.id) >= 0;
-      // 当前状态标签：本据点 / 别处任务 / 待命
+      // 当前状态标签：本据点/本副本 / 别处任务 / 待命
       let stTag = "";
-      if (here.indexOf(m.id) >= 0) stTag = '<span class="tag good">本据点</span>';
+      if (here.indexOf(m.id) >= 0) stTag = '<span class="tag good">' + (hereLabel || "本据点") + "</span>";
       else if (m.assignment) stTag = '<span class="tag warn">' + jobName(m.assignment.type, m.assignment) + "·" +
         esc((Data.StarMap.nodeById(state.starMap, m.assignment.nodeId) || {}).name || "") + "</span>";
       const noWeapon = ws ? "" : ' <span class="tag bad">无武器</span>';
@@ -3834,7 +3884,20 @@
         '<span>' + (picked ? "◉ " : "○ ") + esc(m.name) + " · " + esc(memberShipDispName(m) || "未知舰船") + ' <span class="dim">' + cl + "</span>" + noWeapon + "</span>" +
         "<span>" + stTag + "</span></div>";
     }
-    html += "</div>";
+    return html + "</div>";
+  }
+
+  function raidBeltBody(nodeId, raid) {
+    const pf = (Data.Factions && Data.Factions.factionById) ? Data.Factions.factionById(raid.faction) : null;
+    const cap = Engine.Combat.squadCapacity(state);
+    const sel = raidSel.ids;
+    const here = raidFighting(nodeId).map(m => m.id);
+
+    let html = raidKeyArtHtml(nodeId, raid, here.length > 0);
+    html += raidOverviewHtml(raid, pf ? pf.name : raid.faction, sel.length, cap);
+    html += '<div class="raid-select-heading"><b>选择参战舰船</b><span>已选 ' + sel.length + ' / ' + cap +
+      ' · 确认后本据点人员按此名单重设</span></div>';
+    html += raidRosterHtml(sel, here, "本据点");
     html += '<div class="raid-actions">' +
       '<button class="sm primary" data-act="raidCommit:' + nodeId + '"' + (sel.length ? "" : " disabled") + ">确认派遣</button>" +
       '<button class="sm ghost" data-raidclose="1">取消</button></div>';
@@ -3881,15 +3944,23 @@
         + '<div class="raid-actions"><button class="sm ghost" data-dsleave="' + nodeId + '">撤离（不返还密钥）</button></div>';
     } else {
       const chk = DS.canEnter(state, nodeId);
+      const cap = Engine.Combat.squadCapacity(state);
+      const sel = raidSel.ids;
+      const here = state.members.filter(m => m.assignment && m.assignment.nodeId === nodeId
+        && m.assignment.mode === "deathspace").map(m => m.id);
+      html += '<div class="raid-select-heading"><b>选择参战成员</b><span>已选 ' + sel.length + ' / ' + cap
+        + ' · 进入后从原岗位撤离，出本回原岗位</span></div>';
+      html += raidRosterHtml(sel, here, "本副本");
       html += '<div class="raid-actions"><button class="sm primary" data-dsenter="' + nodeId + '"'
-        + (chk.ok ? "" : " disabled") + '>进入死亡空间 · 消耗 1 密钥</button></div>';
+        + (chk.ok && sel.length ? "" : " disabled") + '>进入死亡空间 · 消耗 1 密钥</button></div>';
       if (!chk.ok) html += '<div class="ds-warn">' + esc(chk.reason || "") + '</div>';
+      else if (!sel.length) html += '<div class="ds-warn">请先选择参战成员</div>';
     }
     html += '</div>';
     html += '<div class="ds-reserve"><label>密钥保留阈值 <input type="number" min="0" max="99" value="' + reserve
       + '" data-dsreserve="1" class="ds-reserve-input"></label>'
       + '<span class="dim">自动续本不会刷低于此值</span></div>';
-    html += '<div class="raid-dispatch-note">密钥由据点精英 / BOSS 按 5% 掉落；死亡空间内部不产出密钥。失败 / 撤离不返还。</div>';
+    html += '<div class="raid-dispatch-note">与星带派遣各自独立选人；一人同一时刻只执行一份任务，进入后所选成员撤离原岗位，出本后回原岗位。战损修好后回普通星带，不自动重进副本、不返还密钥。密钥由据点精英 / BOSS 按 5% 掉落；死亡空间内部不产出密钥。</div>';
     return html;
   }
 
@@ -3954,7 +4025,7 @@
       const enterBtn = ev.target.closest("[data-dsenter]");
       if (enterBtn) {
         const dsNodeId = enterBtn.getAttribute("data-dsenter");
-        const r = Engine.DeathSpace.enter(state, dsNodeId);
+        const r = Engine.DeathSpace.enter(state, dsNodeId, raidSel ? raidSel.ids : []);
         toast(r.ok ? "已进入 " + r.site.name : (r.reason || "无法进入"));
         // 12-20 进副本后自动切到该星系页：combatFocus 才会指向该节点、走逐波真仿真并显示交火。
         // 否则停在星图页 → 闭式折叠不产生逐敌状态，面板只剩「解析中」且看起来不打架。
@@ -4908,6 +4979,101 @@
   //   视觉复用仓库详情弹层的 .wh-detail-mask / .wh-detail，不另起一套皮。
   let confirmEl = null;
   function closeConfirm() { if (confirmEl) { confirmEl.remove(); confirmEl = null; } }
+  // 出租码 / 回执输入使用游戏内弹窗，避免 TapTap PC 环境屏蔽 window.prompt。
+  let rentalCodeEl = null;
+  function closeRentalCodeBox() {
+    if (!rentalCodeEl) return;
+    rentalCodeEl.remove();
+    rentalCodeEl = null;
+  }
+  function copyRentalCodeQuiet(code) {
+    try {
+      const write = navigator.clipboard && navigator.clipboard.writeText(code);
+      if (write && typeof write.catch === "function") write.catch(function () {});
+    } catch (_) { /* the in-game code panel still offers manual copy */ }
+  }
+  function rentalCodeBox(opts) {
+    closeRentalCodeBox();
+    const o = opts || {}, output = !!o.readonly;
+    const el = document.createElement("div");
+    el.className = "wh-detail-mask rental-code-mask";
+    el.innerHTML = '<div class="wh-detail cfm-box rental-code-box" role="dialog" aria-modal="true" aria-labelledby="rental-code-title">'
+      + '<button class="whd-x" type="button" data-rental-close="1" title="关闭" aria-label="关闭">✕</button>'
+      + '<div class="cfm-head"><span class="cfm-kicker">RENTAL / ' + (output ? '分享代码' : '代码验证') + '</span>'
+      + '<h3 id="rental-code-title">' + esc(o.title || (output ? "代码已生成" : "输入代码")) + '</h3></div>'
+      + (o.message ? '<p class="rental-code-message">' + esc(o.message) + '</p>' : '')
+      + '<label class="rental-code-label" for="rental-code-value">' + (output ? '代码' : '粘贴完整代码') + '</label>'
+      + '<textarea id="rental-code-value" class="rental-code-field" rows="4" maxlength="4096" spellcheck="false" autocomplete="off" autocapitalize="off"'
+      + (output ? ' readonly aria-readonly="true"' : ' placeholder="粘贴 NSKR. 开头的完整代码"') + '>' + esc(o.value || '') + '</textarea>'
+      + '<div class="rental-code-hint" data-rental-hint role="status">' + esc(o.hint || (output ? '代码已自动选中；也可以点「复制代码」。' : '粘贴后点确认，或在输入框中按 Enter。')) + '</div>'
+      + '<div class="cfm-acts">'
+      + '<button class="sm" type="button" data-rental-close="1">' + esc(output ? (o.closeText || '关闭') : '取消') + '</button>'
+      + (output
+        ? '<button class="sm primary" type="button" data-rental-copy="1">复制代码</button>'
+        : '<button class="sm primary" type="button" data-rental-submit="1">' + esc(o.submitText || '确认') + '</button>')
+      + '</div></div>';
+    const field = el.querySelector("#rental-code-value");
+    const hint = el.querySelector("[data-rental-hint]");
+    function cancel() {
+      closeRentalCodeBox();
+      if (typeof o.onCancel === "function") o.onCancel();
+    }
+    function submit() {
+      if (output || rentalCodeEl !== el) return;
+      // Codes contain no whitespace; remove line breaks introduced by chat copy / wrapping.
+      const code = String(field.value || "").replace(/\s+/g, "");
+      if (!code) {
+        hint.textContent = "请先粘贴完整代码。";
+        field.focus();
+        return;
+      }
+      closeRentalCodeBox();
+      if (typeof o.onSubmit === "function") o.onSubmit(code);
+    }
+    async function copyCode() {
+      field.focus();
+      field.select();
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(field.value);
+          toast("代码已复制");
+          return;
+        }
+      } catch (_) { /* use the selected text fallback below */ }
+      try {
+        if (document.execCommand && document.execCommand("copy")) {
+          toast("代码已复制");
+          return;
+        }
+      } catch (_) { /* leave the code selected for manual copy */ }
+      hint.textContent = "已选中代码，请按 Ctrl+C 复制。";
+    }
+    el.addEventListener("click", function (ev) {
+      ev.stopPropagation();
+      if (ev.target.closest("[data-rental-close]")) { cancel(); return; }
+      if (ev.target.closest("[data-rental-submit]")) { submit(); return; }
+      if (ev.target.closest("[data-rental-copy]")) { copyCode(); return; }
+      if (ev.target === el) cancel();
+    });
+    el.addEventListener("keydown", function (ev) {
+      ev.stopPropagation();
+      if (ev.key === "Escape") { ev.preventDefault(); ev.stopPropagation(); cancel(); return; }
+      if (!output && ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) {
+        ev.preventDefault(); submit(); return;
+      }
+      if (ev.key === "Tab") {
+        const focusable = Array.from(el.querySelectorAll('textarea:not([disabled]), button:not([disabled])'));
+        if (!focusable.length) return;
+        const first = focusable[0], last = focusable[focusable.length - 1];
+        if (ev.shiftKey && document.activeElement === first) { ev.preventDefault(); last.focus(); }
+        else if (!ev.shiftKey && document.activeElement === last) { ev.preventDefault(); first.focus(); }
+      }
+    });
+    document.body.appendChild(el);
+    rentalCodeEl = el;
+    field.focus();
+    if (output) field.select();
+  }
   // 派系名标签：正文/标题里出现势力名时用该势力自己的颜色上色（颜色取自 data/factions.js 的 color）。
   //   只对已转义的势力名上色，标题其余文字仍走 esc，避免拼接注入。
   //   深底可读性兜底：极暗的派系色（如悬赏者同盟 #b02a1f）按比例向白混合到最低亮度，色相不变。
@@ -5016,7 +5182,11 @@
     // ⚠️ 2026-12-01：30 分钟 CD 已改成「补单节奏」，**不再锁交付**。
     //   冷却只是一条「下一单还有多久」的提示，按钮永远可用（有材料/有人就能交）。
     const F = Engine.Faction;
-    const reward = missionPay(f,q,q.mode==="dispatch"?state.members.find(m=>!m.destroyed):null);
+    // 紧急派遣卡按玩家选中的成员算报酬/成功率；选中值存在 q.selectedMemberId，避免 1Hz 整页重建把选择弹回第一人
+    const dispatchMember = q.mode === "dispatch"
+      ? (state.members.find(m => !m.destroyed && m.id === q.selectedMemberId) || state.members.find(m => !m.destroyed))
+      : null;
+    const reward = missionPay(f, q, dispatchMember);
     if (q.mode === "kill") {
       // 击杀任务：按 band 累计击坠进度，进度满可领取；不扣库存、不受冷却（不显示 30 分钟提示）。
       const P = Data.Pirates;
@@ -5037,10 +5207,11 @@
     if (q.mode === "dispatch") {
       // 派遣类突发任务：选团员 + 预测成功率 + 派遣
       const available = state.members.filter(m => !m.destroyed);
+      const chosen = available.find(m => m.id === q.selectedMemberId) || available[0];
       const opts = available.map(m =>
-        '<option value="' + esc(m.id) + '">' + esc(m.name) + "（" + (SKILL_CN[q.skill] || q.skill) + " Lv." + Engine.Settle.levelOf(m.skills[q.skill] || 0) + "）</option>").join("");
-      const first = available[0];
-      const hint = first ? Math.round(Engine.Faction.missionSuccessChance(first, q,state) * 100) : 0;
+        '<option value="' + esc(m.id) + '"' + (chosen && m.id === chosen.id ? ' selected' : '') + '>'
+        + esc(m.name) + "（" + (SKILL_CN[q.skill] || q.skill) + " Lv." + Engine.Settle.levelOf(m.skills[q.skill] || 0) + "）</option>").join("");
+      const hint = chosen ? Math.round(Engine.Faction.missionSuccessChance(chosen, q,state) * 100) : 0;
       const targetLv = Engine.Faction.missionSkillTarget(q.difficulty);
       return '<article class="fac-mission-card fac-mission-dispatch">'
         + '<div class="fac-mission-top"><span class="fac-mission-type urgent">紧急派遣</span>' + diffBadge(q) + '<span class="fac-mission-code">OPS / ' + esc(q.skill || "FIELD") + '</span></div>'
@@ -5048,7 +5219,7 @@
         + '<p>' + esc(q.desc || "派遣一名成员执行势力委托。") + '</p>'
         + '<div class="fac-mission-tools"><label>执行成员<select class="mbr-sel fac-mission-select" data-qid="' + esc(q.id) + '" data-fid="' + esc(f.id) + '">' + (opts || '<option value="">无可用成员</option>') + '</select></label>'
         + '<div class="fac-chance"><span title="技能达到目标等级时基础成功率为100%；舰级和势力亲和可提前提高成功率">预估成功率</span><b id="chance_' + esc(q.id) + '">' + hint + '%</b><small>目标技能 Lv.' + targetLv + '</small></div>'
-        + '<button class="sm primary" data-act="attempt:' + esc(f.id) + ':' + esc(q.id) + '"' + (first ? "" : " disabled") + '>派遣执行</button></div>'
+        + '<button class="sm primary" data-act="attempt:' + esc(f.id) + ':' + esc(q.id) + '"' + (chosen ? "" : " disabled") + '>派遣执行</button></div>'
         + '<div class="fac-mission-bottom">' + reward + abandonButton(f, q) + '</div></article>';
     }
     const have = Engine.Faction.questStockOf ? Engine.Faction.questStockOf(state, q) : (state.res[q.item] || 0);
@@ -5117,7 +5288,7 @@
     const F = Engine.Faction;
     const cap = (F && F.boardCap) ? F.boardCap(state) : 1;
     const refreshLeft = (F && F.questRefreshRemaining) ? F.questRefreshRemaining(state, Date.now()) : 3;
-    let html = '<div class="fac-mission-intro"><div><span class="fac-kicker">CONTRACT UPLINK / ' + String(taskCount).padStart(2, "0") + ' ACTIVE</span><h3>外部委托终端</h3><p>一家势力一个标签页，每页三个任务位。提交物资或派遣成员完成行动，可获取星币与声望；已开放席位每 30 分钟补 1 单，未开放席位需先研究「委托席位」。刷新只重掷尚未备齐物资的单，已备齐的物资单与已开打的悬赏不受影响；放弃单张委托会让该势力进入 30 分钟补单冷却。</p></div><span class="fac-refresh">每 <b>30 分钟</b> 补 1 单 · 板上限 <b>' + cap + '</b> 单 · 今日刷新 <b>' + refreshLeft + '/3</b></span></div>';
+    let html = '<div class="fac-mission-intro"><div><span class="fac-kicker">CONTRACT UPLINK / ' + String(taskCount).padStart(2, "0") + ' ACTIVE</span><h3>外部委托终端</h3><p>一家势力一个标签页，每页三个任务位。提交物资或派遣成员完成行动，可获取星币与声望；每个已开放席位独立计时，每 30 分钟补 1 单，未开放席位需先研究「委托席位」。刷新只重掷尚未备齐物资的单，已备齐的物资单与已开打的悬赏不受影响；放弃单张委托只重置该席位的补单倒计时，其余席位不受影响。</p></div><span class="fac-refresh">每席位 <b>30 分钟</b> 补 1 单 · 板上限 <b>' + cap + '</b> 单 · 今日刷新 <b>' + refreshLeft + '/3</b></span></div>';
     // 第五轮：委托页内二级分段「常规委托｜专项委托」，常规默认选中。
     const MGVS = window.NSK && NSK.UI && NSK.UI.MiningGuildContractView;
     const SCVS = window.NSK && NSK.UI && NSK.UI.StrategicContractView;
@@ -5174,7 +5345,7 @@
       + '<span class="fac-mission-rep">' + esc((tier ? tier.name : '中立') + ' ' + fmt(rep)) + '</span>'
       + '<span>' + quests.length + ' / ' + cap + ' · ' + esc(nextTag) + '</span>'
       + '<button class="fac-reroll sm" data-act="questRefresh:' + esc(cur.id) + '"' + (refreshLeft > 0 ? "" : " disabled") + ' title="重掷这家势力尚未备齐物资的委托；每日 3 次全局共享，UTC+8 零点重置。点击后会先弹出确认框。">刷新 · 剩 ' + refreshLeft + '</button></header>'
-      + '<div class="fac-mission-hint">每家势力独立补单，板上限由「委托席位」科技决定；当前 ' + cap + ' 位，研究后最多 3 位。</div>'
+      + '<div class="fac-mission-hint">每个席位独立计时补单，板上限由「委托席位」科技决定；当前 ' + cap + ' 位，研究后最多 3 位。</div>'
       + '<div class="fac-mission-slots">';
     for (let i = 0; i < 3; i++) {
       if (quests[i]) { html += factionMissionCard(cur, quests[i]); continue; }
@@ -5186,8 +5357,9 @@
           + '<p>研究「' + tname + '」后解锁。这是全局科技，一次研究所有势力都 +1 个任务位。</p>'
           + '<button class="sm" type="button" data-act="questTech:' + tid + '">去科技研究 · ' + tname + '</button></article>';
       } else {
+        const slotLeft = (F && F.cooldownLeftForSlot) ? F.cooldownLeftForSlot(state, cur, i, Date.now()) : left;
         html += '<article class="fac-mission-card fac-mission-wait"><b>第 ' + (i + 1) + ' 单 · 待补单</b>'
-          + '<p>每 30 分钟补 1 单' + (left > 0 ? '<br>当前势力剩余 ' + esc(F && F.cooldownText ? F.cooldownText(left) : '') : '，下一单即将接入') + '</p></article>';
+          + '<p>本席位每 30 分钟补 1 单' + (slotLeft > 0 ? '<br>本席位剩余 ' + esc(F && F.cooldownText ? F.cooldownText(slotLeft) : '') : '，即将接入') + '</p></article>';
       }
     }
     html += '</div></section>';
@@ -7870,9 +8042,17 @@
     if (baseDragState || techQueueDrag || (tab === "tech" && rtTreePointerId !== null) || hScrollDrag) return;
     const introStory = storyRuntime();
     if (introStory && introStory.hasActive(state)) { tab = "quest"; questSub = "story"; }
-    // 舱段工作台弹窗：每秒随主视图刷新队列进度 / 槽位 / 计数（不重建配方网格，避免丢 hover/滚动）。
+    // ★ 2026-12-24 工作台刷新挪到 rAF：原先在 renderView 开头直接调 Wb.refresh()，
+    //   其 captureScroll() 读 scrollTop 会在主视图 DOM 刚变更时触发强制同步重排（实测占 refresh 95% 耗时），
+    //   到新星系舰基 DOM 更复杂时表现为「打开工作台新窗口卡的很厉害」。
+    //   rAF 里浏览器已完成正常布局，读 scrollTop 零额外重排；去重标志防止堆积。
     const Wb = window.NSK.UI && NSK.UI.Workbench;
-    if (Wb && Wb.isOpen && Wb.isOpen()) Wb.refresh();
+    if (Wb && Wb.isOpen && Wb.isOpen() && !window.__wbRefreshRaf) {
+      window.__wbRefreshRaf = requestAnimationFrame(function () {
+        window.__wbRefreshRaf = 0;
+        if (Wb.isOpen && Wb.isOpen()) Wb.refresh();
+      });
+    }
     // 焦点战场：只有正看着星系页、且该星系里有我们在打的仗，才走逐轮真仿真；
     // 其余一律闭式（成本与离线时长无关）。切页签时引擎会自动退回闭式，进度不丢。
     state.combatFocus = (tab === "system" && curSystem) ? curSystem : null;
@@ -8089,24 +8269,45 @@
       if (a === "issue") {
         const out = R.issue(state, b, Date.now());
         if (!out.ok) { toast(out.err); return; }
-        try { navigator.clipboard && navigator.clipboard.writeText(out.code); } catch (_) {}
+        copyRentalCodeQuiet(out.code);
         if (Persistence) Persistence.save(state);
-        window.prompt("角色码已生成，可复制给其他玩家", out.code);
+        rentalCodeBox({
+          readonly: true,
+          title: "角色码已生成",
+          message: "请复制这段代码并发给借用方。角色码有效期为 24 小时。",
+          value: out.code,
+        });
       } else if (a === "borrow") {
-        const code = window.prompt("请输入角色码"); if (!code) return;
-        const out = R.borrow(state, code, Date.now()); toast(out.ok ? "借用成功，回执码已生成" : out.err);
-        if (out.ok) {
-          if (Persistence) Persistence.save(state); else Core.save(state);
-          try { navigator.clipboard && navigator.clipboard.writeText(out.receipt); } catch (_) {}
-          window.prompt("请把回执码发回出租方", out.receipt);
-          renderView();
-        }
+        rentalCodeBox({
+          title: "输入角色码",
+          message: "粘贴出租方发来的完整角色码。",
+          onSubmit: function (code) {
+            const out = R.borrow(state, code, Date.now());
+            toast(out.ok ? "借用成功，回执码已生成" : out.err);
+            if (!out.ok) return;
+            if (Persistence) Persistence.save(state); else Core.save(state);
+            copyRentalCodeQuiet(out.receipt);
+            renderView();
+            rentalCodeBox({
+              readonly: true,
+              title: "回执码已生成",
+              message: "请复制回执码并发回出租方，出租方领取奖励后本次回执失效。",
+              value: out.receipt,
+            });
+          },
+        });
       } else if (a === "redeem") {
-        const code = window.prompt("请输入回执码"); if (!code) return;
-        const out = R.redeem(state, code, Date.now());
-        if (out.ok && state.mastery && Engine.Mastery) Engine.Mastery.refresh(state);
-        toast(out.ok ? (out.reward === "mastery" ? "获得 0.5 精通点" : "获得 10,000 星币") : out.err);
-        if (out.ok) { if (Persistence) Persistence.save(state); else Core.save(state); renderView(); }
+        rentalCodeBox({
+          title: "输入回执码领奖",
+          message: "粘贴借用方发回的完整回执码。",
+          submitText: "确认领奖",
+          onSubmit: function (code) {
+            const out = R.redeem(state, code, Date.now());
+            if (out.ok && state.mastery && Engine.Mastery) Engine.Mastery.refresh(state);
+            toast(out.ok ? (out.reward === "mastery" ? "获得 0.5 精通点" : "获得 10,000 星币") : out.err);
+            if (out.ok) { if (Persistence) Persistence.save(state); else Core.save(state); renderView(); }
+          },
+        });
       }
       return;
     }
@@ -8355,7 +8556,13 @@
     if (cmd === "assignBody") {
       const [nodeId, bodyId, type] = [a, b, act.split(":")[3]];
       const mid = (document.getElementById("body-mem") || {}).value || "";
-      const oreId = (document.getElementById("body-ore") || {}).value || "";
+      let oreId = (document.getElementById("body-ore") || {}).value || "";
+      // 「自动」在存在任务矿种时优先锁定任务矿种，与下拉文案一致（序号 8）
+      if (!oreId) {
+        const note = $("body-task-ore-note");
+        const reqOre = note && note.dataset.requiredOre;
+        if (reqOre) oreId = reqOre;
+      }
       const focusEl = (e && e.target && e.target.closest) ? e.target.closest("[data-focus]") : null;
       const focus = (focusEl && focusEl.dataset.focus) || (document.getElementById("body-focus") || {}).value || "salvage";
       if (!mid) return;
@@ -8443,7 +8650,8 @@
     else if (cmd === "raidPick") {
       if (!raidSel) return;
       const candidate = state.members.find(m => m.id === a);
-      if (!candidate || candidate.destroyed || candidate.pendingHull) {
+      if (!candidate || candidate.destroyed || candidate.pendingHull
+        || (candidate.assignment && candidate.assignment.mode)) {
         raidSel.ids = raidSel.ids.filter(id => id !== a);
         refreshRaidDlg();
         return;
@@ -8917,7 +9125,7 @@
       if (!q) { toast("任务不存在"); return; }
       if (q.mode === "kill" && Engine.Faction.killQuestReady(q)) { toast("该悬赏已完成，请先领取奖励"); return; }
       const nameTag = facNameTag(meta, a);
-      const lines = ["该任务将作废", { html: "「" + nameTag + "」任务将直接进入冷却" }];
+      const lines = ["该任务将作废", { html: "「" + nameTag + "」所在席位将进入 30 分钟补单冷却，其它席位不受影响" }];
       confirmBox({
         kicker: "CONTRACT ABANDON / 放弃委托",
         titleHtml: "放弃「" + nameTag + "」的委托？",
@@ -8927,7 +9135,7 @@
         onOk: function () {
           const r = Engine.Faction.abandonQuest(state, a, b, Date.now());
           toast(r.ok
-            ? "已放弃委托 · 「" + facName + "」30 分钟后补下一单"
+            ? "已放弃委托 · 该席位 30 分钟后补下一单"
             : (r.err || "放弃失败"));
           renderView();
         },
@@ -8935,12 +9143,17 @@
       return;
     }
     else if (cmd === "attempt") {
-      // 派遣突发任务：从对应 select 取当前选中的团员
+      // 派遣突发任务：优先用持久化的选中成员，DOM 选不到时兜底读 select
       const sel = document.querySelector('.mbr-sel[data-qid="' + b + '"]');
-      const mid = sel ? sel.value : "";
+      let mid = sel ? sel.value : "";
+      if (!mid) {
+        const f = (state.factions || []).find(x => x.id === a);
+        const q = f && (f.quests || []).find(x => x.id === b);
+        mid = (q && q.selectedMemberId) || "";
+      }
       const r = Engine.Faction.attemptMission(state, a, b, mid, Date.now());
       if (!r.ok) toast(r.err || "派遣失败");
-      else if (!r.success) toast("派遣失败 · 委托已失效 · " + Engine.Faction.cooldownText(r.cooldownMs) + " 后补单");
+      else if (!r.success) toast("派遣失败 · 委托已失效 · 该席位 " + Engine.Faction.cooldownText(r.cooldownMs) + " 后补单");
     }
     else if (cmd === "evopt") {
       // 待决事件选项：uid + 选项下标
@@ -9114,6 +9327,21 @@
         const hint = $("gather-hint");
         if (hint) hint.textContent = gatheringHullHint(state.members.find(m => m.id === e.target.value), hint.dataset.job);
         refreshBodyRates();
+      }
+      if (e.target && e.target.id === "body-ore") {
+        const note = $("body-task-ore-note");
+        if (note) {
+          const requiredOre = note.dataset.requiredOre || "";
+          const requiredName = note.dataset.requiredName || "任务矿种";
+          const selectedName = e.target.value ? resName(e.target.value)
+            : (requiredOre ? "自动（优先任务矿种 " + requiredName + "）"
+              : "自动（系统推荐 " + (note.dataset.recommendedName || "高丰度矿种") + "）");
+          const isTarget = e.target.value ? (e.target.value === requiredOre) : !!requiredOre;
+          note.classList.toggle("is-caution", !isTarget);
+          note.textContent = isTarget
+            ? "任务目标已选中：" + requiredName + "。"
+            : "当前选择“" + selectedName + "”，不会推进“采集 10 个" + requiredName + "”任务。可重新选中任务目标矿种。";
+        }
       }
       if (e.target && e.target.id === "body-probe") {
         const A = (Engine.Archaeology && Engine.Archaeology.ensureArch) ? Engine.Archaeology.ensureArch(state) : null;
@@ -9299,6 +9527,8 @@
       const f = state.factions.find(x => x.id === fid);
       const q = f && f.quests.find(x => x.id === qid);
       const m = state.members.find(x => x.id === sel.value);
+      // 持久化选中的执行成员：否则 1Hz 整页重建会把 <select> 弹回第一项（玩家反馈「会自动跳转」）
+      if (q && m) q.selectedMemberId = m.id;
       const pay=sel.closest(".fac-mission-card")?.querySelector(".fac-rewards");
       if(pay && q && m) pay.outerHTML=missionPay(f,q,m);
       const ch = document.getElementById("chance_" + qid);

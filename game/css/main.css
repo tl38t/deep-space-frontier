@@ -644,6 +644,15 @@ button:disabled { transform: none; }
 .cfm-lines li::before { content: "›"; position: absolute; left: 2px; color: #5d8494; }
 .cfm-acts { display: flex; gap: 9px; justify-content: flex-end; }
 .cfm-acts .sm { min-width: 96px; min-height: 34px; }
+.rental-code-box { max-height: min(88dvh, 620px); }
+.rental-code-message { margin: 0 0 12px; color: #bfd0d6; font-size: 12.5px; line-height: 1.6; }
+.rental-code-label { display: block; margin-bottom: 5px; color: var(--dim); font-size: 11px; }
+.rental-code-field { display: block; width: 100%; min-height: 108px; max-height: 42dvh; box-sizing: border-box; resize: vertical;
+  padding: 9px 10px; border: 1px solid #3b5c6e; border-radius: 4px; background: #07131d; color: #e4f2f6;
+  font: 12px/1.55 ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace; overflow-wrap: anywhere; }
+.rental-code-field:focus-visible { outline: 2px solid var(--acc); outline-offset: 1px; border-color: var(--acc); }
+.rental-code-field[readonly] { color: #bdeafa; }
+.rental-code-hint { min-height: 18px; margin: 6px 0 14px; color: var(--dim); font-size: 11px; line-height: 1.5; }
 .whd-head { display: flex; align-items: center; gap: 14px; margin-bottom: 14px; }
 .whd-ic { width: 56px; height: 56px; border-radius: 12px; border: 1px solid var(--line); background: rgba(0,0,0,.25);
   display: flex; align-items: center; justify-content: center; font-size: 28px; flex: 0 0 auto; }
@@ -849,6 +858,8 @@ button:disabled { transform: none; }
 .sys-body.star circle:first-of-type { filter: drop-shadow(0 0 10px #ffd27a); }
 .sys-body.belt:hover { filter: drop-shadow(0 0 6px #caa46a); }
 .sys-body.belt.click:hover .belt-hit { stroke: rgba(255,210,122,.30); }
+.sys-body.belt.quest-target { filter: drop-shadow(0 0 8px rgba(79,196,211,.88)); }
+.sys-body.belt.quest-target .belt-lane { stroke: var(--acc); stroke-width: 1.8; opacity: .95; }
 .sys-body.belt .belt-mass { opacity: .075; stroke-linecap: round; }
 .sys-body.belt .belt-lane { opacity: .28; stroke-dasharray: 1 4; }
 .sys-body.belt .belt-rock { stroke: rgba(35,29,23,.72); stroke-width: .65; stroke-linejoin: bevel; }
@@ -882,6 +893,8 @@ button:disabled { transform: none; }
 .body-grid .node-card .tag { background: transparent; border: 1px solid currentColor; }
 .body-grid .node-card.click { cursor: pointer; transition: border-color .15s; }
 .body-grid .node-card.click:hover { border-color: var(--acc); }
+.body-grid .node-card.quest-target { border-color: var(--acc); box-shadow: inset 0 0 0 1px rgba(79,196,211,.58), 0 0 12px rgba(79,196,211,.12); }
+.task-target-tag { display: inline-flex; align-items: center; margin-top: 7px; padding: 3px 7px; border: 1px solid rgba(79,196,211,.5); border-radius: 6px; background: rgba(79,196,211,.09); color: #bfeaf4; font-size: 11px; }
 .sys-body .hit-rect { cursor: pointer; }
 /* 生成式地点精灵图：三系共用 3×4 格布局，场景图按名称池顺序取格。 */
 .raid-site-icon { display:block; flex:0 0 auto; width:30px; height:30px; background-repeat:no-repeat; background-size:300% 400%; }
@@ -2189,6 +2202,10 @@ input.wb-count:focus { outline: 2px solid var(--acc); outline-offset: 1px; }
 .wb-job-top { display: flex; justify-content: space-between; font-size: 12px; color: #dceaf0; }
 .wb-x { color: #f09595; cursor: pointer; padding: 0 4px; }
 .wb-x:hover { color: #ff7a7a; }
+/* 队列调序（2026-12-24）：↑/↓ 在同一槽位内交换相邻项，含正在生产的队首 */
+.wb-moves { display: inline-flex; gap: 2px; margin-left: auto; margin-right: 6px; }
+.wb-move { color: var(--cyan); cursor: pointer; padding: 0 4px; font-size: 13px; line-height: 1; }
+.wb-move:hover { color: #9df0ff; }
 .wb-bar { height: 5px; background: #0f1726; border-radius: 3px; margin-top: 5px; overflow: hidden; }
 .wb-bar i { display: block; height: 100%; background: var(--cyan); }
 .wb-job-sub { font-size: 11px; color: var(--dim); margin-top: 3px; }
@@ -3495,6 +3512,7 @@ input.wb-count:focus { outline: 2px solid var(--acc); outline-offset: 1px; }
 .bo-tag.btn:hover { border-color: var(--acc); }
 .bo-tele { font-size: 12px; color: var(--dim); margin-left: auto; }
 .bo-tele b { color: var(--fg); }
+.bo-warn { color: #ffb26b; font-weight: 700; margin-right: 10px; }
 .bo-ctrl { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 12px;
   font-size: 11px; color: var(--dim); }
 
@@ -3713,6 +3731,12 @@ input.wb-count:focus { outline: 2px solid var(--acc); outline-offset: 1px; }
 /* 组件清单：目标位置下逐条列明要做哪些组件（真源 = 船蓝图 cost，见 ui/tutorial.js partsOf） */
 .qx-parts { margin: 0 0 10px; padding: 8px 9px; border: 1px solid var(--line); border-radius: 7px; background: #0b1a27; }
 .qx-parts .qx-lb { display: block; margin-bottom: 5px; }
+.ore-picker { display: flex; flex-direction: column; align-items: stretch; gap: 5px; width: 100%; }
+.task-ore-picker { padding: 8px 10px; border-left: 2px solid var(--acc); border-radius: 0 6px 6px 0; background: rgba(79,196,211,.08); }
+.task-ore-picker > label { color: #bfeaf4; }
+.task-ore-note { color: #bfeaf4; font-size: 12px; line-height: 1.45; }
+.task-ore-note.is-caution { color: #ffd58a; }
+.task-next-action { border-color: rgba(79,196,211,.72) !important; box-shadow: 0 0 0 1px rgba(79,196,211,.16); }
 .qx-part { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--dim); padding: 3px 0; }
 .qx-part + .qx-part { border-top: 1px dashed rgba(255,255,255,.055); }
 .qx-part .qx-pic { flex: 0 0 auto; width: 15px; text-align: center; opacity: .9; }

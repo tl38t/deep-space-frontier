@@ -42,6 +42,8 @@
     const m = findMember(state, memberId);
     if (!m) return { ok: false, err: "成员不存在" };
     if (m.destroyed) return { ok: false, err: "成员已阵亡" };
+    // ★ 2026-12-24 一人一岗：死亡空间成员只能由副本撤离释放，星带/采矿/驻舱不得抢人
+    if (m.assignment && m.assignment.mode) return { ok: false, err: "该成员正在死亡空间中，请先撤离副本" };
     opts = opts || {};
     if (type !== "station" && (m.shipRepairing || m.status === "repairing"))
       return { ok: false, err: "该舰船正在维修，无法离舰" };
@@ -184,6 +186,7 @@
   function recall(state, memberId) {
     const m = findMember(state, memberId);
     if (!m) return { ok: false, err: "成员不存在" };
+    if (m.assignment && m.assignment.mode) return { ok: false, err: "该成员正在死亡空间中，请先撤离副本" };
     if (m.assignment && m.assignment.type === "combat" && m.assignment.nodeId)
       _noteEndReason(state, m.assignment.nodeId, "recall");
     m.assignment = null;
@@ -214,6 +217,7 @@
     let n = 0;
     for (const m of (state.members || [])) {
       if (m.destroyed || !m.assignment || m.assignment.type !== "combat") continue;
+      if (m.assignment.mode) continue;
       if (m.assignment.nodeId !== nodeId) continue;
       if (recall(state, m.id).ok) n++;
     }

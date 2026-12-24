@@ -1974,7 +1974,7 @@
     const list = jobs().filter(job=>job.it.unitId===unit.id);
     const counts = {};
     if (!list.length) return '<div class="wb-empty">队列为空。选择配方后点「加入队列」。</div>';
-    return list.map(job => {
+    return list.map((job, li) => {
       const it = job.it;
       const position = counts[job.qk] || 0;
       counts[job.qk] = position + 1;
@@ -2010,8 +2010,12 @@
       const status = it.done >= it.repeat ? '完成'
         : queued ? '排队中'
         : it.outType === "study" ? '研究中' : (QK_LABEL[job.qk] || '生产中');
+      // ★ 2026-12-24 调序：↑/↓ 在同一槽位局部队列内交换相邻项（含正在生产的队首），不跨槽位
+      const moves = (li > 0 ? '<span class="wb-move" data-act="workbench:move:' + job.qk + ':' + job.i + ':-1" title="上移">↑</span>' : '')
+        + (li < list.length - 1 ? '<span class="wb-move" data-act="workbench:move:' + job.qk + ':' + job.i + ':1" title="下移">↓</span>' : '');
       return '<div class="wb-job' + (queued ? ' queued' : '') + '">'
         + '<div class="wb-job-top"><span>' + CTX.esc(job.out) + ' · 批 ' + it.done + '/' + it.repeat + '</span>'
+        + '<span class="wb-moves">' + moves + '</span>'
         + '<span class="wb-x" data-act="workbench:cancel:' + job.qk + ':' + job.i + '">×</span></div>'
         + '<div class="wb-bar"><i style="width:' + (Math.round(p * 1000) / 10) + '%"></i></div>'
         + '<div class="wb-job-sub">' + status + (queued ? ' · ' + remainTxt : ' · 剩余 ≈ ' + remainTxt) + '</div>'
@@ -2415,6 +2419,7 @@
     if (rp) { syncCap(rp); syncAdd(rp); syncStock(rp); }
 
     restoreScroll(panel, snap);
+    __m('restoreScroll', __t);
   }
 
   // 仅刷新顶部「舱段明细」块（驻舱撤下/安装模块等会改变明细内容）。容器已是 .base-focus-panel 复用样式。
@@ -2752,6 +2757,21 @@
       if (q && q[idx]) {
         Prod().cancelJob(state(),qk.slice(0,-5),idx,Date.now(),cur.slotId);
         CTX.renderView(); return;
+      }
+    }
+    else if (sub === "move") {
+      // 同一槽位局部队列内交换相邻项；idx 是全局下标，需换算到该槽位的局部相邻项
+      const qk = p[2], idx = parseInt(p[3], 10), dir = parseInt(p[4], 10);
+      const q = state().base.industry[qk];
+      const it = q && q[idx];
+      if (it) {
+        const local = [];
+        for (let i = 0; i < q.length; i++) if (q[i].unitId === it.unitId) local.push(i);
+        const pos = local.indexOf(idx), next = pos + dir;
+        if (pos >= 0 && next >= 0 && next < local.length) {
+          Prod().moveJob(state(), qk.slice(0, -5), idx, local[next], Date.now(), cur.slotId);
+          CTX.renderView(); return;
+        }
       }
     }
     else if (sub === "add") { doAdd(); return; }

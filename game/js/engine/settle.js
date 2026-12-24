@@ -1323,6 +1323,9 @@
           b.salvageTier = Salvage ? Salvage.tierCn(salvaged.tier) : "";
         }
         if (r.waves > 0) b.lastTs = now;
+        // ★ 2026-12-24：燃料耗尽停火时记标记，供战斗观测面板明示「燃料不足已停火」，
+        //   避免玩家误判为战斗卡死；补足燃料后下一 tick 自动清 false 并继续。
+        b.fuelStarved = !!r.fuelStarved;
         b.waveSec = r.waveSec;
         b.progress = r.progress;
         b.squadDps = r.squadDps;
