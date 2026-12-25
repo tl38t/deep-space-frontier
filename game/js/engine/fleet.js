@@ -167,7 +167,50 @@
       if (s.memberId && !alive[s.memberId]) s.memberId = null;
       if (!s.status) s.status = "idle";
     }
+
+    // ★ 2026-12-25 编号 37 第一步：装备真源从 m.fitted 迁回船实例 s.fitted（与 1 代一致）。
+    //   一次性迁移 + 幂等：equipOwnerVersion=2 后不再搬装备，只在内存里把 m.fitted
+    //   绑成 s.fitted 的别名，让尚未改造的只读链路继续工作；后续步骤逐条切到 fittedOf 后删别名。
+    const migrating = state.equipOwnerVersion !== 2;
+    for (const m of members) {
+      if (!m || m.destroyed) continue;
+      const ship = m.shipUid ? byId[m.shipUid] : null;
+      if (!ship) continue;
+      if (migrating) {
+        const merged = emptyFit();
+        const from = m.fitted || emptyFit();
+        for (const k of SLOTS) {
+          const seen = new Set();
+          merged[k] = (Array.isArray(ship.fitted && ship.fitted[k]) ? ship.fitted[k] : [])
+            .concat(Array.isArray(from[k]) ? from[k] : [])
+            .filter(function (ref) { if (!ref || seen.has(ref)) return false; seen.add(ref); return true; });
+        }
+        ship.fitted = merged;
+        delete m.fitted;
+      } else {
+        ship.fitted = ensureFitObj(ship.fitted);
+      }
+      m.fitted = ship.fitted;   // 内存别名：与船真源同一对象，读写等价
+      reclaimOverflow(state, m);
+    }
+    if (migrating) { state.equipOwnerVersion = 2; state._dirty = true; }
     return state;
+  }
+
+  function emptyFit() { return { high: [], mid: [], low: [], rig: [] }; }
+  function ensureFitObj(o) {
+    if (!o || typeof o !== "object") o = emptyFit();
+    for (const k of SLOTS) if (!Array.isArray(o[k])) o[k] = [];
+    return o;
+  }
+  // 后续步骤的统一读取口（当前 ensure 已把 m.fitted 绑成 s.fitted 别名）
+  function fittedShip(state, m) {
+    if (!state || !m || !m.shipUid) return null;
+    return (state.ships || []).find(s => s && s.id === m.shipUid) || null;
+  }
+  function fittedOf(state, m) {
+    const s = fittedShip(state, m);
+    return s ? ensureFitObj(s.fitted = s.fitted || emptyFit()) : null;
   }
 
   // ---- 三防按损伤比例迁移到新船上限 ----
@@ -228,31 +271,25 @@
 
     const prev = target.memberId ? (state.members || []).find(x => x.id === target.memberId) : null;
     if (isBusy(prev)) return { ok: false, err: "目标舰正在出勤或维修，暂时无法换乘" };
-    // 在役时由驾驶员持有装配，入库时由船实例持有。交接只移动引用，不复制装备。
-    const emptyFit = () => ({ high: [], mid: [], low: [], rig: [] });
-    const outgoing = m.fitted || emptyFit();
-    const incoming = (prev ? prev.fitted : target.fitted) || emptyFit();
-    // 旧档可能在交出最后一艘船后仍携带装备，先退回仓库。
-    if (!myShip && SLOTS.some(k => outgoing[k]?.length)) reclaimOverflow(state, m);
-    m.fitted = incoming;
-    delete target.fitted;
-    if (prev) prev.fitted = myShip ? outgoing : emptyFit();
-    else if (myShip) myShip.fitted = outgoing;
+    // 编号 37 第一步：装备真源在船实例，换驾驶者不再交换装备，只重排归属并重新绑定别名。
+    target.fitted = ensureFitObj(target.fitted);
+    if (myShip) myShip.fitted = ensureFitObj(myShip.fitted);
     const oldShipId = m.shipId;
     const prevOldShipId = prev && prev.id !== m.id ? prev.shipId : null;
     // 强化等级跟着船走（2026-12-02）：记录两艘船各自的等级，迁移 hp 时各取各的上限。
     const myLvl = myShip ? (Number(myShip.enhancementLevel) || 0) : 0;
     const tgtLvl = Number(target.enhancementLevel) || 0;
 
-    // 1) 重排归属
+    // 1) 重排归属 + 重绑 m.fitted 别名（装备始终留在原船实例上）
     target.memberId = m.id;
     if (prev && prev.id !== m.id) {
       // 交换：原主人接走本成员的旧船（若本成员没有旧船则对方回库存）
-      if (myShip) { myShip.memberId = prev.id; prev.shipUid = myShip.id; prev.shipId = myShip.shipId; prev.pendingHull = false; }
-      else { prev.shipUid = null; prev.pendingHull = true; }   // 对方换不到船 → 转「待配船」，ensure 不再自动补
+      if (myShip) { myShip.memberId = prev.id; prev.shipUid = myShip.id; prev.shipId = myShip.shipId; prev.pendingHull = false; prev.fitted = myShip.fitted; }
+      else { prev.shipUid = null; prev.pendingHull = true; prev.fitted = null; }   // 对方换不到船 → 转「待配船」，ensure 不再自动补
     } else if (myShip) {
-      myShip.memberId = null;   // 旧船回库存
+      myShip.memberId = null;   // 旧船回库存，装配仍留在 myShip.fitted
     }
+    m.fitted = target.fitted;
     m.shipUid = target.id;
     m.shipId = target.shipId;
     m.pendingHull = false;   // 交付完成：解除「待配船」标记（新档第 3 人从此可出征）
@@ -300,7 +337,7 @@
       const owner = s.memberId ? ((state.members || []).find(x => x.id === s.memberId) || null) : null;
       const mx = def ? maxHp(s.shipId, s.enhancementLevel) : null;
       const layout = Data.Ships.slotLayout(s.shipId, state);
-      const fitted = owner ? owner.fitted : s.fitted;
+      const fitted = s.fitted || (owner && owner.fitted);
       const used = {};
       for (const slot of SLOTS) used[slot] = fitted && Array.isArray(fitted[slot]) ? fitted[slot].length : 0;
       out.push({
@@ -353,22 +390,12 @@
     const m = (state.members || []).find(x => x.id === target.memberId);
     if (!m) { target.memberId = null; state._dirty = true; return { ok: true, ship: target, member: null }; }
     if (isBusy(m) || m.assignment) return { ok: false, err: "成员正在作业或舰船维修中，完成后才能解除配属" };
-    const emptyFit = () => ({ high: [], mid: [], low: [], rig: [] });
-    const cur = m.fitted || emptyFit();
-    const prev = target.fitted || emptyFit();
-    const merged = emptyFit();
-    for (const k of SLOTS) {
-      const seen = new Set();
-      merged[k] = (prev[k] || []).concat(cur[k] || []).filter(function (ref) {
-        if (seen.has(ref)) return false;
-        seen.add(ref); return true;
-      });
-    }
-    target.fitted = merged;
-    m.fitted = emptyFit();
+    // 装备真源在船实例：撤下驾驶员不动装备，只清归属与 m.fitted 别名。
+    target.fitted = ensureFitObj(target.fitted);
     target.memberId = null;
     m.shipUid = null;
     m.pendingHull = true;   // ensure 不自动补船，等玩家重新配属
+    m.fitted = null;
     state._dirty = true;
     return { ok: true, ship: target, member: m, shipName: displayNameOf(target), memberName: m.name };
   }
@@ -380,7 +407,7 @@
 
   return {
     SLOTS, BUSY_STATUS, NAME_MAX, isBusy,
-    ensure, assign, unassign, summary, rows, stockShips, assignableMembers,
+    ensure, assign, unassign, fittedOf, fittedShip, summary, rows, stockShips, assignableMembers,
     label, newShip, maxHp, shipOf, enhLevelOf,
     cleanCustomName, displayNameOf, setCustomName,
   };
