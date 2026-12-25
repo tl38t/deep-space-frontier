@@ -97,6 +97,7 @@ wwIDAQAB
   }
 
   function isActive(state, installId) {
+    if (root.NSK && root.NSK.Build && root.NSK.Build.alwaysAdFree) return true;
     const code = state && typeof state.adFreeLicense === "string" ? state.adFreeLicense : "";
     return !!(activeCode && code === activeCode && String(installId || "").trim() === activeInstallId);
   }

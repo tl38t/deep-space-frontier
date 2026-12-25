@@ -482,23 +482,46 @@
     },
 
     load: function () { return Store.load(); },
-    wipe: function () { Store.wipe(); },
+    wipe: function () { return Store.wipe(); },
 
-    // 删除：清本地 + 删云端
+    // 删除：清本地全端副本 + 删云端；任何失败必须透出，绝不谎报成功（2026-12-25 方案 A + 本地全端清除）
     deleteSave: async function () {
       const self = this;
       self.deleting=true;
-      Store.wipe();
       const S=platformStorage();
-      for(const k of [key+".recent",key+".history","nsk_save_rescue_v1"]) if(S.getItem(k)!=null) S.removeItem(k);
-      if(!await S.flush(key)){self.deleting=false;throw Error("删除失败");}
-      await S.flush();
+      let wiped = false;
+      if (S && typeof S.purge === "function") {
+        wiped = await S.purge(key, [SYNC_META_KEY]);
+      } else {
+        Store.wipe();
+        for(const k of [key+".recent",key+".history",key+".migrated",key+".pendingFile","nsk_save_rescue_v1",SYNC_META_KEY]) if(S.getItem(k)!=null) S.removeItem(k);
+        wiped = await S.flush(key);
+      }
+      if (!wiped || S.getItem(key)!=null) {
+        self.deleting=false;
+        throw Error("本机存档删除失败：仍有残留副本，请重试");
+      }
       self.state = null;
       self._pending.payload = null; self._pending.meta = null;
-      if (self.cloud && self.cloud.isAvailable() && typeof self.cloud.deleteCloud === "function") {
-        return Promise.resolve(self.cloud.deleteCloud()).catch(function () { /* 云端删除失败不致命 */ });
+      const tapCloud = (typeof window !== "undefined" && window.tap && typeof window.tap.getCloudSaveManager === "function");
+      if (!self.cloud || !self.cloud.isAvailable()) {
+        if (tapCloud) {
+          const e = new Error("本机存档已删除，但云端连接不可用，无法确认云端存档已删除；请联网后重试删除存档");
+          e.localDeleted = true;
+          throw e;
+        }
+        return true; // 纯本地模式，无云端
       }
-      return Promise.resolve(true);
+      if (typeof self.cloud.deleteCloud !== "function") return true;
+      try {
+        await self.cloud.deleteCloud();
+        return true;
+      } catch (e) {
+        const err = new Error("本机存档已删除，但云端存档删除失败：" + ((e && e.message) || String(e)) + "（请联网后重试删除存档）");
+        err.localDeleted = true;
+        err.cloudError = e;
+        throw err;
+      }
     },
 
     getCloudStatus: function () {

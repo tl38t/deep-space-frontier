@@ -496,6 +496,37 @@
     catch(e){lastError=e;return false;}
   }
 
+  // ★ 2026-12-25：删档专用「全端清除」。
+  //   普通 removeItem 只删当前 backend（tapfile）的一个物理文件；tap.setStorage 缓存与
+  //   localStorage 副本仍在 ⇒ 重启 preload() 会从缓存迁移复活旧档（玩家 20:11 录屏实证）。
+  //   purge 按全部候选后端逐个删除主档/备份/迁移标记，并回读确认所有后端均已为空。
+  async function purge(key, extraKeys) {
+    await flush(); // 等在途写入结束，避免删完又被旧写队列写回
+    const targets = [key, key + ".recent", key + ".history", key + ".migrated", key + ".pendingFile", "nsk_save_rescue_v1"]
+      .concat(Array.isArray(extraKeys) ? extraKeys : []);
+    const backs = Array.from(new Set([...candidateBackends(), "localStorage"]));
+    const gone = e => missingFile(e) || /not (?:found|exist)|no such key/i.test(String(e?.errMsg || e?.message || e));
+    for (const b of backs) {
+      if (b === "localStorage" && !hasLS()) continue;
+      for (const k of targets) {
+        try { await rawRemove(k, b); }
+        catch (e) { if (!gone(e)) { record("purge " + b + " " + k + " " + fault(e)); return false; } }
+      }
+    }
+    for (const b of backs) {
+      try {
+        const v = b === "localStorage"
+          ? (hasLS() ? localStorage.getItem(key) : null)
+          : rawData(await rawGet(key, b));
+        if (v != null && v !== "") { record("purge 回读仍有 " + b + " 主档"); return false; }
+      } catch (e) {
+        if (!gone(e)) { record("purge 回读 " + b + " " + fault(e)); return false; }
+      }
+    }
+    for (const k of targets) { delete mem[k]; reads.set(k, "none"); }
+    return true;
+  }
+
   function peek(key) { return Object.prototype.hasOwnProperty.call(mem, key) ? mem[key] : null; }
 
   // 测试/环境切换用：清空缓存并重新探测后端
@@ -512,5 +543,5 @@
     lastError = null;
   }
 
-  return { scan, protect, lock:on=>{locked=on}, readStatus:k=>reads.get(k), writeStatus:k=>writes.get(k)?.status, backend, backendLabel, status, preload, getItem, setItem, removeItem, flush, peek, detect, reset };
+  return { scan, protect, lock:on=>{locked=on}, readStatus:k=>reads.get(k), writeStatus:k=>writes.get(k)?.status, backend, backendLabel, status, preload, getItem, setItem, removeItem, purge, flush, peek, detect, reset };
 });

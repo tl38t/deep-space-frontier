@@ -23,6 +23,11 @@
 })(typeof self !== "undefined" ? self : this, function () {
   "use strict";
 
+  function gameNow(state) {
+    const GT = typeof window !== "undefined" && window.NSK && window.NSK.Engine && window.NSK.Engine.GameTime;
+    return GT && GT.now ? GT.now(state) : Date.now();
+  }
+
   const RESERVE_DEFAULT = 1;        // 钥匙保留阈值：默认留 1 把（防止刷光后连最低档都进不去）
   const DS_GUARD = 64;              // 单本逐波硬闸（3~6 波，64 远够）
   const MAX_RESUME = 512;           // A3 自动续本单次结算的副本数上限（成本硬顶）
@@ -200,7 +205,7 @@
       ticketPaid: true,
       wave: 1,
       crew: workers.map(m => m.id),
-      startedAt: Date.now(),
+      startedAt: gameNow(state),
     };
     if (state.stats.deathspace) state.stats.deathspace.lastSite = site.id;
     globalThis.window?.NSK?.Engine?.Achievements?.mark(state,"E26");
@@ -569,7 +574,7 @@
       // 12-19 燃料停火提示：每次焦点推进先清旧标记，燃料见底或本场因油停火时重设。
       if (state.dsStalled && state.dsStalled.nodeId === nodeId) delete state.dsStalled;
       if ((Number(state.base && state.base.fuel) || 0) <= 1e-9) {
-        state.dsStalled = { nodeId: nodeId, reason: "fuel", at: Date.now() };
+        state.dsStalled = { nodeId: nodeId, reason: "fuel", at: gameNow(state) };
       }
       // ★ 12-06 逐单位血量状态（1 代 legion-combat-squad 编队口径：每艘船各自三层血池）。
       //   一本内多波之间必须逐波推进 —— 旧实现每波都拿 members 的现值当血池，
@@ -643,7 +648,7 @@
         remaining -= (r.fightSec || 0);
         if (r.wiped || r.allDry) { exitReason = r.wiped ? "hull" : "ammo"; break; }
         if (r.fuelStarved) {
-          state.dsStalled = { nodeId: nodeId, reason: "fuel", at: Date.now() };
+          state.dsStalled = { nodeId: nodeId, reason: "fuel", at: gameNow(state) };
           break;     // 燃料烧光 → 本场停火（1 代同口径：不出本，有油后自动继续）
         }
         if ((r.waves || 0) >= 1 || (P.fleetHp > 0 && (r.waveHp || 0) >= P.fleetHp - 1e-6)) {
@@ -704,7 +709,7 @@
     // ---- A3 整本闭式折叠：非焦点（含离线大 dt）----
     const book = expectedBook(P, site, mode);
     if (!book || !(book.sec > 0)) {
-      state.dsStalled = { nodeId: nodeId, reason: "combat", at: Date.now() };
+        state.dsStalled = { nodeId: nodeId, reason: "combat", at: gameNow(state) };
       return acc;
     }
 
@@ -767,11 +772,11 @@
       return acc;
     }
     if (fuelShort) {
-      state.dsStalled = { nodeId: nodeId, reason: "fuel", at: Date.now() };
+      state.dsStalled = { nodeId: nodeId, reason: "fuel", at: gameNow(state) };
       return acc;
     }
     if (k <= 0) {
-      state.dsStalled = { nodeId: nodeId, reason: "combat", at: Date.now() };
+      state.dsStalled = { nodeId: nodeId, reason: "combat", at: gameNow(state) };
       return acc;
     }
 

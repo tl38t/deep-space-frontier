@@ -341,6 +341,38 @@
     return Data.Ships.enhLevelOf(state, member);
   }
 
+  // 解除配属（2026-12-25）：把驾驶员从舰船上撤下，装配交回船实例，成员转「待配船」。
+  // 与 assign / 辞退成员同口径：在役由驾驶员持有装配，入库由船实例持有，只移交引用不复制。
+  // 出勤 / 作业 / 维修中禁止调整（与 assign 的 isBusy 一致，并额外挡 assignment 脏数据）。
+  function unassign(state, shipUid) {
+    ensure(state);
+    const target = shipsOf(state).find(s => s.id === shipUid);
+    if (!target) return { ok: false, err: "舰船不存在" };
+    if (target.status === "lost") return { ok: false, err: "该舰已战损，无法解除配属" };
+    if (!target.memberId) return { ok: false, err: "该舰没有驾驶员" };
+    const m = (state.members || []).find(x => x.id === target.memberId);
+    if (!m) { target.memberId = null; state._dirty = true; return { ok: true, ship: target, member: null }; }
+    if (isBusy(m) || m.assignment) return { ok: false, err: "成员正在作业或舰船维修中，完成后才能解除配属" };
+    const emptyFit = () => ({ high: [], mid: [], low: [], rig: [] });
+    const cur = m.fitted || emptyFit();
+    const prev = target.fitted || emptyFit();
+    const merged = emptyFit();
+    for (const k of SLOTS) {
+      const seen = new Set();
+      merged[k] = (prev[k] || []).concat(cur[k] || []).filter(function (ref) {
+        if (seen.has(ref)) return false;
+        seen.add(ref); return true;
+      });
+    }
+    target.fitted = merged;
+    m.fitted = emptyFit();
+    target.memberId = null;
+    m.shipUid = null;
+    m.pendingHull = true;   // ensure 不自动补船，等玩家重新配属
+    state._dirty = true;
+    return { ok: true, ship: target, member: m, shipName: displayNameOf(target), memberName: m.name };
+  }
+
   // 可接收舰船的成员（给「配属」选择器用）
   function assignableMembers(state) {
     return (state.members || []).filter(m => !m.destroyed && !isBusy(m));
@@ -348,7 +380,7 @@
 
   return {
     SLOTS, BUSY_STATUS, NAME_MAX, isBusy,
-    ensure, assign, summary, rows, stockShips, assignableMembers,
+    ensure, assign, unassign, summary, rows, stockShips, assignableMembers,
     label, newShip, maxHp, shipOf, enhLevelOf,
     cleanCustomName, displayNameOf, setCustomName,
   };

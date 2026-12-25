@@ -192,7 +192,29 @@
     g.note = "已拥有该奇珍，按 " + IMPLANT_REP + " 功勋折算";
   }
 
+  // ★ 2026-12-25（编号 14 方案 B）：具名战利品统一改成「星币口径」。
+  //   1 代 cargoGrantLoot 铸入的 isk 战利品 value 是 ISK 面值（如 39,000），本作此前
+  //   在报价/回收时才 ÷46，于是仓库显示「面值 39K」而实收只有 848 星币。
+  //   这里在开箱后（normalizeRolls）与老档首次读取时一次性折算成星币并打标，
+  //   之后报价 / 回收 / UI 全部直接读同一个 value，不再二次折算。幂等（unit==="credits" 跳过）。
+  function normalizeCargoLoot(state) {
+    const arr = Array.isArray(state && state.cargoLoot) ? state.cargoLoot : null;
+    if (!arr) return 0;
+    let changed = 0;
+    for (const it of arr) {
+      if (!it || it.kind !== "isk" || it.unit === "credits") continue;
+      const raw = Math.max(0, Number(it.value) || 0);
+      if (!(raw > 0)) continue;
+      it.value = Math.max(1, Math.round(raw / ISK_TO_CREDITS));
+      it.unit = "credits";
+      changed++;
+    }
+    if (changed) state._dirty = true;
+    return changed;
+  }
+
   function normalizeRolls(state, res) {
+    normalizeCargoLoot(state);
     if (!res || !Array.isArray(res.rolls)) return res;
     for (const g of res.rolls) {
       if (!g) continue;
@@ -225,6 +247,9 @@
         markSmallExtractor(state, g);
         g.converted = true;
       } else if (g.loot) {
+        // 开箱结果卡与仓库同一口径：星币战利品直接显示折算后的星币数，不再显示 1 代 ISK 面值
+        if (g.kind === "isk" && Number(g.qty) > 0)
+          g.qty = Math.max(1, Math.round(Number(g.qty) / ISK_TO_CREDITS));
         g.note = "具名战利品，已入库至仓库「交易品」（" + (g.kind === "isk" ? "可出售换星币" : "可兑换功勋") + "）";
       }
     }
@@ -482,6 +507,7 @@
   // 只数可兑换件（isk/lp 且 value>0），与 sellLoot/lootQuote 口径一致——
   // 其他 kind 留在背包但不占「战利品」标签的件数，也不显示成「回收 0」的死卡。
   function lootCount(state) {
+    normalizeCargoLoot(state);
     const arr = Array.isArray(state && state.cargoLoot) ? state.cargoLoot : [];
     let n = 0;
     for (const it of arr) {
@@ -494,27 +520,29 @@
   // 纯读报价：UI「预计回收」与 sellLoot 实际入账必须同一口径，不许两边各写一遍。
   // 1 代 getRecycleQuote 的写法；本作无回收凭证加成，故不加 ×1.10。
   function lootQuote(state) {
+    normalizeCargoLoot(state);
     const arr = Array.isArray(state && state.cargoLoot) ? state.cargoLoot : [];
     let count = 0, credits = 0, lp = 0;
     for (const it of arr) {
       const v = Math.max(0, Number(it && it.value) || 0);
       if (!it || !(v > 0)) continue;
-      // 与 sellLoot 逐值一致：isk ÷46 折星币；lp 1:1 进功勋。
-      if (it.kind === "isk") { credits += Math.round(v / ISK_TO_CREDITS); count++; }
+      // 与 sellLoot 逐值一致：isk 已归一化为星币口径；lp 1:1 进功勋。
+      if (it.kind === "isk") { credits += Math.round(v); count++; }
       else if (it.kind === "lp") { lp += Math.round(v); count++; }
     }
     return { count: count, credits: credits, lp: lp };
   }
 
   function sellLoot(state) {
+    normalizeCargoLoot(state);
     const arr = Array.isArray(state && state.cargoLoot) ? state.cargoLoot : [];
     let credits = 0, lp = 0, n = 0;
     const keep = [];
     for (const it of arr) {
       const v = Math.max(0, Number(it && it.value) || 0);
       if (!it || !(v > 0)) continue;
-      // 1 代 cargo 两类掉货：ISK ÷46 折星币；LP 1:1 进功勋（不折星币，2026-12-01 恢复）
-      if (it.kind === "isk") { credits += Math.round(v / ISK_TO_CREDITS); n++; }
+      // 具名战利品已归一化为星币口径（isk）/功勋口径（lp），报价与入账同一数值。
+      if (it.kind === "isk") { credits += Math.round(v); n++; }
       else if (it.kind === "lp") { lp += Math.round(v); n++; }
       else keep.push(it);
     }
@@ -539,7 +567,7 @@
     containerCount, rollDrop, open, openMany, infoOf,
     drawKills, drawCount,
     cargoClassOf, ENEMY_CARGO_CLASS, cargoMixOf, sizeMixOf,
-    lootCount, lootQuote, sellLoot, ISK_TO_CREDITS,
+    lootCount, lootQuote, sellLoot, normalizeCargoLoot, ISK_TO_CREDITS,
     unmappedIds: function () { return Object.keys(unmapped); },
     __unmapped: unmapped,
   };

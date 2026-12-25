@@ -281,6 +281,10 @@
 
   // 精通点惰性取用（mastery.js 可能晚于本文件注册）
   function _Mastery() { return (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Mastery : null; }
+  function gameNow(state, wallNow) {
+    const GT = globalThis.window?.NSK?.Engine?.GameTime;
+    return GT && GT.now ? GT.now(state, wallNow) : (Number.isFinite(wallNow) ? wallNow : Date.now());
+  }
 
   // 事件内随机派系：入队时抽一次并固化，之后面板/报表/声望奖励共用同一派系。
   function eventFactionCtx() {
@@ -303,7 +307,7 @@
       uid: "pe_" + Date.now().toString(36) + "_" + Math.floor(Math.random() * 1e6).toString(36),
       eventId: ev.id,
       memberId: memberId || null,
-      queuedAt: now || Date.now(),
+      queuedAt: now || gameNow(state),
       factionId: fc.factionId,
       factionName: fc.factionName,
     });
@@ -339,7 +343,7 @@
     state.scheduledEvents.push({
       uid: "se_" + Date.now().toString(36) + "_" + Math.floor(Math.random() * 1e6).toString(36),
       eventId: eventId, memberId: memberId || null,
-      dueAt: Date.now() + Math.max(1, Number(delaySec) || 3600) * 1000,
+      dueAt: gameNow(state) + Math.max(1, Number(delaySec) || 3600) * 1000,
       factionId: ctx && ctx.factionId,
       factionName: ctx && ctx.factionName,
     });
@@ -359,7 +363,7 @@
   function addDebuff(state, m, kind, mult, durationSec) {
     if (!state || !m) return false;
     if (!Array.isArray(state.debuffs)) state.debuffs = [];
-    const now = Date.now();
+    const now = gameNow(state);
     // from（12-03）：精炼停摆要按时间窗扣掉「已流逝但没产出」的那段（production.js smeltLostSec）。
     // 只有 until 无法反推窗口起点，老档缺 from 时按 until-durationSec 兜底。
     state.debuffs.push({ kind: kind, memberId: m.id, mult: mult, from: now, until: now + Math.max(1, Number(durationSec) || 1800) * 1000 });
@@ -1017,8 +1021,21 @@
   }
 
   function settle(state, now, output) {
-    const raw = Math.max(0, (now - state.lastSeen) / 1000);
-    const totalDt = Math.min(raw, MAX_OFFLINE_SECONDS);
+    const wallNow = Number.isFinite(now) ? now : Date.now();
+    // ★ 2026-12-25：结算游标自愈（战斗/采矿同时冻结的根因之一）。
+    //   lastSeen 是「上次结算到的时刻」。跨设备云档时钟超前或本机校时回拨会让
+    //   lastSeen > now，原 Math.max(0, 负数)=0 导致每 tick 提前 return 且游标永不前进
+    //   ⇒ 战斗、采矿、制造全部静默停摆，燃料/弹药提示也写不出来。
+    //   这里只在游标损坏或明显超前（>1s）时钳回 now，不补算未来时间，下一 tick 即恢复推进。
+    if (!Number.isFinite(state.lastSeen) || state.lastSeen > wallNow + 1000) {
+      state.lastSeen = wallNow;
+      state._dirty = true;
+    }
+    const raw = Math.max(0, (wallNow - state.lastSeen) / 1000);
+    const realDt = Math.min(raw, MAX_OFFLINE_SECONDS);
+    const GT = globalThis.window?.NSK?.Engine?.GameTime;
+    const speed = GT && GT.speed ? GT.speed() : 1;
+    const totalDt = realDt * speed;
     let dt = totalDt;
     if (dt <= 0) return { dt: 0, produced: [], events: [] };
     const achievements = globalThis.window?.NSK?.Engine?.Achievements;
@@ -1039,23 +1056,24 @@
     const events = [];
     // 离线跨越租期时，先结算到期前的工作；外层保留整段报告和原离线上限。
     const rental = globalThis.window?.NSK?.Engine?.Rental;
-    if (rental && state.rental && state.rental.day !== rental.dayKey(now) && !state.rentedNpc)
-      rental.ensure(state, now);
+    if (rental && state.rental && state.rental.day !== rental.dayKey(wallNow) && !state.rentedNpc)
+      rental.ensure(state, wallNow);
     const end = state.rentedNpc?.expiresAt;
-    if (rental && end < now) {
-      if (end > state.lastSeen && end - state.lastSeen < totalDt * 1000) {
+    if (rental && end < wallNow) {
+      if (end > state.lastSeen && end - state.lastSeen < realDt * 1000) {
         const first = settle(state, end, output);
         produced.push(...first.produced);
         events.push(...first.events);
         dt -= first.dt;
       }
-      rental.expire(state, now);
+      rental.expire(state, wallNow);
     }
+    now = gameNow(state, wallNow);
     // ★ 工资结算（2026-12-07）：24h 周期、全团一起判定。先扣薪/定欠薪态，再算本 tick 产出乘区。
     //   dt<=0 已提前返回 —— 工资锚点靠 now 推进，不依赖 dt，故无产物空转时也不漏结算
     //   （下次有 dt 的 settle 会用 now 追平所有到期周期，O(周期数)）。
     const Wg = _Wage();
-    const wageResult = Wg ? Wg.settle(state, { now: now }) : null;
+    const wageResult = Wg ? Wg.settle(state, { now: wallNow }) : null;
     if (wageResult?.totalPaid > 0) achievements?.mark(state,"K03");
     // 欠薪惩罚：全产出 ×0.5（采矿/采气/战斗星币/考古星币图纸功勋/货柜掉落）。
     //   物品掉率概率 ×0.5 单独在各掉率出口接（dropChanceMult），两者不重复。
@@ -1066,7 +1084,8 @@
     // ⚠️ 离线大 dt 只取**结算时刻单点**判断，不做分段积分 —— 与 1 代 offline-combat.js:948
     //    `getAdBuffMultiplier(state, adBuffRef)` 同口径，保住 O(1)。
     const AdBuffRef = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.AdBuff : null;
-    const adMult = AdBuffRef ? AdBuffRef.multiplier(state, now) : 1;
+    // 广告加成券及其 30 分钟有效期仍按现实时间走。
+    const adMult = AdBuffRef ? AdBuffRef.multiplier(state, wallNow) : 1;
 
     // 舰基自动修复（§14）：受损成员回港后排队修复，每 tick 推进
     const Repair = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Repair : null;
@@ -1405,15 +1424,15 @@
     if (Logistics) Logistics.accumulate(state, dt);
 
     // 1.6) 行星采集设施（EVE 式收菜）：装置产缓冲 + 物流岗自动回收
-    if (Sites && Sites.tick) Sites.tick(state, dt, output?.site);
+    if (Sites && Sites.tick) Sites.tick(state, dt, output?.site, now);
 
     // 2) 成员连续产出 + 经验 + 事件
     // 1B-D5/D6：事件预算从「每次结算」改为「每个自然日」（状态里记账，重启/离线/在线同源）。
     // 掷骰次数不再受预算打断 —— 掷骰序号必须在线/离线同序，否则后续随机序列会分叉。
     // 用「首次结算锚点 + 24h 段号」而不是自然日：24h 窗口必然跨一次零点，
     // 自然日会让在线（逐分钟推进）与离线（一次推进）落在不同的预算日，再次破坏 parity。
-    if (!state.eventBudgetDay || typeof state.eventBudgetDay.anchor !== "number") state.eventBudgetDay = { anchor: now, day: 0, used: 0 };
-    const __dayIdx = Math.floor(Math.max(0, now - state.eventBudgetDay.anchor) / 86400000);
+    if (!state.eventBudgetDay || typeof state.eventBudgetDay.anchor !== "number") state.eventBudgetDay = { anchor: wallNow, day: 0, used: 0 };
+    const __dayIdx = Math.floor(Math.max(0, wallNow - state.eventBudgetDay.anchor) / 86400000);
     if (state.eventBudgetDay.day !== __dayIdx) { state.eventBudgetDay.day = __dayIdx; state.eventBudgetDay.used = 0; }
     if (!state.eventMemberBudget || typeof state.eventMemberBudget !== "object") state.eventMemberBudget = {};
     const __dtBaseNow = now - dt * 1000;
@@ -1864,8 +1883,9 @@
       }
     }
 
-    state.lastSeen = now;
-    if (end === now) rental?.expire(state, now);
+    if (GT && GT.checkpoint) GT.checkpoint(state, wallNow, now);
+    else state.lastSeen = wallNow;
+    if (end === wallNow) rental?.expire(state, wallNow);
     if (achievements) {
       if (away && raw > 28800) achievements.mark(state,"H15");
       if (away && (produced.some(x => !x.protocol && x.ok !== false && x.qty !== 0) || Object.keys(state.res).some(k => state.res[k] > (away[k] || 0)))) achievements.mark(state,"J03");

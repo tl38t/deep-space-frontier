@@ -70,6 +70,8 @@
       version: 12,
       createdAt: now,
       lastSeen: now,
+      // 游戏进度时间轴。默认与现实时间同速；APK 变体按现实秒数 ×2 推进。
+      gameClock: now,
       rngSeed: (Math.random() * 4294967296) >>> 0,
       archCounter: 0,        // 考古结算确定性计数器（每次遗址周期 +1，存档持久化）
       archBand3Success: 0,   // Band 3 考古成功次数
@@ -700,6 +702,11 @@
   // 解雇一名成员：必须同步清理三处对成员的引用，否则结算/战斗会悬空崩。
   // 1) assignment（若有派遣，先 recall 取消，避免悬挂任务）2) 战斗小队 members 里的 id 引用 3) members 数组本体。
   // destroyed（已阵亡）成员也允许解雇，用于清理名册。
+  // ★ 2026-12-25：辞退前必须把 m.fitted 交回船实例（或退回库存），否则装备会变成
+  //   state.equipInstances 里的无主游离实例 —— 船变空壳，玩家只看见「装备消失」。
+  //   口径与 Rental.expire（ship.fitted = member.fitted）、Fleet.assign 完全一致：
+  //   在役装配由驾驶员持有，船入库时由船实例持有。
+  const FIT_SLOTS = ["high", "mid", "low", "rig"];
   function fireMember(state, id) {
     if (!state || !state.members) return { ok: false, err: "state" };
     const idx = state.members.findIndex(m => m.id === id);
@@ -708,6 +715,43 @@
     // 1) 取消派遣（Dispatch.recall 对 destroyed 也安全：仅置 assignment=null/status=idle）
     const Dispatch = (typeof window !== "undefined" && window.NSK && window.NSK.Engine && window.NSK.Engine.Dispatch) || null;
     if (Dispatch && m.assignment) Dispatch.recall(state, id);
+    // 1.5) 装配移交：优先交回本人驾驶且未损失的船；无船/船已损失则按越界回收口径退回库存
+    //     （强化/带词条实例保留为游离实例，不销毁，与 Fleet.reclaimOverflow / store.js 同口径）。
+    const fitted = m.fitted;
+    const hasFit = !!(fitted && FIT_SLOTS.some(k => Array.isArray(fitted[k]) && fitted[k].length));
+    if (hasFit) {
+      const ship = (Array.isArray(state.ships) ? state.ships : [])
+        .find(s => s && s.id === m.shipUid && s.memberId === m.id && s.status !== "lost");
+      if (ship) {
+        const prev = ship.fitted;
+        const prevHasFit = !!(prev && FIT_SLOTS.some(k => Array.isArray(prev[k]) && prev[k].length));
+        if (prevHasFit) {
+          // 防御异常态（船上竟已有装配）：并集去重，绝不静默覆盖丢件
+          for (const k of FIT_SLOTS) {
+            const a = Array.isArray(prev[k]) ? prev[k] : [];
+            const b = Array.isArray(fitted[k]) ? fitted[k] : [];
+            prev[k] = a.concat(b.filter(x => a.indexOf(x) < 0));
+          }
+        } else {
+          ship.fitted = {};
+          for (const k of FIT_SLOTS) ship.fitted[k] = Array.isArray(fitted[k]) ? fitted[k].slice() : [];
+        }
+      } else {
+        const EI = (typeof window !== "undefined" && window.NSK && window.NSK.Core)
+          ? window.NSK.Core.EquipInstances : null;
+        if (!state.equipment || typeof state.equipment !== "object") state.equipment = {};
+        for (const k of FIT_SLOTS) {
+          for (const ref of (Array.isArray(fitted[k]) ? fitted[k] : [])) {
+            const itemId = EI ? EI.itemIdOf(state, ref) : ref;
+            const key = itemId || ref;
+            const keep = !!(EI && EI.isPersistent && EI.isPersistent(state, ref));
+            if (!keep) state.equipment[key] = (state.equipment[key] || 0) + 1;
+            if (EI && EI.looksLikeUid && EI.looksLikeUid(ref) && !keep) EI.remove(state, ref);
+          }
+        }
+      }
+      state._dirty = true;
+    }
     // 2) 从名册移除
     state.members.splice(idx, 1);
     if (state.counters) state.counters.fired = (state.counters.fired || 0) + 1;

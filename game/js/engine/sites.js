@@ -153,12 +153,16 @@
   function remainingSecOf(state, bodyId) {
     const site = byBody(state, bodyId);
     if (!site || site.active === false) return 0;
-    return Math.max(0, (expiresAtOf(state, bodyId) - Date.now()) / 1000);
+    const GT = globalThis.window?.NSK?.Engine?.GameTime;
+    const now = GT && GT.now ? GT.now(state) : Date.now();
+    return Math.max(0, (expiresAtOf(state, bodyId) - now) / 1000);
   }
   function isActive(state, bodyId) {
     const site = byBody(state, bodyId);
     if (!site || site.active === false) return false;
-    return expiresAtOf(state, bodyId) > Date.now();
+    const GT = globalThis.window?.NSK?.Engine?.GameTime;
+    const now = GT && GT.now ? GT.now(state) : Date.now();
+    return expiresAtOf(state, bodyId) > now;
   }
 
   // 手动续费：仅「已停产」可执行（1 代只能到期后付，不能提前囤时长）。
@@ -172,7 +176,8 @@
     const cost = renewCostOf(state, bodyId);
     if ((state.res.credits || 0) < cost) return { ok: false, reason: "星币不足（需 " + cost + "）" };
     state.res.credits -= cost;
-    const now = Number(nowMs) || Date.now();
+    const GT = globalThis.window?.NSK?.Engine?.GameTime;
+    const now = Number(nowMs) || (GT && GT.now ? GT.now(state) : Date.now());
     site.deployedAt = now;
     site.active = true;
     if (!(Number(site.duration) > 0)) site.duration = durationOf(state, bodyId);
@@ -241,7 +246,7 @@
     state.sites[bodyId] = {
       bodyId: bodyId, nodeId: nodeId, level: 1, buffer: 0,
       // ★ S5 维护费字段（1 代部署即开始计时，24h 后到期）
-      deployedAt: Date.now(),
+      deployedAt: (globalThis.window?.NSK?.Engine?.GameTime?.now || Date.now)(state),
       duration: (P && P.durationOf) ? P.durationOf(type) : 86400,
       active: true,
       autoRenew: { enabled: false, minIskReserve: 0 },
@@ -273,9 +278,10 @@
   // O(设施数)，与成员产出同一 dt（时间戳驱动，离线同核）。
   // ★ S5：dt 可能很大（离线 24h 一次 tick），所以到期判定必须按**墙钟**算窗口内有效秒数，
   //   不能只判「现在到期了没」——否则离线跨过到期点会多产一整个窗口。
-  function tick(state, dt, onYield) {
+  function tick(state, dt, onYield, nowMs) {
     ensure(state);
-    const now = Date.now();
+    const GT = globalThis.window?.NSK?.Engine?.GameTime;
+    const now = Number.isFinite(nowMs) ? nowMs : (GT && GT.now ? GT.now(state) : Date.now());
     const dtMs = Math.max(0, (Number(dt) || 0) * 1000);
     for (const k in state.sites) {
       const site = state.sites[k];

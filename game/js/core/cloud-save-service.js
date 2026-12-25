@@ -348,18 +348,80 @@
     return this._syncMeta;
   };
 
+  // ★ 2026-12-25：全量删除云端档案（方案 A）。
+  //   旧实现只删内存里的 _cloudArchiveMeta 一个 UUID；若本次启动离线/同步出错/未读云，
+  //   该字段为空会直接 reject「没有可删除的云端存档」，且被 Persistence.deleteSave 吞掉，
+  //   重载后 decideResolution 又把云端旧档拉回本地 ⇒ 玩家看到「云存档删不掉」。
+  //   现在删除前主动 listArchives 并串行删除本游戏全部同名档案，删后复查；失败必须抛错。
   CloudSaveService.prototype.deleteCloud = function () {
     const self = this;
     if (!this._available || !this.provider) return Promise.reject(new Error("云端不可用，无法删除"));
-    const meta = this._cloudArchiveMeta;
-    if (!meta) return Promise.reject(new Error("没有可删除的云端存档"));
-    return Promise.resolve(this.provider.deleteArchive(meta)).then(function () {
-      self._cloudArchiveMeta = null;
-      self._cloudRevision = 0;
-      self._syncMeta.lastCloudChecksum = "";
-      self._syncMeta.lastCloudArchiveId = "";
-      self._persistMeta();
-      return true;
+    if (typeof this.provider.listArchives !== "function" || typeof this.provider.deleteArchive !== "function") {
+      return Promise.reject(new Error("云存档服务不支持删除"));
+    }
+    const notFound = (Contract.TAPTAP_CLOUD_ERRORS && Contract.TAPTAP_CLOUD_ERRORS.ARCHIVE_NOT_FOUND) || 400002;
+    return Promise.resolve(this.provider.listArchives()).then(function (list) {
+      const metas = (Array.isArray(list) ? list : []).filter(function (m) {
+        return m && m.slotName === self.slotName;
+      });
+      if (!metas.length) {
+        self._cloudArchiveMeta = null;
+        self._cloudRevision = 0;
+        self._syncMeta.lastCloudChecksum = "";
+        self._syncMeta.lastCloudArchiveId = "";
+        self._persistMeta();
+        return { deleted: 0, remaining: 0, errors: [] };
+      }
+      let chain = Promise.resolve();
+      let deleted = 0;
+      const errors = [];
+      for (const meta of metas) {
+        chain = chain.then(function () {
+          return Promise.resolve(self.provider.deleteArchive(meta)).then(function () {
+            deleted++;
+          }, function (err) {
+            const code = err && err.code;
+            if (code === notFound) { deleted++; return; } // 已被删除，视为成功
+            errors.push({
+              archiveId: meta && meta.archiveId,
+              code: code || 0,
+              message: (err && err.message) || String(err)
+            });
+          });
+        });
+      }
+      return chain.then(function () {
+        return Promise.resolve(self.provider.listArchives()).then(function (after) {
+          const remain = (Array.isArray(after) ? after : []).filter(function (m) {
+            return m && m.slotName === self.slotName;
+          });
+          self._cloudArchiveMeta = remain[0] || null;
+          self._cloudRevision = 0;
+          if (!remain.length) {
+            self._syncMeta.lastCloudChecksum = "";
+            self._syncMeta.lastCloudArchiveId = "";
+            self._persistMeta();
+          }
+          if (errors.length || remain.length) {
+            const parts = errors.map(function (e) {
+              return "档案 " + (e.archiveId || "?") + "：" + (e.message || "删除失败") + (e.code ? "（" + e.code + "）" : "");
+            });
+            if (remain.length) parts.push("云端仍有 " + remain.length + " 个存档未删除");
+            const err = new Error(parts.join("；"));
+            err.deleted = deleted;
+            err.remaining = remain.length;
+            err.errors = errors;
+            throw err;
+          }
+          return { deleted: deleted, remaining: 0, errors: [] };
+        }, function (e) {
+          // 复查列表失败：无法确认删净，不能谎报成功
+          const err = new Error("云端删除后复查失败：" + ((e && e.message) || String(e)));
+          err.deleted = deleted;
+          err.errors = errors;
+          throw err;
+        });
+      });
     });
   };
 

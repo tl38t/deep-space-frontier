@@ -477,7 +477,8 @@
     if (!state.base.ownedHullBlueprints.includes(hullId)) return { ok: false, err: "尚未购买该母舰" };
     if (state.base.hullId === hullId) return { ok: false, err: "这就是当前母舰" };
     if (state.base.bodyLevel < hull.bodyLevelReq) return { ok: false, err: "母舰核心需 Lv." + (hull.bodyLevelReq + 1) };
-    const b = state.base, now = Date.now();
+    const GT = globalThis.window?.NSK?.Engine?.GameTime;
+    const b = state.base, now = GT && GT.now ? GT.now(state) : Date.now();
     if (b.switchReadyAt > now) return {ok:false,err:"核心迁移冷却中，还需 "+Math.ceil((b.switchReadyAt-now)/60000)+" 分钟"};
     const saved = b.hullLayouts ||= {};
     saved[b.hullId] = b.modules.installed.map(e=>({slotId:e.slotId,moduleId:e.moduleId}));

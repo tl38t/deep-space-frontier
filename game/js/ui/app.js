@@ -93,6 +93,10 @@
   // （增强剂旧「逐舱段激活」经济参数已废弃；新系统见 engine/booster.js，瓶身由反应实验室制造。）
 
   let state = null;
+  function gameNow() {
+    const GT = Engine && Engine.GameTime;
+    return GT && GT.now ? GT.now(state) : Date.now();
+  }
   let questSub = "guide";        // 任务页二级切换：guide=新手引导 / permit=拓荒许可 / story=剧情回放
   let lastTutorialDone = 0;      // 新手任务完成数（只在「刚完成」时播报一次）
 
@@ -144,6 +148,8 @@
   // 舱段库触屏通道（2026-11-03）：先点库卡片选中，再点/拖到舱位放下。
   // 存的是 moduleId；null = 未选。渲染在 viewBase，点击在 baseinfo 分发前拦截。
   let baseStockPick = null;
+  // 2026-12-25（编号 35）：手机端舱段库「显示全部」展开态（UI 临时状态，不进存档）
+  let baseStockExpanded = false;
   // 折叠面板（电网 / 精通）开合状态（2026-12-12）：<details> 的 open 只活在 DOM 里，
   // 1Hz 重绘重设 innerHTML 会把玩家刚展开的面板关回去（与星图 scrollLeft 同一类坑）。
   // 用 data-fold 作键：重绘前 captureFolds() 抄状态，重绘后 restoreFolds() 复原。
@@ -360,8 +366,10 @@
     // 采矿派遣按目标矿种自动分流矿/气（与 settle 同一判据 Resources.GAS），抽屉标签照实区分。
     const mineOre = (a.type === "mine") ? (a.oreId || m.lastMineOre) : null;
     const mineGas = !!(mineOre && Data.Resources.GAS && Data.Resources.GAS[mineOre]);
+    const mineMeta = mineOre ? Data.Resources.meta(mineOre) : null;
+    const mineDetail = [loc, mineMeta && mineMeta.name].filter(Boolean).join(" · ");
     const map = {
-      mine:    { label: mineGas ? "采气中" : "采矿中", detail: loc, cls: "good" },
+      mine:    { label: mineGas ? "采气中" : "采矿中", detail: mineDetail, cls: "good" },
       explore: { label: "考古中", detail: loc, cls: "good" },
       combat:  { label: "作战中", detail: loc, cls: "warn" },
       train:   { label: "演训中", detail: "舰基演训", cls: "good" },
@@ -412,7 +420,8 @@
       const meta = ore ? Data.Resources.meta(ore) : null;
       const isGas = !!(ore && Data.Resources.GAS && Data.Resources.GAS[ore]);
       const rate = Math.max(0, Number(m.lastMineRate) || 0);
-      const rateTxt = rate >= 1 ? Math.round(rate).toLocaleString("zh-CN") : rate.toFixed(2);
+      const rateTxt = rate >= 1 ? Math.round(rate).toLocaleString("zh-CN")
+        : rate >= 0.01 ? rate.toFixed(2) : (rate > 0 ? "<0.01" : "0");
       return {
         label: (isGas ? "采气 · " : "采矿 · ") + (meta ? meta.name : "—"),
         progress: clamp01(a.mineCycleProgress),
@@ -797,7 +806,13 @@
   }
   function moonAbTxt(ore, abv) {
     const h = moonHourly(ore, abv);
-    return (h >= 100 ? Math.round(h) : h >= 10 ? h.toFixed(0) : h.toFixed(1)) + "/时";
+    // 2026-12-25（编号 13 ②）：原 toFixed(1) 把 <0.05/时 显示成 0.0/时，
+    // 玩家误以为不产出（同位晶簇等贫瘠月矿）；<1 用 2 位小数，非零但 <0.01 显示 <0.01。
+    const txt = h >= 100 ? String(Math.round(h))
+      : h >= 10 ? h.toFixed(0)
+      : h >= 1 ? h.toFixed(1)
+      : h >= 0.01 ? h.toFixed(2) : (h > 0 ? "<0.01" : "0");
+    return txt + "/时";
   }
   // 科技加成只提高普通矿石的丰度；气云、月矿维持各自的采集数值口径。
   function oreAbundanceOf(ore, abundance) {
@@ -1150,7 +1165,8 @@
     const bodies = node.bodies || [];
     const tutorialObjective = activeTutorialObjective();
     const opts = state.starMap.nodes.filter(n => n.discovered)
-      .map(n => '<option value="' + n.id + '"' + (n.id === node.id ? " selected" : "") + ">" + esc(n.name) + "</option>").join("");
+      .map(n => '<option value="' + n.id + '"' + (n.id === node.id ? " selected" : "") + ">"
+        + esc(n.name) + "（" + esc(String(secOfNode(n)).split("-")[0]) + "）</option>").join("");
     let html = "<h2>星系视图 · " + esc(node.name) + "</h2>";
     // 母舰所在星系标识 + 一键跳回（data-act=sysHome，不把 nodeId 塞进属性，避免三段拆分踩坑）。
     // 当前正在看的不是母舰星系时才高亮成可点按钮，避免与「已探明」状态标签挤在一起。
@@ -1637,6 +1653,8 @@
   }
   const BO_PATCH_KEYS = ["wave", "tele", "ctrl", "pFleet", "pAmmo", "eCards", "foot"];
   let boArt = null;
+  // 2026-12-25：结算健康度（结算异常时留痕并提示，避免「战斗/采矿同时冻结却无提示」）
+  const settleHealth = { fails: 0, lastErrAt: 0 };
   function destroyBattleArt() {
     boArt?.destroy();
     boArt = null;
@@ -1664,7 +1682,10 @@
       ? '<span class="bo-warn">⚠ ' + (d.stalled.reason === "combat"
         ? '当前配装预计无法通关，副本暂停 · 强化后可继续或撤离'
         : '燃料不足，副本已停火 · 补足燃料后自动继续') + '</span>' : '';
-    const tele = dsWarn + fuelWarn + '我方 <b>' + fmt(Math.round(bt.squadDps || 0)) + '/s</b> · 敌方 <b>'
+    // ★ 2026-12-25：结算异常/停摆时明示，避免被误判为「双方不开火」
+    const settleWarn = (settleHealth.fails > 0 || Date.now() - settleHealth.lastErrAt < 30000)
+      ? '<span class="bo-warn">⚠ 结算异常已自动跳过，若持续请刷新页面</span>' : '';
+    const tele = dsWarn + fuelWarn + settleWarn + '我方 <b>' + fmt(Math.round(bt.squadDps || 0)) + '/s</b> · 敌方 <b>'
       + (Math.round((bt.incomingDps || 0) * 10) / 10) + '/s</b> · 命中 ' + fmt(bt.hits || 0) + ' / 未中 ' + fmt(bt.misses || 0);
 
     // 战斗控件：索敌、阵型、打捞臂与弹药余量。
@@ -2296,10 +2317,10 @@
     const P2 = Engine.Production;
     let liveDur = it.dur;
     if (P2 && P2.liveDurOf) {
-      try { liveDur = P2.liveDurOf(state, type, it, Date.now(), slotId) || it.dur; } catch (e) { liveDur = it.dur; }
+      try { liveDur = P2.liveDurOf(state, type, it, gameNow(), slotId) || it.dur; } catch (e) { liveDur = it.dur; }
     }
     if (!(liveDur > 0)) liveDur = it.dur || 1;
-    const p = Core.clamp((Date.now() - it.startedAt) / 1000 / liveDur, 0, 1);
+    const p = Core.clamp((gameNow() - it.startedAt) / 1000 / liveDur, 0, 1);
     // 制造车间（equip）队列项存的是装备 id / 探针 id / 燃料配方 id，没有 Recipes 通用表，逐一查对应数据表
     let label;
     if (type === "equip") {
@@ -2355,7 +2376,7 @@
       const cells = Data.Ships.hullCells(hull);
       const grid = cells.map(c => '<i style="grid-area:' + (c.y+1) + '/' + (c.x+1) + ';color:' + (c.special?.color || hull.accent) + '">' + (c.core ? '◆' : c.special ? '✦' : '') + '</i>').join("");
       const current = hull.id === state.base.hullId;
-      const wait = Math.ceil((state.base.switchReadyAt-Date.now())/1000);
+      const wait = Math.ceil((state.base.switchReadyAt-gameNow())/1000);
       detail.innerHTML = '<div class="shipyard-grid" style="grid-template-columns:repeat(' + hull.grid[0].length + ',1fr);grid-template-rows:repeat(' + hull.grid.length + ',1fr)" aria-label="船体格位预览">' + grid + '</div><div>'
         + hullSpec(hull) + (wait > 0 ? '<p>迁移冷却剩余 ' + fmtSpan(wait) + '</p>' : '')
         + '<button class="sm primary" data-act="baseHullView:' + hull.id + '">' + (current ? '返回当前母舰' : '查看完整布局') + '</button></div>';
@@ -2459,11 +2480,15 @@
             + '</button>';
         }).join("")
       : '<div class="bs-empty">所有舱段都已装配。<span class="bs-e2">拆下或建造新舱段会回到这里。</span></div>';
-    return '<aside class="mod-stock' + (baseStockPick ? " picking" : "") + (list.length ? "" : " is-empty") + '" id="mod-stock">'
+    return '<aside class="mod-stock' + (baseStockPick ? " picking" : "") + (list.length ? "" : " is-empty")
+      + (baseStockExpanded && list.length ? " expanded" : "") + '" id="mod-stock">'
       + '<div class="bs-head"><b>舱段库</b><small>待装配 ' + list.length + '</small>'
       // 2026-12-12：手机横条塞不下「新建舱段请到 总装船坞 → 舱段」那两行字，
       // 改成一个小按钮直达（桌面仍用下方 bs-build-hint 文案，按钮在 &gt;760 隐藏）。
       + '<button class="bs-new" data-act="stockNew" title="到总装船坞新建舱段">＋新建</button>'
+      // 2026-12-25（编号 35）：默认一排横滑，点此展开三列网格显示全部；仅手机端显示。
+      + (list.length ? '<button class="bs-all" data-act="stockExpand" title="展开显示全部待装配舱段 / 收起为一排">'
+        + (baseStockExpanded ? '收起 ▴' : '显示全部 ▾') + '</button>' : '')
       + '</div>'
       + '<div class="bs-list">' + body + '</div>'
       + '<div class="bs-foot">拖到甲板<b>空位</b>=装配<br>拖到已占格 = <em>替换</em><br>拖回此处 = 拆下</div>'
@@ -2524,7 +2549,7 @@
         .filter(it => unit.id && it.unitId === unit.id).map(it => ({key, it})));
       const active = jobs.sort((a,b) => a.it.startedAt - b.it.startedAt)[0];
       if (active) {
-        const now = Date.now();
+        const now = gameNow();
         const dur = Engine.Production.liveDurOf(state, active.key, active.it, now, slot.id) || active.it.dur;
         if (dur > 0) mobileProgress = Core.clamp((now - active.it.startedAt) / 1000 / dur, 0, 1);
       }
@@ -2573,7 +2598,7 @@
         if (pendingHullId && pendingHullId === baseViewHullId) {
           if (!state.base.ownedHullBlueprints.includes(hull.id)) html += '<button class="sm" data-act="hullShop:'+hull.id+'">前往势力商店</button>';
           else if (state.base.bodyLevel < hull.bodyLevelReq) html += '<div class="warn">母舰核心需 Lv.' + (hull.bodyLevelReq + 1) + ' 才能转移。</div>';
-          else if(state.base.switchReadyAt>Date.now()) html+='<div class="warn">迁移冷却剩余 '+fmtSpan(Math.ceil((state.base.switchReadyAt-Date.now())/1000))+'</div>';
+          else if(state.base.switchReadyAt>gameNow()) html+='<div class="warn">迁移冷却剩余 '+fmtSpan(Math.ceil((state.base.switchReadyAt-gameNow())/1000))+'</div>';
           else html += '<div class="base-hull-confirm core">'
             + '<div class="warn">⚠ 把核心转移到「' + esc(hull.name) + '」会卸下「' + esc(activeHull.name) + '」当前全部已装舱段（退回模块库），驻舱成员一并撤下。自动恢复目标船上次布局，缺件或电力不足的舱段留在库存。再次迁移需等待 30 分钟。</div>'
             + '<div class="base-hull-confirm-btns">'
@@ -3017,7 +3042,7 @@
     const B = Engine.Booster;
     if (!B || !B.getDisplayState) return "";
     const o = opts || {};
-    const ds = B.getDisplayState(state, Date.now());
+    const ds = B.getDisplayState(state, gameNow());
     const g = (ds.groups || []).find(x => x.key === gkey);
     if (!g) return "";
     const nActive = g.slots.filter(s => !s.empty).length;
@@ -3045,7 +3070,7 @@
     if (!B || !B.getDisplayState) return;
     const nodes = document.querySelectorAll("[data-bslot-group]");
     if (!nodes.length) return;
-    const ds = B.getDisplayState(state, Date.now());
+    const ds = B.getDisplayState(state, gameNow());
     for (let i = 0; i < nodes.length; i++) {
       const k = nodes[i].getAttribute("data-bslot-group");
       const g = (ds.groups || []).find(x => x.key === k);
@@ -3067,7 +3092,7 @@
   let boosterPickSlot = null;
   function boosterSlotLabel(slot) {
     const B = Engine.Booster;
-    const ds = (B && B.getDisplayState) ? B.getDisplayState(state, Date.now()) : null;
+    const ds = (B && B.getDisplayState) ? B.getDisplayState(state, gameNow()) : null;
     if (ds) for (const g of ds.groups) for (const s of g.slots) {
       if (s.slot === slot) return (s.groupLabel || BOOSTER_SLOT_CN[slot] || slot) + (s.index ? " · 槽 " + s.index : "");
     }
@@ -3269,7 +3294,9 @@
       html += '<div class="fc-foot">';
       if (lost) html += '<span class="fc-note">残骸已登记，不可再配属</span>';
       else if (r.owner) {
-        html += '<button class="sm ghost" data-act="fleetPick:' + r.id + '">更换驾驶者</button>';
+        const busy = !!(Engine.Fleet.isBusy && (Engine.Fleet.isBusy(r.owner) || r.owner.assignment));
+        html += '<button class="sm ghost" data-act="fleetPick:' + r.id + '"' + (busy ? ' disabled title="成员作业或舰船维修中，不能调整驾驶者"' : '') + '>更换驾驶者</button>';
+        html += '<button class="sm ghost" data-act="fleetUnassign:' + r.id + '"' + (busy ? ' disabled title="成员作业或舰船维修中，不能解除配属"' : '') + '>解除配属</button>';
         // 库存舰保留装配，配属驾驶员后可编辑。
         html += '<button class="sm fit' + (r.fittedCount < r.slotTotal ? " warn" : "") + '" data-act="fleetFit:' + r.id + '">'
           + '装配 ' + r.fittedCount + "/" + r.slotTotal + '</button>';
@@ -3496,8 +3523,14 @@
     const idx=state.members.indexOf(m);
     const free=Engine.Wage?.isFreeAt(idx<0?state.members.length:idx, state);
     const pay=m.rented?"借用免薪":free?"免薪":"日薪 "+fmt(Engine.Wage.salary(m, state));
-    const names=[...p.main,...p.nature,p.diplomacy].filter(id=>T.defs[id]).map(id=>
-      '<button type="button" class="trait-name" data-trait="'+esc(id)+'" data-member-index="'+(candidate?-1:idx)+'" aria-haspopup="dialog">'+esc(T.defs[id].name)+'</button>');
+    // 2026-12-25（编号 13 ①）：词条原本只能点击弹详情，桌面悬停看不到加成。
+    // 补原生 title 给桌面 hover（文案与点击弹窗同一真源 T.traitDisplay）；手机端维持点击弹窗。
+    const tipCtx = candidate ? null : (m ? T.traitContext(state, m) : null);
+    const names=[...p.main,...p.nature,p.diplomacy].filter(id=>T.defs[id]).map(id=>{
+      const tip=T.traitDisplay(id,tipCtx).map(({label,text,status})=>
+        label+"："+text+(status?"（"+status+"）":"")).join("\n");
+      return '<button type="button" class="trait-name" data-trait="'+esc(id)+'" data-member-index="'+(candidate?-1:idx)+'" aria-haspopup="dialog" title="'+esc(tip)+'">'+esc(T.defs[id].name)+'</button>';
+    });
     return '<section class="trait-panel rank-'+p.rank+'"><header><b>'+T.quality[p.rank]+'</b><span>'+T.careers[p.role][0]+'</span><small>'+pay+'</small></header>'+
       '<div class="trait-names">'+names.join("")+'</div></section>';
   }
@@ -4152,7 +4185,7 @@
   function techLineModel(key, treeKey) {
     const T = Data.Tech;
     const line = (T && T.lineDef) ? T.lineDef(key) : null;
-    const views = Engine.Tech.list(state, Date.now())
+    const views = Engine.Tech.list(state, gameNow())
       .filter(v => ((T && T.lineOf) ? T.lineOf(v.node) : "combat") === key)
       .filter(v => key !== "combat" || !treeKey || !T || !T.combatTreeKeysOf || T.combatTreeKeysOf(v.node).indexOf(treeKey) >= 0);
     const memo = {};
@@ -4257,7 +4290,7 @@
   function rtTabsHtml() {
     const T = Data.Tech;
     const lines = (T && T.LINES) ? T.LINES : [];
-    const views = Engine.Tech.list(state, Date.now());
+    const views = Engine.Tech.list(state, gameNow());
     const all = {};
     for (const v of views) {
       const k = (T && T.lineOf) ? T.lineOf(v.node) : "combat";
@@ -4265,7 +4298,7 @@
       all[k].n += 1;
       if (v.status === "completed") all[k].done += 1;
     }
-    const cyc = Engine.Tech.cycleList(state, Date.now());
+    const cyc = Engine.Tech.cycleList(state, gameNow());
     const cycLv = cyc.reduce((s, c) => s + (c.level || 0), 0);
     let h = '<div class="rt-tabs" role="tablist">';
     for (const l of lines) {
@@ -4292,7 +4325,7 @@
     if (!trees.length) return "";
     const counts = {};
     for (const tr of trees) counts[tr.key] = { n: 0, done: 0 };
-    for (const v of Engine.Tech.list(state, Date.now())) {
+    for (const v of Engine.Tech.list(state, gameNow())) {
       if (!T.combatTreeKeysOf || T.lineOf(v.node) !== "combat") continue;
       for (const k of T.combatTreeKeysOf(v.node)) {
         if (!counts[k]) continue;
@@ -4378,7 +4411,7 @@
     if (!techDetailId) return "";
     const Tech = Engine.Tech;
     if (Tech.isCycleId && Tech.isCycleId(techDetailId)) return cycleDetailHtml(techDetailId);
-    const v = Tech.nodeView(state, techDetailId, Date.now());
+    const v = Tech.nodeView(state, techDetailId, gameNow());
     if (!v) return "";
     const n = v.node;
     const effs = (n.effects && n.effects.length ? n.effects : [n.desc || "—"]).map((text, i) => {
@@ -4460,7 +4493,7 @@
   function cycleDetailHtml(id) {
     const Tech = Engine.Tech;
     const cid = Tech.cycleIdOf(id);
-    const v = Tech.cycleView(state, cid, Date.now());
+    const v = Tech.cycleView(state, cid, gameNow());
     if (!v) return "";
     const gate = Tech.cycleGate(state);
     const keepPct = Math.round((v.savedProgress || 0) * 100);
@@ -4720,7 +4753,7 @@
   function cyclePanelHtml() {
     const Tech = Engine.Tech;
     const gate = Tech.cycleGate(state);
-    const list = Tech.cycleList(state, Date.now());
+    const list = Tech.cycleList(state, gameNow());
     let h = '<div class="panel rt-cycle-panel">';
     h += '<div class="row"><b>循环研究 ∞</b>' +
       '<span class="tag' + (gate.unlocked ? " good" : "") + '">' + (gate.unlocked ? "已解锁" : "未解锁") + "</span>" +
@@ -4738,7 +4771,7 @@
     if (!Tech) return "<h2>科技</h2><div class='panel dim'>科技模块未加载。</div>";
     Tech.ensure(state);
     bindRtResize();
-    const now = Date.now();
+    const now = gameNow();
     const active = state.tech.active;
 
     let html = "<h2>科技树</h2>";
@@ -5371,7 +5404,7 @@
 
     const meta = Data.Factions.factionById(cur.id) || {};
     const quests = cur.quests || [];
-    const left = (F && F.cooldownLeft) ? F.cooldownLeft(state, cur, Date.now()) : 0;
+    const left = (F && F.cooldownLeft) ? F.cooldownLeft(state, cur, gameNow()) : 0;
     const nextTag = quests.length >= cap ? '板已满'
       : (left > 0 ? '下一单 ' + (F.cooldownText ? F.cooldownText(left) : '') : '待补单');
     const rep = Number(cur.rep) || 0;
@@ -5393,7 +5426,7 @@
           + '<p>研究「' + tname + '」后解锁。这是全局科技，一次研究所有势力都 +1 个任务位。</p>'
           + '<button class="sm" type="button" data-act="questTech:' + tid + '">去科技研究 · ' + tname + '</button></article>';
       } else {
-        const slotLeft = (F && F.cooldownLeftForSlot) ? F.cooldownLeftForSlot(state, cur, i, Date.now()) : left;
+        const slotLeft = (F && F.cooldownLeftForSlot) ? F.cooldownLeftForSlot(state, cur, i, gameNow()) : left;
         html += '<article class="fac-mission-card fac-mission-wait"><b>第 ' + (i + 1) + ' 单 · 待补单</b>'
           + '<p>本席位每 30 分钟补 1 单' + (slotLeft > 0 ? '<br>本席位剩余 ' + esc(F && F.cooldownText ? F.cooldownText(slotLeft) : '') : '，即将接入') + '</p></article>';
       }
@@ -5621,7 +5654,7 @@
       + '<label class="sr-only" for="nsk-adfree-code">礼包码</label>'
       + '<input id="nsk-adfree-code" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="输入礼包码">'
       + '<button id="nsk-adfree-redeem" class="sm primary" type="submit">兑换</button>'
-      + '</form></div>';
+      + '</form><div id="nsk-settings-hint" class="save-status" role="status" aria-live="polite"></div></div>';
 
     // —— 手动存档 ——
     html += '<div class="panel"><div class="row"><b>手动存档</b>'
@@ -6384,7 +6417,7 @@
             const isLp = it.kind === "lp";
             const val = Math.max(0, Number(it.value) || 0);
             const rate = isLp ? ("单件折算 " + fmt(val) + " 功勋")
-              : ("单件面值 " + fmt(val) + " ISK · 回收 " + fmt(Math.round(val / ((Cg && Cg.ISK_TO_CREDITS) || 46))) + " 星币");
+              : ("单件回收 " + fmt(val) + " 星币");
             html += '<div class="wh-item" data-cat="trade">'
               + '<div class="wh-top"><span class="wh-ic">' + (isLp ? "🎖" : "💰") + "</span>"
               + '<span class="wh-nm">' + esc(it.name || (isLp ? "功勋战利品" : "星币战利品")) + "</span></div>"
@@ -7796,6 +7829,7 @@
 
   function recruitHubInner() {
     if (!Engine.Recruit) return "";
+    const apkBuild = !!(window.NSK && window.NSK.Build && window.NSK.Build.flavor === "android-apk");
     const adFree = !!(Engine.AdFree && Engine.AdFree.isActive(state, Persistence && Persistence.deviceId));
     const rs = Engine.Recruit.getState(state);
     const cards = rs.candidates.length
@@ -7828,8 +7862,11 @@
       + '换一批 · ◆' + fmt(rs.costCredits) + ' <span class="recruit-mult">×' + rs.multCredits + '</span></button>'
       + '<button class="sm" data-act="recruit_reroll_lp" ' + (rs.canAffordLp ? '' : 'disabled') + '>'
       + '换一批 · ' + fmt(rs.costLp) + ' 功勋 <span class="recruit-mult">×' + rs.multLp + '</span></button>'
-      + '<button type="button" class="recruit-ad" data-act="recruit_ad"' + (recruitAdBusy ? ' disabled' : '') + '>'
-      + '<span class="ad-tag">' + (adFree ? '免广授权' : '广告位 · AD') + '</span><span class="ad-body">' + (recruitAdBusy ? '广告加载中…' : adFree ? '◆ 免广领取 · 免费换一批' : '▶ 观看广告 · 免费换一批') + '</span></button>'
+      + (apkBuild
+        ? '<button type="button" class="recruit-ad" data-act="recruit_ad"' + (rs.apkFreeRerollsRemaining <= 0 || recruitAdBusy ? ' disabled' : '') + '>'
+          + '<span class="ad-tag">免广告版</span><span class="ad-body">免费换一批 · 本周期剩 ' + rs.apkFreeRerollsRemaining + ' / ' + Engine.Recruit.APK_FREE_REROLLS_PER_CYCLE + ' 次</span></button>'
+        : '<button type="button" class="recruit-ad" data-act="recruit_ad"' + (recruitAdBusy ? ' disabled' : '') + '>'
+          + '<span class="ad-tag">' + (adFree ? '免广授权' : '广告位 · AD') + '</span><span class="ad-body">' + (adFree ? '◆ 免广领取 · 免费换一批' : '▶ 观看广告 · 免费换一批') + '</span></button>')
       + '<div class="recruit-countdown">免费刷新倒计时 <span id="recruit_cd">' + fmtCountdown(remainMs) + '</span></div>'
       + '</div>';
   }
@@ -7837,6 +7874,14 @@
   let recruitAdBusy = false;
   async function watchRecruitAd() {
     if (recruitAdBusy || !Engine.Recruit) return;
+    if (window.NSK && window.NSK.Build && window.NSK.Build.flavor === "android-apk") {
+      const r = Engine.Recruit.rerollApkFree(state, Data, Date.now());
+      if (!r.ok) return toast("本周期 10 次免费换批已用完，等待自然刷新后恢复");
+      toast("已免费更换候选人 · 本周期剩余 " + r.remaining + " 次");
+      if (Persistence) Persistence.save(state); else Core.save(state);
+      refreshRecruitHubBody();
+      return;
+    }
     if (Engine.AdFree && Engine.AdFree.isActive(state, Persistence && Persistence.deviceId)) {
       const r = Engine.Recruit.reroll(state, Data, Date.now(), { free: true });
       if (!r.ok) return toast("候选人刷新失败");
@@ -8396,6 +8441,13 @@
       renderView();
       return;
     }
+    if (cmd === "fleetUnassign") {
+      const r = Engine.Fleet.unassign(state, a);
+      if (!r.ok) { toast(r.err); return; }
+      toast(r.shipName + " 已解除配属，" + r.memberName + " 转为待配船；装配已移交船体");
+      renderView();
+      return;
+    }
     if (cmd === "story") {
       const S = storyRuntime();
       if (!S) return;
@@ -8481,7 +8533,12 @@
     if (cmd === "fire_confirm") {
       const r = Engine.State.fireMember(state, a);
       pendingFireId = null;
-      if (r.ok) { closeNpcDetail(); toast("已解雇 " + (r.member && r.member.name || "该成员")); }
+      if (r.ok) {
+        closeNpcDetail();
+        toast("已解雇 " + (r.member && r.member.name || "该成员"));
+        if (Persistence) Persistence.save(state); else Core.save(state);
+        renderView();
+      }
       else if (r.err === "not-found") toast("该成员已不在名册");
       return;
     }
@@ -8513,6 +8570,8 @@
       renderView();
       return;
     }
+    // 2026-12-25（编号 35）：手机端舱段库「显示全部 / 收起」，纯 UI 临时状态。
+    if (cmd === "stockExpand") { baseStockExpanded = !baseStockExpanded; renderView(); return; }
     // 舱段库「＋新建」（2026-12-12）：直达总装船坞的「舱段」页签。
     // 记得舱段库的选中态要先清，否则工作台里点回甲板会被当成「放置选中舱段」。
     if (cmd === "stockNew") {
@@ -8763,7 +8822,7 @@
     else if (cmd === "techOpenCycle") { techDetailId = "cycle:" + a; renderView(); }
     else if (cmd === "techStart" || cmd === "techStartCycle") {
       const tid = cmd === "techStartCycle" ? "cycle:" + a : a;
-      const r = Engine.Tech.start(state, tid, Date.now());
+      const r = Engine.Tech.start(state, tid, gameNow());
       if (!r.ok) toast(r.err || "无法开始研究");
       else {
         toast("开始研究「" + r.node.name + "」，" + fmtSpan((r.fullSec || 0) * (1 - (r.base || 0))) + "后完成" +
@@ -8774,13 +8833,13 @@
     }
     else if (cmd === "techHours" || cmd === "techHoursCycle") {
       const tid = cmd === "techHoursCycle" ? "cycle:" + a : a;
-      const used = Engine.Tech.applyHours(state, Date.now(), Infinity, tid);
+      const used = Engine.Tech.applyHours(state, gameNow(), Infinity, tid);
       toast(used ? "已投入科研工时 " + fmtSpan(used) : "当前没有可投入的工时");
       renderView();
     }
     else if (cmd === "techCancel" || cmd === "techCancelCycle") {
       const tid = cmd === "techCancelCycle" ? "cycle:" + a : a;
-      const r = Engine.Tech.cancel(state, Date.now(), tid);
+      const r = Engine.Tech.cancel(state, gameNow(), tid);
       if (!r.ok) toast(r.err || "没有可取消的研究");
       else toast("已取消「" + (r.node ? r.node.name : r.id) + "」：保留 " +
         Math.round(r.progress * 100) + "% 进度，星币不退");
@@ -8823,7 +8882,7 @@
       else if (cmd === "techQDown") r = T.moveQueue(state, idx, idx + 1);
       else {
         // 原子启动：前置/星币不满足时队列原位不动（1 代 startQueuedResearch）
-        r = T.startQueued(state, item.key, Date.now());
+        r = T.startQueued(state, item.key, gameNow());
         if (r.ok) toast("已开始研究「" + item.name + "」Lv." + item.targetLevel);
       }
       if (r && !r.ok) toast(r.err || "操作失败");
@@ -8838,7 +8897,7 @@
       const shipId = shipSel ? shipSel.value : null;
       const qty = qtyIn ? parseInt(qtyIn.value, 10) : 1;
       if (!RP) { toast("协议模块未加载"); return; }
-      const r = RP.startIntship(state, shipId, qty, Date.now());
+      const r = RP.startIntship(state, shipId, qty, gameNow());
       toast(r.ok ? "一体化造船作业已建立：自动补缺件→制造→总装" : (r.err || "无法建立作业"));
       renderView();
     }
@@ -8855,7 +8914,7 @@
       const memberId = mSel ? mSel.value : null;
       const attempts = aIn ? parseInt(aIn.value, 10) : 0;
       if (!RP) { toast("协议模块未加载"); return; }
-      const r = RP.runAutoEnhance(state, memberId, isFinite(attempts) ? attempts : 0, Date.now());
+      const r = RP.runAutoEnhance(state, memberId, isFinite(attempts) ? attempts : 0, gameNow());
       toast(r.ok ? "已排入 " + r.attempts + " 次自动强化（走总装船坞队列）" : (r.err || "无法强化"));
       renderView();
     }
@@ -8996,7 +9055,7 @@
       if (!rr.count) { toast("没有可兑换的战利品"); return; }
       pushReport("货柜 · 战利品兑换", [
         "共兑换 " + rr.count + " 件具名战利品。",
-        "星币 +" + fmt(rr.credits) + " ⛁（1 代 ISK ÷" + Cg.ISK_TO_CREDITS + "），功勋 +" + fmt(rr.lp || 0) + " 🎖（LP 1:1）。",
+        "星币 +" + fmt(rr.credits) + " ⛁，功勋 +" + fmt(rr.lp || 0) + " 🎖。",
       ]);
       toast("兑换 " + rr.count + " 件：+" + fmt(rr.credits) + "⛁ / +" + fmt(rr.lp || 0) + "🎖");
       renderView();
@@ -9098,7 +9157,7 @@
     }
     else if (cmd === "wage_pay") {
       if (!Engine.Wage) return;
-      const r = Engine.Wage.payNow(state, { now: Date.now() });
+      const r = Engine.Wage.payNow(state, { now: gameNow() });
       if (r.ok) { toast("已补发全团工资 ◆" + fmt(r.paid) + " · 产出恢复"); renderView(); }
       else toast("星币不足，无法补发（需 ◆" + fmt(r.due) + "）");
     }
@@ -9180,7 +9239,7 @@
         okText: "确认放弃",
         danger: true,
         onOk: function () {
-          const r = Engine.Faction.abandonQuest(state, a, b, Date.now());
+          const r = Engine.Faction.abandonQuest(state, a, b, gameNow());
           toast(r.ok
             ? "已放弃委托 · 该席位 30 分钟后补下一单"
             : (r.err || "放弃失败"));
@@ -9198,7 +9257,7 @@
         const q = f && (f.quests || []).find(x => x.id === b);
         mid = (q && q.selectedMemberId) || "";
       }
-      const r = Engine.Faction.attemptMission(state, a, b, mid, Date.now());
+      const r = Engine.Faction.attemptMission(state, a, b, mid, gameNow());
       if (!r.ok) toast(r.err || "派遣失败");
       else if (!r.success) toast("派遣失败 · 委托已失效 · 该席位 " + Engine.Faction.cooldownText(r.cooldownMs) + " 后补单");
     }
@@ -9265,7 +9324,7 @@
     if (stockEl) {
       const mid = stockEl.getAttribute("data-module");
       if (!mid) return;
-      baseDragState = { el: stockEl, kind: "stock", moduleId: mid, pid: e.pointerId, sx: e.clientX, sy: e.clientY, active: false };
+      baseDragState = { el: stockEl, kind: "stock", moduleId: mid, pid: e.pointerId, sx: e.clientX, sy: e.clientY, active: false, pointerType: e.pointerType };
       return;
     }
     if (!editingDeck) return;
@@ -9282,6 +9341,22 @@
     const dx = e.clientX - d.sx, dy = e.clientY - d.sy;
     if (!d.active) {
       if (Math.abs(dx) < BASE_DRAG_THRESHOLD && Math.abs(dy) < BASE_DRAG_THRESHOLD) return;
+      // 2026-12-25（编号 35）：手机端舱段库手势分流，避免 6px 拖拽抢走横滑/纵滚 ——
+      //   收起态（一排）触屏：横滑让给 .bs-list 滚动；只有向上拖（dy<-6 且纵向为主）启动装配拖拽；
+      //   展开态（三列网格）触屏：上下滚看全部，装舱走点选保底（stockPick），不抢滚动；
+      //   桌面鼠标两种态都可拖（展开态横向为主让给滚动条）。
+      if (d.kind === "stock") {
+        const isMobile = !!(window.matchMedia && window.matchMedia("(max-width: 760px)").matches);
+        if (isMobile && d.pointerType === "touch") {
+          if (baseStockExpanded || Math.abs(dx) >= Math.abs(dy) || dy > -BASE_DRAG_THRESHOLD) {
+            baseDragState = null;
+            return;
+          }
+        } else if (baseStockExpanded && Math.abs(dx) >= Math.abs(dy)) {
+          baseDragState = null;
+          return;
+        }
+      }
       d.active = true;
       d.el.classList.add("dragging");
       const layout = document.querySelector(".base-layout");
@@ -9968,7 +10043,9 @@
     const previous = state.adFreeLicense || "";
     button.disabled = true;
     button.textContent = "验证中…";
-    const result = await AdFree.redeem(state, code, installId);
+    let result;
+    try { result = await AdFree.redeem(state, code, installId); }
+    catch (_) { result = { ok: false, reason: "error" }; }
     if (!result.ok) {
       const message = result.reason === "device" ? "这串兑换码不属于当前安装。"
         : result.reason === "signature" ? "兑换码校验失败，请检查是否完整复制。"
@@ -9976,6 +10053,7 @@
             : "兑换码格式无效，请检查后重试。";
       $("nsk-settings-summary").innerHTML = settingsSummary();
       hintSettings(message);
+      toast(message);
       return;
     }
     let saved = false;
@@ -10199,12 +10277,19 @@
     } catch (e) { hintSettings("导入失败：" + (e && e.message ? e.message : e)); toast("导入失败：" + (e && e.message ? e.message : e)); }
   }
   function doDeleteSave() {
-    if (!confirm("确定删除本机存档吗？此操作不可恢复（云端存档也会一并删除）。")) return;
+    const retryCloud = Persistence && !Persistence.state;
+    if (!confirm(retryCloud
+      ? "本机存档已删除，正在重试删除云端存档。继续吗？"
+      : "确定删除本机存档吗？此操作不可恢复（云端存档也会一并删除）。")) return;
     hintSettings("正在删除…");
     Promise.resolve(Persistence ? Persistence.deleteSave() : Core.wipe()).then(function () {
       hintSettings("已删除，正在重启…");
       setTimeout(function () { location.reload(); }, 400);
-    }).catch(function () { hintSettings("删除失败，请重试"); });
+    }).catch(function (e) {
+      const msg = e && e.message ? e.message : "删除失败，请重试";
+      hintSettings(msg);
+      toast(msg);
+    });
   }
 
   // 启动存档冲突（本地 vs 云端）弹窗
@@ -10494,7 +10579,26 @@
       if (document.hidden) Engine.Achievements.resume(state);
       const FSVt = window.NSK && NSK.UI && NSK.UI.FactionShopView;
       if (FSVt && FSVt.tick) FSVt.tick();
-      const sres = activityOutput.settle(state, Date.now());
+      // ★ 2026-12-25：结算异常留痕并自恢复。此前 settle 半路抛错会让 lastSeen 永不前进，
+      //   4Hz 结算中断而 1Hz 视图照常重绘，表现为「战斗/采矿全停、无任何停火提示」。
+      let sres;
+      try {
+        sres = activityOutput.settle(state, Date.now());
+        if (settleHealth.fails) settleHealth.fails = 0;
+      } catch (err) {
+        settleHealth.fails++;
+        settleHealth.lastErrAt = Date.now();
+        console.error("[settle] 结算异常，已跳过本帧（连续 " + settleHealth.fails + " 次）", err);
+        if (settleHealth.fails === 1) toast("结算遇到异常，正在尝试自动恢复…");
+        // 连续 3 次仍异常：把结算游标推到当前时刻，避免 dt 越积越大，下一帧按正常节拍重试
+        if (settleHealth.fails >= 3 && Number.isFinite(state.lastSeen)) {
+          const wallNow = Date.now();
+          if (Engine.GameTime && Engine.GameTime.checkpoint) Engine.GameTime.checkpoint(state, wallNow, Engine.GameTime.now(state, wallNow));
+          else state.lastSeen = wallNow;
+          state._dirty = true;
+        }
+        return;
+      }
       // 12-22 离线归来报告：只弹启动后的第一份 report（引擎在 dt>=60s 时才生成），持久弹窗不自动关。
       if (!offlineReportShown && sres && sres.report && !botMode) {
         const OR = NSK.UI && NSK.UI.OfflineReport;

@@ -1045,7 +1045,7 @@
     const cap = C.bulkCap(st);
     const autoUnlocked = C.isAutoUnlocked(st);
     const autoOn = C.isAutoEnabled(st);
-    const now = Date.now();
+    const now = Engine().GameTime?.now ? Engine().GameTime.now(state()) : Date.now();
 
     // 生效中的 buff
     const live = [];
@@ -1968,7 +1968,7 @@
   }
 
   function queueRows() {
-    const now = Date.now();
+    const now = Engine().GameTime?.now ? Engine().GameTime.now(state()) : Date.now();
     const st = state();
     const unit = Prod().unitStats(st, cur.type, cur.slotId);
     const list = jobs().filter(job=>job.it.unitId===unit.id);
@@ -2755,7 +2755,7 @@
       const qk = p[2], idx = parseInt(p[3], 10);
       const q = state().base.industry[qk];
       if (q && q[idx]) {
-        Prod().cancelJob(state(),qk.slice(0,-5),idx,Date.now(),cur.slotId);
+        Prod().cancelJob(state(),qk.slice(0,-5),idx,Engine().GameTime?.now ? Engine().GameTime.now(state()) : Date.now(),cur.slotId);
         CTX.renderView(); return;
       }
     }
@@ -2769,7 +2769,7 @@
         for (let i = 0; i < q.length; i++) if (q[i].unitId === it.unitId) local.push(i);
         const pos = local.indexOf(idx), next = pos + dir;
         if (pos >= 0 && next >= 0 && next < local.length) {
-          Prod().moveJob(state(), qk.slice(0, -5), idx, local[next], Date.now(), cur.slotId);
+          Prod().moveJob(state(), qk.slice(0, -5), idx, local[next], Engine().GameTime?.now ? Engine().GameTime.now(state()) : Date.now(), cur.slotId);
           CTX.renderView(); return;
         }
       }

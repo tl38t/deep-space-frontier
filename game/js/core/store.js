@@ -974,10 +974,14 @@
     return null;
   }
 
+  // 2026-12-25：改为全端清除（tapfile / tap 缓存 / localStorage 副本一次删净），
+  // 返回 Promise<boolean>，供 Persistence.deleteSave 核对真正删净后才报成功。
   function wipe() {
     const S = _Storage();
-    if (S) { S.removeItem(SAVE_KEY); return; }
+    if (S && typeof S.purge === "function") return S.purge(SAVE_KEY);
+    if (S) { S.removeItem(SAVE_KEY); return S.flush ? S.flush(SAVE_KEY) : Promise.resolve(true); }
     if (hasLocal()) localStorage.removeItem(SAVE_KEY);
+    return Promise.resolve(true);
   }
 
   return { SAVE_KEY, STATE_VERSION, save, load, wipe, hasLocal, normalize: normalizeMembers, encodeLocalSave, decodeLocalSave, saveStats, SAVE_SOFT_LIMIT_BYTES };

@@ -1,7 +1,7 @@
 // ================================================================
 // 深空星疆 —— Engine.Tech：科技树研究（单线队列）
 // ----------------------------------------------------------------
-// 1 代研究系统的核心是「花时间」而不是「花点」。本作同样用真实时间推进，
+// 1 代研究系统的核心是「花时间」而不是「花点」。本作使用游戏进度时间推进，
 // 离线期间继续研究（与生产队列一致），但因为一个节点只研究一次，
 // 不存在 §14.5 那种「按 tick 累加货币」的红线问题。
 //
@@ -37,6 +37,10 @@
   function _Tech() {
     const D = (typeof window !== "undefined" && window.NSK) ? window.NSK.Data : null;
     return (D && D.Tech) ? D.Tech : null;
+  }
+  function gameNow(state) {
+    const GT = typeof window !== "undefined" && window.NSK && window.NSK.Engine && window.NSK.Engine.GameTime;
+    return GT && GT.now ? GT.now(state) : Date.now();
   }
 
   const TITAN_RESEARCH_LOCK_TEXT = "完成一艘泰坦装配后解放";
@@ -848,7 +852,7 @@
   function queueView(state) {
     ensure(state);
     const T = _Tech();
-    const now = Date.now();
+    const now = gameNow(state);
     return state.tech.queue.map(function (key, idx) {
       const s = parseStepKey(key);
       if (!s) return null;
@@ -873,7 +877,7 @@
     ensure(state);
     if (state.tech.active) return { ok: false, err: "已有进行中的研究" };
     const q = state.tech.queue;
-    const base = isFinite(atMs) ? atMs : Date.now();
+    const base = isFinite(atMs) ? atMs : gameNow(state);
     // guard 用初始长度：每项最多尝试一次；非法/钱不够的项留在队列里供玩家处理，
     // 但不再往下试（否则钱不够时会跳过前面那项，破坏「队首优先」语义）。
     if (!q.length) return { ok: false, err: "队列为空" };
@@ -911,7 +915,7 @@
     const v = canStart(state, s.id);
     if (!v.ok) return { ok: false, err: v.err, key: key };
     if (v.targetLevel !== s.targetLevel) return { ok: false, err: "前置变化，请先调整队列", key: key };
-    const r = start(state, s.id, isFinite(atMs) ? atMs : Date.now());
+    const r = start(state, s.id, isFinite(atMs) ? atMs : gameNow(state));
     if (!r.ok) return { ok: false, err: r.err, key: key };
     // start() 内 ensure 可能重建数组，必须重新取引用按 key 删（与 startNextFromQueue 同款）
     const q2 = state.tech.queue;
@@ -950,7 +954,7 @@
   function start(state, id, now) {
     const v = canStart(state, id);
     if (!v.ok) return v;
-    const t = isFinite(now) ? now : Date.now();
+    const t = isFinite(now) ? now : gameNow(state);
     const base = savedProgressOf(state, id);
     const cyc = isCycleId(id);
     const full = cyc ? v.sec : secOf(v.node, v.targetLevel);
@@ -987,7 +991,7 @@
     const t0 = ensure(state);
     const a = t0 && t0.active;
     if (!a) return;
-    const nowMs = isFinite(now) ? now : Date.now();
+    const nowMs = isFinite(now) ? now : gameNow(state);
     const cur = researchSpeedMult(state);
     const old = (Number(a.speed) > 0) ? Number(a.speed) : cur;
     if (!(Math.abs(cur - old) > 1e-12)) { a.speed = cur; return; }
@@ -1060,7 +1064,7 @@
     if (id && a.id !== id) {
       return { ok: false, err: "正在研究的是「" + ((node && node.name) || a.id) + "」" };
     }
-    const t = isFinite(now) ? now : Date.now();
+    const t = isFinite(now) ? now : gameNow(state);
     const refund = Math.max(0, Math.min(a.appliedSec || 0, a.hourCapSec ?? (a.endsAt - a.startedAt) / 2000));
     if (refund > 0) {
       if (t >= a.endsAt) return { ok:false, err:"研究已完成" };
@@ -1082,7 +1086,7 @@
     ensure(state);
     const a = state.tech.active;
     if (!a || !T) return null;
-    const t = isFinite(now) ? now : Date.now();
+    const t = isFinite(now) ? now : gameNow(state);
 
     // —— 循环研究完成：写 state.tech.cycle，等级无上限 ——
     if (isCycleId(a.id)) {
@@ -1148,7 +1152,7 @@
     const T = _Tech();
     ensure(state);
     if (!T || !state.tech.active) return null;
-    const t = isFinite(now) ? now : Date.now();
+    const t = isFinite(now) ? now : gameNow(state);
     let first = null;
     const chained = [];
     for (let guard = 0; guard <= QUEUE_LIMIT + 1; guard++) {
@@ -1172,7 +1176,7 @@
     if (!a) return 0;
     const base = (isFinite(a.base) && a.base > 0) ? a.base : 0;
     const total = Math.max(1, a.endsAt - a.startedAt);
-    const t = isFinite(now) ? now : Date.now();
+    const t = isFinite(now) ? now : gameNow(state);
     const p = Math.max(0, Math.min(1, (t - a.startedAt) / total));
     return Math.min(1, base + (1 - base) * p);
   }
@@ -1188,7 +1192,7 @@
     if (!T) return null;
     const node = T.byId(id);
     if (!node) return null;
-    const t = isFinite(now) ? now : Date.now();
+    const t = isFinite(now) ? now : gameNow(state);
     const maxLevel = T.maxLevelOf ? T.maxLevelOf(node) : 1;
     const level = levelOf(state, id);
     const isSingle = maxLevel === 1;
@@ -1250,7 +1254,7 @@
   function list(state, now) {
     const T = _Tech();
     if (!T) return [];
-    const t = isFinite(now) ? now : Date.now();
+    const t = isFinite(now) ? now : gameNow(state);
     return T.all().map(node => nodeView(state, node.id, t)).filter(Boolean);
   }
 
@@ -1263,7 +1267,7 @@
     const def = cycleOf(state, cid);
     if (!def) return null;
     ensure(state);
-    const t = isFinite(now) ? now : Date.now();
+    const t = isFinite(now) ? now : gameNow(state);
     const id = CYCLE_PREFIX + cid;
     const level = cycleLevelOf(state, cid);
     const a = state.tech.active;
@@ -1295,7 +1299,7 @@
   function cycleList(state, now) {
     const T = _Tech();
     if (!T || !Array.isArray(T.CYCLE)) return [];
-    const t = isFinite(now) ? now : Date.now();
+    const t = isFinite(now) ? now : gameNow(state);
     return T.CYCLE.map(c => cycleView(state, c.id, t)).filter(Boolean);
   }
   // 循环研究总览（UI 头部一行字：解锁门 / 累计科研时长）

@@ -21,10 +21,10 @@
   // 2026-12-22：培训会话列表的 UI 临时筛选/展开状态（不进存档，刷新回默认）。
   let sessHideDone = false;     // 隐藏已完成
   let sessHideLocked = false;   // 隐藏未解锁
-  let sessExpanded = false;     // 手机端 178px → 712px（四倍）
+  let sessExpanded = false;     // 手机端 260px → 712px
   let lastCount = {};
   let lastChatId = null;
-  let chatScroll = { valid: false, top: 0, pinned: true };
+  let chatScroll = { valid: false, top: 0, pinned: true, listValid: false, listTop: 0 };
   let scrollIntent = null;
   let scrollRaf = 0;
   let ctx = { toast: function () {}, goto: function () {}, refresh: function () {}, openSystem: function () {} };
@@ -230,34 +230,66 @@
   }
   function barPct(got, max) { return max > 0 ? Math.round(Math.min(1, got / max) * 100) : 0; }
 
-  // 会话滚动位置（2026-12-11）：主视图 1Hz 重建会把 #qx-msgs 连同 scrollTop 一起清掉。
-  // 采矿产量的 event 回执只改最后一句文案、不增行数；若不恢复，玩家读历史时被每秒拽回顶部。
+  // 会话滚动位置（2026-12-11，2026-12-25 扩到会话列表）：主视图 1Hz 重建会把
+  // #qx-msgs / #qx-s-list 连同 scrollTop 一起清掉。若不恢复，玩家读历史或翻列表时被每秒拽回顶部。
   function captureChatScroll() {
-    const el = (typeof document !== "undefined") ? document.getElementById("qx-msgs") : null;
+    const doc = (typeof document !== "undefined") ? document : null;
+    const el = doc ? doc.getElementById("qx-msgs") : null;
     chatScroll.valid = !!el;
-    if (!el) return;
-    chatScroll.pinned = el.scrollHeight - el.scrollTop - el.clientHeight <= 24;
-    chatScroll.top = el.scrollTop;
+    if (el) {
+      chatScroll.pinned = el.scrollHeight - el.scrollTop - el.clientHeight <= 24;
+      chatScroll.top = el.scrollTop;
+    }
+    const listEl = doc ? doc.getElementById("qx-s-list") : null;
+    chatScroll.listValid = !!listEl;
+    if (listEl) chatScroll.listTop = listEl.scrollTop;
   }
   function restoreChatScroll(toBottom) {
     if (typeof requestAnimationFrame !== "function") return;
     const wantBottom = !!toBottom || chatScroll.pinned;
-    if (!scrollIntent) scrollIntent = { bottom: false, top: chatScroll.top, valid: chatScroll.valid };
+    if (!scrollIntent) scrollIntent = {
+      bottom: false, top: chatScroll.top, valid: chatScroll.valid,
+      listTop: chatScroll.listTop, listValid: chatScroll.listValid
+    };
     scrollIntent.bottom = scrollIntent.bottom || wantBottom;
     if (!scrollIntent.valid && chatScroll.valid) {
       scrollIntent.valid = true;
       scrollIntent.top = chatScroll.top;
+    }
+    if (!scrollIntent.listValid && chatScroll.listValid) {
+      scrollIntent.listValid = true;
+      scrollIntent.listTop = chatScroll.listTop;
     }
     if (scrollRaf) return;
     scrollRaf = requestAnimationFrame(function () {
       scrollRaf = 0;
       const intent = scrollIntent;
       scrollIntent = null;
-      const el = (typeof document !== "undefined") ? document.getElementById("qx-msgs") : null;
-      if (!el || !intent) return;
-      if (intent.bottom) el.scrollTop = el.scrollHeight;
-      else if (intent.valid) el.scrollTop = intent.top;
+      if (!intent) return;
+      const doc = (typeof document !== "undefined") ? document : null;
+      const el = doc ? doc.getElementById("qx-msgs") : null;
+      if (el) {
+        if (intent.bottom) el.scrollTop = el.scrollHeight;
+        else if (intent.valid) el.scrollTop = intent.top;
+      }
+      const listEl = doc ? doc.getElementById("qx-s-list") : null;
+      if (listEl && intent.listValid) listEl.scrollTop = intent.listTop;
     });
+  }
+
+  function sessionItemHtml(state, ch, cur, t) {
+    const ok = isUnlocked(state, ch), fin = t.chapterDone(state, ch);
+    const lines = ok ? t.chatOf(state, ch.id) : [];
+    const last = lines.length ? lines[lines.length - 1].text : "";
+    return '<div class="qx-s-item' + (selected === ch.id ? " on" : "") + (ok ? "" : " lock") + '" data-act="quest:sel:' + esc(ch.id) + '">'
+      + (ok ? '<div class="qx-av">' + AV + "</div>" : '<div class="qx-av">🔒</div>')
+      + '<div class="qx-s-txt">' + (ch.branchLabel ? '<small class="qx-branch-label">' + esc(ch.branchLabel) + '</small>' : '')
+      + '<b>' + esc(ch.title) + "</b><span>" + esc(display(state, last)) + "</span></div>"
+      + '<div class="qx-s-meta">'
+      + (fin ? '<span class="qx-badge done">已完成</span>'
+        : !ok ? '<span class="qx-badge">未解锁</span>'
+          : '<span class="qx-badge on">' + (cur === ch.id ? "进行中" : "可查看") + "</span>")
+      + "</div></div>";
   }
 
   function renderSessions(state) {
@@ -266,6 +298,10 @@
     const all = t.chapters();
     const done = unlockedCount(state);
     const cur = activeId(state);
+    // 2026-12-25（编号 9）：进行中会话置顶，新手一进任务页就能看见「下一个任务」，
+    // 不再被 37 章长列表和长聊天简报埋住；主列表跳过它避免重复。
+    const curCh = (cur && t.byId) ? t.byId(cur) : null;
+    const pinned = (curCh && isUnlocked(state, curCh) && !t.chapterDone(state, curCh)) ? curCh : null;
     const groups = [];
     const groupMap = {};
     const defaultGroup = function (ch, i) {
@@ -288,13 +324,19 @@
       + '<button type="button" class="qx-tog' + (sessHideDone ? " on" : "") + '" data-act="quest:flt:done" aria-pressed="' + (sessHideDone ? "true" : "false") + '">隐藏已完成</button>'
       + '<button type="button" class="qx-tog' + (sessHideLocked ? " on" : "") + '" data-act="quest:flt:locked" aria-pressed="' + (sessHideLocked ? "true" : "false") + '">隐藏未解锁</button>'
       + "</div>"
-      + '<div class="qx-s-list">';
+      + '<div class="qx-s-list" id="qx-s-list">';
     let shown = 0;
+    if (pinned) {
+      shown++;
+      h += '<div class="qx-s-pinned"><div class="qx-s-pin-hd">▶ 进行中 · 下一个任务</div>'
+        + sessionItemHtml(state, pinned, cur, t) + "</div>";
+    }
     for (let g = 0; g < groups.length; g++) {
       const group = groups[g], items = groupMap[group];
       const groupDone = items.filter(ch => t.chapterDone(state, ch)).length;
       // 过滤：已完成 / 未解锁各自独立跳过；整组无可见项则不渲染组头
       const vis = items.filter(function (ch) {
+        if (pinned && ch.id === pinned.id) return false;
         if (sessHideDone && t.chapterDone(state, ch)) return false;
         if (sessHideLocked && !isUnlocked(state, ch)) return false;
         return true;
@@ -302,19 +344,8 @@
       if (!vis.length) continue;
       h += '<div class="qx-s-group"><div class="qx-s-group-head"><span>' + esc(group) + '</span><small>' + groupDone + ' / ' + items.length + '</small></div>';
       for (let j = 0; j < vis.length; j++) {
-      const ch = vis[j], ok = isUnlocked(state, ch), fin = t.chapterDone(state, ch);
-      const lines = ok ? t.chatOf(state, ch.id) : [];
-      const last = lines.length ? lines[lines.length - 1].text : "";
-      shown++;
-      h += '<div class="qx-s-item' + (selected === ch.id ? " on" : "") + (ok ? "" : " lock") + '" data-act="quest:sel:' + esc(ch.id) + '">'
-        + (ok ? '<div class="qx-av">' + AV + "</div>" : '<div class="qx-av">🔒</div>')
-        + '<div class="qx-s-txt">' + (ch.branchLabel ? '<small class="qx-branch-label">' + esc(ch.branchLabel) + '</small>' : '')
-        + '<b>' + esc(ch.title) + "</b><span>" + esc(display(state, last)) + "</span></div>"
-        + '<div class="qx-s-meta">'
-        + (fin ? '<span class="qx-badge done">已完成</span>'
-          : !ok ? '<span class="qx-badge">未解锁</span>'
-            : '<span class="qx-badge on">' + (cur === ch.id ? "进行中" : "可查看") + "</span>")
-        + "</div></div>";
+        shown++;
+        h += sessionItemHtml(state, vis[j], cur, t);
       }
       h += '</div>';
     }

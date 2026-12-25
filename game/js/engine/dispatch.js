@@ -19,6 +19,10 @@
   "use strict";
 
   const Data = (typeof window !== "undefined" ? window.NSK.Data : null);
+  function gameNow(state) {
+    const GT = typeof window !== "undefined" && window.NSK && window.NSK.Engine && window.NSK.Engine.GameTime;
+    return GT && GT.now ? GT.now(state) : Date.now();
+  }
 
   function findMember(state, id) { return state.members.find(m => m.id === id) || null; }
 
@@ -96,7 +100,7 @@
         duty: duty,
         trainSkill: trainSkill,
         nodeId: state.base.nodeId,
-        startedAt: Date.now(),
+        startedAt: gameNow(state),
         eventRoll: 0,
         // 1B-D7：rollIndex 跨派遣延续，避免召回再派从头掷同一串骰子（rngSeed 固定）
         rollIndex: (m.assignment && m.assignment.rollIndex) || 0,
@@ -149,7 +153,7 @@
         bodyId: opts.bodyId || null,   // 星系内天体（belt/planet/derelict）：采矿/勘探/考古精确落点
         focus: opts.focus || null,     // 考古焦点（残骸场自选：salvage/research/cache）；非残骸场为 null
         oreId: opts.oreId || null,     // 采矿目标矿（null=自动选最丰富）；belt 含全矿种，可指定稀缺矿
-        startedAt: Date.now(),
+        startedAt: gameNow(state),
         trainSkill: opts.trainSkill || "combatLaser",
         exploreProgress: 0,
         eventRoll: 0,

@@ -31,6 +31,7 @@
 
   // —— 标定常量（2026-12-07 用户定稿）——
   const REFRESH_MS = 4 * 3600 * 1000;   // 候选人自然刷新周期（4 小时）
+  const APK_FREE_REROLLS_PER_CYCLE = 10;
   const BATCH = 3;                        // 每批候选人数
   const LEGEND_PITY_DEFAULT = 30;         // 未加载招募配置时的离线兜底值
   const LEGEND_SOFT_START_DEFAULT = 13;
@@ -169,6 +170,12 @@
     if (typeof R.rerollLpCount !== "number") R.rerollLpCount = 0;
     R.rerollCount = R.rerollCreditsCount;   // 旧字段镜像（保留兼容读法）
     if (typeof R.nextFreeAt !== "number") R.nextFreeAt = now + REFRESH_MS;
+    if (typeof R.apkFreeRerollCycleAt !== "number") R.apkFreeRerollCycleAt = R.nextFreeAt;
+    if (R.apkFreeRerollCycleAt !== R.nextFreeAt) {
+      R.apkFreeRerollCycleAt = R.nextFreeAt;
+      R.apkFreeRerollsRemaining = APK_FREE_REROLLS_PER_CYCLE;
+    }
+    if (typeof R.apkFreeRerollsRemaining !== "number") R.apkFreeRerollsRemaining = APK_FREE_REROLLS_PER_CYCLE;
     if (typeof R.genCounter !== "number") R.genCounter = 0;
     if (typeof R.lastRefreshAt !== "number") R.lastRefreshAt = now;
     if (R.candidates.length === 0) {
@@ -231,6 +238,8 @@
       R.rerollLpCount = 0;
       R.rerollCount = 0;
       R.nextFreeAt = now + REFRESH_MS;
+      R.apkFreeRerollCycleAt = R.nextFreeAt;
+      R.apkFreeRerollsRemaining = APK_FREE_REROLLS_PER_CYCLE;
       R.lastRefreshAt = now;
       return true;
     }
@@ -264,6 +273,23 @@
     }
     R.lastRefreshAt = now;
     return { ok: true, free: !!opts.free, pay: pay };
+  }
+
+  // APK 每个自然 4 小时周期有 10 次免费换批；计数随存档码互通，计时仍是现实时间。
+  function rerollApkFree(state, Data, now) {
+    const R = ensureRecruitState(state, Data, now);
+    if (now >= R.nextFreeAt) refreshDue(state, Data, now);
+    if (R.apkFreeRerollCycleAt !== R.nextFreeAt) {
+      R.apkFreeRerollCycleAt = R.nextFreeAt;
+      R.apkFreeRerollsRemaining = APK_FREE_REROLLS_PER_CYCLE;
+    }
+    if (R.apkFreeRerollsRemaining <= 0)
+      return { ok: false, reason: "quota", remaining: 0, resetAt: R.nextFreeAt };
+    R.apkFreeRerollsRemaining -= 1;
+    R.candidates = generateBatch(state, Data, BATCH);
+    R.lastRefreshAt = now;
+    state._dirty = true;
+    return { ok: true, free: true, remaining: R.apkFreeRerollsRemaining, resetAt: R.nextFreeAt };
   }
 
   // 招募一名候选：按名册序号扣 星币 + 功勋，写入名册、移出候选。
@@ -316,6 +342,7 @@
       rerollCreditsCount: c1,
       rerollLpCount: c2,
       nextFreeAt: R.nextFreeAt || 0,
+      apkFreeRerollsRemaining: Math.max(0, Math.floor(Number(R.apkFreeRerollsRemaining) || 0)),
       // 双轨换批（2026-12-08）：两条曲线各自独立、各自可能付不起。
       costCredits: costCredits,
       costLp: costLp,
@@ -339,7 +366,8 @@
     REROLL_BASE_CREDITS, REROLL_BASE_LP, REROLL_GROWTH, REROLL_MAX_MULT,
     RECRUIT_BASE_CREDITS, RECRUIT_GROWTH, RECRUIT_FREE_SLOTS,
     RECRUIT_LP_BASE, RECRUIT_LP_GROWTH, RECRUIT_LP_START_SEQ,
-    ensureRecruitState, refreshDue, reroll, recruit, getState, generateBatch, generateHunterCandidate,
+    APK_FREE_REROLLS_PER_CYCLE,
+    ensureRecruitState, refreshDue, reroll, rerollApkFree, recruit, getState, generateBatch, generateHunterCandidate,
     rerollCost, rerollCostCredits, rerollCostLp,
     recruitSeqOf, priceOf,
   };

@@ -169,7 +169,8 @@
 
   // 任务从板上移除后，仅重置它原本所在席位的补单计时器。
   function markSlotCooldown(state, f, q, atTime) {
-    const t = now_(atTime);
+    const GT = globalThis.window?.NSK?.Engine?.GameTime;
+    const t = typeof atTime === "number" ? atTime : (GT && GT.now ? GT.now(state) : now_(atTime));
     const slot = Number.isInteger(q && q.slot) ? q.slot : (Array.isArray(f.quests) ? f.quests.indexOf(q) : 0);
     ensureSlotCooldowns(state, f, t);
     f.slotReadyAt[Math.max(0, Math.min(2, slot))] = t + missionCdMs(state);
@@ -773,7 +774,7 @@
     if (Tm) Tm.record(state, "diplomacyMission", 1);
     f.quests = f.quests.filter(x => x.id !== quest.id);
     // ★ 席位级：只重置该任务原席位的补单计时器，其它席位不受影响
-    markSlotCooldown(state, f, quest, Date.now());
+    markSlotCooldown(state, f, quest, globalThis.window?.NSK?.Engine?.GameTime?.now?.(state) || Date.now());
     // 势力声望变化后刷新精通来源（首次崇拜等），不再发旧精通点
     if (Mg && Mg.refresh) { try { Mg.refresh(state); } catch (e) { /* ignore */ } }
     // 人生志向（2026-12-15）：「指挥期间完成势力委托」归属驻守指挥塔者

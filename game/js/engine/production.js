@@ -25,6 +25,10 @@
   const Booster = (typeof window !== "undefined" && window.NSK.Engine) ? window.NSK.Engine.Booster : null;
   // 精通点强化用惰性取用（mastery.js 可能晚于本文件注册，避免 load-time 捕获为 null）
   function _Mastery() { return (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Mastery : null; }
+  function gameNow(state) {
+    const GT = typeof window !== "undefined" && window.NSK && window.NSK.Engine && window.NSK.Engine.GameTime;
+    return GT && GT.now ? GT.now(state) : Date.now();
+  }
   // 蓝图效率研究（ME/TE）：同样惰性取用，避免与 UMD 注册顺序耦合
   function _Invention() { return (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Invention : null; }
   // 科技树（④ 泰坦子系统 requiresTech 门禁校验用）：惰性取用，避免 load-time 捕获为 null
@@ -399,7 +403,7 @@
       const durationMult = Base && Base.queueDurationMultiplier ? Base.queueDurationMultiplier(state, "booster", unit.slotId) : 1;
       const queueItem = {
         recipeId: recipeId, dur: r.time * durationMult, out: r.itemId, qty: 1, outType: "res",
-        in: cost, startedAt: Date.now(), repeat: repeat, done: 0,
+        in: cost, startedAt: gameNow(state), repeat: repeat, done: 0,
       };
       if (planCost) { queueItem.inBase = planCost.base; queueItem.inMaterialDiscount = planCost.rate; }
       masterySnapBatch(state, "booster", queueItem);
@@ -451,7 +455,7 @@
       // T2 弹药走实例栈（2026-11-28）：配方带 tier 时不再写 res 计数镜像。
       outType: r.tier ? "ammoStack" : "res", tier: r.tier || null, weapon: r.weapon || null,
       in: inCost,
-      startedAt: Date.now(), repeat: repeat, done: 0,
+      startedAt: gameNow(state), repeat: repeat, done: 0,
     };
     if (inBase != null) {
       queueItem.inBase = inBase;
@@ -487,7 +491,7 @@
     const durationMult = Base && Base.queueDurationMultiplier ? Base.queueDurationMultiplier(state, "equip", unit.slotId) : 1;
     const queueItem = {
       recipeId: recipeId, dur: r.dur * durationMult, out: "fuel", qty: r.qty, outType: "fuel",
-      in: inCost, startedAt: Date.now(), repeat: repeat || 1, done: 0,
+      in: inCost, startedAt: gameNow(state), repeat: repeat || 1, done: 0,
     };
     if (plan) { queueItem.inBase = plan.base; queueItem.inMaterialDiscount = plan.rate; }
     masterySnapBatch(state, "equip", queueItem);
@@ -522,7 +526,7 @@
     const queueItem = {
       recipeId: recipeId, dur: r.dur * durationMult, out: r.out, qty: r.qty,
       outType: r.tier ? "ammoStack" : "res", tier: r.tier || null, weapon: r.weapon || null,
-      in: inCost, startedAt: Date.now(), repeat: repeat || 1, done: 0,
+      in: inCost, startedAt: gameNow(state), repeat: repeat || 1, done: 0,
     };
     if (plan) { queueItem.inBase = plan.base; queueItem.inMaterialDiscount = plan.rate; }
     masterySnapBatch(state, "equip", queueItem);
@@ -549,7 +553,7 @@
     const q = state.base.industry.inventQueue || (state.base.industry.inventQueue = []);
     if (unit.used >= unit.total) return { ok: false, err: "科研舱槽位已满（需升级舰基）" };
     const d = dir === "te" ? "te" : "me";
-    const startedAt = Date.now();
+    const startedAt = gameNow(state);
     // 第 1 批按「该图纸的第 0 循环」掷免耗；后续批由 processQueue 按已完成循环数重掷。
     // ⚠️ 种子是循环序号不是时刻：否则在线逐帧 / 离线跳帧的批边界不同 → 免耗次数分叉。
     const cost = I.cycleCostFor(state, bp, I.rollFreeMatrix(state, I.cycleIndexOf(state, key), key));
@@ -583,7 +587,7 @@
       ? window.NSK.Engine.Base : Base;
     const w = (B && B.stationWorker) ? B.stationWorker(state, "smelt", units(state,"smelt").find(e=>e.moduleId===it.unitId)?.slotId) : null;
     if (!w || !w.member) return 0;
-    const now = nowMs == null ? Date.now() : nowMs;
+    const now = nowMs == null ? gameNow(state) : nowMs;
     let lost = 0;
     for (let i = 0; i < list.length; i++) {
       const d = list[i];
@@ -625,7 +629,7 @@
       ? window.NSK.Engine.Base : Base;
     const w = (B && B.stationWorker) ? B.stationWorker(state, "smelt", units(state,"smelt").find(e=>e.moduleId===it.unitId)?.slotId) : null;
     if (!w || !w.member) return 0;
-    const now = nowMs == null ? Date.now() : nowMs;
+    const now = nowMs == null ? gameNow(state) : nowMs;
     let gained = 0;
     let mark = Number(it.boostMarkAt) || Number(it.startedAt) || 0;
     for (let i = 0; i < list.length; i++) {
@@ -770,7 +774,7 @@
   //   ⚠️ 不含断油（同 durContext 注释：断油由 startedAt 后移体现，UI 读 startedAt 已自动吃到）。
   function liveDurOf(state, queueType, it, nowMs, slotId) {
     if (!state || !it) return 0;
-    const now = (typeof nowMs === "number" && isFinite(nowMs)) ? nowMs : Date.now();
+    const now = (typeof nowMs === "number" && isFinite(nowMs)) ? nowMs : gameNow(state);
     const pm = (Base && Base.powerMult) ? Base.powerMult(state) : 1;
     const ImpM = (typeof window !== "undefined" && window.NSK && window.NSK.Engine && window.NSK.Engine.Implants) ? window.NSK.Engine.Implants : null;
     const Tech = (typeof window !== "undefined" && window.NSK && window.NSK.Engine && window.NSK.Engine.Tech) ? window.NSK.Engine.Tech : null;
@@ -1152,7 +1156,7 @@
     spend(state.res, shipCost);
     const durationMult = Base && Base.queueDurationMultiplier ? Base.queueDurationMultiplier(state, "manufacture", unit.slotId) : 1;
     const q = state.base.industry.buildQueue || (state.base.industry.buildQueue = []);
-    q.push({ unitId: unit.id, shipId: shipId, in: shipCost, dur: ship.buildTime * durationMult / (1+Ship.hullBonus(state,"build")), startedAt: Date.now(), repeat: repeat || 1, done: 0 });
+    q.push({ unitId: unit.id, shipId: shipId, in: shipCost, dur: ship.buildTime * durationMult / (1+Ship.hullBonus(state,"build")), startedAt: gameNow(state), repeat: repeat || 1, done: 0 });
     return { ok: true, ship: ship };
   }
 
@@ -1198,7 +1202,7 @@
     if (!Base.payBaseCost(state, shipCost)) return { ok: false, err: "材料不足" };
     const dur = Ship.moduleBuildTime(type) * (Base && Base.queueDurationMultiplier ? Base.queueDurationMultiplier(state, "manufacture", unit.slotId) : 1);
     const q = ind.moduleQueue || (ind.moduleQueue = []);
-    q.push({ unitId: unit.id, moduleType: type, in: shipCost, payPerBatch: true, dur: dur, startedAt: Date.now(), repeat: n, done: 0 });
+    q.push({ unitId: unit.id, moduleType: type, in: shipCost, payPerBatch: true, dur: dur, startedAt: gameNow(state), repeat: n, done: 0 });
     return { ok: true, module: def, count: n };
   }
 
@@ -1347,7 +1351,7 @@
     }
     const durationMult = Base && Base.queueDurationMultiplier ? Base.queueDurationMultiplier(state, "equip", unit.slotId) : 1;
     const q = state.base.industry.equipQueue || (state.base.industry.equipQueue = []);
-    const eqItem = { unitId: unit.id, recipeId: equipId, outType: "equipment", out: equipId, qty: 1, inBase:eqPlan.base,inMaterialDiscount:eqPlan.rate,in: eqCost, inEquip: inEq ? Object.assign({}, inEq) : null, dur: Eq.time * durationMult, startedAt: Date.now(), repeat: repeat || 1, done: 0 };
+    const eqItem = { unitId: unit.id, recipeId: equipId, outType: "equipment", out: equipId, qty: 1, inBase:eqPlan.base,inMaterialDiscount:eqPlan.rate,in: eqCost, inEquip: inEq ? Object.assign({}, inEq) : null, dur: Eq.time * durationMult, startedAt: gameNow(state), repeat: repeat || 1, done: 0 };
     masterySnapBatch(state, "equip", eqItem);
     q.push(eqItem);
     return { ok: true, equip: Eq };
@@ -1389,7 +1393,7 @@
       recipeId: probeId, outType: "probe", out: probeId,
       qty: Math.max(1, p.craft.batch || 1), in: cost,
       dur: Math.max(1, p.craft.time || 1) * durationMult,
-      startedAt: Date.now(), repeat: repeat || 1, done: 0,
+      startedAt: gameNow(state), repeat: repeat || 1, done: 0,
     };
     if (plan) { queueItem.inBase = plan.base; queueItem.inMaterialDiscount = plan.rate; }
     masterySnapBatch(state, "equip", queueItem);
@@ -1501,7 +1505,7 @@
       if (ship) {
         // memberId: null = 出厂入库待配属。舰队页（Engine.Fleet）负责把它配给成员；
         // 不直接给 m.shipId，否则会绕过「换船 = 按损伤比例迁移三防」的规则。
-        state.ships.push({ id: "s_" + Date.now().toString(36) + "_" + Math.floor(Math.random() * 1e6).toString(36), shipId: ship.id, name: ship.name, status: "idle", nodeId: state.base.nodeId, memberId: null });
+        state.ships.push({ id: "s_" + gameNow(state).toString(36) + "_" + Math.floor(Math.random() * 1e6).toString(36), shipId: ship.id, name: ship.name, status: "idle", nodeId: state.base.nodeId, memberId: null });
         if (ship.id === "titan" && TechB && TechB.recordTitanAssembly) TechB.recordTitanAssembly(state);
         log.push({ shipId: ship.id, name: ship.name });
         globalThis.window?.NSK?.Engine?.Achievements?.build(state,ship.id);
@@ -1594,7 +1598,7 @@
     const dur = 30 * durationMult; // 短耗时（提议 30s，待标定）：与造船同构但快得多
     const q = state.base.industry.enhanceQueue || (state.base.industry.enhanceQueue = []);
     const queueMemberId = shipInst.memberId || (m && m.id) || null;
-    q.push({ unitId: unit.id, memberId: queueMemberId, shipUid: shipInst.id, shipId: shipId, level: curL, fromLevel: curL, toLevel: curL + 1, repeat: repeat || 1, dur: dur, startedAt: Date.now(), done: 0 });
+    q.push({ unitId: unit.id, memberId: queueMemberId, shipUid: shipInst.id, shipId: shipId, level: curL, fromLevel: curL, toLevel: curL + 1, repeat: repeat || 1, dur: dur, startedAt: gameNow(state), done: 0 });
     return { ok: true, fromLevel: curL, toLevel: curL + 1, shipUid: shipInst.id };
   }
 
@@ -1756,7 +1760,7 @@
     const dur = 30 * durationMult;
     const q = state.base.industry.equipEnhanceQueue || (state.base.industry.equipEnhanceQueue = []);
     q.push({ unitId: unit.id, memberId: memberId, uid: uid, itemId: inst.itemId, level: curL, fromLevel: curL, toLevel: curL + 1,
-      repeat: repeat || 1, dur: dur, startedAt: Date.now(), done: 0 });
+      repeat: repeat || 1, dur: dur, startedAt: gameNow(state), done: 0 });
     return { ok: true, uid: uid, fromLevel: curL, toLevel: curL + 1 };
   }
 
@@ -1988,7 +1992,8 @@
     let cursor = now - seconds * 1000;
     const heads = ["smelt","manufacture","equip","invent","booster","build","module","enhance","equipEnhance"];
     // 超过离线结算上限的时间不产生免费工时。
-    const skip = Math.max(0, cursor - state.lastSeen);
+    const clockSeen = Number.isFinite(Number(state.gameClock)) ? Number(state.gameClock) : state.lastSeen;
+    const skip = Math.max(0, cursor - clockSeen);
     function delayHeads(from, until, fraction) {
       for (const key of heads) {
         const q = ind[key + "Queue"];
@@ -1998,7 +2003,7 @@
         for (const it of active) it.startedAt += Math.max(0, until - Math.max(from, it.startedAt)) * fraction;
       }
     }
-    if (skip > 0) delayHeads(state.lastSeen, cursor, 1);
+    if (skip > 0) delayHeads(clockSeen, cursor, 1);
     while (cursor < now) {
       const fuel = Math.max(0, Number(state.base.fuel) || 0);
       const speed = fuel > 0 ? 1 : drySpeed;
