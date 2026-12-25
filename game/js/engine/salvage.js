@@ -11,18 +11,23 @@
 //   触发则以 COMPONENT_CHANCE 掉**同数量**的舰船组件，档位按敌舰等级映射到 6 舰种部件。
 //   1 代口径：先扣同位素、再掷骰（掷不中也扣）—— 保留，否则同位素消耗对不上。
 //
-// ★ 2026-11-27 用户拍板：组件掉落概率**统一 1/2**（三档 kind 一致）。
-//   1 代原文是 min(baseChance × (1+Σeff), 0.5)，而 baseChance = 0.6%/1.0%/1.5%
-//   ⇒ 就算满配 t5 打捞臂（+90%），band1 普通舰也只有 1.14% —— 打捞臂形同虚设。
-//   改为固定 50% 后，代价只剩同位素消耗，这是本次唯一偏离 1 代的地方。
+// ★ 2026-12-25 用户拍板：完全恢复 1 代原值与原公式，不自定数值。
+//   2026-11-27 曾把三档统一固定 50%（与打捞臂效率无关），现回退到 1 代口径：
+//     chance = min(baseChance[kind] × (1 + ΣsalvageEfficiency), 0.5)
+//     baseChance = 普通 0.6% / 精英 1.0% / BOSS 1.5%（1 代 data/cargo.js:26-58 原值，一字未改）
 // ================================================================
 (function () {
   "use strict";
   const NSK = (window.NSK = window.NSK || {});
   NSK.Engine = NSK.Engine || {};
 
-  // ★ 用户拍板值：组件掉落统一 1/2
-  const COMPONENT_CHANCE = 0.5;
+  const COMPONENT_CHANCE_CAP = 0.5;
+  const COMPONENT_CHANCE_BY_KIND = Object.freeze({ normal: 0.006, elite: 0.010, boss: 0.015 });
+  const COMPONENT_CHANCE = COMPONENT_CHANCE_BY_KIND.normal;   // 兼容旧读取（普通档基础值）
+  function chanceOf(eff, kind) {
+    const base = COMPONENT_CHANCE_BY_KIND[kind] || COMPONENT_CHANCE_BY_KIND.normal;
+    return Math.min(COMPONENT_CHANCE_CAP, base * (1 + Math.max(0, Number(eff) || 0)));
+  }
   // 1 代同位素在本作的键（resources.js: planet_ice 显示名「同位素」）
   const ISO_KEY = "planet_ice";
   // 单次结算单档最多抽这么多次，超出改走期望分配（防离线 24h 大数循环）
@@ -131,7 +136,7 @@
     return base + ((v - base) > (typeof rng === "function" ? rng() : Math.random()) ? 1 : 0);
   }
 
-  // 单档抽 n 次，每次 COMPONENT_CHANCE 命中，返回命中次数（期望 = n × chance）。
+  // 单档抽 n 次，每次按 kind 的 chanceOf(eff, kind) 命中，返回命中次数（期望 = n × chance）。
   // n 很大时走「期望分配」，避免离线大数循环。
   function hitsOf(n, chance, rng) {
     if (!(n > 0)) return 0;
@@ -173,16 +178,18 @@
     let iso = isoOf(state);
     if (iso <= 0) { out.reason = "no_iso"; return out; }
 
+    const eff = efficiencyOf(state, nodeId);
     let isoSpent = 0, attempts = 0, hits = 0;
     for (const kind of ["normal", "elite", "boss"]) {
       const qty = qtyOfKind(kind);
+      const chance = chanceOf(eff, kind);
       let left = n[kind];
       while (left-- > 0) {
         if (iso < qty) break;              // 1 代：同位素不足则该次不触发
         iso -= qty;
         isoSpent += qty;
         attempts++;
-        if (fn() < COMPONENT_CHANCE) {
+        if (fn() < chance) {
           hits++;
           const tier = tierOfLevel(enemyLevelOf(faction, band, kind));
           const ids = IDS[tier] || IDS[""];
@@ -212,7 +219,12 @@
       active: isActive(state),
       // 货柜掉率倍率（1 代口径：×(1+Σeff)，上限 50% 由调用方 min 掉）
       cargoMult: 1 + eff,
-      componentChance: COMPONENT_CHANCE,
+      componentChance: chanceOf(eff, "normal"),
+      componentChances: {
+        normal: chanceOf(eff, "normal"),
+        elite: chanceOf(eff, "elite"),
+        boss: chanceOf(eff, "boss"),
+      },
       iso: isoOf(state),
       isoKey: ISO_KEY,
     };
@@ -221,7 +233,7 @@
   NSK.Engine.Salvage = {
     ensure, isActive, setActive, efficiencyOf, hasArm,
     tierOfLevel, qtyOfKind, enemyLevelOf, tierCn: function (t) { return TIER_CN[t] || t; },
-    rollComponents, infoOf,
-    COMPONENT_CHANCE, ISO_KEY, TIERS, IDS,
+    rollComponents, infoOf, chanceOf,
+    COMPONENT_CHANCE, COMPONENT_CHANCE_BY_KIND, COMPONENT_CHANCE_CAP, ISO_KEY, TIERS, IDS,
   };
 })();

@@ -8684,8 +8684,12 @@
       const now = S.isActive(state);
       const r = S.setActive(state, !now);
       if (r.ok) {
+        const cc = S.infoOf ? S.infoOf(state).componentChances : null;
+        const chanceTxt = cc ? "（普通 " + (Math.round(cc.normal * 1000) / 10) + "% / 精英 "
+          + (Math.round(cc.elite * 1000) / 10) + "% / BOSS " + (Math.round(cc.boss * 1000) / 10)
+          + "% ×打捞臂，上限 50%）" : "";
         toast(!now
-          ? "主动打捞已开启：每击杀耗同位素换舰船组件"
+          ? "主动打捞已开启：每击杀耗同位素换舰船组件" + chanceTxt
           : "主动打捞已关闭：仅保留被动货柜加成");
       }
       renderView();
