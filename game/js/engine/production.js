@@ -1856,24 +1856,36 @@
     const Tm = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Tutorial : null;
     if (Tm) Tm.record(state, "combatWeapon", 1);
   }
+  // 编号 37 第二步：装备真源在船实例 s.fitted。装配入口统一按「成员 id 或船 id」解析，
+  // 让库存舰（无驾驶员）也能装/卸；在役时 m.fitted 是指向 s.fitted 的只读别名。
+  function fitOwner(state, ownerId) {
+    const m = (state.members || []).find(x => x.id === ownerId);
+    if (m) return { shipId: m.shipId, fit: m.fitted, repairing: !!(m.shipRepairing || m.status === "repairing") };
+    const s = (state.ships || []).find(x => x.id === ownerId);
+    if (s) {
+      if (!s.fitted || typeof s.fitted !== "object") s.fitted = { high: [], mid: [], low: [], rig: [] };
+      return { shipId: s.shipId, fit: s.fitted, repairing: s.status === "repairing" };
+    }
+    return null;
+  }
   function fitEquipment(state, memberId, slot, equipId) {
     if (FIT_SLOTS.indexOf(slot) < 0) return { ok: false, err: "槽位类型非法" };
     const Eq = (Data.Equipment && Data.Equipment.byId) ? Data.Equipment.byId(equipId) : null;
     if (!Eq) return { ok: false, err: "装备不存在" };
     if (Eq.slot !== slot) return { ok: false, err: "装备槽位不匹配（需 " + (SLOT_CN[Eq.slot] || Eq.slot) + "）" };
-    const m = (state.members || []).find(x => x.id === memberId);
-    if (!m) return { ok: false, err: "成员不存在" };
-    if (m.shipRepairing || m.status === "repairing") return { ok: false, err: "舰船正在维修，完成后才能装配装备" };
-    const layout = (Data.Ships && Data.Ships.slotLayout) ? Data.Ships.slotLayout(m.shipId, state) : {};
+    const o = fitOwner(state, memberId);
+    if (!o) return { ok: false, err: "成员或舰船不存在" };
+    if (o.repairing) return { ok: false, err: "舰船正在维修，完成后才能装配装备" };
+    const layout = (Data.Ships && Data.Ships.slotLayout) ? Data.Ships.slotLayout(o.shipId, state) : {};
     const cap = layout[slot] || 0;
     if (cap <= 0) return { ok: false, err: "该舰无「" + (SLOT_CN[slot] || slot) + "」槽位" };
-    const cur = (m.fitted && m.fitted[slot]) || [];
+    const cur = (o.fit && o.fit[slot]) || [];
     if (cur.length >= cap) return { ok: false, err: "该槽位已满（" + cap + "）" };
     if ((state.equipment[equipId] || 0) <= 0) return { ok: false, err: "库存不足" };
     state.equipment[equipId] -= 1;
     const EI = _EI();
     const uid = EI ? EI.create(state, equipId, []) : equipId;  // 无实例模块时回退裸 id（防御）
-    m.fitted[slot] = cur.concat(uid);
+    o.fit[slot] = cur.concat(uid);
     noteCombatWeaponFitted(state, equipId);
     const Tm = (window.NSK && window.NSK.Engine) ? window.NSK.Engine.Tutorial : null;
     if (Tm) Tm.sync(state);
@@ -1892,13 +1904,13 @@
     const Eq = EqOf(state, inst.itemId);
     if (!Eq) return { ok: false, err: "装备不存在" };
     if (Eq.slot !== slot) return { ok: false, err: "装备槽位不匹配（需 " + (SLOT_CN[Eq.slot] || Eq.slot) + "）" };
-    const m = (state.members || []).find(x => x.id === memberId);
-    if (!m) return { ok: false, err: "成员不存在" };
-    if (m.shipRepairing || m.status === "repairing") return { ok: false, err: "舰船正在维修，完成后才能装配装备" };
-    const layout = (Data.Ships && Data.Ships.slotLayout) ? Data.Ships.slotLayout(m.shipId, state) : {};
+    const o = fitOwner(state, memberId);
+    if (!o) return { ok: false, err: "成员或舰船不存在" };
+    if (o.repairing) return { ok: false, err: "舰船正在维修，完成后才能装配装备" };
+    const layout = (Data.Ships && Data.Ships.slotLayout) ? Data.Ships.slotLayout(o.shipId, state) : {};
     const cap = layout[slot] || 0;
     if (cap <= 0) return { ok: false, err: "该舰无「" + (SLOT_CN[slot] || slot) + "」槽位" };
-    const cur = (m.fitted && m.fitted[slot]) || [];
+    const cur = (o.fit && o.fit[slot]) || [];
     if (cur.length >= cap) return { ok: false, err: "该槽位已满（" + cap + "）" };
     // 已装配在别处则拒绝（同一实例不能同时装两处）
     for (const mm of (state.members || []).concat(state.ships || [])) {
@@ -1908,8 +1920,7 @@
         if (Array.isArray(f[sl]) && f[sl].indexOf(inst.uid) >= 0) return { ok: false, err: "该实例已装配在别处" };
       }
     }
-    m.fitted[slot] = cur.concat(inst.uid);
-    if (!m.fitted) m.fitted = {};
+    o.fit[slot] = cur.concat(inst.uid);
     noteCombatWeaponFitted(state, inst.itemId);
     const Tm = (window.NSK && window.NSK.Engine) ? window.NSK.Engine.Tutorial : null;
     if (Tm) Tm.sync(state);
@@ -1917,10 +1928,10 @@
   }
   function unfitEquipment(state, memberId, slot, ref) {
     if (FIT_SLOTS.indexOf(slot) < 0) return { ok: false, err: "槽位类型非法" };
-    const m = (state.members || []).find(x => x.id === memberId);
-    if (!m) return { ok: false, err: "成员不存在" };
-    if (m.shipRepairing || m.status === "repairing") return { ok: false, err: "舰船正在维修，完成后才能卸下装备" };
-    const arr = (m.fitted && m.fitted[slot]) || [];
+    const o = fitOwner(state, memberId);
+    if (!o) return { ok: false, err: "成员或舰船不存在" };
+    if (o.repairing) return { ok: false, err: "舰船正在维修，完成后才能卸下装备" };
+    const arr = (o.fit && o.fit[slot]) || [];
     // 兼容两种入参：实例 uid（新 UI 传 fitted 里的值）或裸 itemId（旧探针/旧调用）。
     const EI = _EI();
     let idx = (EI && EI.looksLikeUid(ref)) ? -1 : arr.indexOf(ref);
@@ -1937,7 +1948,7 @@
     const stored = arr[idx];
     const itemId = EI ? EI.itemIdOf(state, stored) : stored;
     arr.splice(idx, 1);
-    m.fitted[slot] = arr;
+    o.fit[slot] = arr;
     // 1 代原式：改装件（rig）卸下/被替换即销毁，不返库存（1 代 actions.js:2191,2212,2278
     //   destroyRigRefFromFitting + rig:destroyed 事件）；普通装备退回库存。
     const isRig = slot === "rig" || (EqOf(state, itemId) && EqOf(state, itemId).slot === "rig");

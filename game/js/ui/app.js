@@ -3303,8 +3303,10 @@
         html += '<button class="sm ghost" data-act="fleetRename:' + r.id + '" title="给这艘船改名">改名</button>';
       } else {
         html += '<button class="sm" data-act="fleetPick:' + r.id + '">配属给成员</button>';
+        html += '<button class="sm fit' + (r.fittedCount < r.slotTotal ? " warn" : "") + '" data-act="fleetFit:' + r.id + '">'
+          + '装配 ' + r.fittedCount + "/" + r.slotTotal + '</button>';
         html += '<button class="sm ghost" data-act="fleetRename:' + r.id + '" title="给这艘船改名">改名</button>';
-        html += '<span class="fc-hint">配属驾驶者后可装配</span>';
+        html += '<span class="fc-hint">装备保存在船上</span>';
       }
       html += "</div></article>";
     }
@@ -3435,8 +3437,8 @@
   // ---- 舰船装配入口（2026-11-01）----
   // 面板本体已迁移为 1 代环带界面，实现在 js/ui/fit-orbit.js（NSK.UI.FitOrbit）。
   // 本处只负责「哪艘船 → 谁在开 → 交给环带面板」，不参与渲染。
-  // 数据层不变：仍写驾驶者的 m.fitted（combat / archaeology / repair / equipment
-  // 四条链路直读它）；库存舰由船实例保管装配。
+  // 编号 37 第二步：装备真源在船实例 s.fitted，在役时 m.fitted 为只读别名；
+  // 库存舰同样可打开环带查看/装/卸（FitOrbit 与 Production 均支持按船 uid 操作）。
   function fleetFitRow(shipUid) {
     if (!shipUid || !Engine.Fleet) return null;
     return Engine.Fleet.rows(state).find(r => r.id === shipUid) || null;
@@ -3452,10 +3454,9 @@
     closeFleetFx();
     const row = fleetFitRow(shipUid);
     if (!row) return;
-    if (!row.owner) { toast("该舰还没有驾驶者，先配属成员再装配"); return; }
     const FO = NSK.UI && NSK.UI.FitOrbit;
     if (!FO) { toast("装配界面未加载（js/ui/fit-orbit.js 缺失）"); return; }
-    FO.open(row.owner.id, shipUid);
+    FO.open(row.owner ? row.owner.id : shipUid, shipUid);
   }
 
   // ---- 舰船漂浮动效弹窗（2026-12-17 方案 B）----

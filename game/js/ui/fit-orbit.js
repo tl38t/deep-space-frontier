@@ -179,27 +179,41 @@
   // ---------- 数据适配层（对应 1 代 getShipFittingDisplayState 的精简版）----------
   // 1 代那版 190+ 行，含实例池解析、强化、改装件谐振、泰坦末日槽、管路锁；
   // 本作全部没有，故只保留「成员 → 舰种 → 槽位 → 装备」这条主线。
-  function buildDisplay(st, memberId) {
+  // ownerId 可以是成员 id（在役舰），也可以是船 uid（库存舰，无驾驶员）。
+  // 编号 37 第二步：装备真源在船实例 s.fitted，库存舰同样可查看/装/卸。
+  function buildDisplay(st, ownerId) {
     if (!st) return null;
     const Data = D();
     if (!Data.Ships || !Data.Equipment) return null;
-    const m = (st.members || []).find(x => x.id === memberId);
-    if (!m) return null;
-    const ship = (st.ships || []).find(s => s.id === m.shipUid);
-    if (openShipUid && memberId === openMemberId &&
-        (m.shipUid !== openShipUid || !ship || ship.memberId !== memberId)) {
-      close();
-      toast("驾驶员已换船，请重新打开舰船装配");
-      return null;
+    const m = (st.members || []).find(x => x.id === ownerId) || null;
+    let ship, shipId, fitted, maxHp;
+    if (m) {
+      ship = (st.ships || []).find(s => s.id === m.shipUid);
+      if (openShipUid && ownerId === openMemberId &&
+          (m.shipUid !== openShipUid || !ship || ship.memberId !== m.id)) {
+        close();
+        toast("驾驶员已换船，请重新打开舰船装配");
+        return null;
+      }
+      shipId = m.shipId;
+      fitted = m.fitted;
+      maxHp = Data.Ships.maxHpOf(m, st);
+    } else {
+      ship = (st.ships || []).find(s => s.id === ownerId);
+      if (!ship) return null;
+      shipId = ship.shipId;
+      if (!ship.fitted || typeof ship.fitted !== "object") ship.fitted = { high: [], mid: [], low: [], rig: [] };
+      fitted = ship.fitted;
+      // 库存舰无驾驶员，按裸舰上限 + 船体强化等级算三防展示
+      maxHp = Data.Ships.maxHp ? Data.Ships.maxHp(shipId, Number(ship.enhancementLevel) || 0) : { shield: 100, armor: 100, structure: 100 };
     }
-    const def = Data.Ships.shipById(m.shipId) || null;
-    const layout = Data.Ships.slotLayout(m.shipId, st);
-    const maxHp = Data.Ships.maxHpOf(m, st);
+    const def = Data.Ships.shipById(shipId) || null;
+    const layout = Data.Ships.slotLayout(shipId, st);
     const orbitSlots = [];
     let index = 0;
     for (const type of SLOT_TYPES) {
       const cap = layout[type] || 0;
-      const arr = (m.fitted && Array.isArray(m.fitted[type])) ? m.fitted[type] : [];
+      const arr = (fitted && Array.isArray(fitted[type])) ? fitted[type] : [];
       const EI = (typeof window !== "undefined" && window.NSK && window.NSK.Core)
         ? window.NSK.Core.EquipInstances : null;
       for (let si = 0; si < cap; si++) {
@@ -225,7 +239,8 @@
       }
     }
     return {
-      memberId: m.id, member: m, ship: ship, def: def, layout: layout, maxHp: maxHp,
+      ownerId: ownerId, fitted: fitted,
+      memberId: m ? m.id : null, member: m, ship: ship, def: def, layout: layout, maxHp: maxHp,
       orbitSlots: orbitSlots,
       total: orbitSlots.length,
       filled: orbitSlots.filter(s => s.equipmentId).length,
@@ -239,7 +254,7 @@
       const S = D().Ships;
       parts.push(S && S.shipClassName ? S.shipClassName(display.def.id) : "舰船");
     }
-    parts.push("驾驶者 " + display.member.name);
+    parts.push(display.member ? "驾驶者 " + display.member.name : "库存舰 · 未配属");
     parts.push("已装 " + display.filled + " / " + display.total + " 槽");
     return parts.join(" · ");
   }
@@ -518,7 +533,7 @@
     const P = ns().Engine && ns().Engine.Production;
     if (!P) { toast("装配模块未加载"); return; }
     const cap = slot.cap || 0;
-    const arr = (d.member.fitted && d.member.fitted[slot.type]) || [];
+    const arr = (d.fitted && d.fitted[slot.type]) || [];
     // 槽位满 → 替换末尾一件（本作 fitEquipment 只 append，不认 slotIndex）
     let replaced = null, replacedRes = null;
     if (arr.length >= cap) {
@@ -603,16 +618,16 @@
     }
   }
 
-  function open(memberId, shipUid) {
+  function open(ownerId, shipUid) {
     if (!bound) bind();
-    const d = buildDisplay(state(), memberId);
-    if (!d) { toast("找不到该舰船的驾驶者"); return; }
-    if (shipUid && (d.ship?.id !== shipUid || d.ship.memberId !== memberId)) {
+    const d = buildDisplay(state(), ownerId);
+    if (!d) { toast("找不到该舰船"); return; }
+    if (shipUid && d.ship?.id !== shipUid) {
       toast("舰船配属已变化，请重新选择");
       return;
     }
-    openMemberId = memberId;
-    openShipUid = shipUid || d.member.shipUid;
+    openMemberId = ownerId;
+    openShipUid = shipUid || (d.ship && d.ship.id);
     selectedIndex = null;
     const panel = el("fitOrbitPanel");
     if (panel) panel.classList.remove("active");
