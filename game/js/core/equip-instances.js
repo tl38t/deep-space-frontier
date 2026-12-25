@@ -180,7 +180,9 @@
     const out = { created: 0, dropped: 0 };
     if (!s || !Array.isArray(s.members)) return out;
     const inv = (s.equipment && typeof s.equipment === "object") ? s.equipment : (s.equipment = {});
-    for (const m of s.members) {
+    // 编号 37 第二步：真源在船实例 s.fitted，成员 m.fitted 仅内存别名；
+    // 两者一起扫，老档库存船与在役成员里的裸 id 都能转成实例 uid（幂等）。
+    for (const m of (s.members || []).concat(s.ships || [])) {
       if (!m || !m.fitted || typeof m.fitted !== "object") continue;
       for (const slot of SLOTS) {
         const arr = m.fitted[slot];

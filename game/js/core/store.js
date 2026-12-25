@@ -439,30 +439,10 @@
         const hp = Ships ? (Ships.maxHpOf ? Ships.maxHpOf(m, s) : Ships.maxHp(m.shipId)) : { shield: 100, armor: 100, structure: 100 };
         m.hp = { shield: hp.shield, armor: hp.armor, structure: hp.structure };
       }
-      // 舰船装配（2026-10-31）：旧档成员补 fitted，避免 UI 读 undefined
-      //   ⚠️ enhancementLevel 已于 2026-12-02 迁到船实例（见上方迁移块）。
-      //   这里**不删**成员字段：万一 Fleet 未加载导致迁移没跑，保留原值比丢等级安全
-      //   （读点已全部改走 Ships.enhLevelOf，残留字段不会被误读）。
-      if (!m.fitted || typeof m.fitted !== "object") m.fitted = { high: [], mid: [], low: [], rig: [] };
-      for (const slot of ["high", "mid", "low", "rig"]) if (!Array.isArray(m.fitted[slot])) m.fitted[slot] = [];
-      // 装配槽数不得超过该舰槽位布局（防御手改/旧档越界）；溢出按 1 代「越界回收」退回库存
-      if (Ships && Ships.slotLayout) {
-        const layout = Ships.slotLayout(m.shipId, s);
-        for (const slot of ["high", "mid", "low", "rig"]) {
-          const cap = layout[slot] || 0;
-          if (m.fitted[slot].length > cap) {
-            const overflow = m.fitted[slot].splice(cap);
-            for (const ref of overflow) {
-              // 新档 uid → 取 itemId 退回 + 销毁实例；旧档裸 id → 原样退回。
-              const itemId = (_EI && _EI.itemIdOf) ? _EI.itemIdOf(s, ref) : ref;
-              const key = itemId || ref;
-              const keep = !!(_EI && _EI.isPersistent && _EI.isPersistent(s, ref));
-              if (!keep) s.equipment[key] = (s.equipment[key] || 0) + 1;
-              if (_EI && _EI.looksLikeUid && _EI.looksLikeUid(ref) && !keep) _EI.remove(s, ref);
-            }
-          }
-        }
-      }
+      // ★ 2026-12-25 编号 37 第二步：装备真源已迁到船实例 s.fitted，
+      //   成员 m.fitted 由 Fleet.ensure 建立不可枚举内存别名，存档不再写该字段。
+      //   老档残留的 m.fitted 先经下方 migrateFitted 转 uid，再由 Fleet.ensure
+      //   一次性合并进 s.fitted 并做槽位溢出回收（reclaimOverflow）；此处不再强建/清洗 m.fitted。
       if (!m.backstory) m.backstory = null;
       if (!m.trait) m.trait = null;
       if (m.destroyed === undefined) m.destroyed = false;

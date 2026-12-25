@@ -190,11 +190,22 @@
       } else {
         ship.fitted = ensureFitObj(ship.fitted);
       }
-      m.fitted = ship.fitted;   // 内存别名：与船真源同一对象，读写等价
+      bindFitted(m, ship);   // 不可枚举内存别名：读写等价，存档不再写 m.fitted
       reclaimOverflow(state, m);
     }
+    // 待配船成员不留 fitted 字段
+    for (const m of members) if (m && !m.shipUid && m.pendingHull) delete m.fitted;
     if (migrating) { state.equipOwnerVersion = 2; state._dirty = true; }
     return state;
+  }
+
+  // m.fitted 是纯内存别名（不可枚举、不进存档），真源始终是船实例 s.fitted。
+  function bindFitted(m, ship) {
+    if (!m) return;
+    Object.defineProperty(m, 'fitted', {
+      configurable: true, enumerable: false,
+      get: function () { return ship ? ship.fitted : null; }
+    });
   }
 
   function emptyFit() { return { high: [], mid: [], low: [], rig: [] }; }
@@ -284,12 +295,12 @@
     target.memberId = m.id;
     if (prev && prev.id !== m.id) {
       // 交换：原主人接走本成员的旧船（若本成员没有旧船则对方回库存）
-      if (myShip) { myShip.memberId = prev.id; prev.shipUid = myShip.id; prev.shipId = myShip.shipId; prev.pendingHull = false; prev.fitted = myShip.fitted; }
-      else { prev.shipUid = null; prev.pendingHull = true; prev.fitted = null; }   // 对方换不到船 → 转「待配船」，ensure 不再自动补
+      if (myShip) { myShip.memberId = prev.id; prev.shipUid = myShip.id; prev.shipId = myShip.shipId; prev.pendingHull = false; bindFitted(prev, myShip); }
+      else { prev.shipUid = null; prev.pendingHull = true; bindFitted(prev, null); }   // 对方换不到船 → 转「待配船」，ensure 不再自动补
     } else if (myShip) {
       myShip.memberId = null;   // 旧船回库存，装配仍留在 myShip.fitted
     }
-    m.fitted = target.fitted;
+    bindFitted(m, target);
     m.shipUid = target.id;
     m.shipId = target.shipId;
     m.pendingHull = false;   // 交付完成：解除「待配船」标记（新档第 3 人从此可出征）
@@ -395,7 +406,7 @@
     target.memberId = null;
     m.shipUid = null;
     m.pendingHull = true;   // ensure 不自动补船，等玩家重新配属
-    m.fitted = null;
+    bindFitted(m, null);
     state._dirty = true;
     return { ok: true, ship: target, member: m, shipName: displayNameOf(target), memberName: m.name };
   }
