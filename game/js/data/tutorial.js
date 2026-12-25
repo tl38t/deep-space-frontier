@@ -29,7 +29,7 @@
   const L = (type, text) => ({ type: type, text: text });
 
   return {
-    version: 12,
+    version: 13,
     chapters: [
       {
         id: "mining", title: "新手任务：采矿", icon: "⛏", path: "星图 → 星系 → 小行星带",
@@ -65,12 +65,12 @@
           L("ai", "在您母舰舱段的部署界面中，您可以在这里调整各个舱段的布置位置。但现在请您先点开已经安装完成的精炼环。"),
           L("ai", "精炼环可以自动运行，但在经验丰富的军团成员的操作下显然效率会高得多，您可以为精炼环指定一名操作人。"),
           L("ai", "您可以在精炼环中将之前的{ore}冶炼为{alloy}，在冶炼过程中，被指派到该舱段的军团成员也将获得冶炼经验。"),
-          L("task", "目标：指定操作人 · 冶炼 10 个{ore}")
+          L("task", "目标：指定操作人 · 冶炼 10 个{alloy}")
         ],
         reward: { resources: { fe_alloy: 20 } },
         steps: [
           { key: "operator", label: "为精炼环指定一名操作人", max: 1 },
-          { key: "smelt", label: "冶炼 10 个{ore}", max: 10 }
+          { key: "smelt", label: "冶炼 10 个{alloy}", max: 10 }
         ],
         doneLines: [
           L("act", "[F.I.O.N.A朝你微微欠身致意。]"),
@@ -302,7 +302,7 @@
       },
       {
         id: "boosterFullSlots", title: "强化剂·全部装填", icon: "⚗", branchLabel: "强化剂", requires: ["boosterManufacture"], path: "舰基 → 反应实验室 → 增强剂",
-        lines: [L("ai", "在增强剂面板中，为全部槽位同时装入有效的强化剂。"), L("task", "目标：给所有强化剂槽装上强化剂")],
+        lines: [L("ai", "在增强剂面板中，为全部 {boosterSlots} 个强化剂槽位同时装入有效的强化剂；任务追踪会逐槽显示已装状态。"), L("task", "目标：给所有强化剂槽（{boosterSlots} 个）装上强化剂")],
         steps: [{ key: "boosterFullSlots", label: "给所有强化剂槽装上强化剂", max: 1 }],
         doneLines: [L("ai", "给所有强化剂槽装上强化剂已完成。")]
       },
@@ -320,6 +320,13 @@
       },
       {
         id: "combatDestroyer", title: "进阶制造·战斗驱逐舰", icon: "⚔", branchLabel: "战斗舰船", requires: ["advancedLab"], path: "舰基 → 舰船总装 / 制造车间 → 装备制造 / 舰队 → 装配",
+        // 套件清单（真源与 Engine.Tutorial.hasKit 的 combat 分支一致，供任务追踪逐项显示）
+        kit: [
+          { id: "t1_small_laser", alts: ["t1_small_laser", "t1_light_missile_launcher", "t1_small_cannon"], label: "小型武器（三选一）", slot: "high" },
+          { id: "t1_shield_booster", slot: "mid" },
+          { id: "t1_armor_repairer", alts: ["t1_armor_repairer", "t1_structure_repairer"], label: "护盾/结构维修器（二选一）", slot: "low" },
+          { id: "ammo_laser", alts: ["ammo_laser", "ammo_missile", "ammo_cannon"], label: "匹配弹药", kind: "res" }
+        ],
         lines: [
           L("act", "[总装船坞展开战斗驱逐舰的船体结构图，武器与防御清单同时亮起。]"),
           L("ai", "先制造一艘军用战斗驱逐舰，再为它配属驾驶员。随后制造并装配一套基础战斗装备：一件小型武器、与武器匹配的弹药、一件护盾维修器，以及一件装甲或结构维修器。工业舰和考古舰不算战斗驱逐舰。"),
@@ -363,6 +370,12 @@
       },
       {
         id: "archDestroyer", title: "进阶制造·考古驱逐舰", icon: "⌖", branchLabel: "考古舰船", requires: ["advancedLab"], path: "舰基 → 舰船总装 / 制造车间 → 装备制造 / 考古探针 / 舰队 → 装配",
+        kit: [
+          { id: "archaeo_analyzer_i", slot: "high" },
+          { id: "archaeo_stabilizer_i", slot: "mid" },
+          { id: "archaeo_decoder_i", slot: "low" },
+          { id: "core_probe_i", kind: "res" }
+        ],
         lines: [
           L("act", "[追迹级驱逐舰的扫描阵列与遗迹分析设备进入装配清单。]"),
           L("ai", "制造追迹级考古驱逐舰，并配属驾驶员。再制造并装配一套基础考古设备：遗迹分析仪、信号稳定器、文物译码器，以及一批标准考古探针。"),
@@ -397,6 +410,11 @@
       },
       {
         id: "industryDestroyer", title: "进阶制造·采矿驱逐舰", icon: "⛏", branchLabel: "工业 / 采矿", requires: ["advancedLab"], path: "舰基 → 舰船总装 / 制造车间 → 装备制造 / 舰队 → 装配",
+        kit: [
+          { id: "t1_mining_laser", slot: "high" },
+          { id: "t1_drone_control", slot: "mid" },
+          { id: "t1_mining_booster", slot: "low" }
+        ],
         lines: [
           L("act", "[凿岩级驱逐舰的采矿激光、无人机链路与增效设备进入装配清单。]"),
           L("ai", "制造凿岩级工业驱逐舰，并配属驾驶员。再制造并装配一套基础采矿设备：采矿激光器、无人机控制单元和采矿提升器。"),

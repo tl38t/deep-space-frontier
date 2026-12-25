@@ -467,9 +467,15 @@
   const TRAIT_DEFS=Object.values(defs).map(trait=>({id:trait.id,title:trait.name,trait}));
   const groups=group=>Object.values(defs).filter(t=>t.group===group).map(t=>t.id);
   const excludes=[["diligent","lazy"],["outlaw","careful"],["perfect","rough"],["lazy","perfect"],["diligent","rough"]];
-  function rollProfile(rng,legacy,forceRank) {
+  function rollProfile(rng,legacy,forceRank,legendChance) {
     const pick=list=>list[Math.floor(rng()*list.length)];
-    const r=rng(),rank=(forceRank!=null)?Math.max(0,Math.min(4,forceRank|0)):(r<.5?0:r<.8?1:r<.95?2:r<.99?3:4);
+    const r=rng();
+    let rank;
+    if(forceRank!=null) rank=Math.max(0,Math.min(4,forceRank|0));
+    else if(legendChance!=null&&Number.isFinite(Number(legendChance))){
+      const p=Math.max(0,Math.min(1,Number(legendChance))),scale=(1-p)/.99;
+      rank=r<.5*scale?0:r<.8*scale?1:r<.95*scale?2:r<.99*scale?3:4;
+    }else rank=r<.5?0:r<.8?1:r<.95?2:r<.99?3:4;
     const former=defs[legacy], keep=former && careers[former.group];
     const role=keep?former.group:pick(Object.keys(careers));
     const main=keep?[legacy]:[],nature=legacy==="fast_learner"?[legacy]:[];
@@ -599,7 +605,8 @@
     const passion = rollPassion(rng);
     // 抽经历（RimWorld 式 出身+经历 双槽）
     const bs = {childhood:BACKSTORY_DEFS[Math.floor(rng()*BACKSTORY_DEFS.length)]};
-    const profile=rollProfile(rng, undefined, opts && opts.rank != null ? opts.rank : undefined);
+    const profile=rollProfile(rng, undefined, opts && opts.rank != null ? opts.rank : undefined,
+      opts && opts.legendChance != null ? opts.legendChance : undefined);
     const relevant=careers[profile.role][1];
     if(!relevant.some(k=>passion[k]==="major")) passion[relevant[Math.floor(rng()*relevant.length)]]="major";
     if (bs.childhood && bs.childhood.forcePassion) passion[bs.childhood.forcePassion] = "major";

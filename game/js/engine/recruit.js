@@ -32,6 +32,8 @@
   // —— 标定常量（2026-12-07 用户定稿）——
   const REFRESH_MS = 4 * 3600 * 1000;   // 候选人自然刷新周期（4 小时）
   const BATCH = 3;                        // 每批候选人数
+  const LEGEND_PITY_DEFAULT = 30;         // 未加载招募配置时的离线兜底值
+  const LEGEND_SOFT_START_DEFAULT = 13;
   // 换一批（手动刷新）费用：用户 2026-12-08 定稿 —— 双轨、各自独立计数、×2 无上限。
   //   · 星币轨：5,000 × 2^c1，c1 = 本周期内「用星币换批」的次数；
   //   · 功勋轨：100   × 2^c2，c2 = 本周期内「用功勋换批」的次数；
@@ -94,11 +96,43 @@
     return core ? core.makeRng(seed) : Math.random;
   }
 
+  function legendPitySettingsOf(Data) {
+    let D = Data;
+    if (!D && typeof window !== "undefined" && window.NSK && window.NSK.Data) D = window.NSK.Data;
+    const cfg = D && D.Mastery || {};
+    const maxRaw = Math.floor(Number(cfg.legendPityMax));
+    const max = Number.isFinite(maxRaw) && maxRaw >= 1 ? maxRaw : LEGEND_PITY_DEFAULT;
+    const startRaw = Math.floor(Number(cfg.legendPitySoftStart));
+    const softStart = Number.isFinite(startRaw) ? Math.max(1, Math.min(max, startRaw)) : LEGEND_SOFT_START_DEFAULT;
+    return { max: max, softStart: softStart };
+  }
+  function legendChanceOf(count, baseRate, settings) {
+    const max = Math.max(1, Number(settings && settings.max) || LEGEND_PITY_DEFAULT);
+    const start = Math.max(1, Math.min(max, Number(settings && settings.softStart) || LEGEND_SOFT_START_DEFAULT));
+    const pull = Math.max(1, Math.floor(Number(count) || 0) + 1);
+    const base = Math.max(0, Math.min(1, Number(baseRate) || 0));
+    if (pull < start) return base;
+    const rampSize = Math.max(1, max - start + 1);
+    const rampStep = Math.min(rampSize, pull - start + 1);
+    return Math.min(1, base + (1 - base) * rampStep / rampSize);
+  }
+  function legendPityCountOf(state, max) {
+    const R = state.recruit || (state.recruit = {});
+    const n = Math.floor(Number(R.legendPityCount) || 0);
+    R.legendPityCount = Math.max(0, Math.min(Math.max(1, max || LEGEND_PITY_DEFAULT) - 1, n));
+    return R.legendPityCount;
+  }
+  function recordLegendCandidate(state, rank, max) {
+    const limit = Math.max(1, max || LEGEND_PITY_DEFAULT);
+    state.recruit.legendPityCount = rank >= 4 ? 0 : Math.min(limit - 1, legendPityCountOf(state, limit) + 1);
+  }
+
   function generateBatch(state, Data, count) {
     const n = count || BATCH;
     const St = _State();
     if (!St || !St.makeMember) return [];
     const out = [];
+    const pitySettings = legendPitySettingsOf(Data);
     // 名册 + 本批已生成候选 一起参与去重（makeMember 会把新名字就地推进这个数组）
     const used = (state.members || []).map(m => m.name);
     // 台词去重（2026-12-15）：名册与当前候选已用台词一并带入，同批 3 人之间也互不重复
@@ -109,7 +143,11 @@
     }
     for (let i = 0; i < n; i++) {
       // makeMember 生成完整成员对象（id/技能/出身/词条/舰船/人生志向/潜能/台词），仅暂存候选，不进名册
-      out.push(St.makeMember(Data, genRng(state), state.base.nodeId, used, state, null, usedLines));
+      const legendChance = legendChanceOf(legendPityCountOf(state, pitySettings.max), 0.01, pitySettings);
+      const member = St.makeMember(Data, genRng(state), state.base.nodeId, used, state, null, usedLines,
+        { legendChance: legendChance });
+      out.push(member);
+      recordLegendCandidate(state, member && member.profile ? member.profile.rank : 0, pitySettings.max);
     }
     return out;
   }
@@ -122,6 +160,8 @@
     }
     const R = state.recruit;
     if (!Array.isArray(R.candidates)) R.candidates = [];
+    // 新保底字段；旧档首次读到时从 0 开始，之后跨刷新和各类换批累计。
+    legendPityCountOf(state, legendPitySettingsOf(Data).max);
     // 双轨计数迁移（2026-12-08）：老档只有 rerollCount → 并入星币轨，功勋轨从 0 起。
     if (typeof R.rerollCreditsCount !== "number") {
       R.rerollCreditsCount = Math.max(0, Math.floor(R.rerollCount || 0));
@@ -149,8 +189,8 @@
   // 兼容旧调用点：单值签名默认走星币轨。
   function rerollCost(rerollCount) { return rerollCostCredits(rerollCount); }
 
-  // 军团管理·人才猎头：自然刷新追加 1 名候选（普通候选不减少）。品质 稀有85%/史诗13%/传奇2%
-  //   （rank 2/3/4）。仅由 refreshDue 调用；手动换批/首次生成/读档补候选不触发。
+  // 军团管理·人才猎头：自然刷新追加 1 名候选（普通候选不减少）。基础品质为稀有85%/史诗13%/传奇2%
+  //   （rank 2/3/4），与普通招募候选共用 30 名保底，第 13 名起提高传奇概率。
   function generateHunterCandidate(state, Data) {
     const St = _State();
     if (!St || !St.makeMember) return null;
@@ -166,8 +206,15 @@
     }
     // 品质先摇（同一确定性序列，读档不重掷）
     const qr = genRng(state)();
-    const rank = qr < 0.85 ? 2 : qr < 0.98 ? 3 : 4;
-    return St.makeMember(Data, genRng(state), state.base.nodeId, used, state, null, usedLines, { rank: rank });
+    const pitySettings = legendPitySettingsOf(Data);
+    const pityCount = legendPityCountOf(state, pitySettings.max);
+    const legendChance = legendChanceOf(pityCount, 0.02, pitySettings);
+    const rareEnd = (1 - legendChance) * 85 / 98;
+    const rank = qr < rareEnd ? 2 : qr < 1 - legendChance ? 3 : 4;
+    const member = St.makeMember(Data, genRng(state), state.base.nodeId, used, state, null, usedLines, { rank: rank });
+    member.recruitSource = "hunter";
+    recordLegendCandidate(state, rank, pitySettings.max);
+    return member;
   }
 
   // 4 小时自然刷新：到期则重摇一批 + 清零两条轨道的次数 + 重排计时器。
@@ -249,6 +296,9 @@
   // 供 UI 读取的快照（不修改 state）。
   function getState(state) {
     const R = state.recruit || {};
+    const pitySettings = legendPitySettingsOf();
+    const pityMax = pitySettings.max;
+    const pityCount = Math.max(0, Math.min(pityMax - 1, Math.floor(Number(R.legendPityCount) || 0)));
     const c1 = Math.max(0, Math.floor(R.rerollCreditsCount || 0));
     const c2 = Math.max(0, Math.floor(R.rerollLpCount || 0));
     const costCredits = rerollCostCredits(c1);
@@ -257,6 +307,12 @@
     const haveLp = (state.res && state.res.lp) || 0;
     return {
       candidates: R.candidates || [],
+      legendPityCount: pityCount,
+      legendPityMax: pityMax,
+      legendPitySoftStart: pitySettings.softStart,
+      nextLegendRateNormal: legendChanceOf(pityCount, 0.01, pitySettings),
+      nextLegendRateHunter: legendChanceOf(pityCount, 0.02, pitySettings),
+      hasLegendaryCandidate: (R.candidates || []).some(c => c && c.profile && c.profile.rank >= 4),
       rerollCreditsCount: c1,
       rerollLpCount: c2,
       nextFreeAt: R.nextFreeAt || 0,

@@ -372,12 +372,23 @@
       + (af ? '<span class="fo-cur-sub fo-affix">' + af + "</span>" : "") + "</div>";
   }
 
-  function optionCardHtml(item, slot) {
+  function optionCardHtml(item, slot, display) {
     const fitted = !item.uid && slot.equipmentId === item.itemId;
     const delta = statDelta(item.eq, slot.equipment);
     const parts = [];
     const s = statSummary(item.eq);
     if (s) parts.push(esc(s));
+    // ★ 2026-12-25：改装件谐振预览（与 Engine.RigResonance.previewOf 同口径）
+    if (slot.type === "rig" && display && display.member) {
+      const RR = ns().Engine && ns().Engine.RigResonance;
+      const pv = RR && RR.previewOf ? RR.previewOf(state(), display.member, item.itemId, item.affixes) : null;
+      if (pv && pv.newPosition > 1) {
+        parts.push('<span class="fo-reso">谐振 第' + pv.newPosition + '件 ×'
+          + Math.round(pv.newPenalty * 100) + "%</span>");
+      } else if (pv) {
+        parts.push('<span class="fo-reso">谐振满效 ×100%</span>');
+      }
+    }
     if (delta != null) {
       parts.push('<span class="' + (delta > 0 ? "fo-up" : "fo-down") + '">('
         + (delta > 0 ? "+" : "") + delta + ")</span>");
@@ -405,15 +416,20 @@
   function panelHtml(display, slot) {
     const list = candidates(slot.type);
     let html = currentBarHtml(slot);
+    // ★ 2026-12-25：改装件一次性消耗事前说明（与 Engine.Production.unfitEquipment 同口径）
+    if (slot.type === "rig") {
+      html += '<div class="fo-hint fo-rig-note">⚠ 改装件为一次性消耗：卸下或被替换即销毁、不返还；'
+        + '仅强化过 / 带词条的改装件会转为游离实例保留等级。同系列多件装配会触发谐振递减，详见候选卡片。</div>';
+    }
     if (!list.length) {
       html += '<div class="fo-hint empty">库存里没有「' + SLOT_CN[slot.type]
         + '」装备。前往「舰基」页总装船坞制造。</div>';
     } else {
-      for (const item of list) html += optionCardHtml(item, slot);
+      for (const item of list) html += optionCardHtml(item, slot, display);
     }
     if (slot.equipmentId) {
       html += '<button class="fo-opt fo-unequip" data-unfit="1"><span class="fo-ic">○</span>'
-        + '<span class="fo-nm">卸下装备</span></button>';
+        + '<span class="fo-nm">卸下装备' + (slot.type === "rig" ? "（改装件将销毁）" : "") + '</span></button>';
     }
     return html;
   }

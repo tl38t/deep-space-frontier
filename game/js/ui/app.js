@@ -1564,22 +1564,32 @@
   // 战场/日志共用的一份数据快照（读真实 state，不造字段）
   function boData(nodeId) {
     const node = state.starMap.nodes.filter(function (n) { return n.id === nodeId; })[0] || null;
+    // ★ 2026-12-25：死亡空间观测适配。引擎把逐敌数组写在 "ds@"+nodeId，
+    //   编队走 Pirates.fleetForSite(site, run.wave)，层次走 dsRuns[nodeId].wave；
+    //   此前全按普通据点读，导致进本后画面恒为满血静止帧、层次恒为 1（玩家反馈「实际在打但不动」）。
+    const run = (state.dsRuns && state.dsRuns[nodeId]) || null;
+    const dsSite = (run && Data.DeathSpace && Data.DeathSpace.byId)
+      ? Data.DeathSpace.byId(run.siteId) : null;
     const live = (state.battles && state.battles[nodeId]) || null;
     const past = (state.lastBattles && state.lastBattles[nodeId]) || null;
     const bt = live || past || {};
     const ended = !live && !!past;
     const fighters = state.members.filter(function (m) {
-      return !m.destroyed && m.assignment && m.assignment.type === "combat" && m.assignment.nodeId === nodeId;
+      return !m.destroyed && m.assignment && m.assignment.type === "combat" && m.assignment.nodeId === nodeId
+        && (!run || m.assignment.mode === "deathspace");
     });
     const raidR = (Data.Raids && Data.Raids.raidAt) ? Data.Raids.raidAt(state.starMap, nodeId) : null;
     const raid = Data.StarMap.pirateRaid(state.starMap, nodeId);
-    const band = (raidR && raidR.band) || (raid && raid.band) || 1;
-    const faction = (raidR && raidR.faction) || (raid && raid.faction);
+    const band = (dsSite && dsSite.band) || (raidR && raidR.band) || (raid && raid.band) || 1;
+    const faction = (dsSite && dsSite.faction) || (raidR && raidR.faction) || (raid && raid.faction);
     const curComp = (state.combatWavePlan && state.combatWavePlan[nodeId] && state.combatWavePlan[nodeId].compId)
       || (ended && past.compId) || null;
-    const fleet = (Data.Pirates && faction) ? Data.Pirates.fleetFor(band, faction, curComp) : null;
-    const enArr = (state.combatEnemies && state.combatEnemies[nodeId])
-      || (ended && Array.isArray(past.enemies) ? past.enemies : null) || null;
+    const fleet = (run && dsSite && Data.Pirates && Data.Pirates.fleetForSite)
+      ? Data.Pirates.fleetForSite(dsSite, run.wave)
+      : ((Data.Pirates && faction) ? Data.Pirates.fleetFor(band, faction, curComp) : null);
+    const enKey = run ? ("ds@" + nodeId) : nodeId;
+    const enArr = (state.combatEnemies && state.combatEnemies[enKey])
+      || (!run && ended && Array.isArray(past.enemies) ? past.enemies : null) || null;
     const enOk = Array.isArray(enArr) && fleet && enArr.length === fleet.ships.length;
     const tUnlocked = (Engine.Combat && Engine.Combat.targetUnlockedFor)
       ? Engine.Combat.targetUnlockedFor(state, nodeId) : false;
@@ -1589,11 +1599,16 @@
       ? Engine.Combat.formationModeOf(state, nodeId) : "standard";
     const snap = (fleet && Engine.Combat && Engine.Combat.fleetSnapshot)
       ? Engine.Combat.fleetSnapshot(fleet, enOk ? enArr : (bt.progress || 0), curMode) : null;
-    const MAXW = (Engine.Combat && Engine.Combat.MAX_WAVE) || 20;
-    const wave = Math.max(1, Math.min(MAXW, Math.round((state.combatWave && state.combatWave[nodeId]) || (ended && past.wave) || 1)));
+    const MAXW = (run && dsSite && Array.isArray(dsSite.waves) && dsSite.waves.length)
+      ? dsSite.waves.length : ((Engine.Combat && Engine.Combat.MAX_WAVE) || 20);
+    const wave = run
+      ? Math.max(1, Math.min(MAXW, Math.round(run.wave || 1)))
+      : Math.max(1, Math.min(MAXW, Math.round((state.combatWave && state.combatWave[nodeId]) || (ended && past.wave) || 1)));
+    const stalled = (state.dsStalled && state.dsStalled.nodeId === nodeId) ? state.dsStalled : null;
     return { node: node, bt: bt, ended: ended, fighters: fighters, snap: snap, wave: wave, MAXW: MAXW,
       // ★ 12-06：撤离原因（旧快照没有该字段 ⇒ null ⇒ 面板回落到通用文案）
       endReason: (ended && past && past.endReason) || null,
+      isDs: !!run, dsSite: dsSite, stalled: stalled,
       band: band, curComp: curComp, tUnlocked: tUnlocked, curMode: curMode,
       curFormation: curFormation, faction: faction };
   }
@@ -1640,11 +1655,16 @@
     const SC = (state.stats && state.stats.combat) || {};
 
 
-    const wave = '<span class="bo-tag good">第 ' + d.wave + ' / ' + d.MAXW + ' 波' + (d.curComp === "boss" ? ' · BOSS' : '') + '</span>';
+    const wave = '<span class="bo-tag good">第 ' + d.wave + ' / ' + d.MAXW + (d.isDs ? ' 层' : ' 波') + (d.curComp === "boss" ? ' · BOSS' : '') + '</span>';
     // ★ 2026-12-24：燃料耗尽停火时明示原因（与死亡空间停火提示同口径），避免误判画面卡死
     const fuelWarn = bt.fuelStarved
       ? '<span class="bo-warn">⚠ 燃料不足，战斗已停火 · 补足燃料后自动继续</span>' : '';
-    const tele = fuelWarn + '我方 <b>' + fmt(Math.round(bt.squadDps || 0)) + '/s</b> · 敌方 <b>'
+    // ★ 2026-12-25：死亡空间停火（燃料 / 预计打不过）也须在观测浮层明示，不只写在据点面板
+    const dsWarn = d.stalled
+      ? '<span class="bo-warn">⚠ ' + (d.stalled.reason === "combat"
+        ? '当前配装预计无法通关，副本暂停 · 强化后可继续或撤离'
+        : '燃料不足，副本已停火 · 补足燃料后自动继续') + '</span>' : '';
+    const tele = dsWarn + fuelWarn + '我方 <b>' + fmt(Math.round(bt.squadDps || 0)) + '/s</b> · 敌方 <b>'
       + (Math.round((bt.incomingDps || 0) * 10) / 10) + '/s</b> · 命中 ' + fmt(bt.hits || 0) + ' / 未中 ' + fmt(bt.misses || 0);
 
     // 战斗控件：索敌、阵型、打捞臂与弹药余量。
@@ -2093,6 +2113,22 @@
           html += '<div id="gather-hint" class="warn" role="status" data-job="' + job + '">' + esc(gatheringHullHint(idle[0],job)) + '</div>';
         }
         html += oreSel;
+        // ★ 2026-12-25：采矿/采气/月矿派遣面板补「星际物流减成」提示，
+        //   与 settle.js:1446 的 effLogi = Logistics.jobEfficiency(state, a.nodeId) 同口径。
+        const LgNow = Engine.Logistics;
+        if (LgNow && ["belt", "moon", "gas"].includes(body.kind)) {
+          const effLogi = LgNow.jobEfficiency(state, nodeId);
+          const hopsLogi = LgNow.hopsTo(state, nodeId);
+          const penLogi = LgNow.hopPenaltyOf(state);
+          const compLogi = LgNow.compensationOf(state);
+          html += '<div class="dim logi-eff-note"' + (effLogi < 1 ? ' data-logi-penalty="1"' : '') + '>'
+            + (effLogi < 1
+              ? "⚠ 星际物流减成：距母舰 " + hopsLogi + " 跳（每跳 −" + Math.round(penLogi * 100) + "%）"
+                + (compLogi > 0 ? "，物流岗补偿 +" + compLogi + "pp" : "")
+                + "，采集产出 ×" + Math.round(effLogi * 100) + "%"
+              : "星际物流效率 100% · 采集产出无远程减成")
+            + "</div>";
+        }
         if (body.kind === "derelict") {
           // 残骸场：玩家自选考古焦点（3 类），按钮上显示所选成员的成功率预览
           const firstM = idle[0];
@@ -7766,6 +7802,12 @@
       ? rs.candidates.map((m, i) => recruitCardHtml(m, i)).join("")
       : '<div class="recruit-empty">当前无候选 · 等待 4 小时自然刷新，或花费星币 / 功勋换一批。</div>';
     const remainMs = Math.max(0, rs.nextFreeAt - Date.now());
+    const nextLegendPull = rs.legendPityCount + 1;
+    const legendPityText = rs.hasLegendaryCandidate
+      ? "本批已有传奇候选；之后连续未出 " + rs.legendPityCount + " 名，下一名是第 " + nextLegendPull + " 名。"
+      : "连续未出 " + rs.legendPityCount + " 名，下一名是第 " + nextLegendPull + " 名；第 " + rs.legendPityMax + " 名必出传奇。";
+    const nextNormalLegendPct = (100 * rs.nextLegendRateNormal).toFixed(1);
+    const nextHunterLegendPct = (100 * rs.nextLegendRateHunter).toFixed(1);
     // 下一位签约费：价格只跟名册人数走，与本批候选是谁无关（2026-12-07 定稿）。
     const nextPrice = Engine.Recruit.priceOf(state, null);
     return '<div class="recruit-topbar">'
@@ -7779,6 +7821,7 @@
       + '<span><small>可用星币</small><b>◆ ' + fmt(state.res.credits) + '</b></span>'
       + '</div></div>'
       + '<div class="dim" style="padding:6px 12px">品质决定词条数量。指挥和外交附赠仅在担任指挥官时生效。前三个在册名额免薪。</div>'
+      + '<div class="dim" style="padding:0 12px 6px">传奇基础率：普通候选 1%，人才猎头额外候选 2%。第 ' + rs.legendPitySoftStart + ' 名起逐名线性提高；当前下一名普通候选 ' + nextNormalLegendPct + '%、猎头候选 ' + nextHunterLegendPct + '%。自然刷新与免费、付费换批共用计数。' + legendPityText + '</div>'
       + '<div class="recruit-grid">' + cards + '</div>'
       + '<div class="recruit-foot">'
       + '<button class="sm" data-act="recruit_reroll" ' + (rs.canAffordCredits ? '' : 'disabled') + '>'

@@ -17,6 +17,8 @@
     15,
     25
   ],
+  "legendPityMax": 30,
+  "legendPitySoftStart": 13,
   "titleAt": 30,
   "paths": [
     {
@@ -515,7 +517,7 @@
         {
           "id": "management_hunter",
           "name": "人才猎头",
-          "effect": "自然刷新额外1人，稀有85%、史诗13%、传奇2%",
+          "effect": "自然刷新额外1人，稀有85%、史诗13%、传奇2%；所有候选共用保底，第13名起提高，第30名必出",
           "ultimate": true,
           "maxRank": 1,
           "cost": 5

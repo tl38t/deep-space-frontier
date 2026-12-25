@@ -57,27 +57,111 @@
     if (!system) system = "当前星系";
     return { ore: ore, alloy: alloy, system: system };
   }
-  // 组件清单（真源）：章节声明 buildShip 时，从船只蓝图 cost 逐条展开「要做哪些组件 × 需要几个」。
-  // 组件显示名走 Data.Resources.meta（禁手写文案），已有量实时读 state.res，因此改蓝图/改库存即自动跟随。
-  function partsOf(state, ch) {
-    if (!ch || !ch.buildShip) return [];
+  // 组件清单（真源）：
+  //   1) 章节声明 buildShip 时，从船只蓝图 cost 逐条展开「要做哪些组件 × 需要几个」；
+  //   2) 章节声明 kit 时，逐条列出装配套件（与 Engine.Tutorial.hasKit 同口径），
+  //      同时显示「已装 / 已造 / 仓存」，解决「只写一句话、玩家卡住不知道缺哪件」；
+  //   3) 强化剂全部装填章节按 8 组逐项显示已装槽数 / 总槽数。
+  // 显示名走 Data.Resources.meta / Data.Equipment.byId，已有量实时读 state，不写死文案。
+  const BOOSTER_GROUP_CN = {
+    miningSpeed: "采矿", miningYield: "采矿",
+    gasSpeed: "采气", gasYield: "采气",
+    archaeologySpeed: "考古", archaeologyRare: "考古",
+    smeltSpeed: "冶炼", smeltYield: "冶炼",
+    shipSpeed: "舰船工程", shipYield: "舰船工程",
+    equipmentSpeed: "装备制造", equipmentYield: "装备制造",
+    boosterSpeed: "增幅剂制造", boosterYield: "增幅剂制造",
+    combatWeapon: "战斗", combatRepair: "战斗",
+  };
+  function boosterPartsOf(state, ch) {
+    if (!ch || ch.id !== "boosterFullSlots") return [];
+    const keys = (typeof window !== "undefined" && Array.isArray(window.BOOSTER_SLOTS)) ? window.BOOSTER_SLOTS : [];
+    const active = (state && state.boosters && state.boosters.active) || {};
+    const groups = {};
+    for (const key of keys) {
+      const g = BOOSTER_GROUP_CN[key] || key;
+      if (!groups[g]) groups[g] = { have: 0, need: 0 };
+      groups[g].need++;
+      const a = active[key];
+      if (a && a.itemId && Number(a.remainingMs) > 0) groups[g].have++;
+    }
+    return Object.keys(groups).map(g => ({
+      key: g, name: g, icon: "⚗", have: groups[g].have, need: groups[g].need,
+      met: groups[g].have >= groups[g].need,
+      detail: "已装 " + groups[g].have + " / " + groups[g].need,
+    }));
+  }
+  function kitPartsOf(state, ch) {
+    if (!ch || !Array.isArray(ch.kit) || !ch.kit.length) return [];
     const w = (typeof window !== "undefined") ? window : null;
     const D = (w && w.NSK && w.NSK.Data) || null;
-    const sp = D && D.Ships && D.Ships.SHIPS && D.Ships.SHIPS[ch.buildShip];
-    if (!sp || !sp.cost) return [];
+    const Eq = D && D.Equipment;
     const R = D && D.Resources;
     const meta = (R && typeof R.meta === "function") ? R.meta : null;
-    const res = (state && state.res) || {};
+    const EI = D && w.NSK.Core && w.NSK.Core.EquipInstances;
+    const t = state && state.tutorial;
+    const made = t && Array.isArray(t.manufactured) ? t.manufactured : [];
+    const legacy = !!(t && t.manufacturingLegacy);
+    const wasMade = id => legacy || made.indexOf(id) >= 0;
+    // 已装配的装备 id 集合（fitted 存实例 uid，需经 EquipInstances 解析）
+    const fittedIds = {};
+    for (const m of (state && state.members) || []) {
+      if (!m || !m.fitted) continue;
+      for (const slot of ["high", "mid", "low", "rig"]) {
+        for (const ref of (m.fitted[slot] || [])) {
+          const inst = EI ? EI.resolve(state, ref) : null;
+          const id = inst ? inst.itemId : (typeof ref === "string" ? ref : null);
+          if (id) fittedIds[id] = true;
+        }
+      }
+    }
     const out = [];
-    const keys = Object.keys(sp.cost);
-    for (let i = 0; i < keys.length; i++) {
-      const k = keys[i], need = Number(sp.cost[k]) || 0;
-      if (!(need > 0)) continue;
-      const m = meta ? meta(k) : null;
-      const have = Number(res[k]) || 0;
-      out.push({ key: k, name: (m && m.name) || k, icon: (m && m.icon) || "", need: need, have: have, met: have >= need });
+    for (const item of ch.kit) {
+      const alts = Array.isArray(item.alts) && item.alts.length ? item.alts : [item.id];
+      const m0 = meta ? meta(item.id) : null;
+      if (item.kind === "res") {
+        const probes = (state && state.archaeology && state.archaeology.probes) || {};
+        const have = Number(state && state.res && state.res[item.id]) || Number(probes[item.id]) || 0;
+        const madeRes = wasMade(item.id);
+        const met = have > 0 && madeRes;
+        out.push({ key: item.id, name: item.label || (m0 && m0.name) || item.id, icon: (m0 && m0.icon) || "▫",
+          have: have, need: 1, met: met,
+          detail: (met ? "✓ " : "") + "持有 " + have + " · " + (madeRes ? "已造" : "未造") });
+        continue;
+      }
+      const chosen = alts.find(id => fittedIds[id]) || alts.find(id => wasMade(id)) || alts[0];
+      const def = Eq && Eq.byId ? Eq.byId(chosen) : null;
+      const have = Number(state && state.equipment && state.equipment[chosen]) || 0;
+      const fitted = !!fittedIds[chosen];
+      const made = wasMade(chosen);
+      const met = fitted && made;
+      out.push({ key: chosen, name: item.label || (def && def.name) || chosen, icon: "🔧",
+        have: have, need: 1, met: met,
+        detail: (met ? "✓ " : "") + (fitted ? "已装" : "未装") + " · " + (made ? "已造" : "未造") + " · 仓 " + have });
     }
     return out;
+  }
+  function partsOf(state, ch) {
+    if (!ch) return [];
+    const out = [];
+    const w = (typeof window !== "undefined") ? window : null;
+    const D = (w && w.NSK && w.NSK.Data) || null;
+    if (ch.buildShip) {
+      const sp = D && D.Ships && D.Ships.SHIPS && D.Ships.SHIPS[ch.buildShip];
+      const R = D && D.Resources;
+      const meta = (R && typeof R.meta === "function") ? R.meta : null;
+      const res = (state && state.res) || {};
+      if (sp && sp.cost) {
+        for (const k of Object.keys(sp.cost)) {
+          const need = Number(sp.cost[k]) || 0;
+          if (!(need > 0)) continue;
+          const m = meta ? meta(k) : null;
+          const have = Number(res[k]) || 0;
+          out.push({ key: k, name: (m && m.name) || k, icon: (m && m.icon) || "", need: need, have: have, met: have >= need });
+        }
+      }
+    }
+    return out.concat(kitPartsOf(state, ch), boosterPartsOf(state, ch));
   }
   function display(state, text) {
     const n = names(state);
@@ -87,7 +171,8 @@
       .split("{alloy}").join(n.alloy)
       .split("基本铁材").join(n.alloy)
       .split("{system}").join(n.system)
-      .split("[星域名]").join(n.system);
+      .split("[星域名]").join(n.system)
+      .split("{boosterSlots}").join(String((typeof window !== "undefined" && window.BOOSTER_SLOTS) ? window.BOOSTER_SLOTS.length : 0));
   }
   // 会话正文专用：把 {system}/[星域名] 渲染成可点击星系名，点它跳到星系视图并
   // 显示母舰当前所在星系（quest:sys）。先用令牌占位避开转义，再把令牌换成按钮；
@@ -286,16 +371,25 @@
     }
     h += '<div class="qx-t-nav"><div class="qx-lb">目标位置</div><div class="qx-path">'
       + esc(ch ? (ch.path || "") : "新手训练已完成") + "</div>";
-    // 目标位置下逐条列明要做哪些组件（仅声明了 buildShip 的章节有），已有/需要实时读仓库。
+    // 目标位置下逐条列明要做哪些组件 / 装配套件 / 强化剂槽位，已有/需要实时读仓库。
     const parts = partsOf(state, ch);
     if (parts.length) {
-      h += '<div class="qx-parts"><div class="qx-lb">需要组件 · ' + parts.length + " 种</div>";
+      let partsTitle = "需要组件 · " + parts.length + " 种";
+      if (ch && ch.id === "boosterFullSlots") {
+        const slots = (typeof window !== "undefined" && Array.isArray(window.BOOSTER_SLOTS)) ? window.BOOSTER_SLOTS : [];
+        const active = (state && state.boosters && state.boosters.active) || {};
+        const filled = slots.filter(k => active[k] && active[k].itemId && Number(active[k].remainingMs) > 0).length;
+        partsTitle = "强化剂槽位 · 已装 " + filled + " / " + slots.length;
+      } else if (ch && Array.isArray(ch.kit) && ch.kit.length) {
+        partsTitle = "需要制造并装配 · " + parts.length + " 项";
+      }
+      h += '<div class="qx-parts"><div class="qx-lb">' + esc(partsTitle) + "</div>";
       for (let i = 0; i < parts.length; i++) {
         const p = parts[i];
         h += '<div class="qx-part' + (p.met ? " met" : "") + '">'
           + '<span class="qx-pic">' + esc(p.icon || "▫") + "</span>"
           + '<span class="qx-pname">' + esc(p.name) + "</span>"
-          + '<span class="qx-pv">' + (p.met ? "✓ " : "") + p.have + " / " + p.need + "</span></div>";
+          + '<span class="qx-pv">' + (p.detail ? esc(p.detail) : (p.met ? "✓ " : "") + p.have + " / " + p.need) + "</span></div>";
       }
       h += "</div>";
     }

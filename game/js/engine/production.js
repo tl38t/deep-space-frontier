@@ -1006,7 +1006,10 @@
           if (Tm) {
             if (queueType === "smelt" && it.out === "fe_alloy") {
               const got = Math.min(10, Tm.valueOf(state, "smelt") + outQty);
-              Tm.note(state, "smelt", "已冶炼 " + Math.floor(got) + " / 10 个铁硅原矿");
+              const resourceData = Data.Resources || Data;
+              const alloyMeta = resourceData && typeof resourceData.meta === "function" ? resourceData.meta("fe_alloy") : null;
+              const alloyName = alloyMeta && alloyMeta.name ? alloyMeta.name : "标准钛材";
+              Tm.note(state, "smelt", "已冶炼 " + Math.floor(got) + " / 10 个" + alloyName);
               Tm.record(state, "smelt", outQty);
             } else if (queueType === "manufacture" && Tm.isComponentId(it.out)) {
               Tm.record(state, "component", 1);
