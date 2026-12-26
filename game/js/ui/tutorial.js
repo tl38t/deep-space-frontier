@@ -402,7 +402,7 @@
         + '<span class="qx-pv">' + fmtStep(s, state) + "</span></div>";
     }
     h += '<div class="qx-t-nav"><div class="qx-lb">目标位置</div><div class="qx-path">'
-      + esc(ch ? (ch.path || "") : "新手训练已完成") + "</div>";
+      + esc(ch ? pathForStep(ch, cur) : "新手训练已完成") + "</div>";
     // 目标位置下逐条列明要做哪些组件 / 装配套件 / 强化剂槽位，已有/需要实时读仓库。
     const parts = partsOf(state, ch);
     if (parts.length) {
@@ -463,8 +463,10 @@
     el.style.display = "flex";
     el.classList.toggle("qx-expanded", floatExpanded);
     const ch = t.byId(tr.id) || tr.chapter || t.current(state);
-    let h = '<div class="qx-float-head"><span class="qx-dot"></span><b>' + esc(display(state, tr.title || "").replace("新手任务：", ""))
-      + " · " + esc(display(state, tr.goal)) + '</b><button class="sm" data-act="quest:goto:' + esc(tr.id || "") + '">前往</button>'
+    let h = '<div class="qx-float-head"><span class="qx-dot"></span><b>'
+      + '<span class="qx-float-chapter">' + esc(display(state, tr.title || "").replace("新手任务：", "")) + '</span>'
+      + '<span class="qx-float-goal">' + esc(display(state, tr.goal)) + '</span></b>'
+      + '<button class="sm qx-float-goto" data-act="quest:goto:' + esc(tr.id || "") + '">前往</button>'
       + '<button class="sm ghost qx-float-expand" data-act="quest:floatExpand" aria-expanded="' + (floatExpanded ? "true" : "false") + '">'
       + (floatExpanded ? "收起步骤 ▲" : "操作步骤 ▼") + '</button><button class="qx-x" data-act="quest:toggle" aria-label="关闭追踪">✕</button></div>';
     if (floatExpanded) {
@@ -475,14 +477,19 @@
     el.innerHTML = h;
   }
 
+  function pathForStep(ch, cur) {
+    const parts = String(ch && ch.path || "").split("→").map(x => x.trim()).filter(Boolean);
+    if (ch && ch.id === "assembly" && cur && cur.target && cur.target.workbenchTab && parts.length) {
+      parts[parts.length - 1] = cur.target.workbenchTab === "ship" ? "造船" : "部件";
+    }
+    return parts.join(" → ");
+  }
+
   // 悬浮条中的简明操作路径：来源于任务数据中的 path 和当前未完成目标，避免维护第二套流程文案。
   function operationSteps(state, ch, tr) {
     const t = T();
     const cur = t && ch ? t.stepOf(ch, state) : null;
-    const parts = String(ch && ch.path || tr && tr.path || "").split("→").map(x => x.trim()).filter(Boolean);
-    if (ch && ch.id === "assembly" && cur && cur.target && cur.target.workbenchTab && parts.length) {
-      parts[parts.length - 1] = cur.target.workbenchTab === "ship" ? "造船" : "部件";
-    }
+    const parts = String(ch ? pathForStep(ch, cur) : tr && tr.path || "").split("→").map(x => x.trim()).filter(Boolean);
     const out = [];
     if (parts.length) {
       out.push("打开「" + display(state, parts[0]) + "」页签");

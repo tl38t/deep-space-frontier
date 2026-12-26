@@ -1145,9 +1145,14 @@ button:disabled { transform: none; }
   animation: quest-button-pulse 1.3s ease-in-out infinite; }
 .wb-overlay.quest-workbench-target .wb-panel { border-color: rgba(141,243,255,.85); box-shadow: 0 0 0 2px rgba(126,234,255,.25), 0 0 28px rgba(67,205,232,.45), 0 0 60px rgba(0,0,0,.8), inset 0 0 34px rgba(87,200,224,.03); }
 .wb-overlay .quest-workbench-item { position: relative; outline: 2px solid #8df3ff; outline-offset: 3px; box-shadow: 0 0 0 2px rgba(126,234,255,.24), 0 0 18px rgba(67,205,232,.45); animation: quest-button-pulse 1.3s ease-in-out infinite; }
+.wb-overlay .wb-tab.quest-workbench-item { z-index: 5; color: #07151b !important; background: #8df3ff !important; border-color: #efffff !important; outline: 3px solid #efffff; outline-offset: 3px; box-shadow: 0 0 0 7px rgba(61,221,255,.4), 0 0 30px 9px rgba(67,205,232,.75), inset 0 0 0 2px #fff; animation: quest-tab-pulse 900ms ease-in-out infinite; }
+.wb-overlay .wb-recipes.quest-workbench-item,.wb-overlay .wsc-grid.quest-workbench-item { outline-width: 3px; outline-offset: 4px; box-shadow: 0 0 0 5px rgba(61,221,255,.3), 0 0 26px 8px rgba(67,205,232,.6); }
+.wb-overlay .wb-add.quest-workbench-item { color: #07151b !important; background: #8df3ff !important; border-color: #efffff !important; box-shadow: 0 0 0 6px rgba(61,221,255,.35), 0 0 26px 8px rgba(67,205,232,.7); }
+.wb-overlay .wb-tab.quest-workbench-item::after { content: "任务目标"; position: absolute; z-index: 8; left: 50%; bottom: calc(100% + 8px); transform: translateX(-50%); padding: 3px 7px; border-radius: 5px; background: #e8fbff; color: #06212a; font-size: 10px; font-weight: 800; white-space: nowrap; box-shadow: 0 2px 12px #00d9ff99; }
+@keyframes quest-tab-pulse { 0%,100% { filter: brightness(1); transform: scale(1); } 50% { filter: brightness(1.25); transform: scale(1.07); } }
 .wb-overlay .wb-recipes.quest-workbench-item,.wb-overlay .wsc-grid.quest-workbench-item { border-radius: 8px; padding: 5px; }
 @keyframes quest-button-pulse { 0%,100% { filter: brightness(1); } 50% { filter: brightness(1.32); } }
-@media (prefers-reduced-motion: reduce) { .node.quest-target .quest-pulse, .quest-step-target { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .node.quest-target .quest-pulse, .quest-step-target, .wb-tab.quest-workbench-item { animation: none; } }
 /* 节点悬停信息浮层（2026-12-05）：独立 HTML，跟着鼠标走，不占 SVG 坐标，
    所以不会再压到邻近节点 / 据点名 / 下一个星系名。pointer-events:none 不挡点击。 */
 #nsk-nodetip { position: fixed; z-index: 61; display: none; pointer-events: none;
@@ -3797,12 +3802,16 @@ input.wb-count:focus { outline: 2px solid var(--acc); outline-offset: 1px; }
 .qx-t-foot .on { color: var(--good); }
 #nsk-quest-float { position: fixed; right: 16px; bottom: 16px; z-index: 30; display: none; align-items: center; gap: 9px;
   background: #102c3c; border: 1px solid #3d8598; border-radius: 9px; padding: 8px 11px; box-shadow: 0 8px 24px rgba(0,0,0,.45);
-  font-size: 12px; max-width: min(360px, calc(100vw - 32px)); }
-#nsk-quest-float b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-#nsk-quest-float.qx-expanded { flex-wrap: wrap; align-items: flex-start; width: min(420px, calc(100vw - 24px)); max-height: min(42vh, 360px); overflow-y: auto; }
+  font-size: 12px; width: min(520px, calc(100vw - 32px)); max-width: calc(100vw - 32px); box-sizing: border-box; }
+#nsk-quest-float b { min-width: 0; line-height: 1.35; }
+#nsk-quest-float.qx-expanded { flex-wrap: wrap; align-items: flex-start; width: min(520px, calc(100vw - 24px)); max-height: min(42vh, 360px); overflow-y: auto; }
 .qx-float-head { display: flex; align-items: center; gap: 9px; width: 100%; min-width: 0; }
-.qx-float-head b { flex: 1 1 auto; min-width: 36px; }
-.qx-float-expand { flex: 0 0 auto; padding: 5px 8px; font-size: 11px; }
+.qx-float-head b { flex: 1 1 auto; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+.qx-float-chapter,.qx-float-goal { display: block; }
+.qx-float-chapter { color: #a9dce5; font-size: 11px; }
+.qx-float-goal { color: #eefaff; font-size: 12px; font-weight: 700; }
+.qx-float-head button { flex: 0 0 auto; white-space: nowrap; }
+.qx-float-expand { padding: 5px 8px; font-size: 11px; }
 .qx-float-guide { flex: 1 0 100%; border-top: 1px solid rgba(126,185,203,.2); padding: 8px 2px 2px; color: #b7cbd4; }
 .qx-float-guide-title { margin-bottom: 4px; color: #82d8e2; font-weight: 700; }
 .qx-float-guide ol { margin: 0; padding-left: 20px; line-height: 1.55; }
@@ -3837,7 +3846,13 @@ input.wb-count:focus { outline: 2px solid var(--acc); outline-offset: 1px; }
   .qx-goal { display: none; }
   .qx-tracker { grid-column: auto; }
   /* 悬浮追踪条抬到底部页签之上，避免遮住导航（手机页签 fixed bottom，--tab-h=88px） */
-  #nsk-quest-float { right: 10px; bottom: calc(var(--tab-h) + env(safe-area-inset-bottom) + 10px); }
+  #nsk-quest-float { left: 10px; right: 10px; bottom: calc(var(--tab-h) + env(safe-area-inset-bottom) + 10px); width: auto; max-width: none; }
+  .qx-float-head { display: grid; grid-template-columns: 8px minmax(0,1fr) auto; grid-template-areas: "dot title title" "go expand close"; gap: 6px; }
+  .qx-float-head .qx-dot { grid-area: dot; }
+  .qx-float-head b { grid-area: title; }
+  .qx-float-goto { grid-area: go; }
+  .qx-float-expand { grid-area: expand; justify-self: center; }
+  .qx-float-head .qx-x { grid-area: close; justify-self: end; }
 }
 
 /* 拓荒许可：任务页并列标签下的准入卡片 */

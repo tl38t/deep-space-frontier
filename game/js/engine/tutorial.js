@@ -211,9 +211,28 @@
     for (const k in BOOL_KEYS) t.progress[k] = t.progress[k] === true;
     syncDiscoveryProgress(state, t);
     syncManufacturingProgress(state, t);
+    syncAssemblyComponentProgress(state, t);
     return t;
   }
 
+  // 旧存档或初始库存可能已经有启程级所需组件；这种情况下直接完成“制造一项组件”步骤，避免卡在已满足的库存前。
+  function syncAssemblyComponentProgress(state, t) {
+    if (!state || !t || !t.progress) return;
+    const ch = chapters().find(x => x && x.id === "assembly");
+    const step = ch && (ch.steps || []).find(x => x && x.key === "component");
+    const max = Number(step && step.max) || 1;
+    if (!ch || !ch.buildShip || Number(t.progress.component) >= max) return;
+    const D = (typeof window !== "undefined" && window.NSK && window.NSK.Data) ? window.NSK.Data : null;
+    const ship = D && D.Ships && D.Ships.SHIPS && D.Ships.SHIPS[ch.buildShip];
+    const cost = ship && ship.cost;
+    if (!cost) return;
+    for (const id of Object.keys(cost)) {
+      if (Number(state.res && state.res[id]) >= 1) {
+        t.progress.component = max;
+        return;
+      }
+    }
+  }
   // 步骤上限唯一出口：按 key 找到它所属 step 的 max（一个 key 只属一个 step）。
   // 用于把进度读值/写入钳在 max 内——满 10/10 后不再往上加；老存档里已存超的值读出即钳住。
   function capOf(key) {
