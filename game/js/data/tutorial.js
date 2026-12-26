@@ -29,7 +29,7 @@
   const L = (type, text) => ({ type: type, text: text });
 
   return {
-    version: 15,
+    version: 16,
     chapters: [
       {
         id: "mining", title: "新手任务：采矿", icon: "⛏", path: "星图 → 星系 → 小行星带",
@@ -518,10 +518,11 @@
         doneLines: [L("ai", "工业光环已支援采集作业，工业指挥训练完成。")]
       },
       {
-        id: "diplomacyRecruit", title: "进阶外交·招募团员", icon: "👥", branchLabel: "外交", requires: ["assembly"], path: "成员 → 招募中心",
-        lines: [L("ai", "打开招募中心，从候选名单中签约一名新团员。新团员不会自动配发舰船。"), L("task", "目标：招募一名团员")],
+        id: "diplomacyRecruit", title: "进阶外交·招募团员", icon: "👥", branchLabel: "外交", requires: ["assembly"], path: "成员 → 招募成员",
+        lines: [L("ai", "打开成员页，点击「招募成员」，从候选名单中签约一名新团员。新团员不会自动配发舰船。"), L("task", "目标：招募一名团员")],
         steps: [{ key: "diplomacyRecruit", label: "招募一名团员", max: 1,
-          target: { kind: "tab", tab: "members" } }],
+          guide: "点击右上方「招募成员」，再从候选名单中签约一名新团员。",
+          target: { kind: "tab", tab: "members", action: "recruit" } }],
         doneLines: [L("ai", "新团员已经加入名册。接下来可以与边疆势力建立关系。" )]
       },
       {

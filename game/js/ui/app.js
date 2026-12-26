@@ -3626,11 +3626,15 @@
     return '<div class="fac-rewards"><span>报酬</span><b>💠 '+fmt(r.credits)+'</b><b>⭐ +'+fmt(r.rep)+'</b>'+(r.lp?'<b>功勋 +'+r.lp+'</b>':'')+'</div>';
   }
   function viewMembers() {
+    const tutorialObjective = activeTutorialObjective();
+    const recruitTarget = !!(tutorialObjective && tutorialObjective.tracked && tutorialObjective.step.target
+      && tutorialObjective.step.target.kind === "tab" && tutorialObjective.step.target.tab === "members"
+      && tutorialObjective.step.target.action === "recruit");
     let html = '<div class="members-page-head"><div class="members-page-title">'
       + '<span class="members-kicker">CREW REGISTRY / 星疆人员档案</span>'
       + '<h2>成员档案 <span class="members-count">' + state.members.length + ' / 20 在册</span></h2>'
       + '<small>生物识别记录 · 服役状态 · 专业能力</small></div>'
-      + '<button class="sm members-recruit" data-act="recruit_hub">＋ 招募成员</button></div>'
+      + '<button class="sm members-recruit' + (recruitTarget ? " quest-step-target" : "") + '" data-act="recruit_hub">＋ 招募成员</button></div>'
       + '<div class="seg-tabs" style="margin:10px 0"><button class="seg-tab' + (membersSubtab === "roster" ? " on" : "") + '" data-act="membersSub:roster">成员名册</button><button class="seg-tab' + (membersSubtab === "rental" ? " on" : "") + '" data-act="membersSub:rental">出租与借用</button></div>';
     if (membersSubtab === "rental") return html + rentalPanelHtml();
     // 工资状态栏（2026-12-07）：日薪 10 万/人、24h 周期、前 3 名免费名额、全团一起发薪。
@@ -3652,7 +3656,7 @@
         + (ws.overdue && ws.due > 0 ? '<button class="sm wage-pay" data-act="wage_pay">补发工资（◆' + fmt(ws.due) + '）</button>' : '')
         + '</div>';
     }
-    if (!state.members.length) html += '<div class="members-empty"><b>暂无在册人员</b><span>前往招募中心建立第一份人员档案</span></div>';
+    if (!state.members.length) html += '<div class="members-empty"><b>暂无在册人员</b><span>点击右上方「招募成员」查看候选人员</span></div>';
     html += '<div class="member-grid">';
     for (const m of state.members) {
       const pers = Data.Names.personalityById(m.personalityId);
