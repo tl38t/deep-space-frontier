@@ -11,7 +11,7 @@ const storage = {};
 const sandbox = {
   console, Date, Math, JSON, Object, Array, String, Number, isNaN, parseInt, parseFloat, isFinite,
   Set, Map, RegExp, Promise, Error, Symbol, setTimeout, clearTimeout, Uint8Array, ArrayBuffer,
-  TextEncoder, TextDecoder, btoa, atob,
+  URLSearchParams, TextEncoder, TextDecoder, btoa, atob,
 };
 sandbox.localStorage = {
   getItem: k => (k in storage ? storage[k] : null),

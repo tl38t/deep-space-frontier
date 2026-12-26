@@ -76,6 +76,7 @@
 
     const el = mask.querySelector(".fleet-fx");
     const stage = mask.querySelector("[data-fxm-stage]");
+    if(info.paint)stage.dataset.paint=info.paint;
     const tag = mask.querySelector("[data-fxm-tag]");
     const note = mask.querySelector("[data-fxm-note]");
     const poster = mask.querySelector("[data-fxm-poster]");
@@ -115,7 +116,9 @@
     } else {
       try {
         session.fx = FX.mount(stage, Object.assign({}, assets.fxOptions, {
-          mode: "float",
+          mode: info.paint||info.unlocked?"attack":"float",
+          paint:info.paint||0,
+          ...(info.paint?{cycle:{charge:.62,fire:1.06,recover:.54}}:{}),
           working: info.working,
           commandState: info.commandState,
           exploreProgress: info.exploreProgress,
@@ -158,6 +161,25 @@
       }
     }
 
+    if(info.paint||info.unlocked){
+      const controls=document.createElement("div");
+      controls.className="tw-paint-controls";
+      const label=document.createElement("strong");
+      label.textContent=(info.preview?"试穿 · ":"涂装 · ")+root.UI.TowerPaint.names[info.paint||0];
+      controls.append(label);
+      function add(text,fn){
+        const b=document.createElement("button");
+        b.type="button";b.textContent=text;b.onclick=fn;controls.append(b);
+      }
+      add("试射",()=>session.fx?.fire?.());
+      add("护盾受击",()=>session.fx?.hit?.());
+      if(info.setPaint&&info.unlocked){
+        for(const n of [0,...info.paints]){
+          if(n!==info.paint)add(n?root.UI.TowerPaint.names[n]:"恢复原厂",()=>info.setPaint(n));
+        }
+      }
+      el.append(controls);
+    }
     session.onKey = function (ev) {
       if (active !== session) return;
       if (ev.key === "Escape" || ev.key === "Esc") {
@@ -166,10 +188,10 @@
         return;
       }
       if (ev.key === "Tab") {
-        // 弹窗里唯一可聚焦控件是关闭按钮：Tab 焦点锁在弹窗内（照 ship-preview.js）
+        // 涂装操作和关闭按钮一同参与键盘导航。
         ev.preventDefault();
-        const c = el.querySelector("[data-fxclose]");
-        if (c) c.focus();
+        const buttons=Array.from(el.querySelectorAll("button:not(:disabled)"));
+        buttons[(buttons.indexOf(document.activeElement)+(ev.shiftKey?-1:1)+buttons.length)%buttons.length].focus();
       }
     };
     document.addEventListener("keydown", session.onKey);

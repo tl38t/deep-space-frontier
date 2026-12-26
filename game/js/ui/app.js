@@ -10,7 +10,7 @@
   const Planet = (NSK.UI && NSK.UI.Planet) || null;   // 行星球面渲染（纯 SVG），见 js/ui/planet-svg.js
   const Persistence = (NSK.Core && NSK.Core.Persistence) || (typeof window !== "undefined" && window.Persistence) || null;
 
-  const towerEnabled = false;
+  const towerEnabled = true;
   const TABS = [
     { id: "starmap", name: "星图" },
     { id: "system", name: "星系" },
@@ -31,6 +31,7 @@
     starmap: "点选星系，查看资源、安全等级和航线。选好目的地后，消耗燃料让母舰跃迁。要派团员作业，请打开「星系」。",
     system: "点选小行星带、气云或残骸场，派团员采矿、采气或考古。点据点可派舰队作战，点行星可部署采集基地。",
     base: "点舱段安排精炼、制造或造船，也可以派团员驻舱。升级母舰核心后，才能继续提升舱段阶级。",
+    tower: "选择 1～3 艘同级舰逐层挑战，按出战数量分榜。点层数查看敌情，演练不写入战域榜。",
     fleet: "把舰船交付给团员，再为座舰装配装备、补充弹药或强化舰体。没有座舰的团员无法出航。",
     warehouse: "按分类查找物资，点物品查看来源和用途。还可以开启货柜、使用消耗品，或回收战利品。",
     archaeology: "查看已取得的文物和凭证，兑换星币与功勋，管理考古协议。要开始考古，请到「星系」选择残骸场。",
@@ -465,12 +466,61 @@
     return null;
   }
 
-  function actProgressHtml(ap) {
+  let activityMiningBonusExpanded = new Set();
+  function activityPct(value) {
+    const pct = Math.round((Number(value) || 0) * 1000) / 10;
+    return (pct % 1 === 0 ? pct.toFixed(0) : pct.toFixed(1)) + "%";
+  }
+  function activityMiningBonusInfo(m) {
+    if (!m || !m.assignment || m.assignment.type !== "mine") return null;
+    const ore = m.assignment.oreId || m.lastMineOre || null;
+    const isGas = !!(ore && Data.Resources.GAS && Data.Resources.GAS[ore]);
+    const keyA = isGas ? "gasEfficiency" : "miningEfficiency";
+    const keyB = isGas ? "gasLaserEfficiency" : "miningLaserEfficiency";
+    const ship = Data.Ships.shipById(m.shipId);
+    const hullBonus = Data.Ships.hullBonus(state, isGas ? "gas" : "mine");
+    const shipBonus = ship && ship.bonuses ? (Number(ship.bonuses[keyB]) || 0) : 0;
+    const techMult = Engine.Tech && Engine.Tech.industrialShipEfficiencyMult && ship
+      ? Engine.Tech.industrialShipEfficiencyMult(state, ship.industrialClass, isGas ? "gas" : "mining") : 1;
+    const shipMult = (1 + shipBonus) * (Number(techMult) || 1);
+    let equipmentBonus = 0;
+    const EI = Core.EquipInstances;
+    for (const slot of ["high", "mid", "low"]) {
+      for (const ref of ((m.fitted && m.fitted[slot]) || [])) {
+        const b = EI && EI.bonusesOf ? EI.bonusesOf(state, ref) : {};
+        equipmentBonus += (Number(b[keyA]) || 0) + (Number(b[keyB]) || 0);
+      }
+    }
+    const rigMods = Engine.RigResonance && Engine.RigResonance.modifiersOf
+      ? Engine.RigResonance.modifiersOf(state, m) : {};
+    const rigBonus = (Number(rigMods[keyA]) || 0) + (Number(rigMods[keyB]) || 0);
+    const fitMult = 1 + equipmentBonus + rigBonus;
+    return {
+      isGas: isGas,
+      hullBonus: hullBonus,
+      shipBonus: shipMult - 1,
+      equipmentBonus: equipmentBonus,
+      rigBonus: rigBonus,
+      combined: (1 + hullBonus) * shipMult * fitMult,
+    };
+  }
+  function actProgressHtml(ap, m) {
     if (!ap) return "";
+    const hasMiningJob = !!(m && m.assignment && m.assignment.type === "mine");
+    const bonusOpen = !!(m && activityMiningBonusExpanded.has(String(m.id)));
+    const bonus = hasMiningJob && bonusOpen ? activityMiningBonusInfo(m) : null;
+    const bonusHtml = hasMiningJob ? '<button type="button" class="act-fit-toggle" data-act="actFit:' + esc(m.id) + '" aria-expanded="' + bonusOpen + '">' + (bonusOpen ? "收起加成" : "查看加成明细") + '</button>'
+      + (bonus ? '<div class="act-fit-breakdown">'
+        + '<div><span>母舰舰体</span><b>+' + activityPct(bonus.hullBonus) + '</b></div>'
+        + '<div><span>当前采集舰（含专精）</span><b>+' + activityPct(bonus.shipBonus) + '</b></div>'
+        + '<div><span>高 / 中 / 低槽装备</span><b>+' + activityPct(bonus.equipmentBonus) + '</b></div>'
+        + '<div><span>改装件（谐振后）</span><b>+' + activityPct(bonus.rigBonus) + '</b></div>'
+        + '<div class="act-fit-total"><span>舰船与装配乘区</span><b>×' + (Math.round(bonus.combined * 1000) / 1000).toFixed(3) + '</b></div>'
+        + '<small>技能、矿带丰度、增效剂等其他产出因素另计。</small></div>' : "") : "";
     return '<div class="act-prog' + (ap.idle ? " idle" : "") + (ap.cls ? " " + ap.cls : "") + '">'
       + '<div class="act-prog-top"><span>' + esc(ap.label) + '</span><b>' + (ap.blocked ? "已暂停" : ap.idle ? "空闲" : Math.round(ap.progress * 100) + "%") + '</b></div>'
       + (ap.idle ? "" : '<div class="act-prog-track"><i style="width:' + (ap.progress * 100).toFixed(1) + '%"></i></div>')
-      + '<div class="act-prog-sub">' + (ap.blocked ? '<span class="bad">' + esc(ap.detail) + '</span>' : esc(ap.detail)) + '</div></div>';
+      + '<div class="act-prog-sub">' + (ap.blocked ? '<span class="bad">' + esc(ap.detail) + '</span>' : esc(ap.detail)) + '</div>' + bonusHtml + '</div>';
   }
 
   // 成员动态抽屉：右上角按钮点开后从右侧滑入，列出每个人在干什么
@@ -517,7 +567,7 @@
         const sub = row.querySelector(".act-row-sub");
         if (sub) sub.textContent = (pers ? pers.name : "") + " · " + (ship ? memberShipDispName(m) : "—") + (act.detail ? " · " + act.detail : "");
         const slot = row.querySelector(".act-prog-slot");
-        if (slot) slot.innerHTML = actProgressHtml(ap);
+        if (slot) slot.innerHTML = actProgressHtml(ap, m);
       }
       return;
     }
@@ -538,7 +588,7 @@
         + '<span class="tag ' + act.cls + '">' + act.label + "</span></span></div>"
         + '<div class="act-row-sub dim">' + (pers ? esc(pers.name) : "") + " · " + (ship ? esc(memberShipDispName(m)) : "—")
         + (act.detail ? " · " + esc(act.detail) : "") + "</div>"
-        + '<div class="act-prog-slot">' + actProgressHtml(ap) + "</div>"
+        + '<div class="act-prog-slot">' + actProgressHtml(ap, m) + "</div>"
         + "</div>";
     }
     html += "</div>";
@@ -1639,8 +1689,8 @@
       ? Data.DeathSpace.byId(run.siteId) : null;
     const live = (state.battles && state.battles[nodeId]) || null;
     const past = (state.lastBattles && state.lastBattles[nodeId]) || null;
-    const bt = live || past || {};
-    const ended = !live && !!past;
+    const bt = live || (!run && past) || {};
+    const ended = !run && !live && !!past;
     const fighters = state.members.filter(function (m) {
       return !m.destroyed && m.assignment && m.assignment.type === "combat" && m.assignment.nodeId === nodeId
         && (!run || m.assignment.mode === "deathspace");
@@ -1672,10 +1722,14 @@
       ? Math.max(1, Math.min(MAXW, Math.round(run.wave || 1)))
       : Math.max(1, Math.min(MAXW, Math.round((state.combatWave && state.combatWave[nodeId]) || (ended && past.wave) || 1)));
     const stalled = (state.dsStalled && state.dsStalled.nodeId === nodeId) ? state.dsStalled : null;
-    return { node: node, bt: bt, ended: ended, fighters: fighters, snap: snap, wave: wave, MAXW: MAXW,
+    const paints={};
+    for(const m of fighters)paints[m.id]=NSK.UI.TowerPaint.current(state,state.ships.find(x=>x.id===m.shipUid));
+    return { node: node, bt: bt, ended: ended, fighters: fighters, paints, snap: snap, wave: wave, MAXW: MAXW,
       // ★ 12-06：撤离原因（旧快照没有该字段 ⇒ null ⇒ 面板回落到通用文案）
       endReason: (ended && past && past.endReason) || null,
       isDs: !!run, dsSite: dsSite, stalled: stalled,
+      dsClears: run?.clears || 0,
+      dsLayers: (run?.clears || 0) * MAXW + wave - 1,
       band: band, curComp: curComp, tUnlocked: tUnlocked, curMode: curMode,
       curFormation: curFormation, faction: faction };
   }
@@ -1701,6 +1755,74 @@
       return '<div class="bo-mini" title="' + Math.round(hp[i]) + ' / ' + Math.round(mx[i]) + '"><span>' + x[0] + '</span><div class="tr"><div class="fl ' + x[1]
         + '" style="width:' + p + '%"></div></div><span class="pv">' + p + '%</span></div>';
     }).join("");
+  }
+  let boExpandedFitMembers = new Set();
+  function boCombatPreview(d, nodeId) {
+    const C = Engine.Combat;
+    if (!C || !C.prepareNode) return null;
+    if (d.isDs && d.dsSite && Data.Pirates && Data.Pirates.fleetForSite) {
+      const fleet = Data.Pirates.fleetForSite(d.dsSite, d.wave);
+      if (!fleet) return null;
+      return C.prepareNode(state, nodeId, "ds_wave_" + d.wave, {
+        fleet: fleet, band: d.band, faction: d.faction, noLoot: true, stateKey: "ds@" + nodeId
+      });
+    }
+    return C.prepareNode(state, nodeId, d.curComp);
+  }
+  function boFitPct(value) {
+    const pct = Math.round((Number(value) || 0) * 1000) / 10;
+    return (pct % 1 === 0 ? pct.toFixed(0) : pct.toFixed(1)) + "%";
+  }
+  function boActualFitHtml(member, unit, preview) {
+    if (!unit) return '<div class="bo-fit-unavailable">结构归零，当前未计入作战属性</div>';
+    const dps = unit.dpsByType || {};
+    const repairSuppr = Math.max(0, Math.min(1, Number(preview && preview.repairSuppr) || 0));
+    const repairFactor = 1 - repairSuppr;
+    const fuelMult = Math.max(0, Number(preview && preview.elite && preview.elite.fuel) || 1);
+    const rawRepair = unit.repBy || {};
+    const repair = {
+      shield: (Number(rawRepair.shield) || 0) * repairFactor,
+      armor: (Number(rawRepair.armor) || 0) * repairFactor,
+      structure: (Number(rawRepair.structure) || 0) * repairFactor,
+    };
+    const repairFuel = unit.repFuelBy || {};
+    const typeRows = [["激光", Number(dps.laser) || 0], ["导弹", Number(dps.missile) || 0], ["炮台", Number(dps.cannon) || 0]]
+      .filter(function (row) { return row[1] > 0; });
+    const repairRows = [["护盾", Number(repair.shield) || 0], ["装甲", Number(repair.armor) || 0], ["结构", Number(repair.structure) || 0]]
+      .filter(function (row) { return row[1] > 0; });
+    const repairFuelRows = [["护盾维修", Number(repairFuel.shield) || 0], ["装甲维修", Number(repairFuel.armor) || 0], ["结构维修", Number(repairFuel.structure) || 0]]
+      .filter(function (row) { return row[1] > 0; });
+    const dpsTotal = typeRows.reduce(function (sum, row) { return sum + row[1]; }, 0);
+    const repairTotal = repairRows.reduce(function (sum, row) { return sum + row[1]; }, 0);
+    const fixedFuel = (Number(unit.fuelPerVolley) || 0) * fuelMult;
+    const open = boExpandedFitMembers.has(String(member.id)) ? " open" : "";
+    const rowsHtml = function (rows, suffix) {
+      return rows.map(function (row) { return '<div class="bo-fit-row"><span>' + row[0] + '</span><b>' + fmt(row[1]) + suffix + '</b></div>'; }).join("");
+    };
+    return '<details class="bo-fit-stats" data-bo-fit-member="' + esc(member.id) + '"' + open + '>'
+      + '<summary><b>装配后实战属性</b><span class="bo-fit-summary">输出 ' + fmt(dpsTotal) + '/秒 · 维修 ' + fmt(repairTotal) + '/秒 · 减伤 ' + boFitPct(unit.red) + ' · 燃料 ' + fmt(fixedFuel) + '/轮</span></summary>'
+      + '<div class="bo-fit-grid">'
+      + '<section class="bo-fit-group"><b>预计输出 · DPS</b>' + (typeRows.length ? rowsHtml(typeRows, "/秒") : '<div class="bo-fit-empty">未装备战斗武器</div>') + '</section>'
+      + '<section class="bo-fit-group"><b>装配维修 · 每秒</b>' + (repairRows.length ? rowsHtml(repairRows, "/秒") : '<div class="bo-fit-empty">未装备维修模块</div>') + '</section>'
+      + '<section class="bo-fit-group"><b>承伤减免</b><div class="bo-fit-row"><span>损伤控制</span><b>' + boFitPct(unit.red) + '</b></div>'
+      + (unit.emergencyRepair > 0 ? '<div class="bo-fit-row"><span>结构应急维修</span><b>+' + boFitPct(unit.emergencyRepair) + '</b></div>' : '') + '</section>'
+      + '<section class="bo-fit-group"><b>燃料消耗</b><div class="bo-fit-row"><span>武器 / 控制固定消耗</span><b>' + fmt(fixedFuel) + '/轮</b></div>'
+      + (repairFuelRows.length ? rowsHtml(repairFuelRows.map(function (row) { return [row[0], row[1] * fuelMult]; }), "/秒·维修时") : '<div class="bo-fit-empty">无维修耗油</div>') + '</section>'
+      + '</div><div class="bo-fit-note">按当前装配与战斗增益估算；输出未计入敌舰属性克制和随机浮动。维修能力会受敌方抑制、剩余血量与燃料影响。</div>'
+      + '</details>';
+  }
+  function bindBoFitDetails(scope) {
+    if (!scope) return;
+    scope.querySelectorAll("details[data-bo-fit-member]").forEach(function (details) {
+      if (details.__boFitBound) return;
+      details.__boFitBound = true;
+      details.addEventListener("toggle", function () {
+        const id = String(details.getAttribute("data-bo-fit-member") || "");
+        if (!id) return;
+        if (details.open) boExpandedFitMembers.add(id);
+        else boExpandedFitMembers.delete(id);
+      });
+    });
   }
   const BO_PATCH_KEYS = ["wave", "tele", "ctrl", "pFleet", "pAmmo", "eCards", "foot"];
   let boArt = null;
@@ -1762,11 +1884,15 @@
       ctrl += '<span class="bo-tag">打捞臂 +' + Math.round(SV.efficiency * 100) + '%</span>'
         + '<button class="bo-tag btn" data-act="salvage:toggle">' + (SV.active ? '主动打捞 开' : '主动打捞 关') + '</button>';
     }
-    const ammoTxt = prepAmmoText(nodeId);
+    const combatPreview = boCombatPreview(d, nodeId);
+    const combatUnitsById = Object.create(null);
+    for (const unit of ((combatPreview && combatPreview.units) || [])) combatUnitsById[String(unit.id)] = unit;
+    const ammoTxt = prepAmmoText(nodeId, combatPreview);
     let pFleet = '';
     for (const m of fighters) {
       const mx = Data.Ships.maxHpOf(m, state);
       const sh = Data.Ships.shipById(m.shipId);
+      const combatUnit = combatUnitsById[String(m.id)] || null;
       const pref = AS ? AS.prefOf(state, m.id) : true;
       const isLead = !!lead && m.id === lead.id;
       pFleet += '<div class="bo-fleetrow' + (isLead ? ' lead' : '') + '">'
@@ -1774,7 +1900,7 @@
         + (isLead ? '<span class="bo-leadtag">领舰</span>' : '')
         + '<span class="bo-fleetname">' + esc((sh && sh.name) || m.shipId) + ' · ' + esc(m.name) + '</span>'
         + '<span class="wh-toggle' + (pref ? ' on' : '') + '" data-act="ammoPref:' + esc(m.id) + '">高级弹</span>'
-        + '</div>' + boMiniBars({hp:m.hp, maxHp:mx}) + '</div>';
+        + '</div>' + boMiniBars({hp:m.hp, maxHp:mx}) + boActualFitHtml(m, combatUnit, combatPreview) + '</div>';
     }
     if (!fighters.length) pFleet += '<div class="bo-empty">' + esc(d.ended ? boEndReasonText(d.endReason) : "本场舰船已撤离返港，以下是最后一战快照。") + '</div>';
 
@@ -1795,12 +1921,15 @@
     });
     else eCards += '<div class="bo-empty">正在扫描海盗信号…</div>';
 
-    const foot = '<span>本场累计 <b>' + fmt(bt.waves || 0) + '</b> 波'
-      + (snap ? ' · 本轮清场 ' + snap.cleared + ' 艘' : '') + '</span>'
+    const foot = (d.isDs
+      ? '<span>本场通关 <b>' + fmt(d.dsClears) + '</b> 次 · 累计清理 <b>' + fmt(d.dsLayers) + '</b> 层</span>'
+        + '<span>本层击坠 ' + fmt(snap ? snap.cleared : 0) + ' 艘</span>'
+      : '<span>本场累计 <b>' + fmt(bt.waves || 0) + '</b> 波'
+      + (snap ? ' · 本轮清场 ' + snap.cleared + ' 艘' : '') + '</span>')
       + '<span>💠 <b>+' + fmt(Math.round(bt.credits || 0)) + '</b> · 🎖 <b>+' + fmt(Math.round(bt.rep || 0)) + '</b>'
       + (bt.cargo ? ' · 🎁 货柜 ×' + fmt(bt.cargo) : '') + (bt.parts ? ' · ⚙ 组件 ×' + fmt(bt.parts) : '') + '</span>'
-      + '<span>生涯 最深 ' + (SC.maxWave || 0) + '/' + d.MAXW + ' · 累计 ' + fmt(SC.waves || 0)
-      + ' 波 · 精英 ' + fmt(SC.eliteKills || 0) + ' · 战败 ' + fmt(SC.defeats || 0) + '</span>';
+      + (d.isDs ? '' : '<span>生涯 最深 ' + (SC.maxWave || 0) + '/' + d.MAXW + ' · 累计 ' + fmt(SC.waves || 0)
+      + ' 波 · 精英 ' + fmt(SC.eliteKills || 0) + ' · 战败 ' + fmt(SC.defeats || 0) + '</span>');
 
     d.lead = lead;
     return { d: d, wave: wave, tele: tele, ctrl: ctrl, pFleet: pFleet,
@@ -1836,8 +1965,8 @@
     for (const ty of C.AMMO_TYPES) n += Number(((st && st.res) || {})[C.AMMO_OF[ty]] || 0);
     return n;
   }
-  function prepAmmoText(nodeId) {
-    const prep = (Engine.Combat && Engine.Combat.prepareNode) ? Engine.Combat.prepareNode(state, nodeId, null) : null;
+  function prepAmmoText(nodeId, prepared) {
+    const prep = prepared || ((Engine.Combat && Engine.Combat.prepareNode) ? Engine.Combat.prepareNode(state, nodeId, null) : null);
     if (!prep || !prep.weapons || !prep.weapons.length) return "";
     const parts = [];
     for (const t of Engine.Combat.AMMO_TYPES) {
@@ -1860,8 +1989,12 @@
       + '<span class="bo-sub">' + esc(d.node ? d.node.name : nodeId) + ' · ' + (d.ended ? '已结束' : '进行中') + '</span></div>'
       + '<button class="bo-close" data-act="battle:logclose" title="关闭">✕</button></div>';
     html += '<div class="bo-logsec"><div class="bo-sectitle">战斗统计</div><div class="bo-stats">'
-      + stat('清剿波次', fmt(bt.waves || 0), 'gold')
-      + stat('本轮清场', fmt(d.snap ? d.snap.cleared : 0))
+      + (d.isDs
+        ? stat('当前层数', d.wave + ' / ' + d.MAXW)
+          + stat('本场通关', fmt(d.dsClears) + ' 次', 'gold')
+          + stat('累计清理', fmt(d.dsLayers) + ' 层')
+        : stat('清剿波次', fmt(bt.waves || 0), 'gold')
+          + stat('本轮清场', fmt(d.snap ? d.snap.cleared : 0)))
       + stat('击坠', fmt(bt.kills || 0))
       + stat('星币 / 功勋', fmt(Math.round(bt.credits || 0)) + ' / ' + fmt(Math.round(bt.rep || 0)), 'green')
       + stat('命中 / 未中', fmt(bt.hits || 0) + ' / ' + fmt(bt.misses || 0), 'blue')
@@ -1910,16 +2043,19 @@
 
   function openBattleObserve(nodeId) {
     boNodeId = nodeId;
+    boExpandedFitMembers.clear();
     destroyBattleArt();
     const bd = boContainer("bo-backdrop", "bo-backdrop");
     const parts = battleObserveParts(nodeId);
     bd.innerHTML = battleObserveHtml(nodeId, parts);
     bd.classList.add("show");
+    bindBoFitDetails(bd);
     mountBattleArt(bd, parts.d);
   }
   function closeBattleObserve() {
     if (boLogOpen) closeBattleLog();
     boNodeId = null;
+    boExpandedFitMembers.clear();
     destroyBattleArt();
     const bd = document.getElementById("bo-backdrop");
     if (bd) { bd.classList.remove("show"); bd.innerHTML = ""; }   // 销毁战场 DOM
@@ -1934,6 +2070,7 @@
       destroyBattleArt();
       const p0 = battleObserveParts(boNodeId);
       bd.innerHTML = battleObserveHtml(boNodeId, p0);
+      bindBoFitDetails(bd);
       mountBattleArt(bd, p0.d);
     } else {
       const parts = battleObserveParts(boNodeId);
@@ -1945,6 +2082,7 @@
         el.__boSig = next;
         el.innerHTML = next;
       }
+      bindBoFitDetails(bd);
       boArt?.update(parts.d);
     }
     if (boLogOpen) refreshBattleLog();
@@ -2389,7 +2527,8 @@
       // 改名后旧档队列项自动跟随，且不会露出 "study:booster:xxx:me" 这种裸 key。
       const I = Engine.Invention;
       label = I ? I.labelFor(it.studyKey, it.studyDir) : "蓝图研究";
-    } else label = recipe ? resName(recipe.out) : it.recipeId;
+    } else if (it.outType === "componentRecovery") label = "拆解 · " + resName(it.out);
+    else label = recipe ? resName(recipe.out) : it.recipeId;
     return { count: q.length, label: label, progress: p, detail: "批次 " + (it.done + 1) + "/" + it.repeat };
   }
 
@@ -3233,7 +3372,8 @@
     if (!assets || !assets.poster) return shipGlyph(r.tier);
     const name = r.customName || (r.def ? r.def.name : r.name);
     const nameAttr = esc(name).replace(/"/g, "&quot;");   // 自定义名可含引号，塞进属性前转义
-    const img = '<img class="fx-poster" src="' + esc(assets.poster) + '" alt="" draggable="false" width="960" height="540">';
+    const paint=NSK.UI.TowerPaint.current(state,state.ships.find(x=>x.id===r.id));
+    const img = '<img class="fx-poster paint-'+paint+'" src="' + esc(assets.poster) + '" alt="" draggable="false" width="960" height="540">';
     if (lost) {
       return '<div class="fc-thumb is-lost" aria-hidden="true" title="战损舰船不可预览">' + img + '</div>';
     }
@@ -3266,6 +3406,50 @@
     }
     if (m.status === "repairing" || m.shipRepairing) return "舰船维修中";
     return "舰基待命";
+  }
+
+  function openShipScrap(uid, slotId, refresh) {
+    const prod = Engine.Production;
+    const dock = prod.salvageDock(state, slotId);
+    const dialog = document.createElement("dialog");
+    dialog.className = "page-help ship-scrap";
+    dialog.onclose = () => dialog.remove();
+    const rows = Engine.Fleet.rows(state).filter(r => !r.owner && r.status !== "lost" && (!uid || r.id === uid));
+    const message = !dock ? "总装船坞无人驻舱，请先在舰基为总装船坞指派制造人员。"
+      : !rows.length ? "暂无库存舰船，请先在舰队解除配属。" : "";
+    dialog.innerHTML = '<h2>拆解舰船</h2>' + (message ? '<div>' + message + '</div>' :
+      '<div>总装船坞 ' + esc(dock.slotId) + ' · ' + esc(dock.worker)
+      + '<br>冶炼 Lv.' + dock.refine + ' · 制造 Lv.' + dock.manufacture + ' · 平均 Lv.' + dock.level
+      + '<br>回收率 <b>' + +(dock.rate * 100).toFixed(2) + '%</b>'
+      + '<br><small>平均等级越高，每级提升越小。已计入科研和母舰加成。</small></div>'
+      + '<select aria-label="待拆舰船">' + rows.map(r => '<option value="' + esc(r.id) + '">' + esc(r.displayName)
+      + ' · ' + esc(r.label) + ' · 强化 +' + r.enhancementLevel + '</option>').join("") + '</select><section></section>')
+      + '<footer><button class="sm ghost">取消</button><button class="sm" disabled>确认拆解</button></footer>';
+    const [cancel, submit] = dialog.querySelectorAll("button");
+    cancel.onclick = () => dialog.close();
+    if (!message) {
+      const select = dialog.querySelector("select");
+      const preview = dialog.querySelector("section");
+      let quote;
+      select.onchange = () => {
+        quote = prod.scrapQuote(state, select.value, dock.slotId);
+        submit.disabled = !!quote.err;
+        preview.innerHTML = quote.err ? esc(quote.err) : '预计返还' + Object.entries(quote.back).map(([k,n]) =>
+          '<div>' + esc(resName(k)) + '<b>× ' + n.toLocaleString("zh-CN") + '</b></div>').join("")
+          + '<small>拆解后舰船消失，星币和强化失败消耗不返还。此操作无法撤销。</small>';
+      };
+      select.onchange();
+      submit.onclick = () => {
+        const result = prod.scrapShip(state, quote);
+        if (!result.ok) { preview.textContent = result.err; submit.disabled = true; return; }
+        dialog.close();
+        const saved = Persistence ? Persistence.save(state) : Core.save(state);
+        renderHUD(); renderView(); refresh?.();
+        toast(saved === false ? "拆解完成，存档失败，请手动保存" : "舰船已拆解，材料已入库");
+      };
+    }
+    document.body.appendChild(dialog);
+    dialog.showModal();
   }
 
   function viewFleet() {
@@ -3365,6 +3549,7 @@
         html += '<button class="sm fit' + (r.fittedCount < r.slotTotal ? " warn" : "") + '" data-act="fleetFit:' + r.id + '">'
           + '装配 ' + r.fittedCount + "/" + r.slotTotal + '</button>';
         html += '<button class="sm ghost" data-act="fleetRename:' + r.id + '" title="给这艘船改名">改名</button>';
+        html += '<button class="sm ghost" data-act="fleetScrap:' + r.id + '">拆船</button>';
         html += '<span class="fc-hint">装备保存在船上</span>';
       }
       html += "</div></article>";
@@ -3539,7 +3724,20 @@
       row.enhancementLevel > 0 ? "强化 +" + row.enhancementLevel : "",
       row.owner ? "驾驶者 " + row.owner.name : "未配属"
     ].filter(Boolean).join(" · ");
+    const hull=state.ships.find(x=>x.id===row.id);
     Ffx.open({
+      paint:NSK.UI.TowerPaint.current(state,hull),
+      unlocked:hull?NSK.UI.TowerPaint.unlocked(state,row.shipId):0,
+      paints:NSK.UI.TowerPaint.available(state,row.shipId),
+      setPaint(id){
+        if(!hull||(id!==0&&!NSK.UI.TowerPaint.available(state,row.shipId).includes(id)))return;
+        const prev=hull.factoryPaint,oldId=hull.paintId;
+        hull.factoryPaint=id===0;
+        hull.paintId=id;
+        try{if(!(Persistence?Persistence.save(state):Core.save(state)))throw Error()}
+        catch(e){hull.factoryPaint=prev;hull.paintId=oldId;toast("涂装保存失败");return}
+        renderView();openFleetFx(shipUid);
+      },
       uid: row.id,
       shipId: row.shipId,
       exploreProgress() {
@@ -3661,7 +3859,7 @@
         + '<span class="wage-bar-meta">基础日薪 ◆' + fmt(ws.wagePerMember) + '/人 · ' + freeLabel
         + (ws.due > 0 ? ' · 每期 ◆' + fmt(ws.due) : '')
         + ' · 下次结算 ' + nextH + 'h</span>'
-        + (ws.overdue && ws.due > 0 ? '<button class="sm wage-pay" data-act="wage_pay">补发工资（◆' + fmt(ws.due) + '）</button>' : '')
+        + (ws.overdue && ws.arrearsDue > 0 ? '<button class="sm wage-pay" data-act="wage_pay" title="只补发已欠薪成员；已付薪成员从下次结算计薪">补发欠薪（◆' + fmt(ws.arrearsDue) + '）</button>' : '')
         + '</div>';
     }
     if (!state.members.length) html += '<div class="members-empty"><b>暂无在册人员</b><span>点击右上方「招募成员」查看候选人员</span></div>';
@@ -4070,6 +4268,7 @@
     if (run) {
       html += '<div class="ds-running">解析中 · 第 ' + run.wave + ' / ' + site.maxWave + ' 层'
         + '<span class="dim">（自动续本，每本回血）</span></div>'
+        + '<div class="ds-card-sub">本场通关 ' + fmt(run.clears || 0) + ' 次 · 累计清理 ' + fmt((run.clears || 0) * site.waves.length + run.wave - 1) + ' 层</div>'
         + (state.dsStalled && state.dsStalled.nodeId === nodeId
           ? '<div class="ds-warn">⚠ ' + (state.dsStalled.reason === "combat"
             ? '当前配装预计无法通关，副本暂停；强化后可继续或撤离。'
@@ -4953,14 +5152,18 @@
     const IM = Engine.Implants, ID = Data.Implants;
     if (!IM || !ID) return "";
     IM.ensure(state);
-    const owned = state.implants || {};
+    const owned = {...state.implants};
+    const energy = Object.values(Data.Resources.COSMIC).filter(x=>x.medals);
+    for(const x of energy) owned[x.id]=state.res[x.id]>0;
     const list = ID.all();
-    const available = list.filter(i => i.source !== "wormholeShop");
+    const available = list.filter(i => i.source !== "wormholeShop").concat(energy);
     const have = available.filter(i => owned[i.id]);
     const bySkill = ID.skillKeys().map(k => ID.bySkill(k)).filter(Boolean);
     // 「如何获得」：技能共鸣 → 哪门技能 L100；其余显示来源名
     const SKILL_CN = { mining: "采矿", refine: "冶炼", gas: "采气", manufacture: "制造", missile: "导弹", defense: "防御" };
     function howTo(i) {
+      if(i.legend&&owned[i.id])return state.towerRewards?.active?.includes(i.id)?"已启用":"未启用 · 前往战域商店";
+      if (i.medals) return "战域商店 · "+i.medals+" 勋章";
       if (i.sourceSkill) return "任一成员【" + (SKILL_CN[i.sourceSkill] || i.sourceSkill) + "】达到 Lv.100 自动收集";
       if (i.source === "archaeology") return "考古成功时小概率获得";
       if (i.source === "mining") return "采矿过程中小概率获得";
@@ -4974,7 +5177,7 @@
     function card(i) {
       const on = !!owned[i.id];
       return '<div class="imp-card' + (on ? " on" : "") + '">'
-        + '<div class="imp-ico">' + esc(i.icon || "💠") + "</div>"
+        + '<div class="imp-ico">' + (i.medals ? NSK.UI.Tower.energyIcon(i) : esc(i.icon || "💠")) + "</div>"
         + '<div class="imp-body"><div class="imp-name">' + esc(i.name) + "</div>"
         + '<div class="imp-desc">' + esc(i.desc) + "</div>"
         + '<div class="imp-get">' + esc(howTo(i)) + "</div></div>"
@@ -4982,10 +5185,11 @@
     }
     let h = '<div class="panel"><div class="row"><b>宇宙奇珍</b>'
       + '<span class="tag' + (have.length ? " good" : "") + '">' + have.length + " / " + available.length + " 已收集</span>"
-      + '<span class="dim">收集后永久生效，不占装备槽；不同奇珍效果可叠加</span></div>';
+      + '<span class="dim">普通奇珍收集后生效，传奇战争遗珍需在战域商店启用，最多两件</span></div>';
     h += '<div class="imp-sec">技能共鸣（' + bySkill.length + ' 件 · 任一成员技能达 Lv.100 自动收集）</div>';
     h += '<div class="imp-grid">' + bySkill.map(card).join("") + "</div>";
-    const rest = available.filter(i => !i.sourceSkill);
+    h += '<div class="imp-sec">战域奇珍</div><div class="imp-grid">'+energy.map(card).join("")+'</div>';
+    const rest = available.filter(i => !i.sourceSkill&&!i.medals);
     h += '<div class="imp-sec">探索与制造发现（' + rest.length + ' 件）</div>';
     h += '<div class="imp-grid">' + rest.map(card).join("") + "</div>";
     const dormant = list.filter(i => i.source === "wormholeShop").length;
@@ -7746,14 +7950,16 @@
       + '<div class="npc-acts">'
       + (pendingFireId === m.id
           ? '<div class="fire-confirm">'
-            + '<span class="fire-warn">⚠ 确认解雇 ' + esc(m.name) + '？解除雇佣不可撤销，将同时取消其派遣并移出战斗小队。</span>'
-            + '<button class="sm danger" data-act="fire_confirm:' + m.id + '">确认解雇</button>'
+            + '<span class="fire-warn">' + (m.rented
+              ? '⚠ 确认提前结束借用 ' + esc(m.name) + '？借用计时将立即解除。'
+              : '⚠ 确认解雇 ' + esc(m.name) + '？解除雇佣不可撤销，将同时取消其派遣并移出战斗小队。') + '</span>'
+            + '<button class="sm danger" data-act="fire_confirm:' + m.id + '">' + (m.rented ? '确认结束借用' : '确认解雇') + '</button>'
             + '<button class="sm ghost" data-act="fire_cancel:' + m.id + '">取消</button>'
             + '</div>'
           : (m.destroyed ? '' :
               m.assignment ? '<button class="sm ghost" data-act="recall:' + m.id + '">召回</button>'
               : '<button class="sm" data-act="dispatch:' + m.id + ':mine">采矿</button><button class="sm" data-act="dispatch:' + m.id + ':combat">战斗</button><button class="sm" data-act="station:train:' + m.id + '">演训</button><button class="sm" data-act="dockput:' + m.id + ':logistics">驻物流岗</button><button class="sm" data-act="enhance_open:' + m.id + '">强化舰船</button>')
-            + '<button class="sm danger" data-act="fire:' + m.id + '">解雇</button>')
+            + '<button class="sm danger" data-act="fire:' + m.id + '">' + (m.rented ? '结束借用' : '解雇') + '</button>')
       + '<span class="npc-footer-note">深空星疆 · 人员档案系统</span></div>'
       + '</div>';
     el.addEventListener("click", function (ev) {
@@ -8221,7 +8427,7 @@
     // 焦点战场：只有正看着星系页、且该星系里有我们在打的仗，才走逐轮真仿真；
     // 其余一律闭式（成本与离线时长无关）。切页签时引擎会自动退回闭式，进度不丢。
     state.combatFocus = (tab === "system" && curSystem) ? curSystem : null;
-    const fn = { starmap: viewStarMap, system: viewSystem, base: viewBase, fleet: viewFleet, warehouse: viewWarehouse, archaeology: viewArchaeology, members: viewMembers, factions: viewFactions, tech: viewTech, quest: viewQuest, report: viewReport, achievements: viewAchievements, leaderboard: viewLeaderboard }[tab];
+    const fn = { starmap: viewStarMap, system: viewSystem, base: viewBase, fleet: viewFleet, tower: () => NSK.UI.Tower.html(state), warehouse: viewWarehouse, archaeology: viewArchaeology, members: viewMembers, factions: viewFactions, tech: viewTech, quest: viewQuest, report: viewReport, achievements: viewAchievements, leaderboard: viewLeaderboard }[tab];
     const html = fn ? fn() : "";
     // 内容无变化（如星图缓存命中、仅燃料数值变化）则不重设 innerHTML，
     // 避免 207 节点 SVG 每秒销毁重建导致的整图刷新 / 脉冲重播 / 视角闪烁。
@@ -8358,6 +8564,7 @@
     if (FSVa && FSVa.handleAction && FSVa.handleAction(act)) return;
     // 排行（2026-12-22）：data-act="lb:..." 由 js/ui/leaderboard.js 处理（前缀独立，先于通用分发）
     if (!towerEnabled && (act === "tab:tower" || act?.startsWith("tower:"))) { toast("战域暂未开放"); return; }
+    if (towerEnabled && NSK.UI.Tower.handleAction(act)) return;
     const LBVa = window.NSK && NSK.UI && NSK.UI.Leaderboard;
     if (LBVa && LBVa.handleAction && LBVa.handleAction(act)) return;
     const MVa = window.NSK && NSK.UI && NSK.UI.MasteryView;
@@ -8490,7 +8697,7 @@
     }
     if (cmd === "workbench") { const Wb = window.NSK.UI && NSK.UI.Workbench; if (Wb && Wb.handle) Wb.handle(act); return; }
     if (cmd === "enhance_open") { const Wb = window.NSK.UI && NSK.UI.Workbench; if (Wb && Wb.openEnhance) { closeNpcDetail(); Wb.openEnhance(a); } else toast("工作台未加载（js/ui/workbench.js 缺失）"); return; }
-    if (cmd === "tab") { closeNpcDetail(); closeWhDetail(); closeFleetPicker(); closeFleetFit(); closeFleetFx(); closeBattleObserve(); const Wb2 = window.NSK.UI && NSK.UI.Workbench; if (Wb2) Wb2.close(); const Bi2 = window.NSK.UI && NSK.UI.BaseInfo; if (Bi2) Bi2.close(); tab = a; renderTabs(); renderView(); return; }
+    if (cmd === "tab") { closeNpcDetail(); closeWhDetail(); closeFleetPicker(); closeFleetFit(); closeFleetFx(); closeBattleObserve(); const Wb2 = window.NSK.UI && NSK.UI.Workbench; if (Wb2) Wb2.close(); const Bi2 = window.NSK.UI && NSK.UI.BaseInfo; if (Bi2) Bi2.close(); tab = a; if(towerEnabled && tab==="tower") NSK.UI.Tower.open(); renderTabs(); renderView(); return; }
     if (cmd === "membersSub") { membersSubtab = a === "rental" ? "rental" : "roster"; renderView(); return; }
     if (cmd === "rental") {
       const R = Engine.Rental;
@@ -8574,6 +8781,7 @@
     if (cmd === "fleetFx") { openFleetFx(a); return; }
     if (cmd === "fleetPick") { openFleetPicker(a); return; }
     if (cmd === "fleetRename") { openFleetRename(a); return; }
+    if (cmd === "fleetScrap") return openShipScrap(a);
     if (cmd === "fleetAssign") {
       const r = Engine.Fleet.assign(state, a, b);
       if (!r.ok) { toast(r.err); return; }
@@ -8676,7 +8884,7 @@
       pendingFireId = null;
       if (r.ok) {
         closeNpcDetail();
-        toast("已解雇 " + (r.member && r.member.name || "该成员"));
+        toast((r.member && r.member.rented ? "已提前结束借用 " : "已解雇 ") + (r.member && r.member.name || "该成员"));
         if (Persistence) Persistence.save(state); else Core.save(state);
         renderView();
       }
@@ -8686,6 +8894,15 @@
     if (cmd === "fire_cancel") { pendingFireId = null; openNpcDetail(a); return; }
     if (cmd === "sys") { curSystem = a; tab = "system"; renderTabs(); renderView(); return; }
     if (cmd === "sysHome") { curSystem = state.base.nodeId; tab = "system"; renderTabs(); renderView(); return; }
+    if (cmd === "actFit") {
+      const id = String(a || "");
+      if (id) {
+        if (activityMiningBonusExpanded.has(id)) activityMiningBonusExpanded.delete(id);
+        else activityMiningBonusExpanded.add(id);
+        if ($actDrawer && $actDrawer.classList.contains("show") && activityTab === "members") renderActivityDrawer();
+      }
+      return;
+    }
     if (cmd === "activityTab" && ["members","sites","output"].includes(a)) { activityTab=a; renderActivityDrawer(); return; }
     if (cmd === "activityUnit") { activityOutput.toggleUnit(); renderActivityDrawer(); return; }
     if (cmd === "activityPause") { activityOutput.togglePause(); renderActivityDrawer(); return; }
@@ -9300,8 +9517,9 @@
     else if (cmd === "wage_pay") {
       if (!Engine.Wage) return;
       const r = Engine.Wage.payNow(state, { now: gameNow() });
-      if (r.ok) { toast("已补发全团工资 ◆" + fmt(r.paid) + " · 产出恢复"); renderView(); }
-      else toast("星币不足，无法补发（需 ◆" + fmt(r.due) + "）");
+      if (r.ok) { toast("已补发欠薪 ◆" + fmt(r.paid) + " · 产出恢复"); renderView(); }
+      else if (r.reason === "no-arrears") toast("当前没有待补发的欠薪");
+      else toast("星币不足，无法补发欠薪（需 ◆" + fmt(r.due) + "）");
     }
     else if (cmd === "recruit_hub") { openRecruitHub(); }
     else if (cmd === "recruit_pick") {
@@ -10728,6 +10946,7 @@
       gotoPermit: (which) => { questSub = "permit"; tab = "quest"; renderTabs(); renderView(); },
     });
     // 排行（2026-12-22，参考 1 代标准服技能排行榜）：界面/动作独立在 js/ui/leaderboard.js。
+    if (towerEnabled) NSK.UI.Tower.init({ getState: () => state, renderView, save:()=>Persistence?Persistence.save(state):Core.save(state) });
     const LBV0 = window.NSK && NSK.UI && NSK.UI.Leaderboard;
     if (LBV0 && LBV0.init) LBV0.init({ getState: () => state, renderView, toast });
     // 矿业公会专项委托（第五轮）：首帧渲染前注入上下文，界面/动作独立在 js/ui/mining-guild-contract.js。
@@ -10746,7 +10965,7 @@
     });
     curSystem = state.base.nodeId;
     const h = (location.hash || "").replace("#", "");
-    if ((towerEnabled || h !== "tower") && TABS.some(t => t.id === h)) tab = h;   // 支持 #base / #members 等直达（调试/分享）
+    if ((towerEnabled || h !== "tower") && TABS.some(t => t.id === h)) tab = h; if(towerEnabled && tab==="tower") NSK.UI.Tower.open();   // 支持 #base / #members 等直达（调试/分享）
     // 势力商店直达（2026-12-16）：#factions:shop[:势力ID[:分类]]（调试/截图）
     if (h === "factions:shop" || h.indexOf("factions:shop:") === 0) {
       tab = "factions"; factionSubtab = "shop";
@@ -10774,7 +10993,7 @@
     const FitOrbit = NSK.UI && NSK.UI.FitOrbit;
     if (FitOrbit && FitOrbit.init) FitOrbit.init({ getState: () => state, toast: toast, onChanged: () => renderView() });
     const Workbench = NSK.UI && NSK.UI.Workbench;
-    if (Workbench && Workbench.init) Workbench.init({ getState: () => state, getTutorialTarget: () => { const objective = activeTutorialObjective(); const target = objective && objective.tracked ? objective.step.target : null; return target && objective.chapter.buildShip ? Object.assign({}, target, { shipId: objective.chapter.buildShip, key:objective.step.key }) : target && {...target,key:objective.step.key}; }, renderView: renderView, toast: toast, resIcon: resIcon, resName: resName, esc: esc, fmt: fmt, skillCn: (k) => SKILL_CN[k] || k, openItemDetail: openWhDetail, boosterStripHtml: boosterStripHtml });
+    if (Workbench && Workbench.init) Workbench.init({ openShipScrap, getState: () => state, getTutorialTarget: () => { const objective = activeTutorialObjective(); const target = objective && objective.tracked ? objective.step.target : null; return target && objective.chapter.buildShip ? Object.assign({}, target, { shipId: objective.chapter.buildShip, key:objective.step.key }) : target && {...target,key:objective.step.key}; }, renderView: renderView, toast: toast, resIcon: resIcon, resName: resName, esc: esc, fmt: fmt, skillCn: (k) => SKILL_CN[k] || k, openItemDetail: openWhDetail, boosterStripHtml: boosterStripHtml });
     const BaseInfo = NSK.UI && NSK.UI.BaseInfo;
     if (BaseInfo && BaseInfo.init) BaseInfo.init({ getState: () => state, renderView: renderView, toast: toast, detailHtml: moduleDetailHtml });
     initBoosterPicker(); // 增强剂装载选择器弹窗

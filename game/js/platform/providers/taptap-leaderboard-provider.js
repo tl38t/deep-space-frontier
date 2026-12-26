@@ -291,7 +291,7 @@
               const list = (res && Array.isArray(res.scores)) ? res.scores : [];
               const rows = list.map(function (item, idx) {
                 return {
-                  rank: idx + 1,
+                  rank: Number(item.rank) > 0 ? Number(item.rank) : idx + 1,
                   name: (item.user && (item.user.name || item.user.nickname || item.user.nickName || item.user.displayName)) || item.name || item.nickname || item.nickName || item.displayName || ("玩家" + (idx + 1)),
                   level: item.level != null ? item.level : null,
                   xp: item.score != null ? item.score : null,

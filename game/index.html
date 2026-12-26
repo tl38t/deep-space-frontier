@@ -8,6 +8,7 @@
 <link rel="stylesheet" href="css/check-in.css?v=1">
 <script type="importmap">{"imports":{"three":"js/vendor/three/three.module.js","three/addons/":"js/vendor/three/addons/"}}</script>
 <script src="js/platform/build-variant.js?v=1"></script>
+<link rel="stylesheet" href="css/tower.css?v=7">
 </head>
 <body>
 <div id="nsk-app">
@@ -106,9 +107,9 @@
 <script src="js/platform/providers/taptap-ad-provider.js?v=2"></script>
 <script src="js/core/ad-service.js?v=3"></script>
 <!-- 排行榜平台层（2026-12-22，参考 1 代）：config + providers + 同步服务 -->
-<script src="js/platform/leaderboard-platform-config.js?v=2"></script>
+<script src="js/platform/leaderboard-platform-config.js?v=4"></script>
 <script src="js/platform/providers/noop-leaderboard-provider.js?v=2"></script>
-<script src="js/platform/providers/taptap-leaderboard-provider.js?v=3"></script>
+<script src="js/platform/providers/taptap-leaderboard-provider.js?v=4"></script>
 <script src="js/core/leaderboard-sync-service.js?v=2"></script>
 <script src="js/core/rng.js?v=13"></script>
 <script src="js/core/codec.js?v=3"></script>
@@ -117,7 +118,7 @@
 <!-- 装备实例层（2026-11-28）：须先于 store.js 加载，normalize 迁移 fitted 时惰性取用 -->
 <script src="js/core/equip-instances.js?v=7"></script>
 <!-- 弹药实例栈（2026-11-28）：须先于 store.js 加载，normalize 迁移旧 res 三计数时使用 -->
-<script src="js/core/ammo-stacks.js?v=6"></script>
+<script src="js/core/ammo-stacks.js?v=7"></script>
 <script src="js/core/store.js?v=89"></script>
 <!-- 星图瘦身（2026-12-04）：store.js 的编码/解码在运行时懒取本模块，故紧邻其后加载 -->
 <script src="js/core/starmap-slim.js?v=2"></script>
@@ -128,13 +129,13 @@
 <script src="js/core/persistence.js?v=12"></script>
 <script src="js/engine/ad-free.js?v=2"></script>
 <!-- Data 层 -->
-<script src="js/data/resources.js?v=70"></script>
-<script src="js/data/changelog.js?v=10"></script>
+<script src="js/data/resources.js?v=74"></script>
+<script src="js/data/changelog.js?v=14"></script>
 <script src="js/data/leaderboard.js?v=2"></script>
 <script src="js/data/starmap.js?v=39"></script>
 <script src="js/data/archaeology.js?v=5"></script>
 <script src="js/data/archaeology-content.js?v=6"></script>
-<script src="js/data/ships.js?v=89"></script>
+<script src="js/data/ships.js?v=91"></script>
 <script src="js/data/equipment.js?v=20"></script>
 <script src="js/data/icon-map.js?v=5"></script>
 <script src="js/data/titans.js?v=4"></script>
@@ -152,10 +153,10 @@
 <script src="js/lib/eveidle/core/resources.js?v=1"></script>
 <script src="js/lib/eveidle/data/display-names.js?v=1"></script>
 <script src="js/lib/eveidle/data/equipment.js?v=1"></script>
-<script src="js/lib/eveidle/data/ammunition.js?v=2"></script>
+<script src="js/lib/eveidle/data/ammunition.js?v=3"></script>
 <!-- 1 代 ammo.js 必须在货柜桥之前加载：它末尾会覆盖 window.addAmmo；桥后装才能确保 T2 实例口径生效 -->
-<script src="js/lib/eveidle/data/ammo.js?v=2"></script>
-<script src="js/lib/eveidle/data/cargo.js?v=2"></script>
+<script src="js/lib/eveidle/data/ammo.js?v=3"></script>
+<script src="js/lib/eveidle/data/cargo.js?v=3"></script>
 <!-- 货柜桥：把 cargo 的 1 代资源 id 代理到本作 state.res（必须在 cargo.js 之后、Engine 之前） -->
 <script src="js/engine/cargo-bridge.js?v=25"></script>
 <!-- 打捞臂：salvageEfficiency 此前是零消费死字段，这里接被动货柜加成 + 主动组件打捞 -->
@@ -167,9 +168,9 @@
 <script src="js/data/reputation.js?v=6"></script>
 <script src="js/data/factions.js?v=55"></script>
 <script src="js/data/mining-guild-contract.js?v=2"></script>
-<script src="js/data/strategic-contract.js?v=3"></script>
+<script src="js/data/strategic-contract.js?v=4"></script>
 <!-- 势力商店「每日补给」唯一设计清单（2026-12-16 重做，源自 DS-势力商店重做/01-supply.json） -->
-<script src="js/data/supply.js?v=2"></script>
+<script src="js/data/supply.js?v=3"></script>
 <script src="js/data/names.js?v=17"></script>
 <script src="js/data/mastery.js?v=4"></script>
 <!-- 舱段「势力加成」效果出口（原 data/module-evolution.js 已于 2026-12-12 删除：
@@ -179,9 +180,9 @@
 <script src="js/engine/tutorial.js?v=17"></script>
 <script src="js/engine/frontier-permit.js?v=8"></script>
 <script src="js/engine/deep-space-permit.js?v=9"></script>
-<script src="js/engine/state.js?v=58"></script>
+<script src="js/engine/state.js?v=60"></script>
 <script src="js/engine/game-time.js?v=1"></script>
-<script src="js/engine/wage.js?v=9"></script>
+<script src="js/engine/wage.js?v=10"></script>
 <script src="js/engine/recruit.js?v=17"></script>
 <!-- 空间站核心（宇宙奇珍）效果出口（2026-12-13）：base.js 的 stationSpeedMult 惰性取，
      必须排在 base.js 之前，保证首帧/读档后第一次算耗时就能读到 -->
@@ -192,7 +193,7 @@
 <script src="js/engine/module-evolution.js?v=7"></script>
 <script src="js/engine/dispatch.js?v=38"></script>
 <script src="js/engine/npc.js?v=13"></script>
-<script src="js/engine/rental.js?v=3"></script>
+<script src="js/engine/rental.js?v=4"></script>
 <script src="js/engine/booster.js?v=14"></script>
 <script src="js/engine/invention.js?v=11"></script>
 <script src="js/engine/mastery.js?v=9"></script>
@@ -206,8 +207,8 @@
 <script src="js/engine/contract-quota.js?v=2"></script>
 <script src="js/engine/mining-guild-contract.js?v=3"></script>
 <script src="js/engine/strategic-contract.js?v=2"></script>
-  <script src="js/engine/combat.js?v=104"></script>
-<script src="js/engine/deathspace.js?v=27"></script>
+  <script src="js/engine/combat.js?v=109"></script>
+<script src="js/engine/deathspace.js?v=30"></script>
   <script src="js/engine/logistics.js?v=16"></script>
 <script src="js/engine/sites.js?v=15"></script>
 <!-- Narrative 层（零 API，静态事件库，须先于 settle 加载） -->
@@ -218,7 +219,7 @@
 <script src="js/narrative/story.js?v=4"></script>
 <script src="js/narrative/story-runtime.js?v=5"></script>
 <script src="js/engine/world-events.js?v=3"></script>
-<script src="js/engine/settle.js?v=162"></script>
+<script src="js/engine/settle.js?v=164"></script>
 <script src="js/engine/ship-enhancement.js?v=10"></script>
 <script src="js/engine/enhancement-chance.js?v=5"></script>
 <!-- 装备等级强化：实例级 level + 成本/成功率/预览（1 代生效版口径） -->
@@ -231,7 +232,7 @@
 <script src="js/engine/archaeology.js?v=24"></script>
 <!-- 研究协议（2026-11-30）：intship / autoenh / autorepair，1 代 research.js:310-357 -->
 <script src="js/engine/research-protocols.js?v=7"></script>
-<script src="js/engine/repair.js?v=19"></script>
+<script src="js/engine/repair.js?v=21"></script>
 <script src="js/engine/fleet.js?v=16"></script>
 <!-- UI 层 -->
 <script src="js/ui/planet-svg.js?v=4"></script>
@@ -240,16 +241,17 @@
 <script src="js/ui/baseinfo.js?v=7"></script>
 <!-- 舰船 2.5D 动效渲染器（2026-12-17）：workbench 详情预览 / 舰队卡片漂浮动效弹窗 / 战斗观测按需挂载，
      须先于 workbench.js 与 app.js；素材登记表 SHIP_LINE_ASSETS / SHIP_ASSET_BASES 与逐素材几何在 ship-fx.js（单一真源） -->
-<script src="js/ui/ship-fx.js?v=13"></script>
+<script src="js/ui/tower-paint.js?v=3"></script>
+<script src="js/ui/ship-fx.js?v=14"></script>
 <script src="js/ui/ship-fx-industrial.js?v=4"></script>
 <script src="js/ui/ship-fx-command.js?v=3"></script>
 <script src="js/ui/ship-fx-archaeology.js?v=2"></script>
 <script src="js/ui/ship-fx-angel.js?v=4"></script>
 <script src="js/ui/ship-fx-blood.js?v=4"></script>
 <script src="js/ui/ship-fx-sansha.js?v=4"></script>
-<script src="js/ui/ship-fx-missile.js?v=3"></script>
-<script src="js/ui/ship-fx-cannon.js?v=3"></script>
-<script src="js/ui/fleet-fx.js?v=8"></script>
+<script src="js/ui/ship-fx-missile.js?v=4"></script>
+<script src="js/ui/ship-fx-cannon.js?v=4"></script>
+<script src="js/ui/fleet-fx.js?v=10"></script>
 <script src="js/ui/workbench.js?v=101"></script>
 <script src="js/ui/ad-buff-widget.js?v=8"></script>
 <!-- 离线归来结算报告（2026-12-22）：须先于 app.js 初始化 -->
@@ -264,14 +266,17 @@
 <script src="js/ui/faction-shop.js?v=5"></script>
 <script src="js/ui/mastery.js?v=4"></script>
 <script src="js/ui/mining-guild-contract.js?v=4"></script>
-<script src="js/ui/strategic-contract.js?v=3"></script>
-<script src="js/ui/battle-stage.js?v=6"></script>
-<script src="js/ui/leaderboard.js?v=3"></script>
+<script src="js/ui/strategic-contract.js?v=4"></script>
+<script src="js/ui/battle-stage.js?v=7"></script>
+<script src="js/engine/tower.js?v=7"></script>
+<script src="js/ui/leaderboard.js?v=5"></script>
 <script src="js/ui/activity-output.js?v=3"></script>
 <script src="js/data/check-in.js?v=1"></script>
 <script src="js/engine/check-in.js?v=1"></script>
 <script src="js/ui/check-in.js?v=1"></script>
-<script src="js/ui/app.js?v=466"></script>
+<script src="js/platform/tower-boards.js?v=3"></script>
+<script src="js/ui/tower.js?v=14"></script>
+<script src="js/ui/app.js?v=467"></script>
 <script src="js/ui/ai-bot-browser.js?v=5"></script>
 </body>
 </html>

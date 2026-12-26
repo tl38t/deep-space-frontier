@@ -255,6 +255,8 @@
     if (!options || !options.color || !options.maps) throw new Error("ShipFx.mount 需要 color 与 maps 贴图地址");
 
     var opt = mergeOptions(options);
+    var paint = options.paint || 0, skins = window.NSK.UI.TowerPaint;
+
     var cfg = {
       hardpoints: opt.hardpoints,
       shieldCenter: opt.shieldCenter,
@@ -1075,7 +1077,9 @@
 
       // 1. 推进器辉光 + 离子火星
       var nozzlePos = transformShipUV(cfg.hardpoints.nozzle.x, cfg.hardpoints.nozzle.y, w, h, kin.bobX, kin.bobY, kin.roll, kin.pitch, S.smoothX, S.smoothY);
+      if(paint>=2){fxCtx.save();fxCtx.filter=paint===2?"hue-rotate(184deg)":"hue-rotate(209deg)"}
       drawThrusterPlume(fxCtx, nozzlePos, scaleRef, combat);
+      if(paint>=2)fxCtx.restore();
 
       fxCtx.save();
       fxCtx.globalCompositeOperation = "lighter";
@@ -1102,7 +1106,7 @@
       // 2. 六边形能量护盾
       var shieldCenter = transformShipUV(cfg.shieldCenter.x, cfg.shieldCenter.y, w, h, kin.bobX, kin.bobY, kin.roll, kin.pitch, S.smoothX, S.smoothY);
       var hitAge = S.time - S.shieldHitTime;
-      drawHexShield(
+      if(!paint) drawHexShield(
         fxCtx,
         shieldCenter,
         h * cfg.shieldRadius.rx,
@@ -1119,9 +1123,16 @@
       var pR = transformShipUV(cfg.hardpoints.prongRight.x, cfg.hardpoints.prongRight.y, w, h, kin.bobX, kin.bobY, kin.roll, kin.pitch, S.smoothX, S.smoothY);
       var pC = transformShipUV(cfg.hardpoints.bowSlot.x, cfg.hardpoints.bowSlot.y, w, h, kin.bobX, kin.bobY, kin.roll, kin.pitch, S.smoothX, S.smoothY);
 
+      if(paint){
+        skins.effects(fxCtx,paint,S.time,shieldCenter,h,kin.roll,hitAge,[pL,pR,pC],combat,!battle,battle?.goal);
+        if(battle&&combat.fireCore>.01)battle.contact();
+      }
+      if(!paint||motionReduced()){
+
       drawLaserBeam(fxCtx, pL, combat.fireLeft, false, combat.charge * 0.72, scaleRef);
       drawLaserBeam(fxCtx, pR, combat.fireRight, false, combat.charge * 0.72, scaleRef);
       drawLaserBeam(fxCtx, pC, combat.fireCore, true, combat.charge, scaleRef);
+      }
 
       // 4. T3/T4 甲板炮塔近防炮齐射（T1/T2 的 ciws 为空数组，直接返回）
       updateAndDrawCiws(fxCtx, w, h, kin, scaleRef);
@@ -1314,7 +1325,7 @@
         }
         program = gl.createProgram();
         var vs = compileShader(gl, gl.VERTEX_SHADER, VS_SRC);
-        var fs = compileShader(gl, gl.FRAGMENT_SHADER, FS_SRC);
+        var fs = compileShader(gl, gl.FRAGMENT_SHADER, paint ? skins.fragment(FS_SRC,paint,true) : FS_SRC);
         gl.attachShader(program, vs);
         gl.attachShader(program, fs);
         gl.linkProgram(program);
@@ -1405,7 +1416,7 @@
         img.decoding = "async";
         img.onload = function () { resolve(img); };
         img.onerror = function () { reject(new Error("image load failed: " + src)); };
-        img.src = src;
+        if(paint)skins.load(img,src);else img.src = src;
       });
     }
 

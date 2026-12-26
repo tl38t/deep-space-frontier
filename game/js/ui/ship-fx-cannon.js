@@ -113,6 +113,8 @@
     if (!container || !container.appendChild) throw new Error("ShipFxCannon.mount 需要一个容器元素");
     if (!options || !options.color || !options.maps) throw new Error("ShipFxCannon.mount 需要 color 与 maps 贴图地址");
     var opt = mergeOptions(options);
+    var paint = options.paint || 0, skins = window.NSK.UI.TowerPaint;
+    var paintHit = -10;
     var CFG = opt.cannonCfg && Object.assign({ blastSize: 84, shellSpd: 1500, shellLen: 52, shellWid: 9, casingLen: 15, casingWid: 5 }, opt.cannonCfg);
     if (!CFG) throw new Error("ShipFxCannon.mount 需要 cannonCfg");
 
@@ -175,7 +177,7 @@
       program = gl.createProgram();
       if (!program) throw new Error("createProgram failed");
       gl.attachShader(program, compileShader(gl, gl.VERTEX_SHADER, VS_SRC));
-      gl.attachShader(program, compileShader(gl, gl.FRAGMENT_SHADER, FS_SRC));
+      gl.attachShader(program, compileShader(gl, gl.FRAGMENT_SHADER, paint ? skins.fragment(FS_SRC,paint,false) : FS_SRC));
       gl.linkProgram(program);
       if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program) || "link failed");
       gl.useProgram(program);
@@ -712,6 +714,7 @@
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       }
       drawFxLayer(dt, w, h, scaleRef, combatOn, recoilEase);
+      if(paint)skins.effects(fxCtx,paint,S.time,{x:w/2+bobX,y:h/2+bobY},h,roll,S.time-paintHit,[],{charge:0},!battle);
       if (opt.onStats) opt.onStats({ shells: shells.length, repairs: repairJobs.length, drones: repairDrones.length });
     }
 
@@ -747,6 +750,7 @@
       ensureLoop(); return true;
     }
     function hit() {
+      paintHit=S.time;
       if (destroyed || !S.userActive) return false;
       var w = fxCanvas.width, h = fxCanvas.height, sr = w / 1024;
       spawnIncomingHullHit(w, h, 0, 0, 0, 0, sr);
@@ -805,7 +809,7 @@
         var im = new Image();
         im.onload = function () { res(im); };
         im.onerror = function () { rej(new Error("texture load failed: " + src)); };
-        im.src = src;
+        if(paint)skins.load(im,src);else im.src = src;
       });
     }
     Promise.all([loadImg(opt.color), loadImg(opt.maps)]).then(function (imgs) {

@@ -189,6 +189,7 @@
     for (const id of ids) {
       const m = (state.members || []).find(x => x.id === id);
       if (!m || m.destroyed || m.pendingHull) return { ok: false, reason: "所选成员不可用（需未阵亡且已配船）" };
+      if (m.shipRepairing || m.status === "repairing") return { ok: false, reason: "该舰船正在维修，无法出战" };
       if (m.assignment && m.assignment.mode) return { ok: false, reason: "所选成员正在执行其它副本任务" };
       workers.push(m);
     }
@@ -204,6 +205,7 @@
       ticket: site.ticket,
       ticketPaid: true,
       wave: 1,
+      clears: 0, // 本次入场独立计数，自动续本时保留
       crew: workers.map(m => m.id),
       startedAt: gameNow(state),
     };
@@ -529,6 +531,7 @@
     };
     const finishBook = function () {
       acc.dsClears++;
+      run.clears = (run.clears || 0) + 1;
       if ((globalThis.window?.NSK?.Data?.Ships?.hullBonus?.(state,"ds") || 0) > 0 && Math.random() < (globalThis.window?.NSK?.Data?.Ships?.hullBonus?.(state,"ds") || 0)) {
         const key=_dsMatKey(site,"core");
         if(key) acc.drops[key]=(acc.drops[key]||0)+1;
@@ -717,9 +720,9 @@
     const kTickets = usable + (prepaid ? 1 : 0);
     // 非焦点短步也能攒满一本；不把缺弹、缺油时的整本时间存到下次。
     const elapsed = dt + Math.min(book.sec, Math.max(0, Number(run.foldSec) || 0));
-    let k = Math.floor(elapsed / book.sec);
+    const completedByTime = Math.floor(elapsed / book.sec);
     run.foldSec = elapsed % book.sec;
-    k = Math.min(k, kTickets, MAX_RESUME);
+    let k = Math.min(kTickets, MAX_RESUME);
     if (book.net > 0) k = Math.min(k, Math.floor(poolOf(P) / book.net));   // 每本回血 → 单本承伤不能打死本队
     // ★ 12-06 逐成员安全阀：一本就会把**某一艘船**打穿 → 不折叠（1 代「打不穿就停」）。
     //   聚合池会被厚船的平均值掩盖，折叠会把薄船算成活着的。
@@ -779,6 +782,10 @@
       state.dsStalled = { nodeId: nodeId, reason: "combat", at: gameNow(state) };
       return acc;
     }
+
+    // 战力和补给均足够，单纯未攒满一本的时间不属于停战。
+    k = Math.min(k, completedByTime);
+    if (!k) return acc;
 
     // 真扣燃料（唯一写入口 Engine.Base.setFuel，与 Combat.advance 同源）
     if (bookFuel > 1e-12) {
@@ -843,6 +850,7 @@
       if (book.ammo[ty] > 0) acc.ammoUsed[Combat.AMMO_OF[ty]] = book.ammo[ty] * k;
     }
     acc.dsClears = k;
+    run.clears = (run.clears || 0) + k;
     acc.rep += ((site.waveLp || 1) * site.waves.length + (site.clearLpBonus || 0)) * k;
     // 2026-12-15：折叠 k 本的期望击坠并入同一本账（与逐波路径的 acc.kills 同口径）
     if (Combat.mergeKills && book.kills) Combat.mergeKills(acc.kills, book.kills, k);

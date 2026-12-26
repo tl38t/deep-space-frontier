@@ -173,7 +173,7 @@
   // 某弹种打空 → 该弹种武器哑火；全部弹种打空 → 整队撤退（断弹即撤，保留已得战利品）。
   const AMMO = {
     ammo_laser:   { id: "ammo_laser",   name: "聚能弹药", icon: "🔆", img: "assets/icons/ammunition/laser_crystal.webp", cat: "ammo", desc: "激光武器专用弹药，由晶格聚合物压制。" },
-    ammo_missile: { id: "ammo_missile", name: "制导弹药", icon: "🚀", img: "assets/icons/ammunition/missile.webp", cat: "ammo", desc: "导弹发射器专用弹药，由银镍合金加工。" },
+    ammo_missile: { id: "ammo_missile", name: "导弹弹药", icon: "🚀", img: "assets/icons/ammunition/missile.webp", cat: "ammo", desc: "导弹发射器专用弹药，由银镍合金加工。" },
     ammo_cannon:  { id: "ammo_cannon",  name: "射弹装药", icon: "💥", img: "assets/icons/ammunition/turret_ammo.webp", cat: "ammo", desc: "射弹炮专用装药，由标准钛材浇铸。" },
   };
 
@@ -228,6 +228,10 @@
   //   ⚠️ 必须进 ALL：store.js 读档会删掉不在 ALL 的 state.res 键；startingResources 也须补 0。
   //   持有即给精炼环 +5% 效率（production.js 的 smeltFit 唯一出口），不叠层、不可再得。
   const COSMIC = {
+    cosmic_stellar: {id:"cosmic_stellar",img:"assets/icons/cosmic/cosmic_stellar.webp",name:"恒星聚能核心",icon:"☀️",cat:"cosmic",medals:2000,desc:"战斗中武器开火燃料消耗降低 10%，不影响弹药。"},
+    cosmic_cycle: {id:"cosmic_cycle",img:"assets/icons/cosmic/cosmic_cycle.webp",name:"永动循环装置",icon:"♻️",cat:"cosmic",medals:2000,desc:"战斗中损管和护盾、装甲、结构维修燃料消耗降低 10%。"},
+    cosmic_energy_matrix: {id:"cosmic_energy_matrix",img:"assets/icons/cosmic/cosmic_energy_matrix.webp",name:"先驱能源矩阵",icon:"🔷",cat:"cosmic",medals:2000,desc:"每次考古解析总燃料消耗降低 15%，含混装的战斗装备。"},
+    cosmic_dyson: {id:"cosmic_dyson",img:"assets/icons/cosmic/cosmic_dyson.webp",name:"微型戴森球",icon:"🌐",cat:"cosmic",medals:5000,desc:"战斗及考古燃料消耗额外降低 5%，与专项减耗乘算。"},
     cosmic_arch_ore_yield: { id: "cosmic_arch_ore_yield", name: "矿脉·增产遗珍", icon: "⛏️", img: "assets/icons/cosmic/cosmic_arch_ore_yield.webp", cat: "cosmic", desc: "考古解析可寻获。获得后永久增加 3% 采矿效率，全游戏唯一。" },
     cosmic_arch_gas_yield: { id: "cosmic_arch_gas_yield", name: "气云·增产遗珍", icon: "☁️", img: "assets/icons/cosmic/cosmic_arch_gas_yield.webp", cat: "cosmic", desc: "考古解析可寻获。获得后永久增加 3% 采气效率，全游戏唯一。" },
     cosmic_arch_ore_twin: { id: "cosmic_arch_ore_twin", name: "矿脉·双生遗珍", icon: "✨", img: "assets/icons/cosmic/cosmic_arch_ore_twin.webp", cat: "cosmic", desc: "考古解析可寻获。获得后采矿有 4% 概率双倍产出，全游戏唯一。" },
@@ -412,6 +416,33 @@
     return "lic_" + f + "_" + ((t === "c" || t === "b" || t === "a" || t === "s") ? t : "d");
   }
 
+  const warItems = [
+    ["cosmic_war_redstar", "赤星瞄准镜", 1000, 5, "全舰队命中 +5"],
+    ["cosmic_war_phantom", "幻影偏转器", 1000, 5, "全舰队闪避 +5"],
+    ["cosmic_war_everalloy", "永固合金", 1000, 5, "结构上限 +5%"],
+    ["cosmic_war_azure", "苍蓝壁垒", 1000, 5, "护盾上限 +5%"],
+    ["cosmic_war_scales", "泰坦鳞片", 1000, 5, "装甲上限 +5%"],
+    ["cosmic_war_focus", "恒星聚焦晶体", 2000, 10, "激光武器伤害 +5%"],
+    ["cosmic_war_ballistic", "奇点弹道核心", 2000, 10, "火炮伤害 +5%"],
+    ["cosmic_war_guidance", "末日制导矩阵", 2000, 10, "导弹伤害 +5%"],
+    ["cosmic_war_hunter", "猎杀协议", 2000, 10, "对精英伤害 +8%"],
+    ["cosmic_war_lance", "弑神之矛", 2000, 10, "对首领伤害 +8%"],
+    ["cosmic_war_field", "永续力场", 2500, 15, "护盾维修量 +8%"],
+    ["cosmic_war_living", "活性装甲", 2500, 15, "装甲维修量 +8%"],
+    ["cosmic_war_nanites", "自愈纳米群", 2500, 15, "结构维修量 +8%"],
+    ["cosmic_war_resolve", "不灭意志", 3000, 15, "损管减伤效果相对提高 10%，仍受减伤上限限制"],
+    ["cosmic_war_lifepod", "深空维生舱", 3000, 15, "自身总耐久低于 30% 时维修量额外 +15%"],
+    ["cosmic_war_phoenix", "凤凰之心", 6000, 20, "每波每艘船首次遭受致命伤害时保留 1 点结构，免伤至本轮结束"],
+    ["cosmic_war_warforge", "战争熔炉", 5000, 20, "每满 5 轮伤害 +2%，最多 +10%"],
+    ["cosmic_war_dawn", "破晓之光", 5000, 20, "每波前 3 轮伤害 +15%"],
+    ["cosmic_war_verdict", "终焉裁决", 5000, 20, "对剩余耐久不超过 20% 的目标伤害 +20%"],
+    ["cosmic_war_lonewolf", "孤狼之魂", 5000, 20, "单舰出战伤害 +10%，受到伤害降低 5%"],
+    ["cosmic_war_trinity", "命运共同体", 5000, 20, "三舰出战时每存活一艘友舰，自身受到伤害降低 3%"],
+    ["cosmic_war_sentinel", "最后的守望者", 5000, 20, "多舰出战仅剩自己时，伤害和维修量 +20%"]
+  ];
+  for(const [id,name,medals,gate,desc] of warItems){
+    COSMIC[id]={id,name,medals,gate,desc,cat:"cosmic",icon:"◆",img:"assets/icons/cosmic/"+id+".webp",legend:gate===20};
+  }
   const ALL = Object.assign({}, TOP, ORE, GAS, MINERAL, COMPONENT, BLUEPRINT, AMMO, PLANET, MOON_ORE, TACTIC, TITAN, CARGO, COSMIC, DS_TICKET, CHIP, DS_MAT, ENC, LIC);
 
   // 增强剂瓶身（booster:<id>）与战术材料（tactic:*）的显示名回退：
@@ -510,6 +541,8 @@
       cosmic_smelt: 0, cosmic_ship_eng: 0, cosmic_equip_eng: 0, cosmic_booster: 0, cosmic_precursor: 0,
       // B 组排队深度四件（2026-12-13）：同一坑，漏登记 = 掉落白给。
       cosmic_kaiber: 0, cosmic_primordium: 0, cosmic_zerofield: 0, cosmic_spice: 0,
+      ...Object.fromEntries(warItems.map(([id])=>[id,0])),
+      cosmic_stellar: 0, cosmic_cycle: 0, cosmic_energy_matrix: 0, cosmic_dyson: 0,
       // 势力装备生产许可（2026-12-12 回填）：3 势力 × 5 档 = 15 键全 0，与 Resources.LIC 同步。
       lic_angel_d: 0, lic_angel_c: 0, lic_angel_b: 0, lic_angel_a: 0, lic_angel_s: 0,
       lic_blood_d: 0, lic_blood_c: 0, lic_blood_b: 0, lic_blood_a: 0, lic_blood_s: 0,

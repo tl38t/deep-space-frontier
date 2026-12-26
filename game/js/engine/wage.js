@@ -125,6 +125,11 @@
   function totalDue(state) {
     return payroll(state).reduce((sum,m)=>sum+salary(m, state),0);
   }
+  // 当前欠款只由已标记 overdue 的成员构成；已付薪成员要到下一次 24h 结算才产生新一期费用。
+  // 免费名额变动后仍欠着的旧成员也会被 payroll() 保留，确保旧欠款不会被免薪名额抹掉。
+  function arrearsDue(state) {
+    return payroll(state).reduce((sum,m)=>sum+(isOverdue(m)?salary(m,state):0),0);
+  }
 
   // O(1) 离线结算：按到期周期数一次推进。周期数与离线时长线性，但每周期只做常数工作，
   // 且不逐 tick 循环 —— 与 §14.5「结算与离线时长无关」一致（周期数 ≤ 离线封顶/24h）。
@@ -166,20 +171,22 @@
     };
   }
 
-  // 手动补发一整周期（对齐 1 代 payAllSalary）：无论距自动结算还有多久，按全体完整一周期收。
+  // 手动补发已欠薪成员的一整周期；尚未欠薪的新成员从下一个 24h 自动结算开始计薪。
   function payNow(state, opts) {
     opts = opts || {};
     const now = _now(opts);
     if (!state) return { ok: false, reason: "no-state" };
     ensure(state, now);
-    const due = totalDue(state);
+    const overdue = payroll(state).filter(isOverdue);
+    const due = overdue.reduce((sum,m)=>sum+salary(m,state),0);
     const have = (state.res && state.res.credits) || 0;
+    if (!overdue.length) return { ok: false, reason: "no-arrears", due: 0, have: have };
     if (have < due) return { ok: false, reason: "insufficient", due: due, have: have };
     if (due > 0) state.res.credits = have - due;
-    for (const m of payroll(state)) m.salaryState = "paid";
+    for (const m of overdue) m.salaryState = "paid";
     syncFreeSlots(state);
     if (due > 0) globalThis.window?.NSK?.Engine?.Achievements?.mark(state,"K03");
-    return { ok: true, paid: due };
+    return { ok: true, paid: due, paidCount: overdue.length };
   }
 
   function snapshot(state) {
@@ -187,7 +194,7 @@
     const fs = state ? freeSlotsOf(state) : FREE_SLOTS;
     if (!state || !state.wage) {
       return { due: 0, nextAt: 0, overdue: false, paidCount: 0, overdueCount: 0,
-               payingCount: 0, freeCount: 0, freeSlots: fs };
+               arrearsDue: 0, payingCount: 0, freeCount: 0, freeSlots: fs };
     }
     const members = state.members || [];
     const paying = payroll(state);
@@ -195,6 +202,7 @@
     for (const m of paying) (isOverdue(m) ? overdueCount++ : paidCount++);
     return {
       due: totalDue(state),
+      arrearsDue: arrearsDue(state),
       nextAt: (state.wage.lastSettlementAt || now) + SETTLEMENT_MS,
       overdue: overdueCount > 0,
       paidCount: paidCount,
@@ -210,6 +218,6 @@
   return {
     WAGE_PER_MEMBER, SETTLEMENT_MS, OUTPUT_MULT_OVERDUE, DROP_MULT_OVERDUE, FREE_SLOTS,
     ensure, isOverdue, isFreeAt, freeSlotsOf, payroll, teamOverdue, outputMult, dropChanceMult,
-    salary, totalDue, settle, payNow, snapshot,
+    salary, totalDue, arrearsDue, settle, payNow, snapshot,
   };
 });

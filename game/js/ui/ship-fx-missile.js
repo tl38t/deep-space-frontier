@@ -139,6 +139,8 @@
     if (!container || !container.appendChild) throw new Error("ShipFxMissile.mount 需要一个容器元素");
     if (!options || !options.color || !options.maps) throw new Error("ShipFxMissile.mount 需要 color 与 maps 贴图地址");
     var opt = mergeOptions(options);
+    var paint = options.paint || 0, skins = window.NSK.UI.TowerPaint;
+    var paintHit = -10;
     var CFG = opt.missileCfg;
     if (!CFG) throw new Error("ShipFxMissile.mount 需要 missileCfg");
 
@@ -224,7 +226,7 @@
       if (!gl) throw new Error("WebGL unavailable");
       program = gl.createProgram();
       gl.attachShader(program, compileShader(gl, gl.VERTEX_SHADER, VS_SRC));
-      gl.attachShader(program, compileShader(gl, gl.FRAGMENT_SHADER, FS_SRC));
+      gl.attachShader(program, compileShader(gl, gl.FRAGMENT_SHADER, paint ? skins.fragment(FS_SRC,paint,false) : FS_SRC));
       gl.linkProgram(program);
       if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program) || "link failed");
       gl.useProgram(program);
@@ -754,6 +756,7 @@
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       }
       drawFxLayer(dt, w, h, scaleRef, combatOn);
+      if(paint)skins.effects(fxCtx,paint,S.time,{x:w/2+bobX,y:h/2+bobY},h,roll,S.time-paintHit,[],{charge:0},!battle);
       if (opt.onStats) opt.onStats({ missiles: missiles.length, smokes: smokes.length, era: eraBlasts.length });
     }
 
@@ -793,6 +796,7 @@
       return true;
     }
     function hit() {
+      paintHit=S.time;
       if (destroyed || !S.userActive) return false;
       var w = fxCanvas.width, h = fxCanvas.height, scaleRef = w / 1024;
       spawnIncomingHit(w, h, 0, 0, 0, 0, scaleRef);
@@ -857,7 +861,7 @@
         var im = new Image();
         im.onload = function () { res(im); };
         im.onerror = function () { rej(new Error("texture load failed: " + src)); };
-        im.src = src;
+        if(paint)skins.load(im,src);else im.src = src;
       });
     }
     Promise.all([loadImg(opt.color), loadImg(opt.maps)]).then(function (imgs) {

@@ -23,12 +23,12 @@ const AMMO_TIER_PROPS = Object.freeze({
   T1: Object.freeze({ dmgMult: 1.0, hitMult: 1.0 }),
   T2: Object.freeze({ dmgMult: 1.1, hitMult: 1.1 }) // 用户定：独立乘区 ×1.10（伤害+命中）
 });
-const AMMO_TYPE_NAMES = Object.freeze({ laser: "激光晶体弹药", missile: "导弹", cannon: "炮台弹药" });
+const AMMO_TYPE_NAMES = Object.freeze({ laser: "激光晶体弹药", missile: "导弹弹药", cannon: "炮台弹药" });
 // 含档位的展示名（T2 用专属名，与货柜开箱 CARGO_AMMO_WEAPON_NAMES 对齐）。addAmmo 据此自动命名实例，
 // 避免制造/空间站产出的 T2 弹回退到 T1 名导致与 T1 同名、仓库无法区分（见 getCargoDisplayState 的逐名分卡）。
 const AMMO_DISPLAY_NAMES = Object.freeze({
   laser:   { T1: "激光晶体弹药", T2: "聚焦相位激光弹" },
-  missile: { T1: "导弹",         T2: "高爆制导导弹" },
+  missile: { T1: "导弹弹药",     T2: "高爆制导导弹" },
   cannon:  { T1: "炮台弹药",     T2: "重型轨道弹药" }
 });
 function ammoDisplayName(type, tier) {

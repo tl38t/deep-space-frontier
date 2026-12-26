@@ -108,11 +108,26 @@
   // 每 tick 推进修复（settle 调用）。O(members)，幂等。
   function tick(state, dt, onWork) {
     const bays = repairBays(state);
-    // 迁移旧档：维修进度仍挂在成员身上，但不再占用船员的 idle / stationed 状态。
+    // 迁移旧档并修复不变量：维修中的船只能 idle / stationed。
+    // 死亡空间旧入口曾允许维修成员出战，留下 shipRepairing=true + status=dispatched；
+    // 该状态会被下面的修复循环跳过，ETA 永远不变。维修标记优先，召回冲突派遣后继续修。
+    const repairDsNodes = new Set();
     for (const m of (state.members || [])) {
-      if (m.status !== "repairing") continue;
-      m.shipRepairing = true;
-      m.status = (m.assignment && m.assignment.type === "station") ? "stationed" : "idle";
+      if ((m && (m.shipRepairing || m.status === "repairing")) && m.assignment && m.assignment.mode === "deathspace" && m.assignment.nodeId) {
+        repairDsNodes.add(m.assignment.nodeId);
+      }
+    }
+    const Deathspace = globalThis.window?.NSK?.Engine?.DeathSpace;
+    if (Deathspace && Deathspace.leave) {
+      for (const nodeId of repairDsNodes) Deathspace.leave(state, nodeId, "维修状态冲突，自动撤离");
+    }
+    for (const m of (state.members || [])) {
+      if (!m) continue;
+      if (m.status === "repairing") m.shipRepairing = true;
+      if (!m.shipRepairing) continue;
+      const stationed = !!(m.assignment && m.assignment.type === "station");
+      if (m.assignment && !stationed) m.assignment = null;
+      m.status = stationed ? "stationed" : "idle";
     }
     // 1) 正在修复的成员继续回血（按 shield→armor→structure 顺序）
     let active = 0;

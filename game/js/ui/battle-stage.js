@@ -131,7 +131,7 @@
           }
         } else if(a) {
           const renderer={missile:UI.ShipFxMissile,cannon:UI.ShipFxCannon}[a.style] || UI.ShipFx;
-          u.fx=renderer.mount(u.el,{...a.fxOptions,mode:"attack",pointerTilt:false,tapShieldHit:false,maxDpr:1.25,mobileMaxDpr:1},u.beam);
+          u.fx=renderer.mount(u.el,{...a.fxOptions,paint:u.paint,mode:"attack",pointerTilt:false,tapShieldHit:false,maxDpr:1.25,mobileMaxDpr:1},u.beam);
         }
       } catch(err) { console.warn("战场舰船载入失败",u.key,err); }
       if(!u.fx) { u.el.textContent=u.enemy?"◇":"◆"; u.el.classList.add("bs-marker"); }
@@ -143,7 +143,7 @@
       const nextWave=[d.wave,d.curComp,d.bt.waves].join("/");
       const same=waveKey===nextWave;
       waveKey=nextWave; ended=d.ended;
-      const rows=d.fighters.map((m,i)=>({key:"p/"+m.id+"/"+m.shipId,shipId:m.shipId,slot:i,count:d.fighters.length,
+      const rows=d.fighters.map((m,i)=>({key:"p/"+m.id+"/"+m.shipId+"/"+(d.paints?.[m.id]||0),paint:d.paints?.[m.id]||0,shipId:m.shipId,slot:i,count:d.fighters.length,
         name:Data.Ships.shipById(m.shipId)?.name||m.name,hp:hp(m),enemy:false}));
       ships.forEach((s,i)=>rows.push({key:["e",faction,tier,i,s.id].join("/"),slot:i,count:ships.length,enemy:true,
         faction,tier,renderer,modelId:s.modelId,name:s.modelId?s.name:(name||s.name),role:s.name,hp:hp(s),max:s.maxHp,values:s.hp,down:s.cleared}));

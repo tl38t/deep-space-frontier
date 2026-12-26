@@ -166,7 +166,7 @@ const CARGO_LP_LOOT_NAMES = [
 // 故 T2 弹此处显式给专属名。数量见 CARGO_POOLS 的 ammo:T1/ammo:T2（基数 × CARGO_T1_SIZE_MUL 按尺寸缩放）。
 const CARGO_AMMO_WEAPON_NAMES = {
   laser:   { T1: "激光晶体弹药", T2: "聚焦相位激光弹" },
-  missile: { T1: "导弹",         T2: "高爆制导导弹" },
+  missile: { T1: "导弹弹药",     T2: "高爆制导导弹" },
   cannon:  { T1: "炮台弹药",     T2: "重型轨道弹药" }
 };
 

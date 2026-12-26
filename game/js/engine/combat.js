@@ -106,7 +106,7 @@
 
   const AMMO_TYPES = ["laser", "missile", "cannon"];
   const AMMO_OF = { laser: "ammo_laser", missile: "ammo_missile", cannon: "ammo_cannon" };
-  const AMMO_CN = { laser: "聚能弹药", missile: "制导弹药", cannon: "射弹装药" };
+  const AMMO_CN = { laser: "聚能弹药", missile: "导弹弹药", cannon: "射弹装药" };
   // 三防克制：激光打盾、导弹破甲、射弹拆结构（1 代 WEAPON_CONFIG.counterType）
   const COUNTER_OF = { laser: "shield", missile: "armor", cannon: "structure" };
   const LAYER_ORDER = ["shield", "armor", "structure"];
@@ -176,8 +176,8 @@
   }
 
   // 伤害浮动 0.90 + (r1+r2)*0.10   ← 1 代 calcCombatDamageVariance
-  function damageVariance() {
-    return DMG_VAR_MIN + (Math.random() + Math.random()) * (DMG_VAR_SPAN / 2);
+  function damageVariance(random = Math.random) {
+    return DMG_VAR_MIN + (random() + random()) * (DMG_VAR_SPAN / 2);
   }
 
   // 当前编队打到哪一层（按 shield → armor → structure 顺序消耗）
@@ -224,12 +224,56 @@
   //   命中 = baseHit + lv×4     伤害 = baseDamage × (1 + lv×0.02)
   // ⚠️ 旧实现是「三技能 skillBonus 取算术平均」再统一乘到所有武器：既不按类型分，
   //    练指挥也会让激光炮变强，与 1 代不符，已删（见架构设计「六次修订」之前的一节）。
+  function warHas(s,key){return (s?.res?.["cosmic_war_"+key]||0)>0}
+  function warLedger(state,previous,count){
+    const active=(state?.towerRewards?.active||[]).slice(0,2);
+    const enabled=k=>active.includes("cosmic_war_"+k)&&warHas(state,k);
+    return {
+      startCount:previous?.startCount||count,elapsed:previous?.elapsed||0,spent:{...previous?.spent},
+      hunter:warHas(state,"hunter"),lance:warHas(state,"lance"),life:warHas(state,"lifepod"),
+      phoenix:enabled("phoenix"),forge:enabled("warforge"),dawn:enabled("dawn"),verdict:enabled("verdict"),
+      wolf:enabled("lonewolf"),trinity:enabled("trinity"),last:enabled("sentinel")
+    };
+  }
+  function warDamage(led,target,ship){
+    const w=led.war;
+    let mul=(target.k==="e"&&w.hunter||target.k==="b"&&w.lance)?1.08:1;
+    if(w.wolf&&w.startCount===1)mul*=1.1;
+    if(w.last&&w.startCount>1&&led.nAlive===1)mul*=1.2;
+    if(w.dawn&&w.elapsed<3*ROUND_SEC-1e-8)mul*=1.15;
+    if(w.forge)mul*=1+.02*Math.min(5,Math.floor((w.elapsed+1e-8)/(5*ROUND_SEC)));
+    if(w.verdict&&enemyTotalHp(target)<=warThreshold(ship)+1e-8)mul*=1.2;
+    return mul;
+  }
+  function warThreshold(ship){
+    const hp=ship?.maxHp;
+    return hp?((hp.shield||0)+(hp.armor||0)+(hp.structure||0))*.2:0;
+  }
+  function warBoundary(w,target,ship,d){
+    let dt=Infinity;
+    if(w.dawn&&w.elapsed<3*ROUND_SEC-1e-8)dt=3*ROUND_SEC-w.elapsed;
+    if(w.forge&&w.elapsed<25*ROUND_SEC-1e-8){
+      const size=5*ROUND_SEC;
+      dt=Math.min(dt,(Math.floor((w.elapsed+1e-8)/size)+1)*size-w.elapsed);
+    }
+    if(w.verdict){
+      const above=enemyTotalHp(target)-warThreshold(ship);
+      if(above>1e-8)dt=Math.min(dt,above/d);
+    }
+    return dt;
+  }
+  function relicFuel(s,kind) {
+    const r=s?.res;
+    const specific=kind==="weapon"?r?.cosmic_stellar:
+      (kind==="repair"||kind==="damageControl")?r?.cosmic_cycle:0;
+    return (specific>0?0.9:1)*(r?.cosmic_dyson>0?0.95:1);
+  }
   function scanFit(m, evasion, split, cmd, state, formation, combatTechProfile) {
     const Eq = _Eq(), Arch = _Arch(), Settle = _Settle();
     const Bm = (state && window.NSK && window.NSK.Engine && window.NSK.Engine.Booster) ? window.NSK.Engine.Booster : null;
     const eff = (Bm && Bm.getEffectState) ? Bm.getEffectState(state) : null;
     const Mg = _Mastery();
-    const mgHit = (Mg && Mg.combatHitAdd) ? Mg.combatHitAdd(state) : 0;      // 军团精通·精准射击（数值）
+    const mgHit = (warHas(state,"redstar")?5:0) + ((Mg && Mg.combatHitAdd) ? Mg.combatHitAdd(state) : 0);      // 军团精通·精准射击（数值）
     const mgFire = (Mg && Mg.combatFireMult) ? Mg.combatFireMult(state, "normal") : 1;  // 军团精通·火力集中（全敌）
     const mgAmmo = (Mg && Mg.supportAmmoMult) ? Mg.supportAmmoMult(state) : 1;        // 军团精通·弹药管理
     const hitAdd = (cmd && cmd.hitAdd) || 0;      // 指挥塔给全队的命中加成
@@ -248,7 +292,7 @@
       return (Th && Th.ammoSaveChance) ? Th.ammoSaveChance(state, tierKey, weaponType) : 0;
     };
     const ammoSaveOf=(tier,weaponType)=>1-(1-techAmmoSave(tier,weaponType))*(1-(m.mods?.ammo||0))*(1-(cmd?.ammo||0));
-    const repairFuelFactor = combatTechProfile ? combatTechProfile.repairFuelFactor : ((Th && Th.repairFuelMult) ? Th.repairFuelMult(state) : 1);
+    const repairFuelFactor = relicFuel(state,"repair") * (combatTechProfile ? combatTechProfile.repairFuelFactor : ((Th && Th.repairFuelMult) ? Th.repairFuelMult(state) : 1));
     // 1 代主树补完（2026-11-30）：科研伤害乘区必须**按武器类型**在武器循环里取
     //   （1 代 selectors.js:2461-2464 COMBAT_RESEARCH_GROUPS：allWeapon+weaponDmg+
     //   该型专精+tactical 同组相加）。在这里统一乘一次会让分武器专精失效，
@@ -321,7 +365,7 @@
         const eqMult = (EI && EI.effectMultiplierOf) ? EI.effectMultiplierOf(state, ref) : 1;
         // ★ 12-06：维修装备的燃料**不再**进每齐射固定扣（1 代 combat.js:2091/2098 只在「实际修了」时
         //   spend fuelCost）。武器与损伤控制仍是每齐射固定扣。维修那份走 repairFuelBy，见下方 repair 分支。
-        if (c.kind !== "repair") out.fuelPerVolley += (c.fuelCost || 0);
+        if (c.kind !== "repair") out.fuelPerVolley += (c.fuelCost || 0) * relicFuel(state,c.kind);
         if (c.kind === "weapon") {
           const skKey = SKILL_OF_WEAPON[c.weaponType];
           const lv = (Settle && Settle.skillLvOf && skKey) ? Settle.skillLvOf(state, m, skKey) : 1;
@@ -433,7 +477,7 @@
 
           // 资源：主武器每轮燃料 + 核心持续燃料；弹药按秒（perTrigger 核心按 everyRounds 均摊）。
           const coreFuelPct = (core && core.consumption && core.consumption.fuelPctOfVolley) || 0;
-          out.fuelPerVolley += (w.fuelCost || 0) + Math.round((w.fuelCost || 0) * coreFuelPct);
+          out.fuelPerVolley += ((w.fuelCost || 0) + Math.round((w.fuelCost || 0) * coreFuelPct)) * relicFuel(state,"weapon");
           out.ammoRate[w.weaponType] = (out.ammoRate[w.weaponType] || 0) + ammoCost / ROUND_SEC;
           if (core && core.consumption && core.consumption.mode === "perTrigger") {
             out.ammoRate[w.weaponType] += (core.consumption.ammoPerTrigger || 0) * (1 - titanAmmoSaveT1) * mgAmmo / (core.everyRounds || 2) / ROUND_SEC;
@@ -467,9 +511,17 @@
     }
     // X 型「装甲回流」：1 代 lifesteal 回的是装甲层，故只进 armor，且不进任何维修乘区。
     if (out.xRepair) out.repairBy.armor += out.xRepair;
+    for(const [type,key] of [["laser","focus"],["cannon","ballistic"],["missile","guidance"]]){
+      if(!warHas(state,key))continue;
+      out.dpsByType[type]*=1.05;
+      for(const weapon of out.weapons)if(weapon.type===type)weapon.dmg*=1.05;
+    }
+    for(const [layer,key] of [["shield","field"],["armor","living"],["structure","nanites"]]){
+      if(warHas(state,key))out.repairBy[layer]*=1.08;
+    }
     out.repair = out.repairBy.shield + out.repairBy.armor + out.repairBy.structure;
     out.emergencyRepair = out.repair > 0 ? (shipB.structureEmergencyRepair || 0) : 0;
-    out.dmgRed = ArchB ? (ArchB.globalDamageReduction || 0) : 0;
+    out.dmgRed = (ArchB?.globalDamageReduction||0)*(warHas(state,"resolve")?1.1:1);
     if (formation) {
       const damageMult = Math.max(1, Number(formation.damageMult) || 1);
       if (damageMult > 1) {
@@ -548,7 +600,7 @@
         const eq = itemId ? Eq.byId(itemId) : null;
         const c = eq && eq.combat;
         if (!c) continue;
-        sum += (c.fuelCost || 0);
+        sum += (c.fuelCost || 0) * relicFuel(s,c.kind);
       }
     }
     return sum;
@@ -772,7 +824,7 @@
     // 顺带取队内最高舰级供舰级统计；索敌模式门禁现在由 combat_targeting 研究等级控制。
     let dodgeSum = 0, maxTier = 0;
     const MgP = _Mastery();
-    const mgDodge = (MgP && MgP.combatDodgeAdd) ? MgP.combatDodgeAdd(state) : 0;   // 军团精通·战术机动
+    const mgDodge = (warHas(state,"phantom")?5:0) + ((MgP && MgP.combatDodgeAdd) ? MgP.combatDodgeAdd(state) : 0);   // 军团精通·战术机动
     for (let mi = 0; mi < members.length; mi++) {
       const m = members[mi];
       const shp = (Data.Ships && Data.Ships.shipById) ? Data.Ships.shipById(m.shipId) : null;
@@ -1734,6 +1786,7 @@
       });
     }
     const led = {
+      war:warLedger(P.masteryState||o.masteryState,o.war,units.length),
       profile: profile,
       units: units,
       masteryState: P.masteryState || (o && o.masteryState) || null,
@@ -1852,10 +1905,16 @@
         const ratioS = Math.max(0, u.hp.structure || 0) / u.caps.structure;
         if (MgL.lastDefenseActive(led.masteryState, ratioS)) lastMul = MgL.LAST_DEFENSE_MULT || 0.75;
       }
-      const dmgRate = rawShare * (1 - u.red) * defl * lastMul;
+      const war=led.war;
+      let defense=war.wolf&&war.startCount===1?.95:1;
+      if(war.trinity&&war.startCount===3)defense*=1-.03*(n-1);
+      if(war.spent[u.id]>war.elapsed+1e-9)defense=0;
+      const dmgRate = rawShare * (1 - u.red) * defl * lastMul * defense;
       // 应急维修（1 代 structureEmergencyRepair）：按**本单位**结构比 < 0.7 提速
       let mult = 1;
       if (u.emergency > 0 && u.caps.structure > 0 && u.hp.structure / u.caps.structure < 0.7) mult = 1 + u.emergency;
+      if(war.last&&war.startCount>1&&n===1)mult*=1.2;
+      if(war.life&&u.hp.shield+u.hp.armor+u.hp.structure<=.3*(u.caps.shield+u.caps.armor+u.caps.structure))mult*=1.15;
       const repBy = {
         shield: Math.max(0, u.repBy.shield) * mult * supMul,
         armor: Math.max(0, u.repBy.armor) * mult * supMul,
@@ -1895,7 +1954,21 @@
       if (!u.alive) continue;
       const ut = tick.units[i];
       if (!ut) continue;
+      const grace=led.war.spent[u.id]-led.war.elapsed;
+      if(grace>1e-9)crossAt=Math.min(crossAt,grace);
       const ev = evolveLayers(u.hp, u.caps, ut.repBy, ut.dmgRate, sec);
+      if(led.war.life){
+        const threshold=.3*(u.caps.shield+u.caps.armor+u.caps.structure);
+        const total=h=>h.shield+h.armor+h.structure;
+        if(total(u.hp)>threshold+1e-7&&total(ev.hp)<=threshold){
+          let lo=0,hi=ev.withdrew?ev.sec:sec;
+          for(let j=0;j<36;j++){
+            const mid=(lo+hi)/2;
+            if(total(evolveLayers(u.hp,u.caps,ut.repBy,ut.dmgRate,mid).hp)>threshold)lo=mid;else hi=mid;
+          }
+          crossAt=Math.min(crossAt,hi);
+        }
+      }
       if (ev.withdrew) {
         const at = Math.max(0, Math.min(sec, ev.sec || 0));
         if (cutIdx < 0 || at < best - 1e-12) { best = at; cutIdx = i; }
@@ -1927,6 +2000,7 @@
   // 推进 sec 秒：每个存活单位各自 evolveLayers，按「本单位真的在修的秒数」累计维修燃料。
   function squadPost(led, tick, sec) {
     if (!(sec > 0)) return;
+    led.war.elapsed+=sec;
     for (let i = 0; i < led.units.length; i++) {
       const u = led.units[i];
       if (!u.alive) continue;
@@ -1943,14 +2017,24 @@
         u.repSecBy[k] += s;
         u.repFuelUsed += (u.repFuelBy[k] || 0) * s;
       }
-      if (ev.withdrew) { u.alive = false; u.withdrew = true; }
+      if (ev.withdrew&&!reviveWar(led,u)) { u.alive = false; u.withdrew = true; }
     }
     squadRefresh(led);
   }
 
   // 某单位被打穿 → 退出战斗（剩余单位继续，N 由 squadRefresh 更新）
+  function reviveWar(led,u){
+    const w=led.war;
+    if(!w.phoenix||Object.hasOwn(w.spent,u.id))return false;
+    w.spent[u.id]=Math.ceil(w.elapsed/ROUND_SEC)*ROUND_SEC;
+    u.hp={shield:0,armor:0,structure:1};
+    u.revivedAt=w.elapsed;
+    u.alive=true;u.withdrew=false;
+    return true;
+  }
   function squadDropUnit(led, idx) {
     const u = led.units[idx];
+    if(u&&(u.revivedAt===led.war.elapsed||reviveWar(led,u))){squadRefresh(led);return}
     if (u) {
       u.alive = false;
       u.withdrew = true;
@@ -2172,7 +2256,7 @@
       const MgE = _Mastery();
       const kindMul = ((target.k === "e" || target.k === "b") && MgE && MgE.combatEliteMult && led.masteryState)
         ? MgE.combatEliteMult(led.masteryState) : 1;   // 斩首行动：仅精英/首领吃额外 ×1.20
-      const d = layerDps(dpsLive, LAYER_ORDER[L], dryMask, odMult) * kindMul;
+      const d = layerDps(dpsLive, LAYER_ORDER[L], dryMask, odMult) * kindMul * warDamage(led,target,ships[ti]);
       if (!(d > 0)) break;                     // 该层无火力 → 停（对回聚合「当前层打不动就停」）
 
       // 本段的时间上限：dt / 最近一个还没打空的弹种 / 下一次 boss 回血
@@ -2191,7 +2275,9 @@
       const tLayer = target.hp[L] / d;
       // ★ 12-06 逐单位承伤：每段先按**各单位自己的闪避/减伤/维修**结算敌方火力，
       //   再取「最早有单位被打穿」的时刻作为本段上限（1 代目标池：打穿即退出，剩余继续）。
-      const maxSec = Math.max(0, tEnd - t);
+      const boundary=warBoundary(led.war,target,ships[ti],d);
+      if(t+boundary<tEnd-1e-9){tEnd=t+boundary;why="war"}
+      const maxSec=Math.max(0,tEnd-t);
       const tick = squadTick(led, next);
       const cap = squadCap(led, tick, maxSec);
       const step = Math.min(cap.sec, maxSec);
@@ -2224,8 +2310,8 @@
           if (!enemyAlive(target)) killed.push(ti);
           flipDry();
         }
-        dropUnitOutput(cap.cutIdx, t);
         squadDropUnit(led, cap.cutIdx);
+        if(!led.units[cap.cutIdx].alive)dropUnitOutput(cap.cutIdx,t);
         if (led.wiped) break;                     // 全员打穿 → 本场撤离
         continue;
       }
@@ -2267,6 +2353,7 @@
         continue;
       }
 
+      if(why==="war"&&step>0)continue;
       if (!flipDry()) break;                   // 既没到 dt 也不是弹尽/回血 → 防呆退出
     }
 
@@ -2353,6 +2440,7 @@
   // 一轮内打死后剩余伤害 carry 到下一只（与 applyDamage 同口径）。
   // 成本 = 轮数(≤2) × 武器数，与 dt 无关（SIM_MAX_ROUNDS 封顶）。
   function volleyEnemies(P, list, res, sec, mode, opts) {
+    const random = (opts && opts.random) || Math.random;
     const span = Math.max(0, sec || 0);
     const next = cloneEnemies(list);
     const ships = (P.fleet && P.fleet.ships) || [];
@@ -2366,7 +2454,7 @@
       healers.push({ i: i, every: Math.max(1, Number(s.bossHealEvery) || 5), pct: Number(s.bossHealPct), maxHp: s.maxHp || null });
     }
     const roundsF = span / ROUND_SEC;
-    const rounds = Math.max(1, Math.min(SIM_MAX_ROUNDS, Math.ceil(roundsF)));
+    const rounds = Math.max(1, Math.min(opts && opts.trial ? 100 : SIM_MAX_ROUNDS, Math.ceil(roundsF)));
     const roundSec = roundsF / rounds;      // 每轮占「几轮」（伤害与弹耗都按它折算，原 simulateVolley 口径）
     const roundSecTotal = roundSec * ROUND_SEC;   // ⚠️ 换算成「秒」才能累积 fireSec：
                                                   //    roundSec 是轮数比例（1s ≈ 0.333 轮），直接加到
@@ -2394,18 +2482,21 @@
 
       let roundDmg = 0;
       for (const w of P.weapons) {
+        if (w.mid!=null && led.units.length && !led.units.some(u => u.id === w.mid && u.alive)) continue;
         const ty = w.type;
         const cost = (w.ammoCost || 0) * roundSec;
         if (cost > 1e-12 && stock[ty] < cost) { misses++; continue; }
         if (cost > 1e-12) stock[ty] -= cost;
-        if (Math.random() < w.hitChance) {
+        if (random() < w.hitChance) {
           hits++;
           const od = (odMult > 1 && ty === "cannon") ? odMult : 1;
-          roundDmg += w.dmg * od * counterMult(ty, layer) * damageVariance() * roundSec * kindMulV;
+          roundDmg += w.dmg * od * counterMult(ty, layer) * damageVariance(random) * roundSec * kindMulV;
         } else {
           misses++;
         }
       }
+      roundDmg*=warDamage(led,target,ships[ti]);
+      if (opts && opts.trial && opts.onRound) roundDmg *= opts.onRound(r+1,next,ti,led);
       dmg += roundDmg;
       const res2 = applyDamage(next, roundDmg, ti);        // 从当前目标起摊，溢出向后顺延
       for (const idx of res2.killed) killed.push(idx);
@@ -2417,7 +2508,7 @@
       // ★ 12-06：逐单位后「有没有被打穿」由账本自己在 squadPost / squadDropUnit 里判定（led.wiped = 全员撤离），
       //   旧的 led.net >= hpPool 判据在真回血下会永远不成立（净伤可为 0），故两个都留。
       if (led.wiped) break;
-      if (isFinite(led.hpPool) && led.net >= led.hpPool - 1e-9) { led.wiped = true; break; }
+      if (!led.war.phoenix && isFinite(led.hpPool) && led.net >= led.hpPool - 1e-9) { led.wiped = true; break; }
 
       // 相位重构（焦点路径）：每 every 轮回一次。⚠️ 用**本段内**轮序，不是 1 代整场 roundSeq
       //   （本作无该字段）；详见 drainEnemies 同名注释。
@@ -2534,6 +2625,7 @@
     const stKey = (siteOverride && siteOverride.stateKey) || nodeId;
     const ens = ensureEnemies(state, stKey, P.fleet, wHp);
     const enemies = ens.list;
+    ledOpts.war=enemies[0]?.war;
     // 索敌模式由 combat_targeting 研究等级控制，未解锁时回落顺序索敌。
     const tMode = targetModeOf(state, nodeId, P.targetUnlocked);
     let nextEnemies = enemies;
@@ -2615,6 +2707,10 @@
 
     // ★ P1a：提交逐敌状态；旧口径 combatWaveHp 彻底退役（不留两本账）
     //   ★ 死亡空间：stKey 在 ensureEnemies 处已按 siteOverride.stateKey 算好，写进独立键。
+    if(nextEnemies.length&&led?.war){
+      const {startCount,elapsed,spent}=led.war;
+      nextEnemies[0].war={startCount,elapsed,spent};
+    }
     state.combatEnemies[stKey] = nextEnemies;
     if (state.combatWaveHp) delete state.combatWaveHp[stKey];
 

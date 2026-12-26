@@ -5,7 +5,7 @@
      · 17 个榜均于 2026-12-22 经 TapTap MCP create_leaderboard 在 app 1022880
        （深空放置2：军团）创建并自动发布（period=不重置 / numeric / desc / best）：
        聚合 5 + 技能单项 12（本作 12 项技能 = state.js SKILL_KEYS）。
-     · 客户端 ID（字符串）→ 本地 boardId 映射；无占位符（全部真实 ID 已回填）。
+     · 客户端 ID（字符串）→ 本地 boardId 映射；17 个经验榜已配置，战域 6 榜另见 TAPTAP_TOWER_IDS。
 
    设计纪律：
    - 不修改 state / 存档 / 技能。
@@ -57,8 +57,24 @@
   }
 
   // 本地 boardId -> TapTap 客户端排行榜 ID；返回 null 表示该 boardId 不应上报
+  // 应用 1022880 · 永久数字榜，降序、最佳。只填客户端 ID，未配置则禁用。
+  const TAPTAP_TOWER_IDS = Object.freeze({
+    'tower:2:1': 'u9uvdvfacnq78nsi58', // 驱逐战域 · 单舰
+    'tower:2:2': 'c79orsfu98eywxm6a8', // 驱逐战域 · 双舰
+    'tower:2:3': 'yr46qeu1f2dyanwwbr', // 驱逐战域 · 三舰
+    'tower:3:1': '81xysd80dd93iihl4g', // 巡洋战域 · 单舰
+    'tower:3:2': 'mt39fzaghkk4oxbs4s', // 巡洋战域 · 双舰
+    'tower:3:3': '19la5sckeu8rxbicv5', // 巡洋战域 · 三舰
+  });
   function resolveTapTapLeaderboardId(boardId) {
     if (!boardId || typeof boardId !== "string") return null;
+    if (boardId.startsWith('tower:')) {
+      const id = TAPTAP_TOWER_IDS[boardId];
+      if (!id || id.trim() !== id || isPlaceholderLeaderboardId(id) ||
+          Object.values(TAPTAP_AGGREGATE_IDS).includes(id) || Object.values(TAPTAP_SKILL_IDS).includes(id) ||
+          Object.values(TAPTAP_TOWER_IDS).filter(x=>x===id).length !== 1) return null;
+      return id;
+    }
     if (TAPTAP_AGGREGATE_IDS[boardId]) return TAPTAP_AGGREGATE_IDS[boardId];
     if (boardId.indexOf("skill:") === 0) {
       const skillId = boardId.slice(6);
@@ -98,6 +114,7 @@
   }
 
   const api = {
+    TAPTAP_TOWER_IDS,
     TAPTAP_AGGREGATE_IDS,
     TAPTAP_SKILL_IDS,
     TAPTAP_PLACEHOLDER_PREFIX,

@@ -91,7 +91,7 @@
       // 旧档 migrateFromRes 从 res 三计数补栈（store.js normalize 幂等迁移）。
       ammo: [
         { id: "am1", type: "laser",   tier: "T1", name: "激光晶体弹药", props: { dmgMult: 1, hitMult: 1 }, qty: 300, loaded: true },
-        { id: "am2", type: "missile", tier: "T1", name: "导弹",         props: { dmgMult: 1, hitMult: 1 }, qty: 300, loaded: true },
+        { id: "am2", type: "missile", tier: "T1", name: "导弹弹药",     props: { dmgMult: 1, hitMult: 1 }, qty: 300, loaded: true },
         { id: "am3", type: "cannon",  tier: "T1", name: "炮台弹药",     props: { dmgMult: 1, hitMult: 1 }, qty: 300, loaded: true }
       ],
       ammoSeq: 3,               // 实例 id 分配器（am<N>），已用 am1~am3
@@ -754,7 +754,10 @@
     }
     // 2) 从名册移除
     state.members.splice(idx, 1);
+    // 提前解雇借入团员时同步解除全局借用锁；否则租期倒计时仍会占住唯一借用位。
+    if (state.rentedNpc && state.rentedNpc.id === id) state.rentedNpc = null;
     if (state.counters) state.counters.fired = (state.counters.fired || 0) + 1;
+    state._dirty = true;
     return { ok: true, member: m };
   }
 

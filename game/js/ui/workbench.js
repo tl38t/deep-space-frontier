@@ -236,6 +236,9 @@
       detailBuilder: typeof detailBuilder === "function" ? detailBuilder : null,
     };
     ensureOverlay();
+    cur.overlay.addEventListener("input", e => {
+      if (e.target.matches(".wb-recovery-count")) updateRecovery(cur.overlay);
+    });
     render();
     show();
   }
@@ -350,7 +353,7 @@
     const st = state();
     const ind = st.base.industry;
     if (cur.type === "smelt")
-      return (ind.smeltQueue || []).map((j, i) => ({ qk: "smeltQueue", i: i, it: j, out: outName(j.out) }));
+      return (ind.smeltQueue || []).map((j, i) => ({ qk: "smeltQueue", i: i, it: j, out: (j.outType === "componentRecovery" ? "拆解 · " : "") + outName(j.out) }));
     if (cur.type === "invent")
       return (ind.inventQueue || []).map((j, i) => ({
         qk: "inventQueue", i: i, it: j,
@@ -764,7 +767,7 @@
     if (cur.type === "booster") {
       const r = (window.BOOSTER_RECIPES || []).find(function (x) { return x.id === id; });
       const itemId = r && r.itemId;
-      return itemId ? ((st.res && st.res["booster:" + itemId]) || 0) : 0;
+      return itemId ? BEngine().inventoryCount(st, itemId) : 0;
     }
     const r = recipeTable().find(function (x) { return x.id === id; });
     const key = r && r.out;
@@ -945,18 +948,26 @@
       const sd = Sd.shipById(cur.recipeId);
       if (sd) {
         const hp = sd.hp || {};
+        const displayStats = Sd.shipDisplayStatsOf ? Sd.shipDisplayStatsOf(sd.id) : null;
         const rows = [
           ["舰级", Sd.shipClassName(sd.id)], ["定位", Sd.shipRoleOf(sd.id)],
           ["护盾", hp.shield || 0], ["装甲", hp.armor || 0],
           ["结构", hp.structure || 0], ["总血量", (hp.shield || 0) + (hp.armor || 0) + (hp.structure || 0)],
-          ["闪避", sd.dodge || 0], ["槽位", sd.slots || 0],
+          ["闪避", sd.dodge || 0],
           ["燃料效率", Math.round((sd.fuelEfficiency || 1) * 100) + "%"]
         ];
+        if (displayStats) rows.push(["速度", displayStats.speed], ["锁定", displayStats.targeting], ["电容容量", displayStats.capacitor]);
+        const slotLayout = Sd.slotLayout ? Sd.slotLayout(sd.id, state()) : null;
+        const slotsHtml = slotLayout
+          ? '<div class="wb-ship-slots">' + [["高槽",slotLayout.high],["中槽",slotLayout.mid],["低槽",slotLayout.low],["改装槽",slotLayout.rig]]
+            .map(function (slot) { return '<span class="wb-ship-slot">' + slot[0] + ' <b>' + slot[1] + '</b></span>'; }).join("") + '</div>'
+          : '<div class="wb-ship-slots"><span class="wb-ship-slot">总槽位 <b>' + (sd.slots || 0) + '</b></span></div>';
         const bonus = Sd.shipBonusLinesOf ? Sd.shipBonusLinesOf(sd.id) : [];
         shipPreviewHtml = '<div class="wb-sec">舰船属性</div>'
           + '<div class="wb-ship-attrs">' + rows.map(function (r) {
               return '<div class="wb-ship-attr"><span>' + CTX.esc(r[0]) + '</span><b>' + CTX.esc(r[1]) + '</b></div>';
             }).join("") + '</div>'
+          + slotsHtml
           + '<div class="wb-ship-bonus">加成：' + CTX.esc(bonus.join(" · ") || "—") + '</div>'
           + '<div class="wb-sec">3D 预览</div>'
           + (shipFxAssets(sd.id)
@@ -996,6 +1007,7 @@
       }
     }
     return '<div class="wb-detail-title">' + CTX.esc(outName) + '</div>'
+      + (cur.type === "booster" ? '<div class="wb-booster-stock" data-own-id="' + CTX.esc(cur.recipeId) + '">成品库存 <b class="wb-own">' + CTX.fmt(ownedOf(cur.recipeId)) + '</b> 瓶</div>' : '')
       + shipPreviewHtml
       + traitHtml
       + attrHtml
@@ -2079,7 +2091,7 @@
       const QK_LABEL = { buildQueue: '建造中', moduleQueue: '建造中', boosterQueue: '合成中', inventQueue: '研发中', manufactureQueue: '制造中', equipQueue: '制造中', smeltQueue: '冶炼中', enhanceQueue: '强化中', equipEnhanceQueue: '装备强化中' };
       const status = it.done >= it.repeat ? '完成'
         : queued ? '排队中'
-        : it.outType === "study" ? '研究中' : (QK_LABEL[job.qk] || '生产中');
+        : it.outType === "componentRecovery" ? '拆解中' : it.outType === "study" ? '研究中' : (QK_LABEL[job.qk] || '生产中');
       // ★ 2026-12-24 调序：↑/↓ 在同一槽位局部队列内交换相邻项（含正在生产的队首），不跨槽位
       const moves = (li > 0 ? '<span class="wb-move" data-act="workbench:move:' + job.qk + ':' + job.i + ':-1" title="上移">↑</span>' : '')
         + (li < list.length - 1 ? '<span class="wb-move" data-act="workbench:move:' + job.qk + ':' + job.i + ':1" title="下移">↓</span>' : '');
@@ -2127,6 +2139,55 @@
   }
 
   // 右栏：页签 + 分类条 + 配方卡 + 提示 + 主按钮。切页签 / 换分类 / 换研究档位时只重建这一段。
+  function recoveryPanel() {
+    const R = Data().Recipes, st = state();
+    const list = R.COMPONENT.filter(r => R.componentClassOf(r) !== "titan" && !r.out.startsWith("titan_"));
+    const selected = list.find(r => r.out === cur.recoveryId) || list.find(r => st.res[r.out] >= 1) || list[0];
+    cur.recoveryId = selected.out;
+    const cls = R.componentClassOf(selected);
+    const tabs = R.SHIP_COMPONENT_CLASSES.filter(c => list.some(r => R.componentClassOf(r) === c.id)).map(c =>
+      '<button class="rc-filter" aria-pressed="' + (cls === c.id) + '" data-act="workbench:recoverClass:' + c.id + '">' + CTX.esc(c.name.replace("部件","")) + '</button>').join("");
+    const cards = list.filter(r => R.componentClassOf(r) === cls).map(r =>
+      '<button class="rc-item" aria-pressed="' + (r === selected) + '" data-act="workbench:recoverPick:' + r.out + '">'
+      + '<span>' + CTX.resIcon(r.out) + '</span><strong>' + CTX.esc(r.name) + '</strong><small data-rc-stock="' + r.out + '">库存 ×' + Math.floor(st.res[r.out] || 0) + '</small></button>').join("");
+    return '<div class="wb-rig-wrap rc-panel"><div class="rc-filters">' + tabs + '</div><div class="rc-items">' + cards
+      + '</div><div class="rc-controls"><b>拆解数量</b><button data-act="workbench:recoverMinus" aria-label="减少数量">−</button>'
+      + '<input aria-label="拆解数量" class="wb-recovery-count" type="number" min="1" max="9999" value="1">'
+      + '<button data-act="workbench:recoverPlus" aria-label="增加数量">＋</button><button data-act="workbench:recoverMax">全部</button></div>'
+      + '<div class="wb-recovery-info">' + recoveryDetails(selected.out,1) + '</div></div>';
+  }
+
+  function recoveryDetails(id,count) {
+    const st = state(), P = Prod(), p = P.componentRecovery(st,cur.slotId,id);
+    if (!p) return "";
+    const unit = P.unitStats(st,"smelt",cur.slotId);
+    const seconds = P.liveDurOf(st,"smelt",{unitId:unit.id,dur:p.dur,outType:"componentRecovery",out:id},undefined,cur.slotId);
+    const valid = Number.isInteger(count) && count > 0 && count <= 9999;
+    const n = valid ? count : 0;
+    const err = p.err || (!valid ? "请输入 1 至 9999 的整数" : n > p.stock ? "组件库存不足" : unit.used >= unit.total ? "队列已满" : "");
+    const rate = +(p.rate*100).toFixed(2);
+    const mats = Object.entries(p.worker ? p.back : Data().Recipes.COMPONENT.find(r => r.out === id).in)
+      .map(([k,v]) => '<div>' + CTX.resIcon(k) + '<span>' + CTX.esc(CTX.resName(k)) + '</span><b>' + (p.worker && valid ? '×' + (v*n).toLocaleString("zh-CN") : '—') + '</b></div>').join("");
+    return '<div class="rc-operator"><div><strong>' + (p.worker ? CTX.esc(p.worker.name) : '精炼环尚未驻人') + '</strong><br>'
+      + (p.worker ? '冶炼 Lv.' + p.refine + '　制造 Lv.' + p.manufacture + '　平均 Lv.' + (p.refine+p.manufacture)/2 : '指派后可查看实际回收率与返还数量')
+      + '</div>' + (p.worker ? '<b>回收率 ' + rate + '%</b>' : '<button data-act="workbench:recoverStaff">去指派</button>') + '</div>'
+      + '<div class="rc-meter"><i style="width:' + rate + '%"></i></div>'
+      + '<div class="rc-note">与拆船相同 · 双技能平均等级越高，每级提升越小 · 含科研与母舰加成</div>'
+      + '<div class="rc-title"><b>预计返还 · ' + n + ' 件</b><span>需冶炼 Lv.' + p.required + '</span></div><div class="rc-mats">' + mats + '</div>'
+      + '<div class="rc-stats"><div>预计用时<b>' + (n ? durFmt(n*seconds) : "—") + '</b></div><div>冶炼基础经验<b>+' + n*p.refineXp + '</b></div><div>制造基础经验<b>+' + n*p.makeXp + '</b></div></div>'
+      + '<button class="wb-add" data-act="workbench:recover"' + (err ? ' disabled' : '') + '>' + (err || '加入拆解队列 ×' + n) + '</button>'
+      + '<div class="rc-note">每件 ' + seconds.toFixed(1) + ' 秒，完成时扣除。库存不足或驻舱条件失效时停止。</div>';
+  }
+  function updateRecovery(panel) {
+    const info = panel.querySelector(".wb-recovery-info");
+    if (!info) return;
+    panel.querySelectorAll("[data-rc-stock]").forEach(el => {
+      el.textContent = "库存 ×" + Math.floor(state().res[el.dataset.rcStock] || 0);
+    });
+    const html = recoveryDetails(cur.recoveryId,Number(panel.querySelector(".wb-recovery-count").value));
+    if (info.dataset.quote !== html) { info.innerHTML = html; info.dataset.quote = html; }
+  }
+
   function rightHtml() {
     const isDismantle = (cur.type === "equip" && cur.tab === "dismantle");
     const isEnhance = (cur.type === "manufacture" && cur.tab === "enhance");
@@ -2134,12 +2195,19 @@
     const st = state();
     const full = hs.used >= hs.total;
     let tabs = "";
+    if (cur.type === "smelt") {
+      const active = cur.tab === "recovery";
+      tabs = '<div class="wb-tabs"><span class="wb-tab' + (active ? '' : ' on') + '" data-act="workbench:tab:smelt">冶炼</span>'
+        + '<span class="wb-tab' + (active ? ' on' : '') + '" data-act="workbench:tab:recovery">自动拆解</span></div>';
+      if (active) return tabs + recoveryPanel();
+    }
     if (cur.type === "manufacture") {
       tabs = '<div class="wb-tabs">'
         + '<span class="wb-tab' + (cur.tab === "component" ? " on" : "") + '" data-act="workbench:tab:component">部件</span>'
         + '<span class="wb-tab' + (cur.tab === "ship" ? " on" : "") + '" data-act="workbench:tab:ship">造船</span>'
         + '<span class="wb-tab' + (cur.tab === "module" ? " on" : "") + '" data-act="workbench:tab:module">舱段</span>'
         + '<span class="wb-tab' + (cur.tab === "enhance" ? " on" : "") + '" data-act="workbench:tab:enhance">强化舰船</span>'
+        + '<span class="wb-tab" data-act="workbench:scrap">拆船</span>'
         + '</div>';
     } else if (cur.type === "invent") {
       // 三个页签：效率研究（蓝图 ME/TE）/ 图纸合成（inv_bp）/ 改装件强化（1 代「发明改装件强化词条」）
@@ -2343,7 +2411,7 @@
       if (mat && mat.classList.contains("short") !== short) mat.classList.toggle("short", short);
     });
     // 卡片「库存 N」（已拥有该产物数）：build 时写了 data-own-id，这里按 state 重算，资源/舰/装/剂全覆盖
-    panel.querySelectorAll(".wb-recipe[data-own-id]").forEach(function (node) {
+    panel.querySelectorAll(".wb-recipe[data-own-id], .wb-booster-stock[data-own-id]").forEach(function (node) {
       const id = node.getAttribute("data-own-id");
       const tgt = node.querySelector(".wb-own");
       if (!tgt || !id) return;
@@ -2363,6 +2431,7 @@
   // 「加入队列」按钮的文案 / 可用态：随 recipeId、槽位占用、科研门槛变化。
   // 拆解回收页每张卡片自带 .wb-add（不是底部主按钮）、强化页文案带次数，两者由各自页面维护，跳过。
   function syncAdd(panel) {
+    if (cur.type === "smelt" && cur.tab === "recovery") return;
     if (cur.type === "equip" && cur.tab === "dismantle") return;
     if (cur.type === "manufacture" && cur.tab === "enhance") return;
     const add = panel.querySelector(".wb-add");
@@ -2691,6 +2760,34 @@
       else CTX.toast("物品详情未加载");
       return;
     }
+    else if (sub === "recoverStaff") {
+      const picker = cur.overlay.querySelector("details.slot-pick");
+      if (picker) picker.open = true;
+      const target = picker?.querySelector(".base-station-mem");
+      if (target) { target.scrollIntoView({block:"center"}); target.focus(); }
+      else CTX.toast("请先安排一名空闲成员驻舱");
+      return;
+    }
+    else if (sub === "recoverClass" || sub === "recoverPick") {
+      const R = Data().Recipes;
+      const list = R.COMPONENT.filter(r => R.componentClassOf(r) === p[2]);
+      cur.recoveryId = sub === "recoverPick" ? p[2] : (list.find(r => state().res[r.out] >= 1) || list[0]).out;
+      render("right"); return;
+    }
+    else if (["recoverMax","recoverMinus","recoverPlus","recover"].includes(sub)) {
+      const input = cur.overlay.querySelector(".wb-recovery-count");
+      if (!input) return;
+      if (sub !== "recover") {
+        const max = Math.max(1,Math.min(9999, Math.floor(state().res[cur.recoveryId] || 0)));
+        input.value = sub === "recoverMax" ? max : Math.max(1,Math.min(max,Math.floor(Number(input.value)) + (sub === "recoverPlus" ? 1 : -1)));
+        updateRecovery(cur.overlay); return;
+      }
+      const result = Prod().enqueueRecovery(state(), cur.slotId, cur.recoveryId, Number(input.value));
+      CTX.toast(result.err || "已加入精炼环拆解队列");
+      if (result.ok) render();
+      return;
+    }
+    else if (sub === "scrap") { CTX.openShipScrap(null, cur.slotId, () => render()); return; }
     else if (sub === "rdprev") { rdNav(-1); return; }
     else if (sub === "rdnext") { rdNav(1); return; }
     else if (sub === "rdclose") { closeRecipeDetail(); return; }

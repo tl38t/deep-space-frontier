@@ -736,6 +736,33 @@
       .sort((a, b) => shipClassOf(a.id) - shipClassOf(b.id));
   }
   function shipById(id) { return SHIPS[id] || null; }
+  // 舰船详情面板的速度 / 锁定 / 电容基础读数，沿用一代舰船档案值。
+  // 本作战斗结算不读取这些字段；它们只作为船体档案展示，避免把旧机制误接进新战斗公式。
+  const SHIP_DISPLAY_STATS = {
+    rookie_corvette:{speed:240,targeting:105,capacitor:90}, rifter:{speed:280,targeting:120,capacitor:120},
+    kestrel:{speed:250,targeting:135,capacitor:100}, atron:{speed:320,targeting:110,capacitor:100},
+    raylight:{speed:230,targeting:135,capacitor:170}, spearfalcon:{speed:210,targeting:155,capacitor:160},
+    swiftblade:{speed:260,targeting:125,capacitor:160}, gale:{speed:230,targeting:135,capacitor:170},
+    bloodthorn:{speed:210,targeting:155,capacitor:160}, umbra:{speed:260,targeting:125,capacitor:160},
+    dawnlight:{speed:170,targeting:155,capacitor:260}, warfalcon:{speed:155,targeting:180,capacitor:240},
+    stormblade:{speed:195,targeting:145,capacitor:240}, thunder:{speed:170,targeting:155,capacitor:260},
+    crimson:{speed:155,targeting:180,capacitor:240}, nether:{speed:195,targeting:145,capacitor:240},
+    sunlance:{speed:120,targeting:180,capacitor:420}, fortfalcon:{speed:110,targeting:210,capacitor:390},
+    thunderblade:{speed:135,targeting:165,capacitor:390}, dawnbreaker:{speed:120,targeting:180,capacitor:420},
+    crimson_bastion:{speed:110,targeting:210,capacitor:390}, spectre_frame:{speed:135,targeting:165,capacitor:390},
+    firmament:{speed:85,targeting:235,capacitor:650}, heavy_bastion:{speed:75,targeting:270,capacitor:620},
+    riftbreaker:{speed:95,targeting:215,capacitor:620}, starcrown:{speed:65,targeting:270,capacitor:850},
+    eternal_fortress:{speed:58,targeting:310,capacitor:820}, arbiter:{speed:75,targeting:250,capacitor:820},
+    miner_frigate:{speed:240,targeting:90,capacitor:100}, gas_frigate:{speed:240,targeting:90,capacitor:100},
+    miner_destroyer:{speed:210,targeting:100,capacitor:120}, gas_destroyer:{speed:210,targeting:100,capacitor:120},
+    miner_cruiser:{speed:160,targeting:110,capacitor:150}, gas_cruiser:{speed:160,targeting:110,capacitor:150},
+    dolphin:{speed:150,targeting:120,capacitor:180}, miner_battleship:{speed:120,targeting:120,capacitor:240},
+    gas_battleship:{speed:120,targeting:120,capacitor:240}, yunjin:{speed:120,targeting:95,capacitor:260},
+    orca:{speed:100,targeting:80,capacitor:300}, heron:{speed:250,targeting:100,capacitor:100},
+    tracer:{speed:220,targeting:120,capacitor:140}, starmap:{speed:180,targeting:150,capacitor:200},
+    farscope:{speed:125,targeting:180,capacitor:280}, illuminator:{speed:90,targeting:220,capacitor:400},
+  };
+  function shipDisplayStatsOf(shipId) { return SHIP_DISPLAY_STATS[shipId] || null; }
   // 舰船三防满载（成员 hp 上限来源）。enhLvl=舰船强化等级，乘 hpMultiplier（惰性取 ShipEnh，enhLvl=0 时 enh=1 不依赖模块）。
   // capBonus=防御技能容量加成（小数，如 0.20），三层同系数。
   //   2026-11-27 防御技能对回 1 代口径：1 代 shieldOperation/armorReinforcement/hullEngineering
@@ -849,6 +876,9 @@
     const mDef = (Mg && Mg.combatDefenseMult) ? Mg.combatDefenseMult(state) : 1;   // 军团精通·防御矩阵：三防上限 +3%/级
     const hpBonus=(1+hullBonus(state,"hp"))*(1+(m.mods?.hp||0))*(1+(globalThis.window?.NSK?.Engine?.State?.Traits?.commandStats(state).hp||0))-1;
     if(hpBonus || mDef !== 1) for(const key of ["shield","armor","structure"]) result[key]=Math.round(result[key]*(1+hpBonus)*mDef);
+    for(const [layer,key] of [["structure","everalloy"],["shield","azure"],["armor","scales"]]){
+      if(state?.res?.["cosmic_war_"+key]>0)result[layer]=Math.round(result[layer]*1.05);
+    }
     return result;
   }
   function upgradeCost(lv) {
@@ -972,7 +1002,7 @@
     return out;
   }
 
-  return { SHIPS, SHIP_CLASS_CN, shipClassOf, shipManufactureLevelOf, SHIP_MANUFACTURE_LEVEL_BY_CLASS, shipClassName, BODY_LEVELS, bodyLevelPlan, canBuildAt, shipsAtLevel, shipById, maxHp, maxHpOf,
+  return { SHIPS, SHIP_CLASS_CN, shipClassOf, shipManufactureLevelOf, SHIP_MANUFACTURE_LEVEL_BY_CLASS, shipClassName, BODY_LEVELS, bodyLevelPlan, canBuildAt, shipsAtLevel, shipById, shipDisplayStatsOf, maxHp, maxHpOf,
     SHIP_LINES, shipLineOf, shipLineName, shipRoleOf, SHIP_BONUS_LABELS, shipBonusLinesOf,
     shipInstanceOf, enhLevelOf, starMiningAuraOf, upgradeCost, ENERGY_OUTPUT,
     SHIP_MATERIAL_COST, shipMaterialCost, shipBuildCost,

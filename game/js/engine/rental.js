@@ -11,6 +11,11 @@
     if (!r.redeemed || typeof r.redeemed !== "object") r.redeemed = {};
     r.usedCodes ||= {};
     r.borrowedToday ||= {};
+    // 兼容旧档：借入团员被提前解雇后，清除遗留的唯一借用锁。
+    if (s.rentedNpc && !(Array.isArray(s.members) && s.members.some(m => m && m.id === s.rentedNpc.id && m.rented))) {
+      s.rentedNpc = null;
+      s._dirty = true;
+    }
     const d = dayKey(now);
     if (r.day !== d) { r.day = d; r.claims = 0; r.borrowedToday = {}; }
     for (const [k, exp] of Object.entries(r.usedCodes)) if (exp <= now) delete r.usedCodes[k];

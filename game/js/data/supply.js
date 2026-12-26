@@ -679,7 +679,7 @@
       },
       {
         "key": "ammo_missile",
-        "name": "制导弹药",
+        "name": "导弹弹药",
         "kind": "ammo",
         "qty": 200,
         "credits": 3000,

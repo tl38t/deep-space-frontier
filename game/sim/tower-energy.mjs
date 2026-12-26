@@ -1,0 +1,40 @@
+import {sandbox as w,Engine as E,Data as D,Core} from './economy_runtime.mjs';
+import assert from 'node:assert/strict';
+import vm from 'node:vm';
+import fs from 'node:fs';
+const s=E.State.defaultState(Date.now(),D),m=s.members[0];
+m.mods={};
+m.fitted={high:['t1_small_laser'],mid:['t1_damage_control','t1_shield_booster'],low:[],rig:[]};
+const fit=()=>E.Combat.scanFit(m,0,1,{},s);
+const arch=()=>E.Settle.archaeologyFuelCost(s,m,1,30);
+const close=(a,b)=>assert.ok(Math.abs(a-b)<1e-8,a+' vs '+b);
+const base=fit(),cost=arch();
+assert.ok(cost>0&&base.fuelPerVolley>0&&base.repairFuelBy.shield>0);
+for(let bits=0;bits<16;bits++){
+  const [weapon,defense,archaeology,dyson]=[1,2,4,8].map(n=>Number(!!(bits&n)));
+  Object.assign(s.res,{cosmic_stellar:weapon,cosmic_cycle:defense,cosmic_energy_matrix:archaeology,cosmic_dyson:dyson});
+  const f=fit(),all=dyson?.95:1;
+  close(f.fuelPerVolley,base.fuelPerVolley*(3*(1-.1*weapon)+(1-.1*defense))/4*all);
+  close(f.repairFuelBy.shield,base.repairFuelBy.shield*(1-.1*defense)*all);
+  close(f.repairFuelVolley,base.repairFuelVolley*(1-.1*defense)*all);
+  close(arch(),cost*(1-.15*archaeology)*all);
+  assert.deepEqual(f.ammoRate,base.ammoRate);
+}
+w.NSK.UI={};
+vm.runInContext(fs.readFileSync(new URL('../js/ui/tower.js',import.meta.url),'utf8'),w);
+const ui=w.NSK.UI.Tower,click=x=>ui.handleAction('tower:'+x);
+let save=false;
+ui.init({getState:()=>s,renderView:()=>{},save:()=>save});
+click('page:shop');
+const items=Object.values(D.Resources.COSMIC).filter(x=>x.medals&&!x.gate);
+assert.equal(items.length,4);
+items.forEach(x=>s.res[x.id]=0);
+assert.match(ui.html(s),/微型戴森球/);
+const buy=id=>{click('select:'+id);click('buy:'+id)};
+buy(items[0].id);assert.equal(s.res[items[0].id],0);
+s.towerRewards={balance:11000,claims:{}};
+buy(items[0].id);assert.equal(s.towerRewards.balance,11000);assert.equal(s.res[items[0].id],0);
+save=true;
+for(const x of items){buy(x.id);const b=s.towerRewards.balance;buy(x.id);assert.equal(s.towerRewards.balance,b);assert.equal(s.res[x.id],1)}
+assert.equal(s.towerRewards.balance,0);
+console.log('PASS 16 fuel combinations, mixed archaeology, shop, duplicates and rollback');

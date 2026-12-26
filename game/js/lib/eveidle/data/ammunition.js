@@ -4,7 +4,7 @@ const AMMO_ENG_RECIPES = [
   { id:"fuel_t2",     name:"强化燃料单元", level:20, time:25, xp:25, category:"fuel", cost:{"稳定富勒烯":2},            output:{type:"fuel", qty:250} },
   { id:"fuel_t3",     name:"超纯燃料单元", level:55, time:50, xp:150, category:"fuel", cost:{"高纯富勒烯":2,"稀有气体":50}, output:{type:"fuel", qty:550} },
   { id:"ammo_laser",  name:"激光晶体弹药", level:1,  time:10, xp:8,  category:"ammunition", cost:{"三钛合金":4,"稀有气体":3},          output:{type:"ammo", weapon:"laser", qty:50} },
-  { id:"ammo_missile",name:"导弹",         level:1,  time:10, xp:8,  category:"ammunition", cost:{"三钛合金":5,"重金属":1}, output:{type:"ammo", weapon:"missile", qty:50} },
+  { id:"ammo_missile",name:"导弹弹药",     level:1,  time:10, xp:8,  category:"ammunition", cost:{"三钛合金":5,"重金属":1}, output:{type:"ammo", weapon:"missile", qty:50} },
   { id:"ammo_cannon", name:"炮台弹药",     level:1,  time:10, xp:8,  category:"ammunition", cost:{"三钛合金":4},          output:{type:"ammo", weapon:"cannon", qty:50} },
   // T2 弹药（time25 = T1 的 2.5×、output30、成本 激光/导弹=三钛10+镓2、炮弹=三钛8+铂2、dmgMult/hitMult ×1.10 独立乘区；默认解锁 level1 便于测试，考古蓝图门控后续再叠）
   { id:"ammo_laser_t2",  name:"聚焦相位激光弹", level:1, time:25, xp:20, category:"ammunition", cost:{"三钛合金":8,"镓":2}, output:{type:"ammo", weapon:"laser",  qty:30, tier:"T2"} },

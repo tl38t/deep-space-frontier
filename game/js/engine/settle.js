@@ -1017,7 +1017,9 @@
     band = band || 1;
     const seconds = period ?? (a?.type === "explore" ? archaeologyPeriod(state, m, a.nodeId, band) : ARCH_PERIOD_BY_BAND[band]);
     const mult = Math.min(40, seconds * ARCH_FUEL_SHARE[band] / (Combat?.ROUND_SEC || 3));
-    return baseFuel * (1-(m?.mods?.archFuel||0)) * mult * eff * capMult * titanCapMult * (1 - save) * mgFuel;
+    // 考古混装按原始油耗汇总，仅应用考古与通用奇珍。
+    const relics=(state.res?.cosmic_energy_matrix>0?0.85:1)*(state.res?.cosmic_dyson>0?0.95:1);
+    return baseFuel * relics * (1-(m?.mods?.archFuel||0)) * mult * eff * capMult * titanCapMult * (1 - save) * mgFuel;
   }
 
   // 收益、消耗和时间游标一起提交。租期分段也属于同一次结算。
@@ -1420,8 +1422,14 @@
         delete state.battles[k];
         resetWaveOf(state, k);
       }
-      for (const k in state.combatWaveHp) { if (!combatNodes[k]) resetWaveOf(state, k); }
-      if (state.combatEnemies) for (const k in state.combatEnemies) { if (!combatNodes[k]) resetWaveOf(state, k); }
+      // 死亡空间的逐敌血量以 ds@星系ID 保存，参战名单只按星系ID索引。
+      const activeBattle = key => {
+        if (!key.startsWith("ds@")) return combatNodes[key];
+        const nid = key.slice(3);
+        return combatNodes[nid] && state.dsRuns?.[nid];
+      };
+      for (const k in state.combatWaveHp) { if (!activeBattle(k)) resetWaveOf(state, k); }
+      if (state.combatEnemies) for (const k in state.combatEnemies) { if (!activeBattle(k)) resetWaveOf(state, k); }
     }
 
     // 0.5) 科技研究推进（单线队列，绝对时间戳 endsAt，离线同样完成）

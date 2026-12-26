@@ -903,7 +903,28 @@
       // 停摆结算：先把「本项作业区间内被停摆覆盖的时间」剪进 startedAt（幂等，剪完再判进度）。
       applyStallOf(state, queueType, it, now);
       const workStart = it.startedAt;
-      while (guard < MAX_BATCHES) {
+      // 拆解按完成时库存扣件，不预扣，不走普通冶炼的产量、双倍或返料乘区。
+      if (queueType === "smelt" && it.outType === "componentRecovery") {
+        const d = effDur(it);
+        const returned = {};
+        const S = window.NSK.Engine.Settle;
+        while (guard < MAX_BATCHES && it.done < it.repeat) {
+          const p = componentRecovery(state, slotId, it.out);
+          if (!p || p.err) { keep = false; break; }
+          if ((now - it.startedAt) / 1000 < d) break;
+          state.res[it.out] -= 1;
+          for (const [k,n] of Object.entries(p.back)) { gain(state.res,k,n); gain(returned,k,n); }
+          for (const [skill,xp] of [["refine",p.refineXp],["manufacture",p.makeXp]]) {
+            S.grantBatchXp(state,p.worker,skill,xp * (meXp ? meXp(state,p.worker,skill) : 1));
+          }
+          it.done++;
+          guard++;
+          it.startedAt += d * 1000;
+          finishedAt = it.startedAt;
+          if (state.res[it.out] < 1 || it.done >= it.repeat) { keep = false; break; }
+        }
+        for (const [out,qty] of Object.entries(returned)) log.push({out,qty,outType:"res"});
+      } else while (guard < MAX_BATCHES) {
         const d = effDur(it);                        // 等效单批耗时（同一项在同一帧内恒定）
         const elapsed = (now - it.startedAt) / 1000; // 真实流逝（秒）；停摆已剪进 startedAt，这里不再二次扣
         if (typeof console !== "undefined" && state.__dbg) console.log("  PQ", queueType, "slot=", qi, "elapsed=", elapsed.toFixed(2), "effDur=", d.toFixed(2), "pm=", pm, "done=", it.done);
@@ -1413,9 +1434,107 @@
     }
     return best;
   }
-  function recoverRate(state) {
+  function salvageDock(state, slotId) {
+    let best = null;
+    for (const unit of units(state, "manufacture")) {
+      if (slotId != null && slotId !== unit.slotId) continue;
+      const m = Base.stationWorker(state, "build", unit.slotId)?.member;
+      if (!m || (m.assignment.slotType && m.assignment.slotType !== "manufacture")) continue;
+      const manufacture = Base.memberSkillLv(m, "manufacture", state);
+      const refine = Base.memberSkillLv(m, "refine", state);
+      const level = (manufacture + refine) / 2;
+      if (!best || level > best.level) best = { slotId: unit.slotId, worker: m.name, manufacture, refine, level };
+    }
+    if (!best) return null;
+    best.rate = salvageRate(state, best.level);
+    return best;
+  }
+  function salvageRate(state, level) {
+    // 拆船与组件拆解共用：从 35% 起，平均等级每提高 50 级，剩余提升空间减半。
+    const cap = 0.75;
+    const base = cap - (cap - RECLAIM_BASE) * Math.pow(0.5, (level - 1) / 50);
+    const bonus = (_Tech()?.reclaimBonus?.(state) || 0) + Data.Ships.hullBonus(state, "recover");
+    return Math.min(cap, base + bonus);
+  }
+
+  function componentRecovery(state, slotId, id) {
+    const r = Data.Recipes.COMPONENT.find(x => x.out === id);
+    if (!r || r.titan || id.startsWith("titan_")) return null;
+    const required = ({destroyer:15, cruiser:35, battleship:55, capital:80, supercapital:90})[id.split("_")[0]] || 1;
+    const m = Base.stationWorker(state, "smelt", slotId)?.member;
+    const worker = m?.assignment.slotType === "smelt" ? m : null;
+    const refine = worker ? Base.memberSkillLv(worker, "refine", state) : 0;
+    const manufacture = worker ? Base.memberSkillLv(worker, "manufacture", state) : 0;
+    const rate = worker ? salvageRate(state, (refine + manufacture) / 2) : 0;
+    const back = {};
+    for (const [k,v] of Object.entries(r.in)) {
+      const n = Math.floor(v * rate / r.qty + 1e-9);
+      if (n > 0 && k !== "credits") back[k] = n;
+    }
+    const stock = Math.floor(state.res[id] || 0);
+    const err = !worker ? "请先为精炼环指派驻舱人员" : refine < required ? "需要冶炼 Lv." + required
+      : stock < 1 ? "库存不足" : !Object.keys(back).length ? "无可回收材料" : "";
+    const baseTime = r.dur / 2;
+    return { worker, stock, required, rate, back, err, refine, manufacture,
+      dur: baseTime * Base.queueDurationMultiplier(state, "smelt", slotId),
+      refineXp: Math.max(1, Math.round(baseTime / 2)), makeXp: Math.max(1, Math.round(r.xp / 4)) };
+  }
+
+  function enqueueRecovery(state, slotId, id, count) {
+    const unit = unitStats(state, "smelt", slotId);
+    if (!unit.id || unit.slotId !== slotId || unit.used >= unit.total) return {err:"精炼环未安装或队列已满"};
+    const p = componentRecovery(state, slotId, id);
+    if (!p || p.err) return {err:p?.err || "该组件不可拆解"};
+    if (!Number.isInteger(count) || count < 1 || count > 9999 || count > p.stock) return {err:"请检查拆解数量和库存"};
+    state.base.industry.smeltQueue.push({unitId:unit.id, recipeId:"recycle_" + id, outType:"componentRecovery",
+      out:id, qty:0, in:{}, startedAt:gameNow(state), dur:p.dur, repeat:count, done:0, smeltActive:unit.used === 0});
+    return {ok:true};
+  }
+
+  function scrapQuote(state, uid, slotId) {
+    const dock = salvageDock(state, slotId);
+    if (!dock) return { err: "总装船坞无人驻舱，请先指派制造人员。" };
+    const ship = state.ships.find(s => s.id === uid);
+    if (!ship || ship.status !== "idle" || ship.memberId || state.members.some(m => m.shipUid === uid))
+      return { err: "只能拆解已解除配属的闲置舰船。" };
+    if (state.base.industry.enhanceQueue?.some(j => j.shipUid === uid))
+      return { err: "舰船正在强化，请先完成或取消强化。" };
+    if (Object.values(ship.fitted || {}).some(slots => slots.some(Boolean)))
+      return { err: "请先卸下全部装备和改装件。" };
+    const cost = Data.Ships.shipBuildCost(ship.shipId);
+    if (!cost) return { err: "缺少造船配方，无法拆解。" };
+    const total = {}, back = {};
+    // 造船部件折回原料，成功强化的耗材按原品种返还。
+    for (const [key, count] of Object.entries(cost)) {
+      const recipe = Data.Recipes.COMPONENT.find(r => r.out === key);
+      if (!recipe) gain(total, key, count);
+      else for (const [k,v] of Object.entries(recipe.in)) gain(total, k, v * count / recipe.qty);
+    }
+    for (let i = 0; i < ship.enhancementLevel; i++) {
+      const paid = window.NSK.Engine.ShipEnhancement.getCost(state, null, ship.shipId, i);
+      for (const [k,v] of Object.entries(paid)) gain(total, k, v);
+    }
+    for (const [k,v] of Object.entries(total)) {
+      const n = Math.floor(v * dock.rate + 1e-9);
+      if (k !== "credits" && n > 0) back[k] = n;
+    }
+    if (!Object.keys(back).length) return { err: "没有可回收材料。" };
+    return { ...dock, uid, back };
+  }
+
+  function scrapShip(state, quote) {
+    const q = scrapQuote(state, quote.uid, quote.slotId);
+    if (q.err) return q;
+    if (JSON.stringify(q) !== JSON.stringify(quote)) return { err: "回收明细已变化，请重新确认。" };
+    state.ships.splice(state.ships.findIndex(s => s.id === q.uid), 1);
+    for (const [k,v] of Object.entries(q.back)) gain(state.res, k, v);
+    state._dirty = true;
+    return { ok: true };
+  }
+
+  function recoverRate(state, level = refineLevelOf(state)) {
     const Tech = (typeof window !== "undefined" && window.NSK && window.NSK.Engine && window.NSK.Engine.Tech) ? window.NSK.Engine.Tech : null;
-    const base = Math.min(1.0, RECLAIM_BASE + RECLAIM_PER_LV * (refineLevelOf(state) - 1));
+    const base = Math.min(1.0, RECLAIM_BASE + RECLAIM_PER_LV * (level - 1));
     const rc = (Tech && Tech.reclaimBonus) ? Tech.reclaimBonus(state) : 0;
     return Math.min(1.0, base + rc + Data.Ships.hullBonus(state,"recover"));
   }
@@ -2058,5 +2177,5 @@
     });
   }
 
-  return { unitStats, cancelJob, moveJob, operatorPlan, equipmentPlan, shipBuildQuote, enqueue, cancelSmelt, enqueueFuel, enqueueAmmo, enqueueStudy, boosterSpeedFor, liveDurOf, slowdownsOf, penaltySecOf, boostSecOf, applyStallOf, processWithFuel, processAll, processQueue, processBuildQueue, processModuleQueue, processEnhanceQueue, enhanceEquipment, processEquipEnhanceQueue, buildShip, enqueueModule, enhanceShip, buildEquipment, probeCostOf, fuelCostPlan, ammoCostPlan, componentCostPlan, boosterCostPlan, probeCostPlan, maxBatchesForCost, rebaseMasteryProgress, buildProbe, equipGateLevel, fitEquipment, fitInstance, unfitEquipment, buildStatus, manufactureUsed, queueStatus, canAfford, canAffordWithArt, spend, spendWithArt, gain, dismantleEquipment, dismantlePreview, recoverRate };
+  return { componentRecovery, enqueueRecovery, salvageDock, scrapQuote, scrapShip, unitStats, cancelJob, moveJob, operatorPlan, equipmentPlan, shipBuildQuote, enqueue, cancelSmelt, enqueueFuel, enqueueAmmo, enqueueStudy, boosterSpeedFor, liveDurOf, slowdownsOf, penaltySecOf, boostSecOf, applyStallOf, processWithFuel, processAll, processQueue, processBuildQueue, processModuleQueue, processEnhanceQueue, enhanceEquipment, processEquipEnhanceQueue, buildShip, enqueueModule, enhanceShip, buildEquipment, probeCostOf, fuelCostPlan, ammoCostPlan, componentCostPlan, boosterCostPlan, probeCostPlan, maxBatchesForCost, rebaseMasteryProgress, buildProbe, equipGateLevel, fitEquipment, fitInstance, unfitEquipment, buildStatus, manufactureUsed, queueStatus, canAfford, canAffordWithArt, spend, spendWithArt, gain, dismantleEquipment, dismantlePreview, recoverRate };
 });
