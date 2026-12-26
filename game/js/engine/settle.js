@@ -1020,7 +1020,27 @@
     return baseFuel * (1-(m?.mods?.archFuel||0)) * mult * eff * capMult * titanCapMult * (1 - save) * mgFuel;
   }
 
+  // 收益、消耗和时间游标一起提交。租期分段也属于同一次结算。
+  const settling = new WeakSet();
   function settle(state, now, output) {
+    if (settling.has(state)) throw new Error("重复进入结算");
+    const before = typeof structuredClone === "function"
+      ? structuredClone(state) : JSON.parse(JSON.stringify(state));
+    settling.add(state);
+    try {
+      return settleBatch(state, now, output);
+    } catch (error) {
+      // 保留 UI 与存档服务持有的根对象，清掉本次新增的字段。
+      for (const key of Object.keys(state)) {
+        if (!Object.prototype.hasOwnProperty.call(before, key)) delete state[key];
+      }
+      Object.assign(state, before);
+      throw error;
+    } finally {
+      settling.delete(state);
+    }
+  }
+  function settleBatch(state, now, output) {
     const tutorial = globalThis.window?.NSK?.Engine?.Tutorial;
     // 离线积压可能分多个 250ms 帧补完，每帧都需要去重。
     if (tutorial?.duringSettlement)
@@ -1068,7 +1088,7 @@
     const end = state.rentedNpc?.expiresAt;
     if (rental && end < wallNow) {
       if (end > state.lastSeen && end - state.lastSeen < realDt * 1000) {
-        const first = settle(state, end, output);
+        const first = settleCore(state, end, output);
         produced.push(...first.produced);
         events.push(...first.events);
         dt -= first.dt;

@@ -592,6 +592,9 @@
   }
 
   // ---------- 各视图 ----------
+  function nodeSecurity(n, regionById) {
+    return n.raid?.secLevel || regionById[n.region]?.secLevel || "1.0-0.8";
+  }
   function viewStarMap() {
     if (Engine.FrontierPermit && Engine.FrontierPermit.sync) Engine.FrontierPermit.sync(state);
     const map = state.starMap;
@@ -660,7 +663,7 @@
       return MAP_SEC_COLOR[r.secLevel] || r.color;
     };
     // 安等真值：节点据点自带 secLevel（raids.attach），老档回退所属星域。
-    const secOfNode = n => (n.raid && n.raid.secLevel) || (regionById[n.region] || {}).secLevel || "1.0-0.8";
+    const secOfNode = n => nodeSecurity(n, regionById);
     const secColorOfNode = n => MAP_SEC_COLOR[secOfNode(n)] || "#9fb6bd";
     // 安等数字（2026-12-12）：数据只有四档区间键（如 "1.0-0.8"），没有逐星系数值。
     // 按节点 id 做确定性哈希，在区间内取一位小数（EVE 式 0.0~1.0），同一节点恒定；
@@ -1165,9 +1168,10 @@
     const node = Data.StarMap.nodeById(state.starMap, curSystem) || Data.StarMap.nodeById(state.starMap, state.base.nodeId);
     const bodies = node.bodies || [];
     const tutorialObjective = activeTutorialObjective();
+    const regions = Object.fromEntries(state.starMap.regions.map(r => [r.id, r]));
     const opts = state.starMap.nodes.filter(n => n.discovered)
       .map(n => '<option value="' + n.id + '"' + (n.id === node.id ? " selected" : "") + ">"
-        + esc(n.name) + "（" + esc(String(secOfNode(n)).split("-")[0]) + "）</option>").join("");
+        + esc(n.name) + "（" + esc(String(nodeSecurity(n, regions)).split("-")[0]) + "）</option>").join("");
     let html = "<h2>星系视图 · " + esc(node.name) + "</h2>";
     // 母舰所在星系标识 + 一键跳回（data-act=sysHome，不把 nodeId 塞进属性，避免三段拆分踩坑）。
     // 当前正在看的不是母舰星系时才高亮成可点按钮，避免与「已探明」状态标签挤在一起。
@@ -1685,7 +1689,7 @@
         : '燃料不足，副本已停火 · 补足燃料后自动继续') + '</span>' : '';
     // ★ 2026-12-25：结算异常/停摆时明示，避免被误判为「双方不开火」
     const settleWarn = (settleHealth.fails > 0 || Date.now() - settleHealth.lastErrAt < 30000)
-      ? '<span class="bo-warn">⚠ 结算异常已自动跳过，若持续请刷新页面</span>' : '';
+      ? '<span class="bo-warn">⚠ 近期结算异常，请留意重试提示</span>' : '';
     const tele = dsWarn + fuelWarn + settleWarn + '我方 <b>' + fmt(Math.round(bt.squadDps || 0)) + '/s</b> · 敌方 <b>'
       + (Math.round((bt.incomingDps || 0) * 10) / 10) + '/s</b> · 命中 ' + fmt(bt.hits || 0) + ' / 未中 ' + fmt(bt.misses || 0);
 
@@ -10626,6 +10630,8 @@
       if (FSVt && FSVt.tick) FSVt.tick();
       // ★ 2026-12-25：结算异常留痕并自恢复。此前 settle 半路抛错会让 lastSeen 永不前进，
       //   4Hz 结算中断而 1Hz 视图照常重绘，表现为「战斗/采矿全停、无任何停火提示」。
+      if (settleHealth.fails && Date.now() - settleHealth.lastErrAt <
+          (settleHealth.fails >= 3 ? 30000 : 1000)) return;
       let sres;
       try {
         sres = activityOutput.settle(state, Date.now());
@@ -10635,13 +10641,7 @@
         settleHealth.lastErrAt = Date.now();
         console.error("[settle] 结算异常，已跳过本帧（连续 " + settleHealth.fails + " 次）", err);
         if (settleHealth.fails === 1) toast("结算遇到异常，正在尝试自动恢复…");
-        // 连续 3 次仍异常：把结算游标推到当前时刻，避免 dt 越积越大，下一帧按正常节拍重试
-        if (settleHealth.fails >= 3 && Number.isFinite(state.lastSeen)) {
-          const wallNow = Date.now();
-          if (Engine.GameTime && Engine.GameTime.checkpoint) Engine.GameTime.checkpoint(state, wallNow, Engine.GameTime.now(state, wallNow));
-          else state.lastSeen = wallNow;
-          state._dirty = true;
-        }
+        if (settleHealth.fails === 3) toast("结算仍未完成，已保留进度，每 30 秒重试一次");
         return;
       }
       // 12-22 离线归来报告：只弹启动后的第一份 report（引擎在 dt>=60s 时才生成），持久弹窗不自动关。

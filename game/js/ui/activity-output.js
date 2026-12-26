@@ -37,8 +37,13 @@
     }
     // 启动离线补算属于离线报告，不混入本次会话。
     const track = !paused && !(first && now-state.lastSeen >= 60000);
+    const pending = [];
+    const result = Engine.Settle.settle(state,now,track ? {
+      mine: (...args) => pending.push(() => hooks.mine(...args)),
+      site: (...args) => pending.push(() => hooks.site(...args))
+    } : undefined);
     first = false;
-    const result = Engine.Settle.settle(state,now,track ? hooks : undefined);
+    for (const record of pending) record();
     if (!track || !result.dt) return result;
     elapsed += result.dt;
     for (const row of rows.values()) {
