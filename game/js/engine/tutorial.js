@@ -228,7 +228,7 @@
     if (!cost) return;
     for (const id of Object.keys(cost)) {
       if (Number(state.res && state.res[id]) >= 1) {
-        t.progress.component = max;
+        t.progress.component = true;
         return;
       }
     }
