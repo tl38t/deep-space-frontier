@@ -496,6 +496,18 @@
     return null;
   }
 
+  // 仅用于界面和结算文案，不改变存档键或仓库分类。
+  function displayName(id, fallback = "未知物品") {
+    if (!id || typeof id !== "string") return fallback;
+    const w = typeof window !== "undefined" ? window : null;
+    const d = w?.NSK?.Data;
+    const ac = d?.ArchaeologyContent;
+    return meta(id)?.name || d?.Equipment?.byId?.(id.replace(/^equipment:/, ""))?.name
+      || ac?.probeById?.(id)?.name || ac?.artifactById?.(id)?.name || ac?.VOUCHERS?.[id]?.name
+      || w?.BOOSTER_ITEMS?.[id]?.name || d?.Ships?.SHIPS?.[id]?.name
+      || (/[一-龥]/.test(id) ? id : fallback);
+  }
+
   // 仓库初始资源
   function startingResources() {
     return {
@@ -566,5 +578,5 @@
     "planet_lava", "planet_gas", "planet_ice", "planet_plasma", "planet_bio", "planet_mag",
     "ga_moon", "pt_moon", "hf_moon", "os_moon", "pm_moon", "rb_moon"];
 
-  return { TOP, ORE, GAS, MINERAL, MOON_ORE, COMPONENT, BLUEPRINT, AMMO, PLANET, TACTIC, TITAN, CARGO, COSMIC, CHIP, DS_MAT, dsMatKey, ENC, encKey, deepDataKey, LIC, licKey, ALL, HUD_ORDER, startingResources, meta, ISK_TO_CREDITS, iskToCredits };
+  return { TOP, ORE, GAS, MINERAL, MOON_ORE, COMPONENT, BLUEPRINT, AMMO, PLANET, TACTIC, TITAN, CARGO, COSMIC, CHIP, DS_MAT, dsMatKey, ENC, encKey, deepDataKey, LIC, licKey, ALL, HUD_ORDER, startingResources, meta, displayName, ISK_TO_CREDITS, iskToCredits };
 });

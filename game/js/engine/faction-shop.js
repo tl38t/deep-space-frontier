@@ -131,7 +131,7 @@
     const N = G();
     const R = (N && N.Data) ? N.Data.Resources : null;
     const m = (R && R.meta) ? R.meta(key) : null;
-    return m ? m.name : key;
+    return m ? m.name : R?.displayName?.(key) || "未知材料";
   }
 
   function items() {

@@ -64,7 +64,7 @@
     const w = W();
     const R = w && w.NSK && w.NSK.Data && w.NSK.Data.Resources;
     const m = R && R.meta ? R.meta(id) : null;
-    return m ? m.name : id;
+    return m ? m.name : R?.displayName?.(id) || "未知材料";
   }
 
   // ---- 纯函数：1 代派生公式（78/78 已验证；本作用其中 66 张）----
@@ -360,7 +360,7 @@
   function isUnlocked(state, bp) { return !!bp && researchLevel(state) >= bp.gate; }
 
   // ---- 显示名（不写进存档，改名自动跟随数据表）----
-  function nameOf(key) { const b = blueprintByKey(key); return b ? b.name : key; }
+  function nameOf(key) { const b = blueprintByKey(key); return b ? b.name : "未知蓝图"; }
   function labelFor(key, dir) { return (dir === "te" ? "时间效率" : "材料效率") + " · " + nameOf(key); }
   function xpForBlueprint(bp) { return bp ? bp.xp : 0; }
 

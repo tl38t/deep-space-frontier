@@ -280,7 +280,7 @@
       desc: (bm.desc || "") + (t2 ? " T2 为高级分档，有独立伤害与命中乘区；势力委托只收 T1。" : " 势力委托交付的是 T1 档。"),
     };
   }
-  function resName(id) { const m = Data.Resources.meta(id); return m ? m.name : id; }
+  function resName(id) { return Data.Resources.displayName(id); }
   // 富文本图标：注册了 WebP 图标的资源（矿石/矿材）用 <img>，其余回退 emoji
   function resIcon(id) {
     const m = ammoMetaOf(id) || Data.Resources.meta(id); if (!m) return "•";
@@ -4651,7 +4651,7 @@
             const pn = Data.Tech.byId(r.id);
             const own = Engine.Tech.levelOf(state, r.id);
             const need = r.level || 1;
-            return esc((pn ? pn.name : r.id) + " Lv." + need) + (own >= need ? " ✔" : " ✖Lv." + own);
+            return esc((pn ? pn.name : "前置科技") + " Lv." + need) + (own >= need ? " ✔" : " ✖Lv." + own);
           }).join(" · ") + "</div>"
         : '<div class="rt-node-pre">前置：无（根节点）</div>';
     }
@@ -4694,7 +4694,7 @@
           const need = r.level || 1;
           const met = own >= need;
           return '<div class="rt-d-pre-row--' + (met ? "met" : "unmet") + '">' +
-            esc((met ? "✔ " : "✖ ") + (pn ? pn.name : r.id) + " 需 Lv" + need + " ｜ 当前 Lv" + own + " ｜ " + (met ? "已满足" : "未满足")) +
+            esc((met ? "✔ " : "✖ ") + (pn ? pn.name : "前置科技") + " 需 Lv" + need + " ｜ 当前 Lv" + own + " ｜ " + (met ? "已满足" : "未满足")) +
             "</div>";
         }).join("")
       : '<div class="rt-d-row">无（根节点）</div>';
@@ -5680,7 +5680,7 @@
     const rep = Number(cur.rep) || 0;
     const tier = Data.Reputation ? Data.Reputation.tierOf(rep) : null;
     html += '<section class="fac-contract-panel fac-mission-board" style="--fac-color:' + esc(meta.color || "#4fc4d3") + '">'
-      + '<header><div class="fac-contract-led"></div><div><small>CONTRACT SOURCE</small><b>' + esc(meta.name || cur.id) + '</b></div>'
+      + '<header><div class="fac-contract-led"></div><div><small>CONTRACT SOURCE</small><b>' + esc(meta.name || "势力委托") + '</b></div>'
       + '<span class="fac-mission-rep">' + esc((tier ? tier.name : '中立') + ' ' + fmt(rep)) + '</span>'
       + '<span>' + quests.length + ' / ' + cap + ' · ' + esc(nextTag) + '</span>'
       + '<button class="fac-reroll sm" data-act="questRefresh:' + esc(cur.id) + '"' + (refreshLeft > 0 ? "" : " disabled") + ' title="重掷这家势力尚未备齐物资的委托；每日 3 次全局共享，UTC+8 零点重置。点击后会先弹出确认框。">刷新 · 剩 ' + refreshLeft + '</button></header>'
@@ -6150,7 +6150,7 @@
           + '<button class="sm" data-act="story:next">' + (last ? "结束 ›" : "下一句 ›") + "</button>"
           + (!last && /^prologue_/.test(c.scene.id) ? '<button class="sm ghost" data-act="story:skip">跳到关键选择</button>' : '')
           + '<span class="dlg-prog">' + (c.index + 1) + " / " + c.total + "</span>"
-          + '<span class="dim">' + esc(c.scene.title || c.scene.id) + "</span>"
+          + '<span class="dim">' + esc(c.scene.title || "剧情记录") + "</span>"
           + "</div>";
       }
       html += "</div></div></div></div>";
@@ -6781,7 +6781,7 @@
       + ' · 开关在科技 → 研究协议中管理</div>';
     const vNames = Object.keys(vouchers).map(id => {
       const v = AC && AC.VOUCHERS ? AC.VOUCHERS[id] : null;
-      return v ? v.name : id;
+      return v ? v.name : "未知凭证";
     });
     html += '<div style="margin-top:8px">凭证加成：' + (vNames.length ? esc(vNames.join("、")) + " 已入库（对应回收 +10%）" : "暂无凭证（稀有池掉落）") + "</div></div>";
 
@@ -7137,7 +7137,7 @@
       const info = itemOf(g.id ? g : (g.resKey || ""));
       // 照 1 代 normalizeRewardItem：自带 name 优先，再走 ID_MAP → meta 显示名；
       // 旧写法直接取 g.id，会把 1 代命名空间 id（planetary:重金属）漏到结果卡上。
-      const label = (typeof g.name === "string" && g.name) ? g.name : (info.name || g.id || "未知");
+      const label = (typeof g.name === "string" && g.name) ? g.name : (info.name || Data.Resources.displayName(g.id));
       const key = (g.resKey || g.id || "?") + "|" + label;
       if (!(key in agg)) {
         agg[key] = {
@@ -7356,7 +7356,7 @@
         if (!r) { toast("背包里没有这件文物"); return; }
         const art = Data.ArchaeologyContent && Data.ArchaeologyContent.artifactById ? Data.ArchaeologyContent.artifactById(id) : null;
         closeItemCard();
-        toast("回收「" + (art ? art.name : id) + "」→ " + fmt(r.qty) + (r.kind === "lp" ? "🎖 功勋" : "⛁"));
+        toast("回收「" + (art ? art.name : "未知文物") + "」→ " + fmt(r.qty) + (r.kind === "lp" ? "🎖 功勋" : "⛁"));
         renderView(); return;
       }
       // 卡内货柜出率条目 / 蓝图 → 再开一张物品卡（1 代同款）
@@ -7433,7 +7433,7 @@
     if (!m || !m.assignment || !m.assignment.nodeId) return "舰基待命";
     const nd = Data.StarMap.nodeById(state.starMap, m.assignment.nodeId);
     if (!nd) return "未知星系";
-    let out = nd.name || nd.id;
+    let out = nd.name || "未知星系";
     if (m.assignment.bodyId && nd.bodies) {
       const b = nd.bodies.find(x => x.id === m.assignment.bodyId);
       if (b) out += " · " + b.name;
@@ -8756,7 +8756,7 @@
         const slot = parts[2], id = parts[3];
         const r = Engine.Booster.equip(state, slot, id);
         if (!r.ok) toast(r.holder ? ("同种已装在「" + boosterSlotLabel(r.holder) + "」，同种只能放一个") : (r.err || "装载失败"));
-        else toast("已装载 " + ((Engine.Booster.getItem(id) || {}).name || id));
+        else toast("已装载 " + Data.Resources.displayName(id, "增强剂"));
         closeBoosterPicker();
         // 槽块分散后要同时更新：舰基总览 / 舱段工作台 / 天体浮层 / 据点浮层
         refreshBoosterBlocks();
@@ -9200,7 +9200,7 @@
       const tid = cmd === "techCancelCycle" ? "cycle:" + a : a;
       const r = Engine.Tech.cancel(state, gameNow(), tid);
       if (!r.ok) toast(r.err || "没有可取消的研究");
-      else toast("已取消「" + (r.node ? r.node.name : r.id) + "」：保留 " +
+      else toast("已取消「" + (r.node ? r.node.name : "科技研究") + "」：保留 " +
         Math.round(r.progress * 100) + "% 进度，星币不退");
       renderView();
     }

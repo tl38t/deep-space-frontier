@@ -224,7 +224,7 @@
   function supplyCard(q, state) {
     var p = q.product;
     var mult = (q.mult != null) ? q.mult : Math.pow(2, q.bought);
-    var names = (q.stores || []).map(function (id) { var m = storeMetaOf(id); return m ? m.name : id; });
+    var names = (q.stores || []).map(function (id) { var m = storeMetaOf(id); return m ? m.name : "其他商店"; });
     var tierBadge = '<span class="sr-tier-badge">' + esc(q.rep.requiredTier || "中立") + '</span>';
     var permitBadge = q.permit.type === "zero" ? '<span class="sr-permit-badge">0.0 许可</span>'
       : q.permit.type === "low" ? '<span class="sr-permit-badge">低安许可</span>' : "";

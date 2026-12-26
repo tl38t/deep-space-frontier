@@ -136,9 +136,9 @@
   }
   function eqName(id) {
     const p = probeDef(id); if (p) return p.name;
-    const E = EData(); const e = E && E.byId ? E.byId(id) : null; return e ? e.name : id;
+    const E = EData(); const e = E && E.byId ? E.byId(id) : null; return e ? e.name : Data().Resources.displayName(id, "未知装备");
   }
-  function boosterName(itemId) { const B = BEngine(); const it = B && B.getItem(itemId); return it ? it.name : itemId; }
+  function boosterName(itemId) { const B = BEngine(); const it = B && B.getItem(itemId); return it ? it.name : Data().Resources.displayName(itemId, "增强剂"); }
   // 队列项产出名：精炼 / 发明 / 部件的队列项里存的是**资源内部键**（fe_alloy / struct / bp），
   // 直接上屏会露出英文标识符（玩家反馈「精炼下面还是显示的英文」）。一律过 Resources 显示名，
   // 与配方卡的写法（CTX.resName(r.out)）保持同口径。
@@ -395,7 +395,7 @@
       const m = (state() && state().members) ? state().members.find(x => x.id === j.memberId) : null;
       const EI = (window.NSK && window.NSK.Core) ? window.NSK.Core.EquipInstances : null;
       const def = EI ? EI.defOf(j.itemId) : null;
-      list.push({ qk: "equipEnhanceQueue", i: i, it: j, out: (m ? m.name : "?") + " 的" + (def ? def.name : j.itemId) + " 强化 Lv" + j.fromLevel + "→" + j.toLevel });
+      list.push({ qk: "equipEnhanceQueue", i: i, it: j, out: (m ? m.name : "?") + " 的" + (def ? def.name : Data().Resources.displayName(j.itemId, "待强化装备")) + " 强化 Lv" + j.fromLevel + "→" + j.toLevel });
     });
     return list;
   }
@@ -403,13 +403,13 @@
   function recipeOutName(recipeId) {
     if (isStudy()) {
       const M = I(), b = M && M.blueprintByKey(recipeId);
-      return (cur.studyDir === "te" ? "时间效率" : "材料效率") + " · " + (b ? b.name : recipeId);
+      return (cur.studyDir === "te" ? "时间效率" : "材料效率") + " · " + (b ? b.name : "未知蓝图");
     }
     if (cur.type === "manufacture" && cur.tab === "ship") {
-      const s = Data().Ships.shipById(recipeId); return s ? s.name : recipeId;
+      const s = Data().Ships.shipById(recipeId); return s ? s.name : Data().Resources.displayName(recipeId, "未知配方");
     }
     if (isModule()) {
-      const d = Data().Ships.moduleSpec(recipeId); return d ? d.name : recipeId;
+      const d = Data().Ships.moduleSpec(recipeId); return d ? d.name : Data().Resources.displayName(recipeId, "未知配方");
     }
     if (cur.type === "equip") {
       const am = ammoRecipe(recipeId);       // 2026-12-06：弹药迁入制造车间
@@ -422,10 +422,10 @@
     if (cur.type === "booster") {
       const it = BEngine() && BEngine().getItem(recipeId);
       const r = it || (recipeTable().find(x => x.id === recipeId)) || {};
-      return (it ? it.name : (r.name || recipeId)) + " ×" + ((r.output && r.output.qty) || 1);
+      return (it ? it.name : (r.name || Data().Resources.displayName(recipeId, "增强剂"))) + " ×" + ((r.output && r.output.qty) || 1);
     }
     const r = recipeTable().find(x => x.id === recipeId);
-    return r ? ((r.name || CTX.resName(r.out)) + (r.qty > 1 ? " ×" + r.qty : "")) : recipeId;
+    return r ? ((r.name || CTX.resName(r.out)) + (r.qty > 1 ? " ×" + r.qty : "")) : Data().Resources.displayName(recipeId, "未知配方");
   }
 
   // ---------- 渲染 ----------
@@ -1642,7 +1642,7 @@
       + '</span></div>';
     const canAdd = prev ? Prod().canAfford(st.res, prev.cost) : false;
     h += '<button class="wb-add' + (canAdd ? '' : ' off') + '" data-act="workbench:add"' + (canAdd ? '' : ' disabled') + '>'
-      + '强化 ' + CTX.fmt(cur.count) + ' 次 · ' + CTX.esc(shipInst.customName || (ship ? ship.name : shipId)) + (Fl ? ' ' + Fl.label(shipInst.id) : '') + '</button>';
+      + '强化 ' + CTX.fmt(cur.count) + ' 次 · ' + CTX.esc(shipInst.customName || (ship ? ship.name : "未知舰船")) + (Fl ? ' ' + Fl.label(shipInst.id) : '') + '</button>';
     h += '</div>';
     return h;
   }
@@ -2464,7 +2464,7 @@
       const si = (st.ships || []).find(x => x && x.id === cur.enhShip);
       const sh = si ? Data().Ships.shipById(si.shipId) : null;
       const Fl = (window.NSK && window.NSK.Engine) ? window.NSK.Engine.Fleet : null;
-      tail = si ? ((si.customName || (sh ? sh.name : si.shipId)) + (Fl ? " " + Fl.label(si.id) : "")) : "";
+      tail = si ? ((si.customName || (sh ? sh.name : "未知舰船")) + (Fl ? " " + Fl.label(si.id) : "")) : "";
     }
     const txt = "强化 " + CTX.fmt(cur.count) + " 次 · " + tail;
     if (add.textContent !== txt) add.textContent = txt;

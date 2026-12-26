@@ -128,7 +128,7 @@
     const cost = costOf(itemId, L + 1);
     const info = enhancementSkillInfo(state, member);
     return {
-      itemId: String(itemId), name: def.name || itemId, fromLevel: L, toLevel: L + 1,
+      itemId: String(itemId), name: def.name || "未知装备", fromLevel: L, toLevel: L + 1,
       cost: cost, chance: successChance(state, member, itemId, L),
       req: Math.max(1, Number(def.manufactureLevelReq || def.level) || 1),
       eng: info.level, workerName: info.name,

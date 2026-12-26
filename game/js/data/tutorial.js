@@ -400,20 +400,20 @@
       {
         id: "archDestroyer", title: "进阶制造·考古驱逐舰", icon: "⌖", branchLabel: "考古舰船", requires: ["advancedLab"], path: "舰基 → 总装船坞 → 造船",
         kit: [
-          { id: "archaeo_analyzer_i", slot: "high" },
-          { id: "archaeo_stabilizer_i", slot: "mid" },
-          { id: "archaeo_decoder_i", slot: "low" },
+          { id: "analyzer_t1", slot: "high" },
+          { id: "stabilizer_t1", slot: "mid" },
+          { id: "decoder_t1", slot: "low" },
           { id: "core_probe_i", kind: "res" }
         ],
         lines: [
           L("act", "[追迹级驱逐舰的扫描阵列与遗迹分析设备进入装配清单。]"),
-          L("ai", "制造追迹级考古驱逐舰，并配属驾驶员。再制造并装配一套基础考古设备：遗迹分析仪、信号稳定器、文物译码器，以及一批标准考古探针。"),
+          L("ai", "制造追迹级考古驱逐舰，并配属驾驶员。再制造并装配一套基础考古设备：高槽装遗迹扫描仪 I，中槽装信号稳定器 I，低槽装文物译码器 I。制造一批标准考古探针 I，留在库存即可。"),
           L("task", "目标：制造追迹级，并备齐、装配考古设备")
         ],
         steps: [
           { key: "archDestroyer", label: "制造追迹级考古驱逐舰", max: 1,
             target: { kind: "baseModule", moduleType: "manufacture", stage: "produce" } },
-          { key: "archDestroyerKit", label: "制造并装配三类考古设备与探针", max: 1,
+          { key: "archDestroyerKit", label: "制造并装配三类考古设备，备好标准考古探针 I", max: 1,
             target: { kind: "baseModule", moduleType: "equip", stage: "produce" } }
         ],
         doneLines: [

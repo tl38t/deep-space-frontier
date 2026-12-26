@@ -619,9 +619,9 @@
         for (const c of drops.cargo) lines.push("发现未开启的货柜 " + c.size + "（📦，去仓库开启）" + (c.source === "salvage" ? "［打捞臂］" : c.copied ? "［焦点专精］" : "") + "。");
         if (drops.calibration) lines.push("取得 " + drops.calibration.name + " ×" + drops.calibration.qty + "（校准基体，待改造件强化使用）。");
         if (drops.rare) {
-          if (drops.rare.kind === "blueprint") lines.push("★ 稀有发现：" + (drops.rare.blueprintType === "equipment" ? "装备" : "增强剂") + "蓝图「" + drops.rare.id + "」已登记。");
+          if (drops.rare.kind === "blueprint") lines.push("★ 稀有发现：" + (drops.rare.blueprintType === "equipment" ? "装备" : "增强剂") + "蓝图「" + Data.Resources.displayName(drops.rare.id, "未识别蓝图") + "」已登记。");
           else if (drops.rare.kind === "credential") lines.push("★ 稀有发现：唯一凭证「" + drops.rare.name + "」已入库（回收收益 +10%）。");
-          else if (drops.rare.kind === "probe") lines.push("★ 稀有发现：探针「" + drops.rare.id + "」×" + drops.rare.qty + " 已入库。");
+          else if (drops.rare.kind === "probe") lines.push("★ 稀有发现：探针「" + Data.Resources.displayName(drops.rare.id, "考古探针") + "」×" + drops.rare.qty + " 已入库。");
           else if (drops.rare.kind === "compensation") lines.push("稀有池已空，折为 " + drops.rare.credits + "⛁ 补偿。");
         }
       }

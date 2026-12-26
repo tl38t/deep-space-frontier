@@ -113,12 +113,12 @@
     }
     if (kind === "archaeology" && Ships.shipClassOf(ship.id) === 2 && ship.archaeologyScanStrength > 0) {
       const probes = state.archaeology && state.archaeology.probes || {};
-      return has("high", e => e.id === "archaeo_analyzer_i")
-        && has("mid", e => e.id === "archaeo_stabilizer_i")
-        && has("low", e => e.id === "archaeo_decoder_i")
+      return has("high", e => e.id === "analyzer_t1")
+        && has("mid", e => e.id === "stabilizer_t1")
+        && has("low", e => e.id === "decoder_t1")
         && Number(probes.core_probe_i) > 0
-        && wasMade("archaeo_analyzer_i") && wasMade("archaeo_stabilizer_i")
-        && wasMade("archaeo_decoder_i") && wasMade("core_probe_i");
+        && wasMade("analyzer_t1") && wasMade("stabilizer_t1")
+        && wasMade("decoder_t1") && wasMade("core_probe_i");
     }
     if (kind === "mining" && ship.id === "miner_destroyer") {
       return has("high", e => e.id === "t1_mining_laser")
@@ -319,7 +319,7 @@
       if (part.ready) continue;
       const choices = part.choices, resource = part.kind === "res";
       const category = resource ? (part.id === "core_probe_i" ? "probe" : "ammo") : part.slot;
-      const name = D.Equipment?.byId(choices[0])?.name || D.Resources?.meta(choices[0])?.name || part.label || "考古探针";
+      const name = D.Resources.displayName(choices[0], part.label || "所需装备");
       return route("舰基 → 制造车间 → "+({high:"高槽",mid:"中槽",low:"低槽",probe:"考古探针",ammo:"弹药"})[category],
         {...step.target,category,choices}, "制作「"+name+"」"+(choices.length>1 ? "或清单中的替代品" : "")+"，完工后按清单继续。");
     }

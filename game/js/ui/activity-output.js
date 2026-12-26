@@ -6,7 +6,7 @@
   let owner, elapsed = 0, rows = new Map(), unit = 3600, paused = false, first = true;
   function locationOf(id, nodeId, state = owner) {
     const node = Data.StarMap.nodeById(state.starMap,nodeId);
-    return (node?.name || nodeId) + " · " + (Sites.findBody(state,nodeId,id)?.name || id);
+    return (node?.name || "未知星系") + " · " + (Sites.findBody(state,nodeId,id)?.name || "未知天体");
   }
   function add(group,key,source,qty,live) {
     if (!key || !(qty > 0)) return;

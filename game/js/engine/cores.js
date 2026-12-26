@@ -132,7 +132,7 @@
     if (!(m > 1)) return "";
     const key = coreOfType(state, moduleType);
     const R = (typeof window !== "undefined" && window.NSK && window.NSK.Data) ? window.NSK.Data.Resources : null;
-    const name = (R && R.meta && key) ? ((R.meta(key) || {}).name || key) : key;
+    const name = R?.displayName?.(key, "未知奇珍") || "未知奇珍";
     return name + "：驻舱工位效率 ×" + m + "（技能每级 2% → " + (0.02 * m * 100).toFixed(0) + "%）";
   }
 
@@ -151,7 +151,7 @@
     if (!(n > 0)) return "";
     const key = QUEUE_CORE[queueType];
     const R = (typeof window !== "undefined" && window.NSK && window.NSK.Data) ? window.NSK.Data.Resources : null;
-    const name = (R && R.meta && key) ? ((R.meta(key) || {}).name || key) : key;
+    const name = R?.displayName?.(key, "未知奇珍") || "未知奇珍";
     return name + "：排队位 +" + n;
   }
 

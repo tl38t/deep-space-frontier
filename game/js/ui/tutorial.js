@@ -96,11 +96,11 @@
     if (!ch || !Array.isArray(ch.kit) || !ch.kit.length) return [];
     const D = window.NSK.Data;
     return T().kitPlan(state,ch).parts.map(p => {
-      const meta = D.Resources?.meta(p.id);
+      const meta = D.Resources.meta(p.id === "core_probe_i" ? "probe:" + p.id : p.id);
       const resource = p.kind === "res";
       const met = p.made && (resource ? p.have > 0 : p.fitted);
-      return {key:p.id, name:resource ? meta?.name || p.label || p.id : p.label || D.Equipment?.byId(p.id)?.name || p.id,
-        icon:meta?.icon || "▫", have:p.have, need:1, met,
+      return {key:p.id, name:p.label || D.Resources.displayName(p.id, resource ? "所需物资" : "所需装备"),
+        icon:meta?.icon || (resource ? "▫" : "🔧"), have:p.have, need:1, met,
         detail:(met ? "✓ " : "") + (resource ? "持有 " + p.have : (p.fitted ? "已装" : "未装") + " · 仓 " + p.have) + (p.made ? " · 已造" : " · 未造")};
     });
   }
@@ -120,7 +120,7 @@
           if (!(need > 0)) continue;
           const m = meta ? meta(k) : null;
           const have = Number(res[k]) || 0;
-          out.push({ key: k, name: (m && m.name) || k, icon: (m && m.icon) || "", need: need, have: have, met: have >= need });
+          out.push({ key: k, name: D.Resources.displayName(k, "舰船组件"), icon: (m && m.icon) || "", need: need, have: have, met: have >= need });
         }
       }
     }
@@ -137,7 +137,7 @@
       const qty = Math.floor(Number(resources[id]) || 0);
       if (qty <= 0) continue;
       const meta = R && typeof R.meta === "function" ? R.meta(id) : null;
-      const name = meta && meta.name || id;
+      const name = meta?.name || window.NSK.Data.Resources.displayName(id);
       out.push({ icon: meta && meta.icon || "◆", label: name + " ×" + qty.toLocaleString("zh-CN") });
     }
     const ships = ch.reward && ch.reward.ships || {};
@@ -145,7 +145,7 @@
       const qty = Math.floor(Number(ships[id]) || 0);
       if (qty <= 0) continue;
       const ship = D && D.Ships && typeof D.Ships.shipById === "function" ? D.Ships.shipById(id) : null;
-      out.push({ icon: "🚀", label: (ship && ship.name || id) + " ×" + qty.toLocaleString("zh-CN") });
+      out.push({ icon: "🚀", label: (ship && ship.name || "奖励舰船") + " ×" + qty.toLocaleString("zh-CN") });
     }
     if (ch.id === "research") out.push({ icon: "⌬", label: "科研工时 ×2 小时" });
     const basic = { mining: true, refine: true, planet: true, assembly: true, research: true };

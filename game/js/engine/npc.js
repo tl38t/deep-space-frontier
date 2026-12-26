@@ -354,7 +354,7 @@
     const D = _Data();
     const AC = D && D.ArchaeologyContent;
     const a = AC && AC.artifactById ? AC.artifactById(id) : null;
-    return a ? a.name : id;
+    return a ? a.name : "未知文物";
   }
 
   // ---- 个人心愿（10）----
