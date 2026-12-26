@@ -1130,6 +1130,21 @@ button:disabled { transform: none; }
 .node.reach { cursor: pointer; }
 .node.adjacent { cursor: pointer; }
 .node.reach circle { stroke: #7fffd0; stroke-width: 3; }
+.node.quest-target > circle:first-child { stroke: #8df3ff; stroke-width: 4; }
+.node.quest-target .quest-pulse { transform-box: fill-box; transform-origin: center; animation: quest-node-pulse 1.45s ease-out infinite; }
+.base-module.quest-target { outline: 3px solid #8df3ff; outline-offset: 3px; box-shadow: 0 0 0 4px rgba(126,234,255,.2), 0 0 20px rgba(67,205,232,.55); animation: quest-button-pulse 1.3s ease-in-out infinite; }
+.slot-pick summary.quest-step-target { display: inline-flex; align-items: center; min-height: 34px; padding: 5px 10px; border: 1px solid #8df3ff; border-radius: 6px; color: #d8f8ff; background: rgba(39,132,153,.28); }
+.quest-station-pick[open] .base-station-mem { border-color: #69d7ed; box-shadow: 0 0 9px rgba(67,205,232,.25); }
+@keyframes quest-node-pulse { 0% { opacity: .9; transform: scale(.62); } 78%,100% { opacity: 0; transform: scale(1.38); } }
+.map-task-guide { display: flex; flex-wrap: wrap; align-items: baseline; gap: 5px 10px; margin: 0 0 9px; padding: 9px 12px;
+  border: 1px solid rgba(126,234,255,.62); border-radius: 8px; background: rgba(25,92,111,.25); color: #d8f8ff; font-size: 13px; line-height: 1.5; }
+.map-task-guide b { color: #8df3ff; white-space: nowrap; }
+#nsk-nodepop .quest-pop-hint { margin: 2px 0 8px; padding: 7px 9px; border-left: 3px solid #7eeaff; border-radius: 0 6px 6px 0;
+  background: rgba(39,132,153,.18); color: #d8f8ff; font-size: 12px; line-height: 1.45; }
+.quest-step-target { position: relative; border-color: #8df3ff !important; box-shadow: 0 0 0 2px rgba(126,234,255,.3), 0 0 18px rgba(67,205,232,.55) !important;
+  animation: quest-button-pulse 1.3s ease-in-out infinite; }
+@keyframes quest-button-pulse { 0%,100% { filter: brightness(1); } 50% { filter: brightness(1.32); } }
+@media (prefers-reduced-motion: reduce) { .node.quest-target .quest-pulse, .quest-step-target { animation: none; } }
 /* 节点悬停信息浮层（2026-12-05）：独立 HTML，跟着鼠标走，不占 SVG 坐标，
    所以不会再压到邻近节点 / 据点名 / 下一个星系名。pointer-events:none 不挡点击。 */
 #nsk-nodetip { position: fixed; z-index: 61; display: none; pointer-events: none;

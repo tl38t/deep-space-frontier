@@ -29,7 +29,7 @@
   const L = (type, text) => ({ type: type, text: text });
 
   return {
-    version: 13,
+    version: 14,
     chapters: [
       {
         id: "mining", title: "新手任务：采矿", icon: "⛏", path: "星图 → 星系 → 小行星带",
@@ -69,8 +69,10 @@
         ],
         reward: { resources: { fe_alloy: 20 } },
         steps: [
-          { key: "operator", label: "为精炼环指定一名操作人", max: 1 },
-          { key: "smelt", label: "冶炼 10 个{alloy}", max: 10 }
+          { key: "operator", label: "为精炼环指定一名操作人", max: 1,
+            target: { kind: "baseModule", moduleType: "smelt", stage: "assign" } },
+          { key: "smelt", label: "冶炼 10 个{alloy}", max: 10,
+            target: { kind: "baseModule", moduleType: "smelt", stage: "produce" } }
         ],
         doneLines: [
           L("act", "[F.I.O.N.A朝你微微欠身致意。]"),
@@ -89,8 +91,10 @@
         ],
         reward: { resources: { fe_alloy: 82, ni_alloy: 13, planet_lava: 9, planet_gas: 9 } },
         steps: [
-          { key: "base", label: "在行星上布置采集基地", max: 1 },
-          { key: "collect", label: "手动收取行星资源", max: 1 }
+          { key: "base", label: "在行星上布置采集基地", max: 1,
+            target: { kind: "body", bodyKind: "planet", action: "site_deploy" } },
+          { key: "collect", label: "手动收取行星资源", max: 1,
+            target: { kind: "body", bodyKind: "planet", action: "site_collect" } }
         ],
         doneLines: [
           L("ai", "恭喜您完成了拓殖的第三步，接下来是初级拓殖培训的最后一项，船只总装。")
@@ -112,8 +116,10 @@
         ],
         reward: { resources: { credits: 20000, fuel: 500 } },
         steps: [
-          { key: "component", label: "把矿材制造为船只组件", max: 1 },
-          { key: "ship", label: "完成一艘启程级船只的建造", max: 1 }
+          { key: "component", label: "把矿材制造为船只组件", max: 1,
+            target: { kind: "baseModule", moduleType: "manufacture", stage: "produce" } },
+          { key: "ship", label: "完成一艘启程级船只的建造", max: 1,
+            target: { kind: "baseModule", moduleType: "manufacture", stage: "produce" } }
         ],
         doneLines: [
           L("ai", "恭喜您，指挥官！您已经完成了拓殖基础训练，已经能独立完成采集、精炼、行星开发和船只总装。"),
@@ -128,7 +134,8 @@
           L("ai", "燃料制造需要粗制富勒烯。请派遣一艘可采气的舰船前往气云，采集第一批气体。"),
           L("task", "目标：采集 10 个粗制富勒烯")
         ],
-        steps: [{ key: "industrygas1", label: "采集 10 个粗制富勒烯", max: 10 }],
+        steps: [{ key: "industrygas1", label: "采集 10 个粗制富勒烯", max: 10,
+          target: { kind: "body", bodyKind: "gas", node: "home", resourceId: "crude_fullerene" } }],
         doneLines: [L("ai", "粗制富勒烯已经入库。现在可以为跃迁准备燃料。" )]
       },
       {
@@ -141,7 +148,8 @@
           L("ai", "请打开制造车间的燃料分类，生产一份标准燃料单元。"),
           L("task", "目标：生产一份标准燃料单元")
         ],
-        steps: [{ key: "fuel", label: "生产一份标准燃料单元", max: 1 }],
+        steps: [{ key: "fuel", label: "生产一份标准燃料单元", max: 1,
+          target: { kind: "baseModule", moduleType: "equip", stage: "produce" } }],
         doneLines: [
           L("act", "[标准燃料单元完成生产，燃料储量随之增加。]"),
           L("ai", "燃料已经准备好了。现在打开星图，选择一条可直达航线，前往新的星系。")
@@ -155,7 +163,8 @@
           L("ai", "请点开一个相邻星系，确认燃料足够后选择跃迁。记住，跃迁会消耗燃料，出发前要留意储量。"),
           L("task", "目标：跃迁抵达一个相邻星系")
         ],
-        steps: [{ key: "warp", label: "完成一次星际跃迁", max: 1 }],
+        steps: [{ key: "warp", label: "完成一次星际跃迁", max: 1,
+          target: { kind: "starNode", relation: "adjacent" } }],
         doneLines: [
           L("act", "[新的星系坐标加入星图。]"),
           L("ai", "星图已经记录了新的星系。以后您可以前往不同星系拓展采集范围。不过，舰基不在采集地时，带回来的资源会受到距离影响。接下来我们设置物流港。")
@@ -171,7 +180,8 @@
           L("ai", "远程提取时，损耗的部分不会入库；如果舰基就在采集地，亲自回收仍可全额收取。"),
           L("task", "目标：为舰队泊位的「星际物流」岗位安排一名成员")
         ],
-        steps: [{ key: "logistics", label: "派驻一名星际物流成员", max: 1 }],
+        steps: [{ key: "logistics", label: "派驻一名星际物流成员", max: 1,
+          target: { kind: "baseModule", moduleType: "dock", stage: "assign", duty: "logistics" } }],
         doneLines: [
           L("act", "[舰队泊位接入物流网络，远程物流岗位开始运转。]"),
           L("ai", "物流港已经设置完成。接下来请按安全等级规划航线，完成高安与边境星系的勘察。")
@@ -187,8 +197,10 @@
           L("task", "目标：探明 10 个高安星系 · 5 个边境星系")
         ],
         steps: [
-          { key: "exploreHigh", label: "探明高安星系", max: 10 },
-          { key: "exploreBorder", label: "探明边境星系", max: 5 }
+          { key: "exploreHigh", label: "探明高安星系", max: 10,
+            target: { kind: "starNode", relation: "adjacent", security: "high" } },
+          { key: "exploreBorder", label: "探明边境星系", max: 5,
+            target: { kind: "starNode", relation: "adjacent", security: "border" } }
         ],
         reward: { resources: { destroyer_integrated_hull: 10, destroyer_power_core: 10, destroyer_functional_system: 10 } },
         doneLines: [
@@ -205,7 +217,8 @@
           L("ai", "请在科技页选择一项可研究的科技，加入队列并启动研究。真正完成一个等级后，训练就会记为完成。"),
           L("task", "目标：完成一项科技研究")
         ],
-        steps: [{ key: "research", label: "完成任意一项科技研究", max: 1 }],
+        steps: [{ key: "research", label: "完成任意一项科技研究", max: 1,
+          target: { kind: "tab", tab: "tech" } }],
         doneLines: [
           L("act", "[研究数据归档，新的技术参数同步到舰基系统。]"),
           L("ai", "科技训练完成。您已经掌握拓殖、造船、航行和研究的基础流程。接下来先熟悉舰船武装与据点作战，完成后就可以自由发展，也可以继续探索考古与工业生产。")
@@ -219,7 +232,8 @@
           L("ai", "激光、导弹和射弹炮使用不同弹药。出战前确认弹药类型与武器匹配、库存充足；弹药不足时可以在制造车间补充。"),
           L("task", "目标：为一艘在役舰船装配一件武器")
         ],
-        steps: [{ key: "combatWeapon", label: "装配一件战斗武器", max: 1 }],
+        steps: [{ key: "combatWeapon", label: "装配一件战斗武器", max: 1,
+          target: { kind: "baseModule", moduleType: "equip", stage: "produce" } }],
         doneLines: [
           L("act", "[武器完成锁定，舰船系统回传装配状态。]"),
           L("ai", "武器已经就绪。接下来前往一个高安星系，找到海盗据点并开始首次出击。")
@@ -233,7 +247,8 @@
           L("ai", "进入星系后打开海盗据点，选择刚才装配武器的舰船并确认派遣。派遣成功后会自动切到该星系的战斗观测界面。"),
           L("task", "目标：派遣一艘舰船前往海盗据点")
         ],
-        steps: [{ key: "combatDispatch", label: "派遣一艘舰船至海盗据点", max: 1 }],
+        steps: [{ key: "combatDispatch", label: "派遣一艘舰船至海盗据点", max: 1,
+          target: { kind: "starNode", relation: "adjacent", security: "high" } }],
         doneLines: [
           L("act", "[舰船抵达据点，战场观测面板开始回传实时战况。]"),
           L("ai", "战斗会自动进行。您可以在战斗观测中查看舰船耐久、弹药、燃料、伤害和当前敌方编队；武器齐射会持续消耗对应弹药与燃料。")
@@ -247,7 +262,8 @@
           L("ai", "观察战斗面板中的敌方编队、舰船耐久与弹药余量。先击溃一支海盗编队，熟悉战斗结算。"),
           L("task", "目标：在海盗据点击溃一支敌舰编队")
         ],
-        steps: [{ key: "combatWave", label: "击溃一支海盗编队", max: 1 }],
+        steps: [{ key: "combatWave", label: "击溃一支海盗编队", max: 1,
+          target: { kind: "tab", tab: "system" } }],
         doneLines: [
           L("act", "[敌方编队被击溃，新的海盗信号随即出现。]"),
           L("ai", "一支编队已经被击败。普通据点会持续刷新敌人，每20波会出现首领编队。需要结束出击时，可在据点面板点击「全部召回」；舰船结构被击穿或弹药耗尽时也会自动撤离。"),
@@ -261,7 +277,8 @@
           L("ai", "舰基已有一座基础反应实验室。请在舱段建造中再制造一座新的「反应实验室」，建成后即可扩展增强剂生产能力，并开启后续制造方向。"),
           L("task", "目标：新建一座反应实验室")
         ],
-        steps: [{ key: "advancedLab", label: "新建一座反应实验室", max: 1 }],
+        steps: [{ key: "advancedLab", label: "新建一座反应实验室", max: 1,
+          target: { kind: "baseModule", moduleType: "manufacture", stage: "module" } }],
         doneLines: [
           L("act", "[新的反应实验室通过验收，四条制造任务线已开放。]"),
           L("ai", "你可以先制造一瓶强化剂，也可以按兴趣打造战斗舰、考古舰或工业采矿舰。每条路线都有自己的后续任务。")
@@ -274,7 +291,8 @@
           L("ai", "对任意一艘已拥有的舰船完成一次强化，熟悉舰体升级流程。"),
           L("task", "目标：完成一次舰船强化")
         ],
-        steps: [{ key: "shipEnhance", label: "完成一次舰船强化", max: 1 }],
+        steps: [{ key: "shipEnhance", label: "完成一次舰船强化", max: 1,
+          target: { kind: "baseModule", moduleType: "manufacture", stage: "enhance" } }],
         doneLines: [L("ai", "舰船强化完成，强化工位已纳入制造训练。")]
       },
       {
@@ -284,7 +302,8 @@
           L("ai", "对任意一件已拥有的装备完成一次强化，掌握装备升级流程。"),
           L("task", "目标：完成一次装备强化")
         ],
-        steps: [{ key: "equipmentEnhance", label: "完成一次装备强化", max: 1 }],
+        steps: [{ key: "equipmentEnhance", label: "完成一次装备强化", max: 1,
+          target: { kind: "baseModule", moduleType: "manufacture", stage: "enhance" } }],
         doneLines: [L("ai", "装备强化完成，后续装备研发方向已开放。")]
       },
       {
@@ -294,7 +313,8 @@
           L("ai", "选择一种当前可制造的增强剂并完成生产。增强剂会进入库存，之后可以在舰基的增强剂面板中装载和使用。"),
           L("task", "目标：制造一瓶增强剂")
         ],
-        steps: [{ key: "boosterMade", label: "制造一瓶增强剂", max: 1 }],
+        steps: [{ key: "boosterMade", label: "制造一瓶增强剂", max: 1,
+          target: { kind: "baseModule", moduleType: "booster", stage: "produce" } }],
         doneLines: [
           L("act", "[强化剂瓶身完成封装并入库。]"),
           L("ai", "强化剂生产已掌握。接下来可以分别挑战装满全部强化剂槽与制造精工级强化剂，精工制造完成后将开启传奇制造。")
@@ -303,19 +323,22 @@
       {
         id: "boosterFullSlots", title: "强化剂·全部装填", icon: "⚗", branchLabel: "强化剂", requires: ["boosterManufacture"], path: "舰基 → 反应实验室 → 增强剂",
         lines: [L("ai", "在增强剂面板中，为全部 {boosterSlots} 个强化剂槽位同时装入有效的强化剂；任务追踪会逐槽显示已装状态。"), L("task", "目标：给所有强化剂槽（{boosterSlots} 个）装上强化剂")],
-        steps: [{ key: "boosterFullSlots", label: "给所有强化剂槽装上强化剂", max: 1 }],
+        steps: [{ key: "boosterFullSlots", label: "给所有强化剂槽装上强化剂", max: 1,
+          target: { kind: "baseModule", moduleType: "booster", stage: "load" } }],
         doneLines: [L("ai", "给所有强化剂槽装上强化剂已完成。")]
       },
       {
         id: "boosterRefined", title: "强化剂·精工制造", icon: "⚗", branchLabel: "强化剂", requires: ["boosterManufacture"], path: "舰基 → 反应实验室 → 增强剂",
         lines: [L("ai", "选择精工品质的强化剂配方，完成一瓶生产。"), L("task", "目标：制造一瓶精工级强化剂")],
-        steps: [{ key: "boosterRefinedMade", label: "制造一瓶精工级强化剂", max: 1 }],
+        steps: [{ key: "boosterRefinedMade", label: "制造一瓶精工级强化剂", max: 1,
+          target: { kind: "baseModule", moduleType: "booster", stage: "produce" } }],
         doneLines: [L("ai", "制造一瓶精工级强化剂已完成。")]
       },
       {
         id: "boosterLegendary", title: "强化剂·传奇制造", icon: "⚗", branchLabel: "强化剂", requires: ["boosterRefined"], path: "舰基 → 反应实验室 → 增强剂",
         lines: [L("ai", "继续提升制造能力，选择传奇品质的强化剂配方并完成生产。"), L("task", "目标：制造一瓶传奇级强化剂")],
-        steps: [{ key: "boosterLegendaryMade", label: "制造一瓶传奇级强化剂", max: 1 }],
+        steps: [{ key: "boosterLegendaryMade", label: "制造一瓶传奇级强化剂", max: 1,
+          target: { kind: "baseModule", moduleType: "booster", stage: "produce" } }],
         doneLines: [L("ai", "制造一瓶传奇级强化剂已完成。")]
       },
       {
@@ -333,8 +356,10 @@
           L("task", "目标：制造战斗驱逐舰，并完成武器、弹药与防御装配")
         ],
         steps: [
-          { key: "combatDestroyer", label: "制造一艘战斗驱逐舰", max: 1 },
-          { key: "combatDestroyerKit", label: "制造并装配武器、弹药与防御装备", max: 1 }
+          { key: "combatDestroyer", label: "制造一艘战斗驱逐舰", max: 1,
+            target: { kind: "baseModule", moduleType: "manufacture", stage: "produce" } },
+          { key: "combatDestroyerKit", label: "制造并装配武器、弹药与防御装备", max: 1,
+            target: { kind: "baseModule", moduleType: "equip", stage: "produce" } }
         ],
         doneLines: [
           L("act", "[战斗驱逐舰及其基础装备完成整备。]"),
@@ -348,7 +373,8 @@
           L("ai", "选择任意势力的军用战斗巡洋舰完成总装。制造势力舰船可能需要先取得对应蓝图。"),
           L("task", "目标：制造任意势力的战斗巡洋舰")
         ],
-        steps: [{ key: "combatCruiser", label: "制造一艘势力战斗巡洋舰", max: 1 }],
+        steps: [{ key: "combatCruiser", label: "制造一艘势力战斗巡洋舰", max: 1,
+          target: { kind: "baseModule", moduleType: "manufacture", stage: "produce" } }],
         doneLines: [
           L("act", "[战斗巡洋舰完成总装，势力识别码写入舰船名册。]"),
           L("ai", "更强的舰体与完整配装已为死亡空间挑战做好准备。")
@@ -362,7 +388,8 @@
           L("ai", "若舰船损毁或战况不利，可以召回撤离；只有击败全部三波并完成结算，才算肃清该死亡空间。"),
           L("task", "目标：完整肃清一次高安2/10死亡空间")
         ],
-        steps: [{ key: "combatDeathspace", label: "肃清一次高安2/10死亡空间", max: 1 }],
+        steps: [{ key: "combatDeathspace", label: "肃清一次高安2/10死亡空间", max: 1,
+          target: { kind: "tab", tab: "system" } }],
         doneLines: [
           L("act", "[最后一支敌军被击溃，死亡空间信号归于沉寂。]"),
           L("ai", "战斗制造路线已完成。之后可以继续研究攻击、防御和小队编制科技，逐步扩展舰队作战能力。")
@@ -382,8 +409,10 @@
           L("task", "目标：制造追迹级，并备齐、装配考古设备")
         ],
         steps: [
-          { key: "archDestroyer", label: "制造追迹级考古驱逐舰", max: 1 },
-          { key: "archDestroyerKit", label: "制造并装配三类考古设备与探针", max: 1 }
+          { key: "archDestroyer", label: "制造追迹级考古驱逐舰", max: 1,
+            target: { kind: "baseModule", moduleType: "manufacture", stage: "produce" } },
+          { key: "archDestroyerKit", label: "制造并装配三类考古设备与探针", max: 1,
+            target: { kind: "baseModule", moduleType: "equip", stage: "produce" } }
         ],
         doneLines: [
           L("act", "[考古驱逐舰的扫描、稳定与解译模块全部上线。]"),
@@ -393,19 +422,22 @@
       {
         id: "archExplore", title: "考古进阶·首次考古", icon: "⌖", branchLabel: "考古舰船", requires: ["archDestroyer"], path: "星系 → 遗迹 → 派遣",
         lines: [L("ai", "派遣已完成装配的考古舰前往遗迹，备好燃料和考古探针，成功完成一次遗址解析。"), L("task", "目标：成功完成一次考古")],
-        steps: [{ key: "archExplore", label: "成功完成一次考古", max: 1 }],
+        steps: [{ key: "archExplore", label: "成功完成一次考古", max: 1,
+          target: { kind: "body", bodyKind: "derelict" } }],
         doneLines: [L("ai", "遗址解析完成。发现的文物会进入仓库，接下来学习出售文物。")]
       },
       {
         id: "archSell", title: "考古进阶·出售文物", icon: "⌖", branchLabel: "考古舰船", requires: ["archExplore"], path: "仓库 → 文物 → 回收",
         lines: [L("ai", "在仓库中选择可兑换星币的文物并回收出售。单件出售、一键回收或自动兑换均可完成目标；功勋信标兑换不计入出售。"), L("task", "目标：出售至少一件文物，获得星币")],
-        steps: [{ key: "archSell", label: "出售至少一件文物，获得星币", max: 1 }],
+        steps: [{ key: "archSell", label: "出售至少一件文物，获得星币", max: 1,
+          target: { kind: "tab", tab: "warehouse" } }],
         doneLines: [L("ai", "文物出售完成。继续考古，寻找能解锁制造能力的蓝图。")]
       },
       {
         id: "archBlueprint", title: "考古进阶·发现蓝图", icon: "⌖", branchLabel: "考古舰船", requires: ["archSell"], path: "星系 → I级遗迹·边疆信标残骸 → 派遣",
         lines: [L("ai", "继续探索遗迹，在考古成功解析后有机会发现装备或强化剂蓝图。I级「边疆信标残骸」的基础稀有发现率为2%，实际还会受解析成功率、欠薪与装备效果影响，可能需要多次尝试。暂时没找到可以先做其他任务。"), L("task", "目标：在考古中获得任意一张蓝图")],
-        steps: [{ key: "archBlueprint", label: "在考古中获得任意一张蓝图", max: 1 }],
+        steps: [{ key: "archBlueprint", label: "在考古中获得任意一张蓝图", max: 1,
+          target: { kind: "body", bodyKind: "derelict", bodyBand: 1 } }],
         doneLines: [L("ai", "蓝图已登记，考古训练完成。可以前往对应制造设施查看新解锁的配方。")]
       },
       {
@@ -421,8 +453,10 @@
           L("task", "目标：制造凿岩级，并备齐、装配采矿设备")
         ],
         steps: [
-          { key: "industryDestroyer", label: "制造凿岩级工业驱逐舰", max: 1 },
-          { key: "industryDestroyerKit", label: "制造并装配采矿设备套件", max: 1 }
+          { key: "industryDestroyer", label: "制造凿岩级工业驱逐舰", max: 1,
+            target: { kind: "baseModule", moduleType: "manufacture", stage: "produce" } },
+          { key: "industryDestroyerKit", label: "制造并装配采矿设备套件", max: 1,
+            target: { kind: "baseModule", moduleType: "equip", stage: "produce" } }
         ],
         doneLines: [
           L("act", "[工业驱逐舰的采矿系统完成联调。]"),
@@ -433,10 +467,14 @@
         id: "industryOres", title: "工业进阶·矿石采集", icon: "⛏", branchLabel: "工业 / 采矿", requires: ["industryDestroyer"], path: "星系 → 小行星带 → 派遣",
         lines: [L("ai", "依次采集铁硅原矿、赤镍矿、蓝硼晶、同位晶簇，数量分别为1000、1000、500、500。按实际采集产出累计，无需交付。完成后奖励一艘采集者级采气工业驱逐舰。")],
         steps: [
-          { key: "industryore1", label: "采集铁硅原矿", max: 1000 },
-          { key: "industryore2", label: "采集赤镍矿", max: 1000 },
-          { key: "industryore3", label: "采集蓝硼晶", max: 500 },
-          { key: "industryore4", label: "采集同位晶簇", max: 500 }
+          { key: "industryore1", label: "采集铁硅原矿", max: 1000,
+            target: { kind: "body", bodyKind: "belt", resourceId: "fe_ore" } },
+          { key: "industryore2", label: "采集赤镍矿", max: 1000,
+            target: { kind: "body", bodyKind: "belt", resourceId: "ni_ore" } },
+          { key: "industryore3", label: "采集蓝硼晶", max: 500,
+            target: { kind: "body", bodyKind: "belt", resourceId: "bo_ore" } },
+          { key: "industryore4", label: "采集同位晶簇", max: 500,
+            target: { kind: "body", bodyKind: "belt", resourceId: "mx_ore" } }
         ],
         reward: { ships: { gas_destroyer: 1 } },
         doneLines: [L("ai", "矿石采集完成，采集者级已送达舰队。接下来学习采气。")]
@@ -445,10 +483,14 @@
         id: "industryGases", title: "工业进阶·气体采集", icon: "⛏", branchLabel: "工业 / 采矿", requires: ["industryOres"], path: "星系 → 气云 → 派遣",
         lines: [L("ai", "依次采集粗制富勒烯、氦同位素、稳定富勒烯、氢同位素，数量分别为1000、1000、500、500。按实际采集产出累计，无需交付。为采气舰配属驾驶员并准备采气装备后出发。")],
         steps: [
-          { key: "industrygas1", label: "采集粗制富勒烯", max: 1000 },
-          { key: "industrygas2", label: "采集氦同位素", max: 1000 },
-          { key: "industrygas3", label: "采集稳定富勒烯", max: 500 },
-          { key: "industrygas4", label: "采集氢同位素", max: 500 }
+          { key: "industrygas1", label: "采集粗制富勒烯", max: 1000,
+            target: { kind: "body", bodyKind: "gas", resourceId: "crude_fullerene" } },
+          { key: "industrygas2", label: "采集氦同位素", max: 1000,
+            target: { kind: "body", bodyKind: "gas", resourceId: "he_gas" } },
+          { key: "industrygas3", label: "采集稳定富勒烯", max: 500,
+            target: { kind: "body", bodyKind: "gas", resourceId: "stable_fullerene" } },
+          { key: "industrygas4", label: "采集氢同位素", max: 500,
+            target: { kind: "body", bodyKind: "gas", resourceId: "hy_gas" } }
         ],
         doneLines: [L("ai", "四种气体采集完成。")]
       },
@@ -459,7 +501,8 @@
           L("ai", "制造驮星级工业指挥巡洋舰。它可以切换采矿光环与采气光环，为相应工业舰队提供支援。"),
           L("task", "目标：制造一艘驮星级工业指挥巡洋舰")
         ],
-        steps: [{ key: "industrialCommandCruiser", label: "制造驮星级工业指挥巡洋舰", max: 1 }],
+        steps: [{ key: "industrialCommandCruiser", label: "制造驮星级工业指挥巡洋舰", max: 1,
+          target: { kind: "baseModule", moduleType: "manufacture", stage: "produce" } }],
         doneLines: [
           L("act", "[驮星级完成总装，舰队光环控制权限已开放。]"),
           L("ai", "接下来为指挥舰选择合适的光环，再与采矿舰编组出航，完成光环支援训练。")
@@ -468,13 +511,15 @@
       {
         id: "industrialAura", title: "工业进阶·启用光环", icon: "⚡", branchLabel: "工业 / 采矿", requires: ["industrialCommandCruiser"], path: "成员 → 工业指挥舰 → 光环 / 星系 → 派遣",
         lines: [L("ai", "为工业指挥舰选择采矿或采气光环，并派往作业星系。让同星系的采集作业实际获得对应光环加成。")],
-        steps: [{ key: "industrialAura", label: "在工业光环支援下进行一次采集", max: 1 }],
+        steps: [{ key: "industrialAura", label: "在工业光环支援下进行一次采集", max: 1,
+          target: { kind: "tab", tab: "members" } }],
         doneLines: [L("ai", "工业光环已支援采集作业，工业指挥训练完成。")]
       },
       {
         id: "diplomacyRecruit", title: "进阶外交·招募团员", icon: "👥", branchLabel: "外交", requires: ["assembly"], path: "成员 → 招募中心",
         lines: [L("ai", "打开招募中心，从候选名单中签约一名新团员。新团员不会自动配发舰船。"), L("task", "目标：招募一名团员")],
-        steps: [{ key: "diplomacyRecruit", label: "招募一名团员", max: 1 }],
+        steps: [{ key: "diplomacyRecruit", label: "招募一名团员", max: 1,
+          target: { kind: "tab", tab: "members" } }],
         doneLines: [L("ai", "新团员已经加入名册。接下来可以与边疆势力建立关系。" )]
       },
       {
@@ -483,7 +528,8 @@
           L("ai", "势力任务会发放星币并提升对应势力声望。前往势力任务板，选择一项物资交付、击杀悬赏或派遣任务并成功完成。派遣任务需要选择成员，交付任务则需先备齐目标物资。"),
           L("task", "目标：成功完成一项势力任务")
         ],
-        steps: [{ key: "diplomacyMission", label: "成功完成一项势力任务", max: 1 }],
+        steps: [{ key: "diplomacyMission", label: "成功完成一项势力任务", max: 1,
+          target: { kind: "tab", tab: "factions" } }],
         doneLines: [
           L("act", "[势力任务结算完成，声望与报酬记入军团账目。]"),
           L("ai", "任务已提升对应势力声望并发放星币。声望可解锁部分势力商品；装备和势力舰船蓝图通常使用功勋购买，中立舰船蓝图使用星币。先选一张当前可购买的蓝图；若货币不足，可以先放着，继续其他任务。")
@@ -492,13 +538,15 @@
       {
         id: "diplomacyFriendly", title: "进阶外交·建立友善关系", icon: "🤝", branchLabel: "外交", requires: ["diplomacyMission"], path: "势力 → 声望",
         lines: [L("ai", "继续完成任意势力任务，直到一个势力达到友善。"), L("task", "目标：任意势力达到友善")],
-        steps: [{ key: "diplomacyFriendly", label: "任意势力达到友善", max: 1 }],
+        steps: [{ key: "diplomacyFriendly", label: "任意势力达到友善", max: 1,
+          target: { kind: "tab", tab: "factions" } }],
         doneLines: [L("ai", "你已经获得一个势力的友善关系。现在可以进入势力商店购买物品。")]
       },
       {
         id: "diplomacyBlueprint", title: "进阶外交·购买势力物品", icon: "📜", branchLabel: "外交", requires: ["diplomacyFriendly"], path: "势力 → 势力商店 → 购买物品",
         lines: [L("ai", "在任意势力商店购买一件当前可购买的物品或蓝图。"), L("task", "目标：在势力商店购买任意物品")],
-        steps: [{ key: "diplomacyBlueprint", label: "购买任意势力商店物品", max: 1 }],
+        steps: [{ key: "diplomacyBlueprint", label: "购买任意势力商店物品", max: 1,
+          target: { kind: "tab", tab: "factions" } }],
         doneLines: [L("ai", "势力商店购买完成，外交训练结束。")]
       },
       {
@@ -507,7 +555,8 @@
           L("ai", "舰队泊位已安排物流人员后，等待一处行星缓冲积累资源，并让舰基停在另一个星系。打开该行星的远程提取按钮，确认界面会显示物流效率、预计入库量和损耗，再执行提取。"),
           L("task", "目标：从其他星系远程提取一次行星资源")
         ],
-        steps: [{ key: "logisticsRemote", label: "从其他星系远程提取一次行星资源", max: 1 }],
+        steps: [{ key: "logisticsRemote", label: "从其他星系远程提取一次行星资源", max: 1,
+          target: { kind: "body", bodyKind: "planet", action: "site_remote" } }],
         doneLines: [L("ai", "远程物流已完成一次实际运输。距离会影响提取效率，之后可以在回收收益与航程之间自行安排。")]
       },
     ]

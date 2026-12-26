@@ -598,6 +598,10 @@
   function viewStarMap() {
     if (Engine.FrontierPermit && Engine.FrontierPermit.sync) Engine.FrontierPermit.sync(state);
     const map = state.starMap;
+    const tutorialObjective = activeTutorialObjective();
+    const tutorialSig = tutorialObjective
+      ? [tutorialObjective.chapter.id, tutorialObjective.step.key, tutorialObjective.tracked ? "tracked" : "untracked"].join(":")
+      : "";
     // 视图指纹只跟「当前节点 / 已探明数」走。燃料有 HUD 实时显示，不放进指纹，
     // 否则战斗/考古扣燃料会让 207 节点 SVG 每秒整图重建（视觉刷新/脉冲重播）。
     // ★ 2026-12-05：节点悬停标签（行星种类 / 基地 / 在岗成员）在渲染时预生成，
@@ -615,7 +619,7 @@
     }).join("|");
     const permitSig = (state.frontierPermit && state.frontierPermit.unlocked ? "permit" : "sealed")
       + (state.deepSpacePermit && state.deepSpacePermit.unlocked ? "/deep" : "");
-    const sig = state.base.nodeId + "#" + map.discovered.length + "#" + workSig + "#" + siteSig + "#" + dockSig + "#" + permitSig;
+    const sig = state.base.nodeId + "#" + map.discovered.length + "#" + workSig + "#" + siteSig + "#" + dockSig + "#" + permitSig + "#" + tutorialSig;
     if (sig === _starSig) return _starCache;
     _starSig = sig;
     _nodeTips = {};   // 悬停内容与 SVG 同批重建，派遣/部署后立即生效
@@ -685,6 +689,9 @@
     let html = "<h2>星图 · 当前舰基位于「" + esc(curNode.name) + "」</h2>";
     html += '<div class="panel map-hint"><span class="dim">燃料 <b>' + fmt(fuelOf(state)) +
       '</b></span><span class="dim">拖拽平移 · 滚轮/双指缩放 · 六边形为高安星门，抵达后点选通行</span></div>';
+    const starNodeGuide = tutorialObjective && tutorialObjective.tracked
+      && tutorialObjective.step.target && tutorialObjective.step.target.kind === "starNode";
+    if (starNodeGuide) html += '<div class="map-task-guide" role="status"><b>当前任务 · ' + esc(tutorialObjective.chapter.title) + '</b><span>点击星图中发光的相邻星系，或使用下方对应的「跃迁」按钮；浮窗会再标出下一步。</span></div>';
 
     // 空间星图（SVG viewBox 自适应；pan/zoom 由 UI 层 transform 控制）
     html += '<div class="starmap-wrap" id="nsk-map"><div class="starmap-canvas" id="nsk-map-canvas"><svg viewBox="0 0 ' + W + " " + H + '" preserveAspectRatio="xMidYMid meet">';
@@ -714,7 +721,9 @@
       const isReach = reachIds.has(n.id);
       const isAdjacent = adjacentIds.has(n.id);
       const locked = n.trialOpen === false;
-      const cls = "node" + (isCur ? " cur" : "") + (n.discovered ? "" : " hid") + (isReach && !locked ? " reach" : "") + (isAdjacent && !locked ? " adjacent" : "") + (locked ? " locked" : "");
+      const taskTarget = tutorialTargetForStarNode(tutorialObjective, n.id, isAdjacent, locked);
+      const questTarget = !!(taskTarget && taskTarget.tracked);
+      const cls = "node" + (isCur ? " cur" : "") + (n.discovered ? "" : " hid") + (isReach && !locked ? " reach" : "") + (isAdjacent && !locked ? " adjacent" : "") + (locked ? " locked" : "") + (questTarget ? " quest-target" : "");
       const r = isCur ? 19 : 13;
       const fill = !n.discovered ? "#23344a" : (locked ? "#39404e" : regColor(n.region));
       // 已探明节点可查看；相邻未知节点可打开探索菜单。试玩锁定节点不可点。
@@ -724,6 +733,7 @@
       // 207 个环会让整张图变成满墙噪点，而且「哪能打」这个信息已经消失（处处能打）。
       // 据点名仍保留，只在 hover / 当前节点 / 可达节点时淡入，作为悬停信息使用。
       html += '<circle r="' + r + '" fill="' + fill + '" />';
+      if (questTarget) html += '<circle class="quest-pulse" r="' + (r + 11) + '" fill="none" stroke="#7eeaff" stroke-width="2.5" pointer-events="none" />';
       if (isCur) html += '<circle class="pulse" r="' + r + '" />';
       if (Engine.Settle.isGate(n)) {
         html += '<path d="M0 -29 L25 -14 V14 L0 29 L-25 14 V-14 Z" fill="none" stroke="#85f4ff" stroke-width="4"/>'
@@ -783,11 +793,13 @@
       const n = nb.node; if (!n) continue;
       const locked = n.trialOpen === false;
       const can = !locked && state.base.fuel >= nb.fuelCost;
+      const taskTarget = tutorialTargetForStarNode(tutorialObjective, n.id, true, locked);
+      const questTarget = !!(taskTarget && taskTarget.tracked);
       const choke = nb.rawFuel / warpMult >= 8 ? ' <span class="tag warn">咽喉</span>' : "";
       const lockTag = locked ? ' <span class="tag bad">🔒 ' + lockLabel(n) + '</span>' : "";
       html += '<div class="row"><span>' + esc(n.name) +
         (n.discovered ? "" : '<span class="tag warn">未探明</span>') + choke + lockTag + "</span>" +
-        '<button class="sm" data-act="move:' + n.id + '"' + (can ? "" : " disabled") + ">跃迁 ⛽" + nb.fuelCost.toFixed(1) + "</button></div>";
+        '<button class="sm' + (questTarget && can ? " quest-step-target" : "") + '" data-act="move:' + n.id + '"' + (can ? "" : " disabled") + ">跃迁 ⛽" + nb.fuelCost.toFixed(1) + "</button></div>";
     }
     html += "</div>";
     // 供 applyMapTransform 首次对焦：把视野落到当前节点上（见 applyMapTransform 注释）
@@ -908,6 +920,32 @@
     if (target.resourceId && !(Number(body.abundance && body.abundance[target.resourceId]) > 0)) return null;
     return { chapter: objective.chapter, step: objective.step, tracked: objective.tracked, target: target,
       resourceId: target.resourceId || "" };
+  }
+
+  function tutorialActionClass(taskTarget, action) {
+    return taskTarget && taskTarget.tracked && taskTarget.target.action === action ? " quest-step-target" : "";
+  }
+
+  // 星图任务目标：只标出可点开的相邻星系；是否有燃料由节点浮窗继续提示。
+  function tutorialTargetForStarNode(objective, nodeId, isAdjacent, locked) {
+    const target = objective && objective.step && objective.step.target;
+    if (!target || target.kind !== "starNode" || target.relation !== "adjacent") return null;
+    if (!isAdjacent || locked) return null;
+    if (target.security) {
+      const node = Data.StarMap.nodeById(state.starMap, nodeId);
+      const regionById = Object.fromEntries((state.starMap.regions || []).map(r => [r.id, r]));
+      const sec = node ? nodeSecurity(node, regionById) : "";
+      const wanted = target.security === "high" ? "1.0-0.8" : target.security === "border" ? "0.7-0.5" : target.security;
+      if (sec !== wanted) return null;
+    }
+    return { chapter: objective.chapter, step: objective.step, tracked: objective.tracked, target: target, nodeId: nodeId };
+  }
+
+  function tutorialTargetForBaseModule(objective, moduleType, slotId) {
+    const target = objective && objective.step && objective.step.target;
+    if (!target || target.kind !== "baseModule" || target.moduleType !== moduleType) return null;
+    if (target.slotId && target.slotId !== slotId) return null;
+    return { chapter: objective.chapter, step: objective.step, tracked: objective.tracked, target: target, slotId: slotId };
   }
 
   // 某天体的在岗成员：按 assignment.nodeId + bodyId 精确匹配（bodyId=null = 本星系未指定天体）。
@@ -2027,7 +2065,7 @@
         const slotsLeft = totalSlots - usedSlots;
         html += '<div class="dim">部署「采集装置」后持续产出 ' + (pk ? resIcon(pk) + " " + esc(prod) : "产物") + '，累积到行星缓冲（上限 = 产率 × ' + S.BUFFER_HOURS + "h，溢出浪费）；舰基在本星系可全额回收，不在则由舰队泊位「星际物流」岗远程提取（按物流效率折算）。</div>";
         html += '<div class="dim">装置槽 <b>已用 ' + usedSlots + " / " + totalSlots + '</b>（剩余 ' + slotsLeft + '，随舰基核心等级扩展）</div>';
-        html += '<div class="row"><button class="sm" data-act="site_deploy:' + nodeId + ":" + bodyId + '"' + (chk.ok ? "" : " disabled") + ">部署采集装置 · " + fmt(deployCost.credits) + "⛁ +" + fmt(deployCost.fe_alloy) + " " + resName("fe_alloy") + "</button>" +
+        html += '<div class="row"><button class="sm' + tutorialActionClass(taskTarget, "site_deploy") + '" data-act="site_deploy:' + nodeId + ":" + bodyId + '"' + (chk.ok ? "" : " disabled") + ">部署采集装置 · " + fmt(deployCost.credits) + "⛁ +" + fmt(deployCost.fe_alloy) + " " + resName("fe_alloy") + "</button>" +
           (chk.ok ? "" : '<span class="dim">' + esc(chk.reason) + "</span>") + "</div>";
       } else {
         const resKey = S.resKeyOf(state, bodyId);
@@ -2045,11 +2083,11 @@
         html += '<div class="dim">远程提取：' + (logiWorker ? "已在舰队泊位派驻「星际物流」· " + esc(logiWorker.name) + " · 瞬时补偿 +" + compNow + "pp" : "需先在舰队泊位派驻「星际物流」岗") + "</div>";
         const upParts = up ? Object.keys(up).map(k => fmt(up[k]) + (k === "credits" ? "⛁" : " " + resName(k))) : [];
         const upAfford = up ? Object.keys(up).every(k => (state.res[k] || 0) >= up[k]) : false;
-        html += '<div class="row"><button class="sm primary" data-act="site_collect:' + nodeId + ":" + bodyId + '"' + (atNode && buf > 0 ? "" : " disabled") + ">回收 " + (resKey ? resIcon(resKey) + " " + esc(resName(resKey)) + " ×" : "") + fmt(Math.floor(buf)) + "</button>" +
+        html += '<div class="row"><button class="sm primary' + tutorialActionClass(taskTarget, "site_collect") + '" data-act="site_collect:' + nodeId + ":" + bodyId + '"' + (atNode && buf > 0 ? "" : " disabled") + ">回收 " + (resKey ? resIcon(resKey) + " " + esc(resName(resKey)) + " ×" : "") + fmt(Math.floor(buf)) + "</button>" +
           (up ? '<button class="sm" data-act="site_upgrade:' + nodeId + ":" + bodyId + '"' + (upAfford ? "" : " disabled") + ">升级 Lv" + (site.level + 1) + " · " + upParts.join(" +") + "</button>" : "")
           + '<button class="sm danger" data-act="site_demolish:' + nodeId + ":" + bodyId + '" title="拆除装置、释放槽位；不返还任何投入，未收缓冲一并销毁">✕ 拆除</button>' + "</div>";
         if (!atNode) {
-          html += '<div class="row"><button class="sm" data-act="site_remote:' + nodeId + ":" + bodyId + '"'
+          html += '<div class="row"><button class="sm' + tutorialActionClass(taskTarget, "site_remote") + '" data-act="site_remote:' + nodeId + ":" + bodyId + '"'
             + (buf > 0 && logiWorker ? "" : " disabled") + ">远程提取 " + (resKey ? resIcon(resKey) + " " + esc(resName(resKey)) + " ×" : "") + fmt(Math.floor(buf * effNow)) + "</button></div>";
           html += '<div class="dim">舰基不在此星系：亲自回收需跃迁（100% 全额）；远程提取按物流效率折算，点按钮会先显示算式。</div>';
         }
@@ -2177,7 +2215,7 @@
           if (firstM) html += '<div class="dim" id="body-rate-note">成功率按「' + esc(firstM.name) + '」的考古等级估算，换成员会变。</div>';
         } else {
           html += '<div class="row">' + acts.map(a =>
-            '<button class="sm' + (taskTarget && taskTarget.tracked ? " task-next-action" : "") + '" data-act="assignBody:' + nodeId + ":" + bodyId + ":" + a.type + '"' + (taskTarget && taskTarget.resourceId ? ' aria-describedby="body-task-ore-note"' : "") + '>' + a.label + "</button>").join(" ") + "</div>";
+            '<button class="sm' + (taskTarget && taskTarget.tracked ? " task-next-action quest-step-target" : "") + '" data-act="assignBody:' + nodeId + ":" + bodyId + ":" + a.type + '"' + (taskTarget && taskTarget.resourceId ? ' aria-describedby="body-task-ore-note"' : "") + '>' + a.label + "</button>").join(" ") + "</div>";
         }
       }
     }
@@ -2564,7 +2602,7 @@
     return { label: label, progress: progress, mobileProgress: mobileProgress };
   }
 
-  function baseModule(slot, plan, forceEmpty) {
+  function baseModule(slot, plan, forceEmpty, tutorialObjective) {
     const inst = forceEmpty ? null : Engine.Base.moduleAt(state, slot.id);   // 折中：功能跟随「已装舱段」类型，而非槽位原生类型
     const installed = !!inst;
     const t = inst ? inst.type : null;
@@ -2578,9 +2616,11 @@
     const special = slot.special ? " special" : "";
     const comboOn = Engine.Base.activeCombos(state).some(a => a.cells.indexOf(slot.id) >= 0);
     const nativeCls = !installed && slot.nativeType ? (" base-" + slot.nativeType) : "";
+    const taskTarget = forceEmpty ? null : tutorialTargetForBaseModule(tutorialObjective, t, slot.id);
+    const questTarget = !!(taskTarget && taskTarget.tracked);
     // 2026-12-22：百分比与进度条改为静态占位，秒级值由 refreshBaseLive() 局部写，整页 HTML 不再随时间变化。
     // 节点形状由「是否有队列」决定（低频，切批才变），故仍据此决定是否生成占位 span。
-    return '<button class="base-module ' + (installed ? "base-" + t : "base-empty" + nativeCls) + (selected ? " selected" : "") + special + (comboOn ? " combo-active" : "") + (!installed ? " empty" : "") + '" style="--special-color:' + (slot.special?.color||"transparent") + ';grid-column:' + (slot.x+1) + ';grid-row:' + (slot.y+1) + ';--module-color:' + esc(def.color) + '" data-act="baseinfo:' + esc(slot.id) + '" data-slot="' + esc(slot.id) + '">'
+    return '<button class="base-module ' + (installed ? "base-" + t : "base-empty" + nativeCls) + (selected ? " selected" : "") + special + (comboOn ? " combo-active" : "") + (!installed ? " empty" : "") + (questTarget ? " quest-target" : "") + '" style="--special-color:' + (slot.special?.color||"transparent") + ';grid-column:' + (slot.x+1) + ';grid-row:' + (slot.y+1) + ';--module-color:' + esc(def.color) + '" data-act="baseinfo:' + esc(slot.id) + '" data-slot="' + esc(slot.id) + '">'
       + (slot.special ? '<i class="base-special-mark" title="' + esc(slot.special.effect) + '">✦</i>' : "")
       + '<span class="base-module-icon">' + def.icon + '</span><b>' + (installed ? esc(def.name) : (slot.special ? slot.special.name.slice(0,2) : "空位")) + '</b>'
       + '<small>' + esc(installed ? (shortDesc[t] || "") : (slot.special ? esc(slot.special.name) : "拖动舱段至此")) + '</small>'
@@ -2728,6 +2768,7 @@
   function dockStationPanel(st, slot) {
     const B = Engine.Base, S = Engine.Settle;
     const L = Engine.Logistics, R = Engine.Repair;
+    const taskTarget = tutorialTargetForBaseModule(activeTutorialObjective(), "dock", slot.id);
     const lvOf = (mm, key) => S.levelOf(((mm && mm.skills) || {})[key] || 0);
     let h = '<div class="base-station dock-duty-panel">';
 
@@ -2736,6 +2777,8 @@
       const sk = def.skill;
       const skName = SKILL_CN[sk] || sk;
       const w = B.stationedAt(st, slot.id, dutyId);
+      const assignGuide = !!(taskTarget && taskTarget.tracked && taskTarget.target.stage === "assign"
+        && (!taskTarget.target.duty || taskTarget.target.duty === dutyId));
       h += '<div class="dock-duty-row"><div class="base-station-head"><b>' + esc(def.name) + '</b>'
         + '<span class="dim">' + esc(skName) + '</span></div>';
       if (w) {
@@ -2748,7 +2791,7 @@
           .map(mm => ({ mm: mm, lv: lvOf(mm, sk) }))
           .sort((x, y) => y.lv - x.lv);
         h += cands.length
-          ? '<details class="slot-pick"><summary>安排驻舱</summary><div class="base-station-pick">' + cands.map(c =>
+          ? '<details class="slot-pick' + (assignGuide ? ' quest-station-pick' : '') + '"><summary' + (assignGuide ? ' class="quest-step-target"' : '') + '>安排驻舱</summary><div class="base-station-pick">' + cands.map(c =>
               '<button class="base-station-mem" data-act="station:put:' + slot.id + ':' + c.mm.id + ':' + dutyId + '">'
               + esc(c.mm.name) + '<small>' + esc(skName) + ' Lv.' + c.lv + passionStar(c.mm, sk) + '</small></button>').join('') + '</div></details>'
           : '<div class="dim base-station-tip">没有待命成员（都在外面干活）。</div>';
@@ -2771,6 +2814,8 @@
     if (B.moduleAt(st, slot.id) && B.moduleAt(st, slot.id).type === "dock") return dockStationPanel(st, slot);
     const st0 = B.moduleAt(st, slot.id);   // 折中：驻舱技能跟随已装舱段类型
     const t = st0 ? st0.type : null;
+    const taskTarget = tutorialTargetForBaseModule(activeTutorialObjective(), t, slot.id);
+    const assignGuide = !!(taskTarget && taskTarget.tracked && taskTarget.target.stage === "assign");
     const isTrain = t === "habitat";
     const isCmd = t === "command";
     const worker = B.stationedAt(st, slot.id);
@@ -2830,7 +2875,7 @@
         .sort((x, y) => y.lv - x.lv);
       // 候选按钮写明「对应技能 Lv.x + 专精星」，与天体派遣下拉、已驻舱标签同一口径。
       h += cands.length
-        ? '<details class="slot-pick"><summary>安排驻舱</summary><div class="base-station-pick">' + cands.map(c =>
+        ? '<details class="slot-pick' + (assignGuide ? ' quest-station-pick' : '') + '"><summary' + (assignGuide ? ' class="quest-step-target"' : '') + '>安排驻舱</summary><div class="base-station-pick">' + cands.map(c =>
             '<button class="base-station-mem" data-act="station:put:' + slot.id + ':' + c.mm.id + '">'
             + esc(c.mm.name) + (isCmd ? '<small>指挥值 '+c.lv.toFixed(1)+' · '+esc([...(c.mm.profile?.main||[]),c.mm.profile?.diplomacy].map(id=>Engine.State.Traits.defs[id]).filter(d=>d && ["command","diplomacy"].includes(d.group)).map(d=>d.name).join("、")||"无指挥特长")+'</small>' : key ? '<small>' + (SKILL_CN[key] || key) + ' Lv.' + c.lv + passionStar(c.mm, key) + '</small>' : '') + '</button>').join('') + '</div></details>'
         : '<div class="dim base-station-tip">没有待命成员（都在外面干活）。</div>';
@@ -2840,6 +2885,7 @@
   }
 
   function viewBase() {
+    const tutorialObjective = activeTutorialObjective();
     const plan = Data.Ships.bodyLevelPlan(state.base.bodyLevel);
     const vh = viewHull();                 // 预览视图：可能是一条非当前母舰（纯查看，不改状态）
     const vOther = isViewingOther();
@@ -2877,12 +2923,12 @@
     if (vOther) {
       // 预览船体：核心还在另一条船上 → 核心舱位（固定位置）显示为「转移核心至此」入口。
       html += '<button class="base-module base-core transfer' + (baseFocus === "core" ? " selected" : "") + '" style="grid-column:' + (coreSlot.x+1) + ';grid-row:' + (coreSlot.y+1) + '" data-act="baseHullPick:' + esc(vh.id) + '"><span class="base-module-icon">✦</span><b>转移核心</b><small>' + esc(hull.name) + '</small><span class="base-module-status">点此装载核心</span></button>';
-      for (const slot of slots) if (!slot.core) html += baseModule(slot, plan, true);
+      for (const slot of slots) if (!slot.core) html += baseModule(slot, plan, true, tutorialObjective);
       const installedCount = state.base.modules.installed.length;
       html += '</div><div class="base-stage-foot"><span><b>预览</b><em>该母舰尚未装载核心</em></span><span>当前核心船模块 ' + installedCount + ' / ' + state.base.modules.owned.length + '</span><span>成员 ' + state.members.length + ' / 20</span></div></div>';
     } else {
       html += '<button class="base-module base-core' + (baseFocus === "core" ? " selected" : "") + '" style="grid-column:' + (coreSlot.x+1) + ';grid-row:' + (coreSlot.y+1) + '" data-act="baseinfo:core"><span class="base-module-icon">✦</span><b>唯一核心</b><small>' + esc(hull.name) + '</small><span class="base-module-status">核心 Lv.' + plan.lv + '</span></button>';
-      for (const slot of slots) if (!slot.core) html += baseModule(slot, plan);
+      for (const slot of slots) if (!slot.core) html += baseModule(slot, plan, false, tutorialObjective);
       const installedCount = state.base.modules.installed.length;
       html += '</div>' + baseStockPanel() + '<div class="base-stage-foot"><span class="base-stage-foot-left"><b>核心在线</b><em>模块 ' + installedCount + ' / ' + state.base.modules.owned.length + '</em>' + powerChip + '</span><span>工业槽位 ' + sumUnits(productionUnits,"used") + " / " + sumUnits(productionUnits,"total") + '</span><span>成员 ' + state.members.length + ' / 20</span></div></div>';
     }
@@ -8215,13 +8261,16 @@
     const storyActive = !!(S && S.hasActive(state));
     const Tm = Engine.Tutorial;
     const questActive = !!(Tm && Tm.hasBadge(state));
+    const tutorialObjective = activeTutorialObjective();
     $tabs.innerHTML = TAB_GROUPS.map(group => {
       const groupTabs = TABS.filter(t => group.tabs.includes(t.id));
       const groupActive = groupTabs.some(t => t.id === tab);
       const items = groupTabs.map(t => {
         const pendingDot = (t.id === "report" && (state.pendingEvents || []).length) ? '<i class="tab-dot"></i>' : "";
         const dot = ((t.id === "quest" && (storyActive || questActive)) || pendingDot) ? '<i class="tab-dot"></i>' : "";
-        return '<div class="tab' + (t.id === tab ? " on" : "") + '" data-act="tab:' + t.id + '">' + t.name + dot + "</div>";
+        const targetTab = !!(tutorialObjective && tutorialObjective.tracked && tutorialObjective.step.target
+          && tutorialObjective.step.target.kind === "tab" && tutorialObjective.step.target.tab === t.id);
+        return '<div class="tab' + (t.id === tab ? " on" : "") + (targetTab ? " quest-step-target" : "") + '" data-act="tab:' + t.id + '">' + t.name + dot + "</div>";
       }).join("");
       return '<div class="tab-group' + (groupActive ? " has-active" : "") + '"><div class="tab-group-label">' + group.name + '</div><div class="tab-group-items">' + items + "</div></div>";
     }).join("");
@@ -9888,6 +9937,8 @@
     const warpTech2 = (Engine.Tech && Engine.Tech.fuelMult) ? Engine.Tech.fuelMult(state) : 1;
     const fuelCost = edge ? edge.fuelCost * warpMult2 * warpTech2 * (1 - warpSave) * (1-Data.Ships.hullBonus(state,"warp")) : null;
     const canWarp = !!edge && state.base.fuel >= fuelCost;
+    const taskTarget = tutorialTargetForStarNode(activeTutorialObjective(), nodeId, !!edge, node.trialOpen === false);
+    const showWarpGuide = !!(taskTarget && taskTarget.tracked);
     const region = (map.regions || []).find(r => r.id === node.region) || null;
     const slName = region && region.secLevel ? (Data.StarMap.SECLEVEL_TABLE[region.secLevel] || {}).name : "";
     let html = '<div class="np-head"><b>' + (discovered ? esc(node.name) : "未探明星系") + "</b></div>";
@@ -9910,6 +9961,9 @@
         html += '<button class="sm" style="width:100%;margin-bottom:5px" data-act="gate:' + dest.id + '"' + (short ? ' disabled' : '') + '>前往 ' + esc(target.name) + ' · ' + esc(dest.name) + '</button>';
       }
     }
+    if (showWarpGuide) html += '<div class="quest-pop-hint" role="status">' + (canWarp
+      ? '当前任务：点击下方发光的跃迁按钮。'
+      : '当前任务：燃料不足，请先补充燃料，再回来跃迁。') + '</div>';
     // 天体快捷作业 + 清单（2026-12-05）：不用点进星系，直接跳对应天体详情浮窗。
     // 空间站不列（无派遣内容）；行星写种类+产物、已部署基地挂 ⌂ 标记。
     // bodies 由星图展开时的完整基线带来，与系统页同源，这里只读不补、不碰存档。
@@ -9966,7 +10020,7 @@
     if (!discovered) {
       if (!edge) html += '<button class="sm" disabled>非直达 · 不可探索</button>';
       else if (!canWarp) html += '<button class="sm" disabled>跃迁探索 ⛽' + fuelCost.toFixed(1) + '（燃料不足）</button>';
-      else html += '<button class="sm primary" data-act="move:' + nodeId + '">跃迁探索 ⛽' + fuelCost.toFixed(1) + "</button>";
+      else html += '<button class="sm primary' + (showWarpGuide ? " quest-step-target" : "") + '" data-act="move:' + nodeId + '">跃迁探索 ⛽' + fuelCost.toFixed(1) + "</button>";
     } else if (isCur) {
       html += '<button class="sm" disabled>跃迁（当前所在）</button>';
     } else if (!edge) {
@@ -9974,7 +10028,7 @@
     } else if (!canWarp) {
       html += '<button class="sm" disabled>跃迁 ⛽' + fuelCost.toFixed(1) + '（燃料不足）</button>';
     } else {
-      html += '<button class="sm primary" data-act="move:' + nodeId + '">跃迁 ⛽' + fuelCost.toFixed(1) + "</button>";
+      html += '<button class="sm primary' + (showWarpGuide ? " quest-step-target" : "") + '" data-act="move:' + nodeId + '">跃迁 ⛽' + fuelCost.toFixed(1) + "</button>";
     }
     if (edge) html += '<div class="dim">基础航程油耗 ⛽' + (edge.fuelCost * warpMult2).toFixed(0)
       + '（星图距离 ' + edge.fuelCost + ' × ' + warpMult2 + (warpTech2 !== 1 ? ' × 科技' + warpTech2.toFixed(2) : '') + '）'
