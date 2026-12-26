@@ -1143,6 +1143,9 @@ button:disabled { transform: none; }
   background: rgba(39,132,153,.18); color: #d8f8ff; font-size: 12px; line-height: 1.45; }
 .quest-step-target { position: relative; border-color: #8df3ff !important; box-shadow: 0 0 0 2px rgba(126,234,255,.3), 0 0 18px rgba(67,205,232,.55) !important;
   animation: quest-button-pulse 1.3s ease-in-out infinite; }
+.wb-overlay.quest-workbench-target .wb-panel { border-color: rgba(141,243,255,.85); box-shadow: 0 0 0 2px rgba(126,234,255,.25), 0 0 28px rgba(67,205,232,.45), 0 0 60px rgba(0,0,0,.8), inset 0 0 34px rgba(87,200,224,.03); }
+.wb-overlay .quest-workbench-item { position: relative; outline: 2px solid #8df3ff; outline-offset: 3px; box-shadow: 0 0 0 2px rgba(126,234,255,.24), 0 0 18px rgba(67,205,232,.45); animation: quest-button-pulse 1.3s ease-in-out infinite; }
+.wb-overlay .wb-recipes.quest-workbench-item,.wb-overlay .wsc-grid.quest-workbench-item { border-radius: 8px; padding: 5px; }
 @keyframes quest-button-pulse { 0%,100% { filter: brightness(1); } 50% { filter: brightness(1.32); } }
 @media (prefers-reduced-motion: reduce) { .node.quest-target .quest-pulse, .quest-step-target { animation: none; } }
 /* 节点悬停信息浮层（2026-12-05）：独立 HTML，跟着鼠标走，不占 SVG 坐标，

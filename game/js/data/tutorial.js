@@ -29,7 +29,7 @@
   const L = (type, text) => ({ type: type, text: text });
 
   return {
-    version: 14,
+    version: 15,
     chapters: [
       {
         id: "mining", title: "新手任务：采矿", icon: "⛏", path: "星图 → 星系 → 小行星带",
@@ -103,12 +103,12 @@
       {
         // buildShip：要造的船（真源指针）。追踪面板据此从 Data.Ships.SHIPS[buildShip].cost
         // 逐条展开「需要做哪些组件 + 数量」，组件名走 Data.Resources.meta——改蓝图即自动跟着变，不另写文案。
-        id: "assembly", title: "新手任务：船只总装", icon: "🛠", path: "舰基 → 泊位 → 组件 / 总装",
+        id: "assembly", title: "新手任务：船只总装", icon: "🛠", path: "舰基 → 总装船坞 → 部件 / 造船",
         buildShip: "rookie_corvette",
         lines: [
           L("act", "[F.I.O.N.A露出一个标准的微笑。]"),
           L("ai", "指挥官，为提高外勤效率，制造更多更强的船只是不二之选。总装依然在母舰界面完成。"),
-          L("ai", "基本操作与冶炼相同，现在请您点开泊位。"),
+          L("ai", "基本操作与冶炼相同，现在请您点开总装船坞。"),
           L("ai", "您可以在此建造船只组件、将组件组装为船只，以及制造母舰的舱段。同时，船只被破坏后的修理也是在这里进行。"),
           L("ai", "现在请您将矿材制造为组件，再将组件组装为船只——和精炼环一样，如果指派一名合适的军团成员负责，不仅能提高效率，也能为该成员积累制造经验。"),
           L("ai", "请您完成一艘启程级船只的建造。"),
@@ -117,9 +117,11 @@
         reward: { resources: { credits: 20000, fuel: 500 } },
         steps: [
           { key: "component", label: "把矿材制造为船只组件", max: 1,
-            target: { kind: "baseModule", moduleType: "manufacture", stage: "produce" } },
+            guide: "选择一项启程级所需组件并加入队列。",
+            target: { kind: "baseModule", moduleType: "manufacture", stage: "produce", workbenchTab: "component" } },
           { key: "ship", label: "完成一艘启程级船只的建造", max: 1,
-            target: { kind: "baseModule", moduleType: "manufacture", stage: "produce" } }
+            guide: "选择启程级并加入队列。",
+            target: { kind: "baseModule", moduleType: "manufacture", stage: "produce", workbenchTab: "ship" } }
         ],
         doneLines: [
           L("ai", "恭喜您，指挥官！您已经完成了拓殖基础训练，已经能独立完成采集、精炼、行星开发和船只总装。"),

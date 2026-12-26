@@ -478,7 +478,11 @@
   // 悬浮条中的简明操作路径：来源于任务数据中的 path 和当前未完成目标，避免维护第二套流程文案。
   function operationSteps(state, ch, tr) {
     const t = T();
+    const cur = t && ch ? t.stepOf(ch, state) : null;
     const parts = String(ch && ch.path || tr && tr.path || "").split("→").map(x => x.trim()).filter(Boolean);
+    if (ch && ch.id === "assembly" && cur && cur.target && cur.target.workbenchTab && parts.length) {
+      parts[parts.length - 1] = cur.target.workbenchTab === "ship" ? "造船" : "部件";
+    }
     const out = [];
     if (parts.length) {
       out.push("打开「" + display(state, parts[0]) + "」页签");
@@ -489,10 +493,10 @@
         else out.push("继续进入 " + tail);
       }
     }
-    const instructions = (ch && Array.isArray(ch.lines) ? ch.lines : []).filter(line => line && line.type === "ai" && line.text);
-    if (instructions.length) out.push(display(state, instructions[instructions.length - 1].text));
-    const cur = t && ch ? t.stepOf(ch, state) : null;
     const goal = cur && cur.label || tr && tr.goal;
+    const instructions = (ch && Array.isArray(ch.lines) ? ch.lines : []).filter(line => line && line.type === "ai" && line.text);
+    if (cur && cur.guide) out.push(display(state, cur.guide));
+    else if (instructions.length) out.push(display(state, instructions[instructions.length - 1].text));
     if (goal) out.push("完成当前目标：「" + display(state, goal) + "」");
     if (!out.length) out.push("打开任务页，查看当前目标和任务条件");
     return out;

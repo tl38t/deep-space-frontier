@@ -44,6 +44,25 @@
     });
   }
   function state() { return CTX && CTX.getState(); }
+  function tutorialTarget() {
+    const target = CTX && typeof CTX.getTutorialTarget === "function" ? CTX.getTutorialTarget() : null;
+    return target && cur && target.kind === "baseModule" && target.moduleType === cur.type
+      && target.workbenchTab ? target : null;
+  }
+  function syncTutorialHighlight() {
+    if (!cur || !cur.overlay) return;
+    const target = tutorialTarget();
+    cur.overlay.classList.toggle("quest-workbench-target", !!target);
+    cur.overlay.querySelectorAll(".quest-workbench-item").forEach(el => el.classList.remove("quest-workbench-item"));
+    if (!target) return;
+    const tab = cur.overlay.querySelector('[data-act="workbench:tab:' + target.workbenchTab + '"]');
+    if (tab) tab.classList.add("quest-workbench-item");
+    if (target.workbenchTab !== cur.tab) return;
+    const list = cur.overlay.querySelector(target.workbenchTab === "ship" ? ".wsc-grid" : ".wb-recipes");
+    const add = cur.overlay.querySelector(".wb-add");
+    if (list) list.classList.add("quest-workbench-item");
+    if (add) add.classList.add("quest-workbench-item");
+  }
   function Engine() { return window.NSK.Engine; }
   function Data() { return window.NSK.Data; }
   function Prod() { return window.NSK.Engine && window.NSK.Engine.Production; }
@@ -2244,6 +2263,7 @@
         const snapR = captureScroll(oldPanel);
         col.innerHTML = rightHtml();
         restoreScroll(oldPanel, snapR);   // 右栏内的配方区滚动按 SCROLL_SLOTS 选择器还原
+        syncTutorialHighlight();
         return;
       }
     }
@@ -2251,6 +2271,7 @@
     cur.overlay.innerHTML = buildBody();
     const newPanel = cur.overlay.querySelector(".wb-panel");
     if (newPanel) restoreScroll(newPanel, snap);
+    syncTutorialHighlight();
   }
 
   // 配方明细面板「制造材料」行的实时库存（持 N）+ 缺料标红，以及卡片「库存 N」（已拥有产物），
@@ -2391,6 +2412,7 @@
     if (!cur || !cur.overlay || !cur.overlay.classList.contains("active")) return;
     const panel = cur.overlay.querySelector(".wb-panel");
     if (!panel) return;
+    syncTutorialHighlight();
     const snap = captureScroll(panel);   // 1Hz 刷新里队列块会改高度，宽屏左栏滚动位置也要保住
     const hs = headStats();
     const full = hs.used >= hs.total;
