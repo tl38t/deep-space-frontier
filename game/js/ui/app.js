@@ -10537,7 +10537,13 @@
     const Tu = window.NSK && NSK.UI && NSK.UI.Tutorial;
     if (Tu && Tu.setCtx) Tu.setCtx({
       toast: toast,
-      goto: (target) => { tab = target; renderTabs(); renderView(); },
+      goto: (target) => {
+        const parts = String(target || "quest").split(":");
+        tab = parts[0] || "quest";
+        if (tab === "factions") factionSubtab = (parts[1] === "missions" || parts[1] === "shop") ? parts[1] : "factions";
+        renderTabs(); renderView();
+        if (tab === "members" && parts[1] === "recruit") openRecruitHub();
+      },
       // 新手任务正文点星系名 / 前往星系类目标：定位到母舰当前所在星系。
       openSystem: (nodeId) => {
         curSystem = nodeId || state.base.nodeId;

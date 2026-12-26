@@ -3781,6 +3781,14 @@ input.wb-count:focus { outline: 2px solid var(--acc); outline-offset: 1px; }
   background: #102c3c; border: 1px solid #3d8598; border-radius: 9px; padding: 8px 11px; box-shadow: 0 8px 24px rgba(0,0,0,.45);
   font-size: 12px; max-width: min(360px, calc(100vw - 32px)); }
 #nsk-quest-float b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#nsk-quest-float.qx-expanded { flex-wrap: wrap; align-items: flex-start; width: min(420px, calc(100vw - 24px)); max-height: min(42vh, 360px); overflow-y: auto; }
+.qx-float-head { display: flex; align-items: center; gap: 9px; width: 100%; min-width: 0; }
+.qx-float-head b { flex: 1 1 auto; min-width: 36px; }
+.qx-float-expand { flex: 0 0 auto; padding: 5px 8px; font-size: 11px; }
+.qx-float-guide { flex: 1 0 100%; border-top: 1px solid rgba(126,185,203,.2); padding: 8px 2px 2px; color: #b7cbd4; }
+.qx-float-guide-title { margin-bottom: 4px; color: #82d8e2; font-weight: 700; }
+.qx-float-guide ol { margin: 0; padding-left: 20px; line-height: 1.55; }
+.qx-float-guide li + li { margin-top: 3px; }
 .qx-dot { width: 7px; height: 7px; flex: 0 0 7px; border-radius: 50%; background: var(--good); box-shadow: 0 0 8px var(--good); }
 .qx-x { cursor: pointer; color: var(--dim); border: 0; background: none; font-size: 15px; padding: 0 2px; }
 @media (max-width: 1000px) {

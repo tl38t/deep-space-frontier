@@ -22,6 +22,7 @@
   let sessHideDone = false;     // 隐藏已完成
   let sessHideLocked = false;   // 隐藏未解锁
   let sessExpanded = false;     // 手机端 260px → 712px
+  let floatExpanded = false;    // 悬浮任务追踪的操作步骤展开状态，不进存档
   let lastCount = {};
   let lastChatId = null;
   let chatScroll = { valid: false, top: 0, pinned: true, listValid: false, listTop: 0 };
@@ -458,11 +459,69 @@
     const t = T();
     if (!t) { el.style.display = "none"; return; }
     const tr = t.track(state);
-    if (!tr.track || tr.allDone) { el.style.display = "none"; el.innerHTML = ""; return; }
+    if (!tr.track || tr.allDone) { floatExpanded = false; el.style.display = "none"; el.classList.remove("qx-expanded"); el.innerHTML = ""; return; }
     el.style.display = "flex";
-    el.innerHTML = '<span class="qx-dot"></span><b>' + esc(display(state, tr.title || "").replace("新手任务：", ""))
+    el.classList.toggle("qx-expanded", floatExpanded);
+    const ch = t.byId(tr.id) || tr.chapter || t.current(state);
+    let h = '<div class="qx-float-head"><span class="qx-dot"></span><b>' + esc(display(state, tr.title || "").replace("新手任务：", ""))
       + " · " + esc(display(state, tr.goal)) + '</b><button class="sm" data-act="quest:goto:' + esc(tr.id || "") + '">前往</button>'
-      + '<button class="qx-x" data-act="quest:toggle" aria-label="关闭追踪">✕</button>';
+      + '<button class="sm ghost qx-float-expand" data-act="quest:floatExpand" aria-expanded="' + (floatExpanded ? "true" : "false") + '">'
+      + (floatExpanded ? "收起步骤 ▲" : "操作步骤 ▼") + '</button><button class="qx-x" data-act="quest:toggle" aria-label="关闭追踪">✕</button></div>';
+    if (floatExpanded) {
+      h += '<div class="qx-float-guide"><div class="qx-float-guide-title">怎么完成</div><ol>';
+      operationSteps(state, ch, tr).forEach(function (line) { h += "<li>" + esc(line) + "</li>"; });
+      h += '</ol></div>';
+    }
+    el.innerHTML = h;
+  }
+
+  // 悬浮条中的简明操作路径：来源于任务数据中的 path 和当前未完成目标，避免维护第二套流程文案。
+  function operationSteps(state, ch, tr) {
+    const t = T();
+    const parts = String(ch && ch.path || tr && tr.path || "").split("→").map(x => x.trim()).filter(Boolean);
+    const out = [];
+    if (parts.length) {
+      out.push("打开「" + display(state, parts[0]) + "」页签");
+      if (parts.length > 1) {
+        const tail = parts.slice(1).map(x => "「" + display(state, x) + "」").join(" → ");
+        if (parts[0].indexOf("星图") >= 0) out.push("从星图进入 " + tail);
+        else if (parts[0].indexOf("舰基") >= 0) out.push("在舰基中依次打开 " + tail);
+        else out.push("继续进入 " + tail);
+      }
+    }
+    const instructions = (ch && Array.isArray(ch.lines) ? ch.lines : []).filter(line => line && line.type === "ai" && line.text);
+    if (instructions.length) out.push(display(state, instructions[instructions.length - 1].text));
+    const cur = t && ch ? t.stepOf(ch, state) : null;
+    const goal = cur && cur.label || tr && tr.goal;
+    if (goal) out.push("完成当前目标：「" + display(state, goal) + "」");
+    if (!out.length) out.push("打开任务页，查看当前目标和任务条件");
+    return out;
+  }
+
+  function targetFor(state, ch) {
+    const id = String(ch && ch.id || "");
+    const t = T();
+    const cur = t && ch ? t.stepOf(ch, state) : null;
+    const key = cur && cur.key || "";
+    if (id === "diplomacyRecruit") return "members:recruit";
+    if (id === "diplomacyMission") return "factions:missions";
+    if (id === "diplomacyBlueprint") return "factions:shop";
+    if (id === "diplomacyFriendly") return "factions";
+    if (id === "archSell") return "warehouse";
+    if (id === "research") return "tech";
+    if (id === "combatWeapon" || ((id === "combatDestroyer" || id === "archDestroyer" || id === "industryDestroyer") && /Kit$/.test(key))) return "fleet";
+    if (id === "industrialAura") return "members";
+    if (id === "combatDispatch" || id === "warp" || id === "survey") return "starmap";
+    if (id === "mining" || id === "gas" || id === "planet" || id === "combatWave" || id === "combatDeathspace"
+        || id === "archExplore" || id === "archBlueprint" || id === "industryOres" || id === "industryGases" || id === "logisticsRemote") return "system";
+    const path = String(ch && ch.path || "");
+    if (path.indexOf("科技") >= 0) return "tech";
+    if (path.indexOf("仓库") >= 0) return "warehouse";
+    if (path.indexOf("成员") >= 0) return "members";
+    if (path.indexOf("势力") >= 0) return "factions";
+    if (path.indexOf("星图") >= 0) return "starmap";
+    if (path.indexOf("舰队") >= 0 && /装配/.test(path) && /Kit$/.test(key)) return "fleet";
+    return "base";
   }
 
   function handle(state, cmd, arg) {
@@ -481,7 +540,8 @@
       }
       return true;
     }
-    if (cmd === "toggle") { t.toggleTrack(state); ctx.refresh(); return true; }
+    if (cmd === "toggle") { t.toggleTrack(state); floatExpanded = false; ctx.refresh(); return true; }
+    if (cmd === "floatExpand") { floatExpanded = !floatExpanded; renderFloat(state); return true; }
     // 2026-12-22：培训会话筛选开关与展开/收起（纯 UI 临时状态，不写存档）
     if (cmd === "flt") {
       if (arg === "done") sessHideDone = !sessHideDone;
@@ -502,8 +562,7 @@
     if (cmd === "goto") {
       const ch = t.byId(arg) || t.current(state);
       if (!ch) { ctx.toast("新手训练已完成"); return true; }
-      const path = String(ch.path || "");
-      const target = path.indexOf("科技") >= 0 ? "tech" : path.indexOf("舰基") >= 0 ? "base" : "system";
+      const target = targetFor(state, ch);
       // 前往星系类目标时，同样定位到母舰所在星系（否则停在上次查看的星系）。
       if (target === "system" && ctx.openSystem) ctx.openSystem(state.base && state.base.nodeId);
       else ctx.goto(target);
