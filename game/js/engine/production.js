@@ -947,10 +947,7 @@
           const permit = window.NSK && window.NSK.Engine && window.NSK.Engine.DeepSpacePermit;
           if (permit) permit.recordEquipment(state, it.out);
           const Tm = (window.NSK && window.NSK.Engine) ? window.NSK.Engine.Tutorial : null;
-          if (Tm) {
-            if (Tm.recordManufactured) Tm.recordManufactured(state, it.out);
-            Tm.sync(state);
-          }
+          if (Tm && Tm.recordManufactured?.(state, it.out) !== false) Tm.sync(state);
         } else if (it.outType === "probe") {
           // 探针唯一真值池 = state.archaeology.probes，不入 state.res（避免读档清洗/双真值）
           const A = state.archaeology || (state.archaeology = {});
@@ -958,10 +955,7 @@
           A.probes[it.out] = (A.probes[it.out] || 0) + outQty;
           log.push({ out: it.out, qty: outQty, outType: "probe" });
           const Tm = (window.NSK && window.NSK.Engine) ? window.NSK.Engine.Tutorial : null;
-          if (Tm) {
-            if (Tm.recordManufactured) Tm.recordManufactured(state, it.out);
-            Tm.sync(state);
-          }
+          if (Tm && Tm.recordManufactured?.(state, it.out) !== false) Tm.sync(state);
         } else if (it.outType === "fuel") {
           // 燃料进唯一池；无容量上限，产出全量入池（原料已在入队/续批时扣除）。
           const before = (state.base && state.base.fuel) || 0;
@@ -982,19 +976,13 @@
           gain(state.res, it.out, outQty);   // 总量权威 = res（T1 计数 + T2 栈，同键合计）
           log.push({ out: it.out, qty: outQty, outType: "ammoStack", tier: it.tier });
           const Tm = (window.NSK && window.NSK.Engine) ? window.NSK.Engine.Tutorial : null;
-          if (Tm && Tm.recordManufactured) {
-            Tm.recordManufactured(state, it.out);
-            Tm.sync(state);
-          }
+          if (Tm?.recordManufactured?.(state, it.out)) Tm.sync(state);
         } else {
           gain(state.res, it.out, outQty);
           log.push({ out: it.out, qty: outQty });
           if (queueType === "equip" && ["ammo_laser", "ammo_missile", "ammo_cannon"].includes(it.out)) {
             const Tm = (window.NSK && window.NSK.Engine) ? window.NSK.Engine.Tutorial : null;
-            if (Tm && Tm.recordManufactured) {
-              Tm.recordManufactured(state, it.out);
-              Tm.sync(state);
-            }
+            if (Tm?.recordManufactured?.(state, it.out)) Tm.sync(state);
           }
           if (queueType === "booster") {
             const Tm = (window.NSK && window.NSK.Engine) ? window.NSK.Engine.Tutorial : null;
@@ -1008,7 +996,7 @@
           // 新手任务（2026-12-08）：冶炼出仓 / 组件出仓都接真实队列完成点。
           const Tm = (window.NSK && window.NSK.Engine) ? window.NSK.Engine.Tutorial : null;
           if (Tm) {
-            if (queueType === "smelt" && it.out === "fe_alloy") {
+            if (queueType === "smelt" && it.out === "fe_alloy" && !Tm.recorded?.(state, "smelt")) {
               const got = Math.min(10, Tm.valueOf(state, "smelt") + outQty);
               const resourceData = Data.Resources || Data;
               const alloyMeta = resourceData && typeof resourceData.meta === "function" ? resourceData.meta("fe_alloy") : null;
@@ -1078,8 +1066,8 @@
           it.inPrecision = curPrec;
           nextIn = materialCostAtBatch(it.inBase, Number(it.inMaterialDiscount) || 0, it.done, curPrec);
         }
-        if (it.outType === "study" && _invMod && _invMod.nextCycleCost) {
-          const c = _invMod.nextCycleCost(state, it.studyKey);
+        if (it.outType === "study") {
+          const c = _Invention()?.nextCycleCost?.(state, it.studyKey);
           if (c) nextIn = c;
         }
         masterySnapBatch(state, queueType, it);

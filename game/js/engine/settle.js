@@ -1021,6 +1021,13 @@
   }
 
   function settle(state, now, output) {
+    const tutorial = globalThis.window?.NSK?.Engine?.Tutorial;
+    // 离线积压可能分多个 250ms 帧补完，每帧都需要去重。
+    if (tutorial?.duringSettlement)
+      return tutorial.duringSettlement(state, () => settleCore(state, now, output));
+    return settleCore(state, now, output);
+  }
+  function settleCore(state, now, output) {
     const wallNow = Number.isFinite(now) ? now : Date.now();
     // ★ 2026-12-25：结算游标自愈（战斗/采矿同时冻结的根因之一）。
     //   lastSeen 是「上次结算到的时刻」。跨设备云档时钟超前或本机校时回拨会让

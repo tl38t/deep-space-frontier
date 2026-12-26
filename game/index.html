@@ -4,7 +4,8 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>深空星疆 · 商业与战争</title>
-<link rel="stylesheet" href="css/main.css?v=289">
+<link rel="stylesheet" href="css/main.css?v=290">
+<link rel="stylesheet" href="css/check-in.css?v=1">
 <script type="importmap">{"imports":{"three":"js/vendor/three/three.module.js","three/addons/":"js/vendor/three/addons/"}}</script>
 <script src="js/platform/build-variant.js?v=1"></script>
 </head>
@@ -117,7 +118,7 @@
 <script src="js/core/equip-instances.js?v=7"></script>
 <!-- 弹药实例栈（2026-11-28）：须先于 store.js 加载，normalize 迁移旧 res 三计数时使用 -->
 <script src="js/core/ammo-stacks.js?v=6"></script>
-<script src="js/core/store.js?v=88"></script>
+<script src="js/core/store.js?v=89"></script>
 <!-- 星图瘦身（2026-12-04）：store.js 的编码/解码在运行时懒取本模块，故紧邻其后加载 -->
 <script src="js/core/starmap-slim.js?v=2"></script>
 <script src="js/core/save-envelope.js?v=3"></script>
@@ -127,8 +128,8 @@
 <script src="js/core/persistence.js?v=12"></script>
 <script src="js/engine/ad-free.js?v=2"></script>
 <!-- Data 层 -->
-<script src="js/data/resources.js?v=69"></script>
-<script src="js/data/changelog.js?v=5"></script>
+<script src="js/data/resources.js?v=70"></script>
+<script src="js/data/changelog.js?v=8"></script>
 <script src="js/data/leaderboard.js?v=2"></script>
 <script src="js/data/starmap.js?v=39"></script>
 <script src="js/data/archaeology.js?v=5"></script>
@@ -175,10 +176,10 @@
      三条加成改为 Ships.MODULE_TIER2 的 8 种 2 级可制造舱段） -->
 <!-- Engine 层（无 DOM 依赖） -->
 <!-- 新手任务运行时：被 dispatch / settle / production / sites 挂接，须先于它们加载 -->
-<script src="js/engine/tutorial.js?v=13"></script>
+<script src="js/engine/tutorial.js?v=14"></script>
 <script src="js/engine/frontier-permit.js?v=8"></script>
 <script src="js/engine/deep-space-permit.js?v=9"></script>
-<script src="js/engine/state.js?v=56"></script>
+<script src="js/engine/state.js?v=58"></script>
 <script src="js/engine/game-time.js?v=1"></script>
 <script src="js/engine/wage.js?v=9"></script>
 <script src="js/engine/recruit.js?v=17"></script>
@@ -194,14 +195,14 @@
 <script src="js/engine/rental.js?v=3"></script>
 <script src="js/engine/booster.js?v=14"></script>
 <script src="js/engine/invention.js?v=11"></script>
-<script src="js/engine/mastery.js?v=8"></script>
+<script src="js/engine/mastery.js?v=9"></script>
 <script src="js/engine/tech.js?v=41"></script>
 <!-- 脑突触加速（2026-11-30 广告系统）：纯乘区模块，settle/combat/production/invention 惰性取 -->
 <script src="js/engine/ad-buff.js?v=6"></script>
 <script src="js/engine/research-ad.js?v=5"></script>
-<script src="js/engine/production.js?v=102"></script>
+<script src="js/engine/production.js?v=104"></script>
 <script src="js/engine/faction-shop.js?v=20"></script>
-<script src="js/engine/faction.js?v=48"></script>
+<script src="js/engine/faction.js?v=49"></script>
 <script src="js/engine/contract-quota.js?v=2"></script>
 <script src="js/engine/mining-guild-contract.js?v=3"></script>
 <script src="js/engine/strategic-contract.js?v=2"></script>
@@ -217,7 +218,7 @@
 <script src="js/narrative/story.js?v=4"></script>
 <script src="js/narrative/story-runtime.js?v=5"></script>
 <script src="js/engine/world-events.js?v=3"></script>
-<script src="js/engine/settle.js?v=159"></script>
+<script src="js/engine/settle.js?v=161"></script>
 <script src="js/engine/ship-enhancement.js?v=10"></script>
 <script src="js/engine/enhancement-chance.js?v=5"></script>
 <!-- 装备等级强化：实例级 level + 成本/成功率/预览（1 代生效版口径） -->
@@ -267,7 +268,10 @@
 <script src="js/ui/battle-stage.js?v=6"></script>
 <script src="js/ui/leaderboard.js?v=3"></script>
 <script src="js/ui/activity-output.js?v=2"></script>
-<script src="js/ui/app.js?v=436"></script>
+<script src="js/data/check-in.js?v=1"></script>
+<script src="js/engine/check-in.js?v=1"></script>
+<script src="js/ui/check-in.js?v=1"></script>
+<script src="js/ui/app.js?v=439"></script>
 <script src="js/ui/ai-bot-browser.js?v=5"></script>
 </body>
 </html>

@@ -103,28 +103,6 @@
     return Math.max(1000, Math.round(base * m));
   }
 
-  // ★ 2026-12-24 席位级独立补单计时器（用户拍板 B）：
-  //   f.slotReadyAt[i] = 第 i 个委托席位「下一次可补单时刻」(ms)；每席位独立。
-  //   席位占用期间计时器冻结，交付 / 放弃 / 派遣失败移除任务时，才把该席位设为 now + cd。
-  //   老档只有势力级 f.lastMissionAt：首次调用时一次性迁移到所有席位（保留原剩余时间，
-  //   避免老档瞬补多单），迁移后以 slotReadyAt 为准，lastMissionAt 留作兼容只读。
-  function ensureSlotCooldowns(state, f, now) {
-    const cd = missionCdMs(state);
-    const cap = boardCap(state);
-    const t = now_(now);
-    if (!f || typeof f !== "object") return cap;
-    if (!Array.isArray(f.slotReadyAt)) {
-      const old = Number(f.lastMissionAt) || 0;
-      const base = old > 0 ? (old + cd) : (t - cd);
-      const arr = [];
-      for (let i = 0; i < 3; i++) arr.push(base);
-      f.slotReadyAt = arr;
-      state._dirty = true;
-    }
-    while (f.slotReadyAt.length < 3) f.slotReadyAt.push(t - cd);
-    return cap;
-  }
-
   // 老档已有任务补 slot 字段（幂等），返回被占用席位的集合。
   function ensureQuestSlots(state, f) {
     if (!f) return {};
@@ -144,36 +122,66 @@
     return used;
   }
 
-  // 第 i 个席位补单冷却剩余毫秒（0 = 该席位可补单）。
-  function cooldownLeftForSlot(state, f, slot, now) {
-    if (!f) return 0;
-    ensureSlotCooldowns(state, f, now);
-    const at = Number(f.slotReadyAt[slot]) || 0;
-    const left = at - now_(now);
-    return left > 0 ? left : 0;
+  // 恢复势力级单一补单时钟（2026-12-25）：容量增加可存单数，不提高持续补单速率。
+  // 旧存档的 slotReadyAt 只用于一次迁移；空席位都已到时则只允许立刻补 1 单，避免三栏瞬补。
+  function ensureSharedMissionClock(state, f, now) {
+    const cap = boardCap(state);
+    if (!f || typeof f !== "object") return cap;
+    const t = now_(now);
+    if (Array.isArray(f.slotReadyAt)) {
+      const cd = missionCdMs(state);
+      const used = ensureQuestSlots(state, f);
+      let latestReadyAt = -Infinity;
+      for (let i = 0; i < cap; i++) {
+        if (used[i]) continue;
+        latestReadyAt = Math.max(latestReadyAt, Number(f.slotReadyAt[i]) || 0);
+      }
+      // 板满期间暂停计时；旧独立计时若已到点，迁移后只结算一个可补单机会。
+      f.lastMissionAt = latestReadyAt === -Infinity
+        ? t
+        : (latestReadyAt > t ? latestReadyAt - cd : t - cd);
+      delete f.slotReadyAt;
+      state._dirty = true;
+    }
+    if (f.lastMissionAt === undefined || f.lastMissionAt === null) {
+      f.lastMissionAt = 0;
+      state._dirty = true;
+    }
+    return cap;
   }
 
-  // 兼容旧接口：返回所有已开放空位中最短的剩余冷却（0 = 至少一个空位可补）。
+  // 第 i 个空席位展示势力共享的补单剩余时间（0 = 当前可补一单）。
+  function cooldownLeftForSlot(state, f, slot, now) {
+    if (!f) return 0;
+    const cap = ensureSharedMissionClock(state, f, now);
+    if (!Number.isInteger(slot) || slot < 0 || slot >= cap) return 0;
+    if (ensureQuestSlots(state, f)[slot]) return 0;
+    return cooldownLeft(state, f, now);
+  }
+
+  // 每个势力共享一个补单节拍；有任意空位时都显示同一个剩余时间。
   function cooldownLeft(state, f, now) {
     const R = repApi();
     if (!R) return 0;
-    const cap = ensureSlotCooldowns(state, f, now);
+    const cap = ensureSharedMissionClock(state, f, now);
     const used = ensureQuestSlots(state, f);
-    let best = Infinity;
+    let hasOpenSlot = false;
     for (let i = 0; i < cap; i++) {
       if (used[i]) continue;
-      best = Math.min(best, cooldownLeftForSlot(state, f, i, now));
+      hasOpenSlot = true;
+      break;
     }
-    return best === Infinity ? 0 : best;
+    if (!hasOpenSlot) return 0;
+    const left = (Number(f.lastMissionAt) || 0) + missionCdMs(state) - now_(now);
+    return left > 0 ? left : 0;
   }
 
-  // 任务从板上移除后，仅重置它原本所在席位的补单计时器。
-  function markSlotCooldown(state, f, q, atTime) {
+  // 放弃或派遣失败按原规则重置该势力的共享补单节拍。
+  function markMissionCooldown(state, f, atTime) {
     const GT = globalThis.window?.NSK?.Engine?.GameTime;
     const t = typeof atTime === "number" ? atTime : (GT && GT.now ? GT.now(state) : now_(atTime));
-    const slot = Number.isInteger(q && q.slot) ? q.slot : (Array.isArray(f.quests) ? f.quests.indexOf(q) : 0);
-    ensureSlotCooldowns(state, f, t);
-    f.slotReadyAt[Math.max(0, Math.min(2, slot))] = t + missionCdMs(state);
+    if (Array.isArray(f.slotReadyAt)) delete f.slotReadyAt;
+    f.lastMissionAt = t;
     state._dirty = true;
   }
 
@@ -544,7 +552,7 @@
     const killCtx = killContextFor(state, gate);
     const fresh = reroll.map((old, i) => {
       const q = Data.Factions.generateQuest(rng, meta, hint, ceil, gate, ships, equips, boosters, resources, killCtx);
-      if (q) q.slot = old.slot;   // 重掷不换席位，保留该席位的补单计时器归属
+      if (q) q.slot = old.slot;   // 重掷不换席位，保留任务位布局
       return q;
     }).filter(Boolean);
     // 无合法目标（如海军暂无可用 band×阵营）→ 保持原板、当日刷新次数不消耗。
@@ -694,10 +702,10 @@
     return !!(q && q.mode === "kill" && (Number(q.progress) || 0) >= Math.max(1, Number(q.qty) || 0));
   }
 
-  // 放弃委托（2026-12-03 用户拍板，2026-12-24 改席位级计时代价）：
+  // 放弃委托（2026-12-03 用户拍板；2026-12-25 恢复势力级补单节拍）：
   //   · 从板上移除该单，已累计的击坠进度随单作废（不退还任何东西）。
-  //   · ★ 只把该单所在席位的补单计时器设为 now + cd，其它席位的倒计时一律不动；
-  //     防刷闸门 = 席位级 30 分钟补单速率 + 每日手动刷新 3 次 + 放弃不退还进度/材料。
+  //   · 放弃会把该势力的共享补单时钟重置到 now；其它势力不受影响。
+  //     防刷闸门 = 势力级补单节拍 + 每日手动刷新 3 次 + 放弃不退还进度/材料。
   //   · 已完成（进度满）的击杀单拒绝放弃，避免误点丢掉打完的奖励。
   function abandonQuest(state, factionId, questId, atTime) {
     if (!state || typeof state !== "object") return { ok: false, err: "存档不可用" };
@@ -710,7 +718,7 @@
     if (q.mode === "kill" && killQuestReady(q)) return { ok: false, err: "该悬赏已完成，请先领取奖励" };
     const lostProgress = Math.max(0, Number(q.progress) || 0);
     f.quests = f.quests.filter(x => x && x.id !== questId);
-    markSlotCooldown(state, f, q, t);
+    markMissionCooldown(state, f, t);
     return { ok: true, mode: q.mode, band: Number(q.band) || 0,
       lostProgress: lostProgress, cooldownMs: missionCdMs(state) };
   }
@@ -772,9 +780,8 @@
     state.counters.delivered = (state.counters.delivered || 0) + 1;
     const Tm = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Tutorial : null;
     if (Tm) Tm.record(state, "diplomacyMission", 1);
+    ensureSharedMissionClock(state, f, globalThis.window?.NSK?.Engine?.GameTime?.now?.(state) || Date.now());
     f.quests = f.quests.filter(x => x.id !== quest.id);
-    // ★ 席位级：只重置该任务原席位的补单计时器，其它席位不受影响
-    markSlotCooldown(state, f, quest, globalThis.window?.NSK?.Engine?.GameTime?.now?.(state) || Date.now());
     // 势力声望变化后刷新精通来源（首次崇拜等），不再发旧精通点
     if (Mg && Mg.refresh) { try { Mg.refresh(state); } catch (e) { /* ignore */ } }
     // 人生志向（2026-12-15）：「指挥期间完成势力委托」归属驻守指挥塔者
@@ -835,14 +842,14 @@
       pushMissionReport(state, m.name + " 完成「" + q.title + "」", ["成功率 " + Math.round(chance * 100) + "%，掷骰 " + Math.round(roll * 100) + "% 通过，获得 💠" + got.credits + " · 声望 +" + got.rep + (am.repMult > 1 ? "（出身加成）" : "")]);
     } else {
       // 派遣失败即作废，不能通过重复点击或换人重试同一委托；与主动放弃一样，
-      // 只重置该单所在席位的补单计时器，其它席位不受影响。
+      // 失败会重置该势力的共享补单节拍。
       const failedAt = now_(atTime);
       f.quests = f.quests.filter(x => x && x.id !== q.id);
-      markSlotCooldown(state, f, q, failedAt);
+      markMissionCooldown(state, f, failedAt);
       const cooldownMs = missionCdMs(state);
       result = { ok: true, success: false, chance: chance, removed: true, cooldownMs: cooldownMs };
       pushMissionReport(state, m.name + " 折戟「" + q.title + "」", [
-        "成功率 " + Math.round(chance * 100) + "%，掷骰 " + Math.round(roll * 100) + "% 未过。委托已失效，无收益；该席位 " + cooldownText(cooldownMs) + " 后补下一单。"
+        "成功率 " + Math.round(chance * 100) + "%，掷骰 " + Math.round(roll * 100) + "% 未过。委托已失效，无收益；该势力 " + cooldownText(cooldownMs) + " 后补下一单。"
       ]);
     }
     return result;
@@ -909,19 +916,24 @@
         killCtx = killContextFor(state, gate);
         assetsReady = true;
       }
-      // ★ 席位级独立补单：只补已到点且空闲的席位；占用中的席位计时器冻结，
-      //   直到交付 / 放弃 / 派遣失败移除任务时由 markSlotCooldown 设为 now + cd。
-      const capSlots = ensureSlotCooldowns(state, f, now);
-      const occupied = ensureQuestSlots(state, f);
-      for (let i = 0; i < capSlots; i++) {
-        if (occupied[i]) continue;
-        if (now < (Number(f.slotReadyAt[i]) || 0)) continue;
+      // 势力共享一个补单节拍：板满时暂停、不累积；有空位时每个 CD 最多补一单。
+      const capSlots = ensureSharedMissionClock(state, f, now);
+      ensureQuestSlots(state, f);
+      if (!(Number(f.lastMissionAt) > 0)) f.lastMissionAt = now - cd;
+      let guard = 0;
+      while (f.quests.length < capSlots && (now - (Number(f.lastMissionAt) || 0)) >= cd && guard++ < 32) {
         const q = Data.Factions.generateQuest(factionRng(state, f), meta, state.base.bodyLevel + 1, ceil, gate, shipAllow, equipAllow, boostAllow, resAllow, killCtx);
-        if (!q) { f.slotReadyAt[i] = now + cd; state._dirty = true; break; } // 无合法目标 → 稍后重试
-        q.slot = i;
+        if (!q) { f.lastMissionAt = now; state._dirty = true; break; } // 无合法目标 → 稍后重试
+        const occupied = ensureQuestSlots(state, f);
+        let slot = 0;
+        while (slot < capSlots && occupied[slot]) slot++;
+        q.slot = slot;
         f.quests.push(q);
+        f.lastMissionAt = (Number(f.lastMissionAt) || 0) + cd;
         state._dirty = true;
       }
+      // 板满期间暂停计时，玩家清空后从下一轮开始补单，不囤积可瞬补的额度。
+      if (f.quests.length >= capSlots) f.lastMissionAt = now;
     }
   }
 

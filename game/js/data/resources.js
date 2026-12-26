@@ -232,11 +232,11 @@
     cosmic_arch_gas_yield: { id: "cosmic_arch_gas_yield", name: "气云·增产遗珍", icon: "☁️", img: "assets/icons/cosmic/cosmic_arch_gas_yield.webp", cat: "cosmic", desc: "考古解析可寻获。获得后永久增加 3% 采气效率，全游戏唯一。" },
     cosmic_arch_ore_twin: { id: "cosmic_arch_ore_twin", name: "矿脉·双生遗珍", icon: "✨", img: "assets/icons/cosmic/cosmic_arch_ore_twin.webp", cat: "cosmic", desc: "考古解析可寻获。获得后采矿有 4% 概率双倍产出，全游戏唯一。" },
     cosmic_arch_gas_twin: { id: "cosmic_arch_gas_twin", name: "气云·双生遗珍", icon: "🌟", img: "assets/icons/cosmic/cosmic_arch_gas_twin.webp", cat: "cosmic", desc: "考古解析可寻获。获得后采气有 4% 概率双倍产出，全游戏唯一。" },
-    metal_crystal_core: { id: "metal_crystal_core", name: "金属枝晶母核", icon: "💠", img: "assets/icons/cosmic/metal_crystal_core.webp", cat: "cosmic", desc: "从异常金属锭中完整剥离的特殊结晶，内部结构仍在缓慢生长，这可能会是宇宙间仅此一枚的奇珍。" },
+    metal_crystal_core: { id: "metal_crystal_core", name: "金属枝晶母核", icon: "💠", img: "assets/icons/cosmic/metal_crystal_core.webp", cat: "cosmic", desc: "从异常金属锭中完整剥离的特殊结晶，内部结构仍在缓慢生长，这可能会是宇宙间仅此一枚的奇珍。持有后，精炼环效率 +5%。" },
     // 恒星锻核（12-04）：事件链「不可能的配方」三阶段通关唯一产出，全游戏唯一。
     //   ⚠️ 必须进 ALL + startingResources 补 0（见 12-03 母核同一坑）。
     //   持有即精炼环效率 +50%（production.js smeltFit 出口，与母核同维度叠加，不进 50% 封顶）。
-    stellar_forge_core: { id: "stellar_forge_core", name: "恒星锻核", icon: "🌟", img: "assets/icons/cosmic/stellar_forge_core.webp", cat: "cosmic", desc: "理论模型里才存在的合金，在炉膛最深处凝成的一枚晶体。它不发光，也不发热，只是安静地让经过它的每一份物质都走得更省力一点。" },
+    stellar_forge_core: { id: "stellar_forge_core", name: "恒星锻核", icon: "🌟", img: "assets/icons/cosmic/stellar_forge_core.webp", cat: "cosmic", desc: "理论模型里才存在的合金，在炉膛最深处凝成的一枚晶体。它不发光，也不发热，只是安静地让经过它的每一份物质都走得更省力一点。持有后，精炼环效率 +50%。" },
     // ★ 2026-12-13 空间站核心五件（1 代 stationCoresObtained 的四种核心 + 先驱核心）：
     //   用户定案「不做全部产线提速，就是单纯强化所有同类舱段」⇒ 作用点是**该类型舱段的驻舱工位效率**
     //   （Engine.Cores.stationEffMult → base.js stationSpeedMult 的技能系数 ×1.5），

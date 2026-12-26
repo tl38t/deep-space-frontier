@@ -111,8 +111,21 @@
   }
 
   // 成员字段规范化（防御旧档/半成品档缺字段导致 UI 报错）
+  function ensureCheckIn(s) {
+    const c = s.checkIn && typeof s.checkIn === "object" && !Array.isArray(s.checkIn) ? s.checkIn : (s.checkIn = {});
+    for (const k of ["lastClaimDay","lastPopupDay","total","progress","cycle"]) {
+      const min = k.endsWith("Day") ? -1 : 0;
+      if (!Number.isSafeInteger(c[k]) || c[k] < min) c[k] = min;
+    }
+    c.progress = Math.min(30,c.progress);
+    if (!Array.isArray(c.special)) c.special = [];
+    if (!Array.isArray(c.pending)) c.pending = [];
+    return c;
+  }
+
   function normalizeMembers(s) {
     if (!s || typeof s !== "object") return s;
+    ensureCheckIn(s);
     // 蓝图所有权（1 代同义，state.ownedBlueprints）：旧档补字段。
     // 放在 members 校验之前，避免 members 异常时整段规范化被提前 return 掉。
     if (!Array.isArray(s.ownedBlueprints)) s.ownedBlueprints = [];
@@ -964,5 +977,5 @@
     return Promise.resolve(true);
   }
 
-  return { SAVE_KEY, STATE_VERSION, save, load, wipe, hasLocal, normalize: normalizeMembers, encodeLocalSave, decodeLocalSave, saveStats, SAVE_SOFT_LIMIT_BYTES };
+  return { SAVE_KEY, STATE_VERSION, ensureCheckIn, save, load, wipe, hasLocal, normalize: normalizeMembers, encodeLocalSave, decodeLocalSave, saveStats, SAVE_SOFT_LIMIT_BYTES };
 });

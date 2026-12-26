@@ -332,6 +332,7 @@
       }
       hudHtml += '</div>'
         + '<button class="ad-chip" data-act="adbuff" title="脑突触加速：点击注入 / 获取" style="display:none">🧠 <span></span></button>'
+        + '<button class="hud-act-btn ci-launch" data-act="checkIn" title="星疆补给 · 签到" aria-label="签到"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 2v6m10-6v6M3 10h18M8 15l3 3 5-5"/></svg></button>'
         + '<button class="hud-act-btn" data-act="openSettings" title="设置 · 存档" aria-label="设置">⚙</button>'
         + '<button class="hud-act-btn" data-act="toggleActivity" title="军团动态 · 成员、行星基地与实时产出" aria-label="军团动态">👥'
         + '<span class="hud-badge" style="display:none"></span></button>';
@@ -5357,8 +5358,10 @@
   function viewFactionMissions(board, taskCount) {
     const F = Engine.Faction;
     const cap = (F && F.boardCap) ? F.boardCap(state) : 1;
+    const refillInterval = (F && F.missionCdMs) ? F.missionCdMs(state) : 1800000;
+    const refillIntervalText = (F && F.cooldownText) ? F.cooldownText(refillInterval) : "30 分钟";
     const refreshLeft = (F && F.questRefreshRemaining) ? F.questRefreshRemaining(state, Date.now()) : 3;
-    let html = '<div class="fac-mission-intro"><div><span class="fac-kicker">CONTRACT UPLINK / ' + String(taskCount).padStart(2, "0") + ' ACTIVE</span><h3>外部委托终端</h3><p>一家势力一个标签页，每页三个任务位。提交物资或派遣成员完成行动，可获取星币与声望；每个已开放席位独立计时，每 30 分钟补 1 单，未开放席位需先研究「委托席位」。刷新只重掷尚未备齐物资的单，已备齐的物资单与已开打的悬赏不受影响；放弃单张委托只重置该席位的补单倒计时，其余席位不受影响。</p></div><span class="fac-refresh">每席位 <b>30 分钟</b> 补 1 单 · 板上限 <b>' + cap + '</b> 单 · 今日刷新 <b>' + refreshLeft + '/3</b></span></div>';
+    let html = '<div class="fac-mission-intro"><div><span class="fac-kicker">CONTRACT UPLINK / ' + String(taskCount).padStart(2, "0") + ' ACTIVE</span><h3>外部委托终端</h3><p>一家势力一个标签页，每页最多三个任务位。提交物资或派遣成员完成行动，可获取星币与声望；每个势力共享补单节拍，有空位时每轮最多补 1 单。「委托席位」科技增加存单容量，不加快补单。刷新只重掷尚未备齐物资的单，已备齐的物资单与已开打的悬赏不受影响；放弃委托或派遣失败会重置该势力的补单节拍。</p></div><span class="fac-refresh">每势力 <b>' + esc(refillIntervalText) + '</b> 补 1 单 · 板上限 <b>' + cap + '</b> 单 · 今日刷新 <b>' + refreshLeft + '/3</b></span></div>';
     // 第五轮：委托页内二级分段「常规委托｜专项委托」，常规默认选中。
     const MGVS = window.NSK && NSK.UI && NSK.UI.MiningGuildContractView;
     const SCVS = window.NSK && NSK.UI && NSK.UI.StrategicContractView;
@@ -5415,7 +5418,7 @@
       + '<span class="fac-mission-rep">' + esc((tier ? tier.name : '中立') + ' ' + fmt(rep)) + '</span>'
       + '<span>' + quests.length + ' / ' + cap + ' · ' + esc(nextTag) + '</span>'
       + '<button class="fac-reroll sm" data-act="questRefresh:' + esc(cur.id) + '"' + (refreshLeft > 0 ? "" : " disabled") + ' title="重掷这家势力尚未备齐物资的委托；每日 3 次全局共享，UTC+8 零点重置。点击后会先弹出确认框。">刷新 · 剩 ' + refreshLeft + '</button></header>'
-      + '<div class="fac-mission-hint">每个席位独立计时补单，板上限由「委托席位」科技决定；当前 ' + cap + ' 位，研究后最多 3 位。</div>'
+      + '<div class="fac-mission-hint">每个势力共享补单节拍，当前间隔 ' + esc(refillIntervalText) + '；「委托席位」只增加存单容量。当前 ' + cap + ' 位，研究后最多 3 位。</div>'
       + '<div class="fac-mission-slots">';
     for (let i = 0; i < 3; i++) {
       if (quests[i]) { html += factionMissionCard(cur, quests[i]); continue; }
@@ -5427,9 +5430,9 @@
           + '<p>研究「' + tname + '」后解锁。这是全局科技，一次研究所有势力都 +1 个任务位。</p>'
           + '<button class="sm" type="button" data-act="questTech:' + tid + '">去科技研究 · ' + tname + '</button></article>';
       } else {
-        const slotLeft = (F && F.cooldownLeftForSlot) ? F.cooldownLeftForSlot(state, cur, i, gameNow()) : left;
+        const slotLeft = left;
         html += '<article class="fac-mission-card fac-mission-wait"><b>第 ' + (i + 1) + ' 单 · 待补单</b>'
-          + '<p>本席位每 30 分钟补 1 单' + (slotLeft > 0 ? '<br>本席位剩余 ' + esc(F && F.cooldownText ? F.cooldownText(slotLeft) : '') : '，即将接入') + '</p></article>';
+          + '<p>该势力每轮最多补 1 单' + (slotLeft > 0 ? '<br>下一单剩余 ' + esc(F && F.cooldownText ? F.cooldownText(slotLeft) : '') : '，下一轮可补单') + '</p></article>';
       }
     }
     html += '</div></section>';
@@ -5581,6 +5584,9 @@
 
   let lastManualSaveAt = 0;
   const DISPLAY_SCALE_KEY = "nsk_display_scale_v1";
+  const SHOP_CONFIRM_KEY = "nsk_shop_confirm_v1";
+  let shopConfirm = true;
+  let savingShopConfirm = false;
   const DISPLAY_SCALE_OPTIONS = [80, 90, 100, 110, 120];
 
   function currentDisplayScale() {
@@ -5616,6 +5622,13 @@
       + '<div class="nsk-audio-line"><div><strong>战斗音效</strong><button class="sm ghost nsk-audio-toggle" data-audio-toggle="sfx">' + (audio.sfxEnabled ? "已开启 · 点击关闭" : "已关闭 · 点击开启") + '</button></div>'
       + '<label><span class="sr-only">战斗音效音量</span><input type="range" min="0" max="100" step="1" value="' + audio.sfxVolume + '" data-audio-volume="sfx" aria-label="战斗音效音量"><output data-audio-value="sfx">' + audio.sfxVolume + '%</output></label></div>'
       + '<div class="dim">浏览器会在首次操作后开始播放；按键有轻提示音，战斗音效随开火、命中和击毁触发。</div></div>';
+
+    html += '<div class="panel nsk-display-panel"><div class="row"><b>势力商店</b></div>'
+      + '<label class="nsk-display-line" for="nsk-shop-confirm"><span><strong>购买二次确认</strong>'
+      + '<small>关闭后，购买每日补给和母舰蓝图将直接扣款。补给价格仍会随购买次数上涨。</small></span>'
+      + '<select id="nsk-shop-confirm" class="nsk-display-select"' + (savingShopConfirm ? ' disabled' : '') + '>'
+      + '<option value="1"' + (shopConfirm ? ' selected' : '') + '>开启</option>'
+      + '<option value="0"' + (!shopConfirm ? ' selected' : '') + '>关闭</option></select></label></div>';
 
     // —— 桌面显示比例 ——
     html += '<div class="panel nsk-display-panel"><div class="row"><b>显示</b><span class="tag">桌面适配</span></div>'
@@ -8556,6 +8569,7 @@
       else toast("脑突触加速界面未加载");
       return;
     }
+    if (cmd === "checkIn") return NSK.UI.CheckIn.open();
     if (cmd === "openSettings") { openSettings(); return; }
     if (cmd === "achGroup" || cmd === "achStatus") {
       if (cmd === "achGroup") achGroup = +a;
@@ -9224,7 +9238,7 @@
       return;
     }
     else if (cmd === "abandon") {
-      // 放弃单张委托：先弹确认框，说明作废的进度与 30 分钟补单冷却，确认后才真的移除。
+      // 放弃单张委托：先弹确认框，说明作废的进度与势力共享补单冷却，确认后才真的移除。
       const f = Engine.Faction.findFaction(state, a);
       const meta = Data.Factions.factionById(a);
       const facName = meta ? meta.name : a;
@@ -9232,7 +9246,8 @@
       if (!q) { toast("任务不存在"); return; }
       if (q.mode === "kill" && Engine.Faction.killQuestReady(q)) { toast("该悬赏已完成，请先领取奖励"); return; }
       const nameTag = facNameTag(meta, a);
-      const lines = ["该任务将作废", { html: "「" + nameTag + "」所在席位将进入 30 分钟补单冷却，其它席位不受影响" }];
+      const currentCd = Engine.Faction.cooldownText(Engine.Faction.missionCdMs(state));
+      const lines = ["该任务将作废", { html: "「" + nameTag + "」所在势力将重置共享补单节拍，当前间隔 " + currentCd + "；该势力其它空位也会等待同一节拍" }];
       confirmBox({
         kicker: "CONTRACT ABANDON / 放弃委托",
         titleHtml: "放弃「" + nameTag + "」的委托？",
@@ -9242,7 +9257,7 @@
         onOk: function () {
           const r = Engine.Faction.abandonQuest(state, a, b, gameNow());
           toast(r.ok
-            ? "已放弃委托 · 该席位 30 分钟后补下一单"
+            ? "已放弃委托 · 该势力 " + Engine.Faction.cooldownText(r.cooldownMs) + " 后补下一单"
             : (r.err || "放弃失败"));
           renderView();
         },
@@ -9260,7 +9275,7 @@
       }
       const r = Engine.Faction.attemptMission(state, a, b, mid, gameNow());
       if (!r.ok) toast(r.err || "派遣失败");
-      else if (!r.success) toast("派遣失败 · 委托已失效 · 该席位 " + Engine.Faction.cooldownText(r.cooldownMs) + " 后补单");
+      else if (!r.success) toast("派遣失败 · 委托已失效 · 该势力 " + Engine.Faction.cooldownText(r.cooldownMs) + " 后补单");
     }
     else if (cmd === "evopt") {
       // 待决事件选项：uid + 选项下标
@@ -10120,6 +10135,25 @@
       if (output) output.textContent = value + "%";
     });
     $("nsk-settings-summary").addEventListener("change", async function (e) {
+      if (e.target.id === "nsk-shop-confirm") {
+        if (savingShopConfirm) return;
+        const next = e.target.value === "1";
+        const storage = Core.Storage;
+        savingShopConfirm = e.target.disabled = true;
+        try {
+          if (!storage.setItem(SHOP_CONFIRM_KEY, next ? "1" : "0") ||
+              (storage.flush && !await storage.flush(SHOP_CONFIRM_KEY))) throw Error();
+          shopConfirm = next;
+        } catch (_) {
+          try { storage.setItem(SHOP_CONFIRM_KEY, shopConfirm ? "1" : "0"); } catch (_) {}
+          toast("购买确认设置保存失败，已恢复原设置");
+        } finally {
+          savingShopConfirm = false;
+          const field = $("nsk-shop-confirm");
+          if (field) { field.disabled = false; field.value = shopConfirm ? "1" : "0"; }
+        }
+        return;
+      }
       const displaySelect = e.target.closest("#nsk-display-scale");
       if (displaySelect) {
         const S = Core && Core.Storage;
@@ -10435,7 +10469,12 @@
     const Audio = (NSK.Core && NSK.Core.Audio) || null;
     if (!botMode && Storage && Storage.preload) {
       try { await Storage.preload("nsk_audio_prefs_v1"); } catch (_) { /* 音频偏好读取失败不影响存档启动 */ }
-      try { await Storage.preload(DISPLAY_SCALE_KEY); } catch (_) { /* 显示偏好读取失败时使用默认比例 */ }
+      await Promise.allSettled([
+        Storage.preload(DISPLAY_SCALE_KEY),
+        Storage.preload(SHOP_CONFIRM_KEY).then(read => {
+          shopConfirm = !(read?.status === "ok" && Storage.getItem(SHOP_CONFIRM_KEY) === "0");
+        })
+      ]);
     }
     applyDisplayScale(botMode ? 100 : currentDisplayScale());
     if (!botMode && Audio && Audio.init) Audio.init();
@@ -10511,7 +10550,8 @@
     // 势力商店重做界面（2026-12-16）：首帧渲染前注入上下文
     const FSV0 = window.NSK && NSK.UI && NSK.UI.FactionShopView;
     if (FSV0 && FSV0.init) FSV0.init({
-      getState: () => state, esc, fmt, toast, confirmBox,
+      getState: () => state, esc, fmt, toast,
+      confirmBox: options => shopConfirm ? confirmBox(options) : options.onOk(),
       renderView, renderTabs, renderHUD,
       save: () => { try { return Persistence ? Persistence.save(state) : Core.save(state); } catch (e) { return false; } },
       gotoFactionMissions: (fid) => { missionFaction = fid || missionFaction; factionSubtab = "missions"; tab = "factions"; renderTabs(); renderView(); },
@@ -10574,6 +10614,10 @@
       const LBV = window.NSK && NSK.UI && NSK.UI.Leaderboard;
       if (LBV && LBV.autoRecord) LBV.autoRecord();
     }, 10 * 60 * 1000);
+    if (!botMode) NSK.UI.CheckIn.init({
+      state: () => state, persistence: Persistence, refresh: () => { renderHUD(); renderView(); },
+      story: () => !!storyRuntime()?.hasActive(state)
+    });
     // 4Hz：结算 + HUD；1Hz：视图
     setInterval(() => {
       if (Engine.Recruit) Engine.Recruit.refreshDue(state, Data, Date.now()); // 招募中心 4h 自然刷新（免费、清零手动次数）
@@ -10649,6 +10693,7 @@
     setInterval(() => {
       renderView();
       if ($actDrawer && $actDrawer.classList.contains("show")) renderActivityDrawer();
+      if (!botMode) NSK.UI.CheckIn.tick();
     }, 1000);
     setInterval(() => {
       if (!botMode) {

@@ -173,8 +173,11 @@
     return null;
   }
 
+  // 仅在一次同步检查内复用已校验的进度，不跨存档或游戏帧缓存资产。
+  const checking = new WeakMap();
   function ensure(state) {
     if (!state || typeof state !== "object") return null;
+    if (checking.has(state)) return checking.get(state);
     const hadTutorial = !!(state.tutorial && typeof state.tutorial === "object");
     if (!state.tutorial || typeof state.tutorial !== "object") {
       state.tutorial = { v: 1, progress: {}, done: [], active: null, chat: {}, badge: false, track: true };
@@ -375,6 +378,12 @@
     const out = [];
     const t = ensure(state);
     if (!t) return { changed: false, completed: out };
+    if (checking.has(state)) return { changed: false, completed: out };
+    checking.set(state, t);
+    try { return syncChapters(state, t, out); }
+    finally { checking.delete(state); }
+  }
+  function syncChapters(state, t, out) {
     const before = t.done.length;
     // 任意势力达到友善即完成外交线的声望节点。
     if (state.factions && state.factions.some(f => f && Number(f.rep) >= 600)) t.progress.diplomacyFriendly = true;
@@ -391,7 +400,19 @@
     return { changed: t.done.length !== before, completed: out };
   }
 
+  // 每次结算首次命中仍同步前置条件并即时发奖。只跳过本次已达标的重复事件。
+  const batches = new WeakMap();
+  function duringSettlement(state, run) {
+    if (batches.has(state)) return run();
+    batches.set(state, new Set());
+    try { return run(); }
+    finally { batches.delete(state); }
+  }
+  function recorded(state, key) {
+    return batches.get(state)?.has(key) || false;
+  }
   function record(state, key, amount) {
+    if (recorded(state, key)) return { changed: false, completed: [] };
     const t = ensure(state);
     if (!t || !(key in t.progress)) return { changed: false, completed: [] };
     if (BOOL_KEYS[key]) t.progress[key] = true;
@@ -401,7 +422,9 @@
       // 封顶到该 step 的 max：满了就停在 10/10，不再往上加（否则 UI 会显示 12/10）。
       t.progress[key] = Math.min(capOf(key), (Number(t.progress[key]) || 0) + n);
     }
-    return sync(state);
+    const result = sync(state);
+    if (BOOL_KEYS[key] ? t.progress[key] : t.progress[key] >= capOf(key)) batches.get(state)?.add(key);
+    return result;
   }
   function setActive(state, chapterId) {
     const t = ensure(state), ch = byId(chapterId);
@@ -410,10 +433,13 @@
     return true;
   }
   function recordManufactured(state, itemId) {
+    const key = "made:" + itemId;
+    if (recorded(state, key)) return false;
     const t = ensure(state);
     if (!t || !itemId) return false;
     const id = String(itemId);
     if (t.manufactured.indexOf(id) < 0) t.manufactured.push(id);
+    batches.get(state)?.add(key);
     return true;
   }
 
@@ -470,7 +496,7 @@
 
   return {
     ensure, chapters, byId, chapterDone, chapterUnlocked, setActive, stepOf, chapterMet, chatOf, current, isComponentId,
-    record, recordManufactured, sync, note, track, valueOf,
+    record, recordManufactured, sync, note, track, valueOf, duringSettlement, recorded,
     markBadgeRead, hasBadge, toggleTrack, reset,
   };
 });

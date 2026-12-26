@@ -1,0 +1,48 @@
+.ci-launch{display:grid;place-items:center;padding:0;color:#a6e4ed}
+.ci-launch.ready:after{content:"";position:absolute;right:2px;top:2px;width:8px;height:8px;border-radius:50%;background:#ff7268;box-shadow:0 0 0 2px #101e2c}
+dialog.ci-panel{position:fixed;inset:0;margin:auto;box-sizing:border-box;width:min(890px,96vw);max-height:94vh;max-height:94dvh;padding:18px;border:1px solid #40617a;border-radius:16px;background:linear-gradient(135deg,#102739,#09131e);color:#e1f3fa;overflow:auto;overscroll-behavior:contain;box-shadow:0 24px 80px #000b;font-size:14px}
+.ci-panel::backdrop{background:#010710d9}
+.ci-panel header{display:flex;align-items:center;gap:12px}
+.ci-panel header strong{font-size:20px;margin-right:auto}
+.ci-panel header b,.ci-panel [role=status]{color:#87ede1}
+.ci-panel button{cursor:pointer;min-width:0;min-height:36px;border:1px solid #385970;background:#152b3c;color:#dbedf6;border-radius:7px;padding:7px;font:inherit}
+.ci-panel button:hover,.ci-panel button:focus-visible{border-color:#85f3fa}
+.ci-panel header button{width:36px;font-size:20px;padding:0}
+.ci-panel progress{width:100%;height:5px;accent-color:#58d4c7;margin:12px 0 16px;display:block}
+.ci-layout{display:grid;grid-template-columns:1.55fr 1fr;gap:18px}
+.ci-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;align-self:start}
+.ci-grid .ci-cell{position:relative;display:grid;place-items:center;line-height:1.25;font-size:12px;padding:4px 0;background:linear-gradient(#172f42,#0e1e2d);border-color:#2d485f}
+.ci-panel small,.ci-panel p,.ci-panel details{color:#a1bbce}
+.ci-cell small{justify-self:start;margin-left:6px;font:11px monospace}
+.ci-cell img,.ci-cell svg{width:clamp(34px,5.6vh,52px);height:clamp(34px,5.6vh,52px);object-fit:contain;color:#81dceb}
+.ci-grid .bonus{border-color:#876743;background:linear-gradient(#393122,#221f20);color:#ffda8b}
+.ci-grid .bonus svg{color:#ffc86d}
+.ci-cell.done:after{content:"✓";position:absolute;right:6px;top:3px;color:#75d8c6}
+.ci-cell.done img,.ci-cell.done svg{opacity:.5}
+.ci-cell.today small{color:#74f6e5}
+.ci-grid .ci-cell[aria-pressed=true]{outline:2px solid #76efe5;outline-offset:-2px;box-shadow:inset 0 0 18px #65e9ef22}
+.ci-layout section{background:radial-gradient(circle at 50% 20%,#17445b,#0a1927 65%);border:1px solid #29485d;border-radius:10px;padding:15px;display:flex;flex-direction:column;justify-content:center;text-align:center;gap:10px;min-width:0}
+.ci-gift img,.ci-gift svg{width:112px;height:112px;object-fit:contain;color:#80deef;filter:drop-shadow(0 6px 16px #75e8ff40)}
+.ci-gift h3,.ci-panel p{margin:4px 0}
+.ci-panel p,.ci-panel details{font-size:13px;line-height:1.55}
+.ci-actions,.ci-pending{display:grid;gap:6px}
+.ci-pending{border-top:1px solid #3b5064;padding-top:8px}
+.ci-actions .ci-main{background:#78e4d7;color:#092834;font-weight:bold;min-height:42px}
+.ci-panel summary{cursor:pointer}
+.ci-panel [role=status]:empty{display:none}
+@media(max-width:700px){
+ dialog.ci-panel{padding:10px}
+ .ci-panel header{gap:6px;font-size:12px;position:sticky;top:-10px;background:#102537;z-index:2}
+ .ci-panel header strong{font-size:16px}
+ .ci-panel progress{margin:7px 0 10px}
+ .ci-layout{grid-template-columns:1fr;gap:9px}
+ .ci-grid{gap:4px}
+ .ci-grid .ci-cell{font-size:11px;padding:2px 0}
+ .ci-cell img,.ci-cell svg{width:clamp(25px,4.2vh,38px);height:clamp(25px,4.2vh,38px)}
+ .ci-layout section{padding:9px;gap:6px}
+ .ci-gift{display:flex;align-items:center;text-align:left;gap:10px}
+ .ci-gift img,.ci-gift svg{width:56px;height:56px;flex:none}
+ .ci-gift h3{font-size:16px;margin:0}
+ .ci-panel p{margin:0;font-size:12px}
+ .ci-launch.hud-act-btn{width:30px}
+}

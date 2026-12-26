@@ -53,13 +53,12 @@
 
     // 势力任务板（每势力 1 个初始任务）
     //   2026-12-01：relation(0~100) → rep（该势力独立声望，八档见 data/reputation.js）；
-    //   lastMissionAt 是「补单计时器」，每 30 分钟补 1 单、最多囤到板容量（科技「委托席位」）。
+    //   lastMissionAt 是势力共享补单时钟：每 30 分钟最多补 1 单、最多囤到板容量（科技「委托席位」）。
     //   静默集群 questGiver:false —— 不发任务、不上任务板、不记声望（纯野怪）。
     const factions = Data.Factions.FACTIONS.map(f => ({
       id: f.id,
       rep: 0,             // 势力声望：只做门槛（八档），**不可花费**；付账走全局 state.res.lp（功勋）
       lastMissionAt: 0,
-      slotReadyAt: [0, 0, 0],   // 2026-12-24：席位级独立补单计时器（老档由 Engine.Faction 一次性迁移）
       quests: [],
     }));
     const baseIdentity = Data.Ships.createInitialBase();
@@ -188,6 +187,7 @@
       ],             // [{ts, title, lines:[str]}] 最多 30
       logistics: { compensation: 0 },  // 物流补偿百分比，由 logistics 岗累积，软顶见 Logistics.COMP_CAP
       sites: {},                       // 行星采集设施（EVE 式收菜）：bodyId → {nodeId, level, buffer}，见 engine/sites.js
+      checkIn: {lastClaimDay:-1,lastPopupDay:-1,total:0,progress:0,cycle:0,special:[],pending:[]},
       mastery: null,                   // 军团精通 v2 账本（见 engine/mastery.js；defaultState 末尾初始化）
       pendingEvents: [],               // 待决事件（含 options / chain）→ 玩家在「日报」页决策
       scheduledEvents: [],             // 预约事件：[{uid,eventId,memberId,dueAt}]，到点转 pendingEvents（废弃海盗补给站-2）
