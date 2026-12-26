@@ -10,11 +10,13 @@
   const Planet = (NSK.UI && NSK.UI.Planet) || null;   // 行星球面渲染（纯 SVG），见 js/ui/planet-svg.js
   const Persistence = (NSK.Core && NSK.Core.Persistence) || (typeof window !== "undefined" && window.Persistence) || null;
 
+  const towerEnabled = false;
   const TABS = [
     { id: "starmap", name: "星图" },
     { id: "system", name: "星系" },
     { id: "base", name: "舰基" },
     { id: "fleet", name: "舰队" },
+    { id: "tower", name: towerEnabled ? "战域" : "战域·未开放" },
     { id: "warehouse", name: "仓库" },
     { id: "archaeology", name: "考古" },
     { id: "members", name: "成员" },
@@ -81,7 +83,7 @@
   }
   const TAB_GROUPS = [
     { name: "航行", tabs: ["starmap", "system"] },
-    { name: "运营", tabs: ["base", "fleet", "warehouse", "archaeology"] },
+    { name: "运营", tabs: ["base", "fleet", "tower", "warehouse", "archaeology"] },
     { name: "组织", tabs: ["members", "factions", "tech"] },
     { name: "档案", tabs: ["quest", "report", "achievements", "leaderboard"] },
   ];
@@ -619,7 +621,7 @@
     }).join("|");
     const permitSig = (state.frontierPermit && state.frontierPermit.unlocked ? "permit" : "sealed")
       + (state.deepSpacePermit && state.deepSpacePermit.unlocked ? "/deep" : "");
-    const sig = state.base.nodeId + "#" + map.discovered.length + "#" + workSig + "#" + siteSig + "#" + dockSig + "#" + permitSig + "#" + tutorialSig;
+    const sig = state.base.nodeId + "#" + map.discovered.length + "#" + workSig + "#" + siteSig + "#" + dockSig + "#" + permitSig + "#" + tutorialSig + (tutorialObjective?.step.target.kind === "starNode" ? "#" + Math.floor(state.base.fuel) : "");
     if (sig === _starSig) return _starCache;
     _starSig = sig;
     _nodeTips = {};   // 悬停内容与 SVG 同批重建，派遣/部署后立即生效
@@ -691,7 +693,7 @@
       '</b></span><span class="dim">拖拽平移 · 滚轮/双指缩放 · 六边形为高安星门，抵达后点选通行</span></div>';
     const starNodeGuide = tutorialObjective && tutorialObjective.tracked
       && tutorialObjective.step.target && tutorialObjective.step.target.kind === "starNode";
-    if (starNodeGuide) html += '<div class="map-task-guide" role="status"><b>当前任务 · ' + esc(tutorialObjective.chapter.title) + '</b><span>点击星图中发光的相邻星系，或使用下方对应的「跃迁」按钮；浮窗会再标出下一步。</span></div>';
+    if (starNodeGuide) html += '<div class="map-task-guide" role="status"><b>当前任务 · ' + esc(tutorialObjective.chapter.title) + '</b><span>选择发光的相邻星系跃迁。没有亮点时，检查燃料、通行许可和相邻星系的安全等级。</span></div>';
 
     // 空间星图（SVG viewBox 自适应；pan/zoom 由 UI 层 transform 控制）
     html += '<div class="starmap-wrap" id="nsk-map"><div class="starmap-canvas" id="nsk-map-canvas"><svg viewBox="0 0 ' + W + " " + H + '" preserveAspectRatio="xMidYMid meet">';
@@ -722,7 +724,7 @@
       const isAdjacent = adjacentIds.has(n.id);
       const locked = n.trialOpen === false;
       const taskTarget = tutorialTargetForStarNode(tutorialObjective, n.id, isAdjacent, locked);
-      const questTarget = !!(taskTarget && taskTarget.tracked);
+      const questTarget = !!(taskTarget && taskTarget.tracked && neighbours.some(nb => nb.node?.id === n.id && state.base.fuel >= nb.fuelCost));
       const cls = "node" + (isCur ? " cur" : "") + (n.discovered ? "" : " hid") + (isReach && !locked ? " reach" : "") + (isAdjacent && !locked ? " adjacent" : "") + (locked ? " locked" : "") + (questTarget ? " quest-target" : "");
       const r = isCur ? 19 : 13;
       const fill = !n.discovered ? "#23344a" : (locked ? "#39404e" : regColor(n.region));
@@ -794,7 +796,7 @@
       const locked = n.trialOpen === false;
       const can = !locked && state.base.fuel >= nb.fuelCost;
       const taskTarget = tutorialTargetForStarNode(tutorialObjective, n.id, true, locked);
-      const questTarget = !!(taskTarget && taskTarget.tracked);
+      const questTarget = !!(taskTarget && taskTarget.tracked && can);
       const choke = nb.rawFuel / warpMult >= 8 ? ' <span class="tag warn">咽喉</span>' : "";
       const lockTag = locked ? ' <span class="tag bad">🔒 ' + lockLabel(n) + '</span>' : "";
       html += '<div class="row"><span>' + esc(n.name) +
@@ -913,7 +915,12 @@
   function tutorialTargetForBody(objective, nodeId, body) {
     const target = objective && objective.step && objective.step.target;
     if (!target || target.kind !== "body" || !body) return null;
+    const site = state.sites?.[body.id];
+    if (target.action === "site_deploy" && (site || nodeId !== state.base.nodeId)) return null;
+    if (target.action === "site_collect" && (!site || nodeId !== state.base.nodeId)) return null;
+    if (target.action === "site_remote" && (!site || nodeId === state.base.nodeId)) return null;
     if (target.bodyKind && target.bodyKind !== body.kind) return null;
+    if (target.bodyBand != null && Number(target.bodyBand) !== Number(body.band)) return null;
     if (target.bodyId && target.bodyId !== body.id) return null;
     if (target.node === "home" && nodeId !== state.base.nodeId) return null;
     if (target.nodeId && target.nodeId !== nodeId) return null;
@@ -933,6 +940,7 @@
     if (!isAdjacent || locked) return null;
     if (target.security) {
       const node = Data.StarMap.nodeById(state.starMap, nodeId);
+      if (objective.chapter.id === "survey" && (node?.discovered || state.starMap.discovered?.includes(nodeId))) return null;
       const regionById = Object.fromEntries((state.starMap.regions || []).map(r => [r.id, r]));
       const sec = node ? nodeSecurity(node, regionById) : "";
       const wanted = target.security === "high" ? "1.0-0.8" : target.security === "border" ? "0.7-0.5" : target.security;
@@ -1447,7 +1455,7 @@
       }
       html += '<div class="node-card click' + (showTaskTarget ? " quest-target" : "") + '" data-act="body:' + node.id + ":" + b.id + '"' + (showTaskTarget ? ' data-quest-target="' + esc(taskTarget.resourceId || taskTarget.chapter.id) + '"' : "") + '><div class="row"><b>' + esc(b.name) + '</b><span class="tag" style="color:' + colOf2(b.kind) + '">' + kindCN(b.kind) + "</span></div>" +
         '<div class="dim">' + sub + "</div>" +
-        (showTaskTarget ? '<div class="task-target-tag">任务目标 · ' + esc(resName(taskTarget.resourceId)) + '</div>' : "") +
+        (showTaskTarget ? '<div class="task-target-tag">任务目标 · ' + esc(taskTarget.resourceId ? resName(taskTarget.resourceId) : taskTarget.step.label) + '</div>' : "") +
         (function () {
           const wk = bodyWorkers(node.id, b.id);
           const S = Engine.Sites;
@@ -8194,6 +8202,7 @@
   }
 
   function renderView() {
+    if (!towerEnabled && tab === "tower") tab = "base";
     // 正在拖动舱段/队列项时冻结重绘（1Hz 定时器会打断拖拽）。pointerup/cancel 必定清空这两个状态。
     if (baseDragState || techQueueDrag || (tab === "tech" && rtTreePointerId !== null) || hScrollDrag) return;
     const introStory = storyRuntime();
@@ -8239,6 +8248,7 @@
     const innerScroll = captureInnerScroll();
     $view.innerHTML = html;
     attachPageHelp(tab);
+    syncActionGuide();
     const FSVr = window.NSK && NSK.UI && NSK.UI.FactionShopView;
     if (FSVr && FSVr.afterRender) FSVr.afterRender();
     const LBVr = window.NSK && NSK.UI && NSK.UI.Leaderboard;
@@ -8259,6 +8269,65 @@
     if (tab === "system") refreshSystemLive();    // 星系页秒级字段占位回填（重建后首帧）
   }
 
+  // 弹窗也可能独立刷新，按当前可操作的控件更新提示。
+  const guideMarks = new Set();
+  function syncActionGuide() {
+    const obj = state.tutorial?.track && activeTutorialObjective();
+    const k = obj?.step?.key, next = new Set();
+    function mark(selector, root = document) {
+      const el = Array.from(root.querySelectorAll(selector)).find(n => !n.disabled && n.getClientRects().length);
+      if (el) next.add(el);
+      return !!el;
+    }
+    const act = prefix => '[data-act^="' + prefix + '"]';
+    if (k && obj.tracked) {
+      const dest = obj.step.target;
+      if (tab === "system" && dest.kind === "body") {
+        const node = Data.StarMap.nodeById(state.starMap,curSystem || state.base.nodeId);
+        for (const body of node?.bodies || []) if (tutorialTargetForBody(obj,node.id,body)) {
+          const id = node.id + ":" + body.id;
+          mark('[data-act="body:' + id + '"]',$view);
+          if (k !== "boosterFullSlots") mark(act("assignBody:"+id+":"));
+        }
+      }
+      if (k === "boosterFullSlots") {
+        if (!mark(act("booster:equip:")) && !mark(".booster-slot.empty "+act("booster:load:")) && dest.tab === "system") mark(act("raidOpen:"));
+      }
+      if (tab === "tech" && k === "research") mark(act("techStart:")) || mark(".rt-node--available") || mark(act("techTreeTab:"));
+      if (tab === "system" && (k === "combatDispatch" || k === "combatDeathspace" || k === "combatWave")) {
+        const ds = k === "combatDeathspace";
+        if (k === "combatWave" && mark(act("battle:open:"))) { /* 已进入战斗 */ }
+        else if (mark('[data-raidtab="'+(ds?"ds":"belt")+'"]:not(.on)')) { /* 切换模式 */ }
+        else mark(ds ? "[data-dsenter]" : act("raidCommit:")) || mark(".raid-pick:not(.on)") || mark("button"+act("raidOpen:"));
+      }
+      if (tab === "warehouse" && k === "archSell") mark(act("tradeRecycleAll")) || mark(act("wh:trade"));
+      if (tab === "members" && k === "industrialAura") mark(act("industrialAura:")) || mark(act("membersSub:roster"));
+      if (tab === "members" && k === "diplomacyRecruit") mark(act("recruit_pick:"));
+      if (tab === "factions") {
+        if (k === "diplomacyMission" || k === "diplomacyFriendly") mark(act("deliver:")+","+act("attempt:")) || mark(act("factionView:missions"));
+        if (k === "diplomacyBlueprint") mark(act("shopRwBuy:")+","+act("shopRwBuyBp:")+","+act("shopRwHullBuy:")) || mark(act("factionView:shop"));
+      }
+      if (tab === "fleet" && dest.tab === "fleet") {
+        const ship = state.ships.find(s => s.id === dest.ship);
+        const part = dest.part;
+        if (k === "combatWeapon") {
+          for (const button of $view.querySelectorAll('button[data-act^="fleetFit:"]:enabled')) next.add(button);
+        } else if (ship) {
+          mark('[data-act="'+(ship.memberId?"fleetFit:":"fleetPick:")+ship.id+'"]');
+        } else mark(act("fleetPick:"));
+        if ((k === "combatWeapon" || ship?.memberId) && part) {
+          const option = [...document.querySelectorAll(".fo-opt:not(.is-fitted)")].find(el =>
+            part.choices.includes(el.dataset.equip || state.equipInstances?.[el.dataset.fitUid]?.itemId));
+          if (option) next.add(option);
+          else mark(".slot-segment."+part.slot+".empty") || mark(".slot-segment."+part.slot);
+        }
+      }
+    }
+    for (const el of guideMarks) if (!next.has(el)) el.classList.remove("quest-action-guide");
+    guideMarks.clear();
+    for (const el of next) { el.classList.add("quest-action-guide"); guideMarks.add(el); }
+  }
+
   function renderTabs() {
     // 「任务」标签红点：新手引导有解锁提醒，或剧情有未播完的一屏
     const S = storyRuntime();
@@ -8273,7 +8342,7 @@
         const pendingDot = (t.id === "report" && (state.pendingEvents || []).length) ? '<i class="tab-dot"></i>' : "";
         const dot = ((t.id === "quest" && (storyActive || questActive)) || pendingDot) ? '<i class="tab-dot"></i>' : "";
         const targetTab = !!(tutorialObjective && tutorialObjective.tracked && tutorialObjective.step.target
-          && tutorialObjective.step.target.kind === "tab" && tutorialObjective.step.target.tab === t.id);
+          && tab !== t.id && (tutorialObjective.step.target.tab || ({body:"system",starNode:"starmap",baseModule:"base"})[tutorialObjective.step.target.kind]) === t.id);
         return '<div class="tab' + (t.id === tab ? " on" : "") + (targetTab ? " quest-step-target" : "") + '" data-act="tab:' + t.id + '">' + t.name + dot + "</div>";
       }).join("");
       return '<div class="tab-group' + (groupActive ? " has-active" : "") + '"><div class="tab-group-label">' + group.name + '</div><div class="tab-group-items">' + items + "</div></div>";
@@ -8288,6 +8357,7 @@
     const FSVa = window.NSK && NSK.UI && NSK.UI.FactionShopView;
     if (FSVa && FSVa.handleAction && FSVa.handleAction(act)) return;
     // 排行（2026-12-22）：data-act="lb:..." 由 js/ui/leaderboard.js 处理（前缀独立，先于通用分发）
+    if (!towerEnabled && (act === "tab:tower" || act?.startsWith("tower:"))) { toast("战域暂未开放"); return; }
     const LBVa = window.NSK && NSK.UI && NSK.UI.Leaderboard;
     if (LBVa && LBVa.handleAction && LBVa.handleAction(act)) return;
     const MVa = window.NSK && NSK.UI && NSK.UI.MasteryView;
@@ -9944,11 +10014,12 @@
     const taskTarget = tutorialTargetForStarNode(activeTutorialObjective(), nodeId, !!edge, node.trialOpen === false);
     const showWarpGuide = !!(taskTarget && taskTarget.tracked);
     const region = (map.regions || []).find(r => r.id === node.region) || null;
-    const slName = region && region.secLevel ? (Data.StarMap.SECLEVEL_TABLE[region.secLevel] || {}).name : "";
+    const secBand = node.raid?.band || Data.StarMap.SECLEVEL_TABLE[region?.secLevel]?.band;
+    const slName = secBand ? Data.StarMap.bandSecLabel(secBand) : "";
     let html = '<div class="np-head"><b>' + (discovered ? esc(node.name) : "未探明星系") + "</b></div>";
     html += discovered
       ? '<div class="np-sub dim">' + (region ? esc(region.name) : "") + (slName ? " · " + slName : "") + (isCur ? " · 当前所在" : "") + "</div>"
-      : '<div class="np-sub dim">跃迁抵达后解锁星系名称与详情</div>';
+      : '<div class="np-sub dim">' + (slName ? "安全等级 · " + esc(slName) + "<br>" : "") + '跃迁抵达后解锁星系名称与详情</div>';
     // 海盗据点：这是战斗节点，点开直接进派遣面板（名字在星图上标了，这里再确认一次）
     if (discovered && node.raid) {
       html += '<div class="np-sub"><span class="tag bad">⚔ ' + esc(node.raid.name) + "</span>" +
@@ -10595,12 +10666,43 @@
     const Tu = window.NSK && NSK.UI && NSK.UI.Tutorial;
     if (Tu && Tu.setCtx) Tu.setCtx({
       toast: toast,
+      findSystem: (chapter, step) => {
+        const home = state.base.nodeId, k = step?.key;
+        const nodes = state.starMap.nodes.filter(n => n.discovered && n.trialOpen !== false);
+        const here = nodes.find(n => n.id === home);
+        const fail = msg => { toast(msg); return false; };
+        if (k === "logisticsRemote") {
+          const site = Object.values(state.sites || {}).filter(s => s && s.nodeId !== home && nodes.some(n => n.id === s.nodeId))
+            .sort((a,b) => b.buffer - a.buffer)[0];
+          if (site) return site.nodeId;
+          tab = "starmap"; renderTabs(); renderView();
+          return fail("请先在行星部署采集装置，再让母舰跃迁离开，之后点「前往」。");
+        }
+        if (k === "combatWave") return state.members.find(m => m.assignment?.type === "combat" && m.assignment.mode !== "deathspace")?.assignment.nodeId || home;
+        if (k === "combatDeathspace") {
+          const match = n => n && Engine.DeathSpace.siteForNode(state,n.id)?.dedTier === 2;
+          return (match(here) ? home : nodes.find(match)?.id) || fail("请先探明有 2/10 死亡空间的高安星系。");
+        }
+        if (step?.target.kind !== "body") return home;
+        const match = n => n?.bodies?.some(b => tutorialTargetForBody({chapter,step,tracked:true},n.id,b));
+        if (match(here)) return home;
+        if (k === "collect") {
+          tab = "starmap"; renderTabs(); renderView();
+          return fail("请跃迁回部署采集装置的星系，再点击回收。");
+        }
+        const found = nodes.find(match);
+        if (found) return found.id;
+        tab = "starmap"; renderTabs(); renderView();
+        return fail("已探明星系里没有合适目标，请先探索其他星系。");
+      },
       goto: (target) => {
         const parts = String(target || "quest").split(":");
         tab = parts[0] || "quest";
+        if (tab === "members") membersSubtab = "roster";
+        if (tab === "fleet") fleetFilter = "all";
         if (tab === "factions") factionSubtab = (parts[1] === "missions" || parts[1] === "shop") ? parts[1] : "factions";
         renderTabs(); renderView();
-        if (tab === "members" && parts[1] === "recruit") openRecruitHub();
+        if (tab === "members" && parts[1] === "recruit") { openRecruitHub(); syncActionGuide(); }
       },
       // 新手任务正文点星系名 / 前往星系类目标：定位到母舰当前所在星系。
       openSystem: (nodeId) => {
@@ -10644,7 +10746,7 @@
     });
     curSystem = state.base.nodeId;
     const h = (location.hash || "").replace("#", "");
-    if (TABS.some(t => t.id === h)) tab = h;   // 支持 #base / #members 等直达（调试/分享）
+    if ((towerEnabled || h !== "tower") && TABS.some(t => t.id === h)) tab = h;   // 支持 #base / #members 等直达（调试/分享）
     // 势力商店直达（2026-12-16）：#factions:shop[:势力ID[:分类]]（调试/截图）
     if (h === "factions:shop" || h.indexOf("factions:shop:") === 0) {
       tab = "factions"; factionSubtab = "shop";
@@ -10672,7 +10774,7 @@
     const FitOrbit = NSK.UI && NSK.UI.FitOrbit;
     if (FitOrbit && FitOrbit.init) FitOrbit.init({ getState: () => state, toast: toast, onChanged: () => renderView() });
     const Workbench = NSK.UI && NSK.UI.Workbench;
-    if (Workbench && Workbench.init) Workbench.init({ getState: () => state, getTutorialTarget: () => { const objective = activeTutorialObjective(); const target = objective && objective.tracked ? objective.step.target : null; return target && objective.chapter.buildShip ? Object.assign({}, target, { shipId: objective.chapter.buildShip }) : target; }, renderView: renderView, toast: toast, resIcon: resIcon, resName: resName, esc: esc, fmt: fmt, skillCn: (k) => SKILL_CN[k] || k, openItemDetail: openWhDetail, boosterStripHtml: boosterStripHtml });
+    if (Workbench && Workbench.init) Workbench.init({ getState: () => state, getTutorialTarget: () => { const objective = activeTutorialObjective(); const target = objective && objective.tracked ? objective.step.target : null; return target && objective.chapter.buildShip ? Object.assign({}, target, { shipId: objective.chapter.buildShip, key:objective.step.key }) : target && {...target,key:objective.step.key}; }, renderView: renderView, toast: toast, resIcon: resIcon, resName: resName, esc: esc, fmt: fmt, skillCn: (k) => SKILL_CN[k] || k, openItemDetail: openWhDetail, boosterStripHtml: boosterStripHtml });
     const BaseInfo = NSK.UI && NSK.UI.BaseInfo;
     if (BaseInfo && BaseInfo.init) BaseInfo.init({ getState: () => state, renderView: renderView, toast: toast, detailHtml: moduleDetailHtml });
     initBoosterPicker(); // 增强剂装载选择器弹窗
@@ -10743,6 +10845,7 @@
       // 新手任务：悬浮追踪条任何页签都常驻；章节刚完成时播报一次（不补播老档）
       if (Tm) {
         if (Tu && Tu.renderFloat) Tu.renderFloat(state);
+        if (guideMarks.size || state.tutorial?.track) syncActionGuide();
         const dn = (state.tutorial && Array.isArray(state.tutorial.done)) ? state.tutorial.done.length : 0;
         if (dn > lastTutorialDone) {
           lastTutorialDone = dn;

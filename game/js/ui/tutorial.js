@@ -94,53 +94,15 @@
   }
   function kitPartsOf(state, ch) {
     if (!ch || !Array.isArray(ch.kit) || !ch.kit.length) return [];
-    const w = (typeof window !== "undefined") ? window : null;
-    const D = (w && w.NSK && w.NSK.Data) || null;
-    const Eq = D && D.Equipment;
-    const R = D && D.Resources;
-    const meta = (R && typeof R.meta === "function") ? R.meta : null;
-    const EI = D && w.NSK.Core && w.NSK.Core.EquipInstances;
-    const t = state && state.tutorial;
-    const made = t && Array.isArray(t.manufactured) ? t.manufactured : [];
-    const legacy = !!(t && t.manufacturingLegacy);
-    const wasMade = id => legacy || made.indexOf(id) >= 0;
-    // 已装配的装备 id 集合（fitted 存实例 uid，需经 EquipInstances 解析）
-    const fittedIds = {};
-    for (const m of (state && state.members) || []) {
-      if (!m || !m.fitted) continue;
-      for (const slot of ["high", "mid", "low", "rig"]) {
-        for (const ref of (m.fitted[slot] || [])) {
-          const inst = EI ? EI.resolve(state, ref) : null;
-          const id = inst ? inst.itemId : (typeof ref === "string" ? ref : null);
-          if (id) fittedIds[id] = true;
-        }
-      }
-    }
-    const out = [];
-    for (const item of ch.kit) {
-      const alts = Array.isArray(item.alts) && item.alts.length ? item.alts : [item.id];
-      const m0 = meta ? meta(item.id) : null;
-      if (item.kind === "res") {
-        const probes = (state && state.archaeology && state.archaeology.probes) || {};
-        const have = Number(state && state.res && state.res[item.id]) || Number(probes[item.id]) || 0;
-        const madeRes = wasMade(item.id);
-        const met = have > 0 && madeRes;
-        out.push({ key: item.id, name: item.label || (m0 && m0.name) || item.id, icon: (m0 && m0.icon) || "▫",
-          have: have, need: 1, met: met,
-          detail: (met ? "✓ " : "") + "持有 " + have + " · " + (madeRes ? "已造" : "未造") });
-        continue;
-      }
-      const chosen = alts.find(id => fittedIds[id]) || alts.find(id => wasMade(id)) || alts[0];
-      const def = Eq && Eq.byId ? Eq.byId(chosen) : null;
-      const have = Number(state && state.equipment && state.equipment[chosen]) || 0;
-      const fitted = !!fittedIds[chosen];
-      const made = wasMade(chosen);
-      const met = fitted && made;
-      out.push({ key: chosen, name: item.label || (def && def.name) || chosen, icon: "🔧",
-        have: have, need: 1, met: met,
-        detail: (met ? "✓ " : "") + (fitted ? "已装" : "未装") + " · " + (made ? "已造" : "未造") + " · 仓 " + have });
-    }
-    return out;
+    const D = window.NSK.Data;
+    return T().kitPlan(state,ch).parts.map(p => {
+      const meta = D.Resources?.meta(p.id);
+      const resource = p.kind === "res";
+      const met = p.made && (resource ? p.have > 0 : p.fitted);
+      return {key:p.id, name:resource ? meta?.name || p.label || p.id : p.label || D.Equipment?.byId(p.id)?.name || p.id,
+        icon:meta?.icon || "▫", have:p.have, need:1, met,
+        detail:(met ? "✓ " : "") + (resource ? "持有 " + p.have : (p.fitted ? "已装" : "未装") + " · 仓 " + p.have) + (p.made ? " · 已造" : " · 未造")};
+    });
   }
   function partsOf(state, ch) {
     if (!ch) return [];
@@ -163,6 +125,32 @@
       }
     }
     return out.concat(kitPartsOf(state, ch), boosterPartsOf(state, ch));
+  }
+  function rewardItemsOf(ch) {
+    if (!ch) return [];
+    const w = (typeof window !== "undefined") ? window : null;
+    const D = (w && w.NSK && w.NSK.Data) || null;
+    const R = D && D.Resources;
+    const out = [];
+    const resources = ch.reward && ch.reward.resources || {};
+    for (const id of Object.keys(resources)) {
+      const qty = Math.floor(Number(resources[id]) || 0);
+      if (qty <= 0) continue;
+      const meta = R && typeof R.meta === "function" ? R.meta(id) : null;
+      const name = meta && meta.name || id;
+      out.push({ icon: meta && meta.icon || "◆", label: name + " ×" + qty.toLocaleString("zh-CN") });
+    }
+    const ships = ch.reward && ch.reward.ships || {};
+    for (const id of Object.keys(ships)) {
+      const qty = Math.floor(Number(ships[id]) || 0);
+      if (qty <= 0) continue;
+      const ship = D && D.Ships && typeof D.Ships.shipById === "function" ? D.Ships.shipById(id) : null;
+      out.push({ icon: "🚀", label: (ship && ship.name || id) + " ×" + qty.toLocaleString("zh-CN") });
+    }
+    if (ch.id === "research") out.push({ icon: "⌬", label: "科研工时 ×2 小时" });
+    const basic = { mining: true, refine: true, planet: true, assembly: true, research: true };
+    if (!basic[ch.id]) out.push({ icon: "✦", label: "精通点 ×1" });
+    return out;
   }
   function display(state, text) {
     const n = names(state);
@@ -224,7 +212,7 @@
 
   function fmtStep(st, state) {
     const t = T();
-    const v = t ? t.valueOf(state, st.key) : 0;
+    const v = t ? Math.min(st.max || 1, t.valueOf(state, st.key)) : 0;
     const max = Number(st.max || 1);
     if (v >= max) return "已完成";               // 满了就显示已完成，不再往上加数字
     return max > 1 ? (Math.floor(v) + " / " + max) : "待办";
@@ -397,8 +385,8 @@
       + '<div class="qx-bar"><i style="width:' + barPct(got, max) + '%"></i></div>';
     for (let i = 0; i < steps.length; i++) {
       const s = steps[i], v = t.valueOf(state, s.key), d = v >= Number(s.max || 1);
-      h += '<div class="qx-step' + (d ? " done" : s === cur ? " cur" : "") + '">'
-        + '<span class="qx-ck">' + (d ? "✓" : s === cur ? "•" : "") + "</span><span>" + esc(display(state, s.label)) + "</span>"
+      h += '<div class="qx-step' + (d ? " done" : s.key === cur?.key ? " cur" : "") + '">'
+        + '<span class="qx-ck">' + (d ? "✓" : s.key === cur?.key ? "•" : "") + "</span><span>" + esc(display(state, s.label)) + "</span>"
         + '<span class="qx-pv">' + fmtStep(s, state) + "</span></div>";
     }
     h += '<div class="qx-t-nav"><div class="qx-lb">目标位置</div><div class="qx-path">'
@@ -424,6 +412,17 @@
           + '<span class="qx-pv">' + (p.detail ? esc(p.detail) : (p.met ? "✓ " : "") + p.have + " / " + p.need) + "</span></div>";
       }
       h += "</div>";
+    }
+    if (ch) {
+      const rewards = rewardItemsOf(ch);
+      h += '<div class="qx-rewards"><div class="qx-lb">完成奖励</div>'
+        + (rewards.length
+          ? '<div class="qx-reward-list">' + rewards.map(function (item) {
+            return '<span class="qx-reward-chip"><span aria-hidden="true">' + esc(item.icon) + '</span> '
+              + esc(display(state, item.label)) + '</span>';
+          }).join("") + '</div><small>本章完成后自动发放</small>'
+          : '<div class="qx-reward-empty">无额外奖励</div>')
+        + '</div>';
     }
     h += '<button class="sm" data-act="quest:goto:' + esc(ch ? ch.id : "") + '">前往目标 ›</button></div></div>'
       + '<div class="qx-t-foot">' + (tr.track ? '<span class="on">◉ 追踪中</span> · 目标进度实时更新' : "○ 追踪已关闭 · 点聊天右上角重新开启") + "</div>";
@@ -478,61 +477,34 @@
   }
 
   function pathForStep(ch, cur) {
-    const parts = String(ch && ch.path || "").split("→").map(x => x.trim()).filter(Boolean);
-    if (ch && ch.id === "assembly" && cur && cur.target && cur.target.workbenchTab && parts.length) {
-      parts[parts.length - 1] = cur.target.workbenchTab === "ship" ? "造船" : "部件";
-    }
-    return parts.join(" → ");
+    return cur?.path || ch?.path || "";
   }
 
-  // 悬浮条中的简明操作路径：来源于任务数据中的 path 和当前未完成目标，避免维护第二套流程文案。
   function operationSteps(state, ch, tr) {
-    const t = T();
-    const cur = t && ch ? t.stepOf(ch, state) : null;
-    const parts = String(ch ? pathForStep(ch, cur) : tr && tr.path || "").split("→").map(x => x.trim()).filter(Boolean);
-    const out = [];
-    if (parts.length) {
-      out.push("打开「" + display(state, parts[0]) + "」页签");
-      if (parts.length > 1) {
-        const tail = parts.slice(1).map(x => "「" + display(state, x) + "」").join(" → ");
-        if (parts[0].indexOf("星图") >= 0) out.push("从星图进入 " + tail);
-        else if (parts[0].indexOf("舰基") >= 0) out.push("在舰基中依次打开 " + tail);
-        else out.push("继续进入 " + tail);
-      }
+    const cur = ch && T().stepOf(ch, state);
+    const path = pathForStep(ch, cur) || tr.path;
+    const [page, ...rest] = (path || "").split("→").map(x => x.trim()).filter(Boolean);
+    const lines = page ? ["点击「" + page + "」标签。"] : [];
+    if (page === "舰基") {
+      if (rest[0] === "舱段布局") rest.shift();
+      if (rest.length) lines.push("在舱段布局中点击「" + rest.shift() + "」。");
     }
-    const goal = cur && cur.label || tr && tr.goal;
-    const instructions = (ch && Array.isArray(ch.lines) ? ch.lines : []).filter(line => line && line.type === "ai" && line.text);
-    if (cur && cur.guide) out.push(display(state, cur.guide));
-    else if (instructions.length) out.push(display(state, instructions[instructions.length - 1].text));
-    if (goal) out.push("完成当前目标：「" + display(state, goal) + "」");
-    if (!out.length) out.push("打开任务页，查看当前目标和任务条件");
-    return out;
+    const guide = cur?.guide || tr.goal || "";
+    for (const name of rest) {
+      if (page === "星系" && /^(小行星带|气云|行星|遗迹)$/.test(name) && guide.includes(name)) continue;
+      if (page === "舰队" && name === "装配") continue;
+      lines.push((page === "星系" ? "打开" : "点击") + "「" + name + "」。");
+    }
+    lines.push(...guide.split("\n").filter(Boolean));
+    return lines.map(x => display(state, x));
   }
 
   function targetFor(state, ch) {
-    const id = String(ch && ch.id || "");
-    const t = T();
-    const cur = t && ch ? t.stepOf(ch, state) : null;
-    const key = cur && cur.key || "";
-    if (id === "diplomacyRecruit") return "members:recruit";
-    if (id === "diplomacyMission") return "factions:missions";
-    if (id === "diplomacyBlueprint") return "factions:shop";
-    if (id === "diplomacyFriendly") return "factions";
-    if (id === "archSell") return "warehouse";
-    if (id === "research") return "tech";
-    if (id === "combatWeapon" || ((id === "combatDestroyer" || id === "archDestroyer" || id === "industryDestroyer") && /Kit$/.test(key))) return "fleet";
-    if (id === "industrialAura") return "members";
-    if (id === "combatDispatch" || id === "warp" || id === "survey") return "starmap";
-    if (id === "mining" || id === "gas" || id === "planet" || id === "combatWave" || id === "combatDeathspace"
-        || id === "archExplore" || id === "archBlueprint" || id === "industryOres" || id === "industryGases" || id === "logisticsRemote") return "system";
-    const path = String(ch && ch.path || "");
-    if (path.indexOf("科技") >= 0) return "tech";
-    if (path.indexOf("仓库") >= 0) return "warehouse";
-    if (path.indexOf("成员") >= 0) return "members";
-    if (path.indexOf("势力") >= 0) return "factions";
-    if (path.indexOf("星图") >= 0) return "starmap";
-    if (path.indexOf("舰队") >= 0 && /装配/.test(path) && /Kit$/.test(key)) return "fleet";
-    return "base";
+    const step = T().stepOf(ch,state);
+    const dest = {diplomacyRecruit:"members:recruit",diplomacyMission:"factions:missions",diplomacyBlueprint:"factions:shop"};
+    if (dest[ch.id]) return dest[ch.id];
+    const target = step?.target || ch.steps[0]?.target;
+    return target?.tab || ({body:"system",starNode:"starmap",baseModule:"base"})[target?.kind] || "quest";
   }
 
   function handle(state, cmd, arg) {
@@ -571,13 +543,19 @@
       return true;
     }
     if (cmd === "goto") {
-      const ch = t.byId(arg) || t.current(state);
+      const requested = t.byId(arg);
+      const ch = requested && t.stepOf(requested,state) && isUnlocked(state,requested) ? requested : t.current(state);
       if (!ch) { ctx.toast("新手训练已完成"); return true; }
+      if (t.setActive) t.setActive(state,ch.id);
       const target = targetFor(state, ch);
       // 前往星系类目标时，同样定位到母舰所在星系（否则停在上次查看的星系）。
-      if (target === "system" && ctx.openSystem) ctx.openSystem(state.base && state.base.nodeId);
+      if (target === "system" && ctx.openSystem) {
+        const node = ctx.findSystem?.(ch, t.stepOf(ch,state));
+        if (node === false) return true;
+        ctx.openSystem(node || state.base.nodeId);
+      }
       else ctx.goto(target);
-      ctx.toast("已定位到「" + ch.path + "」");
+      ctx.toast("操作路径「" + pathForStep(ch,t.stepOf(ch,state)) + "」");
       return true;
     }
     return false;

@@ -44,27 +44,74 @@
     });
   }
   function state() { return CTX && CTX.getState(); }
-  function tutorialTarget() {
-    const target = CTX && typeof CTX.getTutorialTarget === "function" ? CTX.getTutorialTarget() : null;
-    return target && cur && target.kind === "baseModule" && target.moduleType === cur.type
-      && target.workbenchTab ? target : null;
-  }
   function syncTutorialHighlight() {
-    if (!cur || !cur.overlay) return;
-    const target = tutorialTarget();
-    cur.overlay.classList.toggle("quest-workbench-target", !!target);
-    cur.overlay.querySelectorAll(".quest-workbench-item").forEach(el => el.classList.remove("quest-workbench-item"));
-    if (!target) return;
-    const tab = cur.overlay.querySelector('[data-act="workbench:tab:' + target.workbenchTab + '"]');
-    if (tab) tab.classList.add("quest-workbench-item");
-    if (target.workbenchTab !== cur.tab) return;
-    const list = cur.overlay.querySelector(target.workbenchTab === "ship" ? ".wsc-grid" : ".wb-recipes");
-    const shipCard = target.workbenchTab === "ship" && target.shipId
-      ? cur.overlay.querySelector('.wsc-card[data-act="workbench:sel:' + target.shipId + '"]') : null;
-    const add = cur.overlay.querySelector(".wb-add");
-    if (shipCard) shipCard.classList.add("quest-workbench-item");
-    else if (list) list.classList.add("quest-workbench-item");
-    if (add) add.classList.add("quest-workbench-item");
+    if (!cur?.overlay) return;
+    const root = cur.overlay;
+    const target = CTX.getTutorialTarget?.();
+    const active = target?.kind === "baseModule" && target.moduleType === cur.type && target.stage !== "assign" && target.stage !== "load";
+    root.classList.toggle("quest-workbench-target", !!active);
+    for (const host of [root,rdOverlay]) host?.querySelectorAll(".quest-workbench-item").forEach(el => el.classList.remove("quest-workbench-item"));
+    if (!active) return;
+    const key = target.key, st = state(), D = Data();
+    const mark = el => { if (el && !el.disabled) el.classList.add("quest-workbench-item"); };
+    const action = id => root.querySelector('[data-act="workbench:' + id + '"]');
+    const currentTab = cur.tab || (cur.type === "equip" ? "make" : cur.type);
+    if (target.workbenchTab && currentTab !== target.workbenchTab) {
+      mark(action("tab:"+target.workbenchTab)); return;
+    }
+    if (key === "smelt" && currentTab !== "smelt") { mark(action("tab:smelt")); return; }
+    if (currentTab === "enhance") {
+      const mode = key === "equipmentEnhance" ? "equip" : "ship";
+      if (mode !== cur.enhMode) { mark(action("enhmode:"+mode)); return; }
+      const add = action("add");
+      if (add && !add.disabled) mark(add);
+      else {
+        const cmd = mode === "ship" ? "enhship" : cur.enhMember ? "enhref" : "enhsel";
+        mark(root.querySelector('[data-act^="workbench:'+cmd+':"]:not(.dis):not(:disabled)'));
+      }
+      return;
+    }
+    const cat = key === "fuel" ? "fuel" : target.category;
+    if (cat && cat !== equipCat()) { mark(action("cat:"+cat)); return; }
+    function matches(id) {
+      if (key === "smelt") return id === "smelt_fe_alloy";
+      if (key === "fuel") return id === "fuel_t1";
+      if (key === "advancedLab") return id === "booster";
+      if (key === "component") {
+        const out = D.Recipes.COMPONENT.find(r => r.id === id)?.out;
+        return D.Ships.SHIPS[target.shipId]?.cost?.[out] > (st.res[out] || 0);
+      }
+      if (target.choices) return target.choices.includes(id) || D.Recipes.AMMO.some(r => r.id === id && r.tier !== "T2" && target.choices.includes(r.out));
+      if (cur.type === "booster") {
+        const recipe = (window.BOOSTER_RECIPES || []).find(r => r.id === id);
+        const quality = recipe && BEngine().getItem(recipe.itemId)?.quality;
+        return !!quality && (key === "boosterMade" || quality === (key === "boosterRefinedMade" ? "r" : "l"));
+      }
+      if (currentTab !== "ship") return false;
+      if (target.shipId) return id === target.shipId;
+      if (key === "archDestroyer") return id === "tracer";
+      if (key === "industryDestroyer") return id === "miner_destroyer";
+      if (key === "industrialCommandCruiser") return id === "dolphin";
+      const ship = D.Ships.shipById(id);
+      if (!ship || ship.industrialClass || ship.archaeologyScanStrength > 0) return false;
+      return key === "combatDestroyer" ? D.Ships.shipClassOf(id) === 2 :
+        key === "combatCruiser" && D.Ships.shipClassOf(id) === 3 && D.Ships.shipNeedsBlueprint(id);
+    }
+    const cards = [...root.querySelectorAll('[data-act^="workbench:sel:"]')].filter(el => matches(el.dataset.act.slice("workbench:sel:".length)));
+    const chosen = cards.find(el => el.dataset.act === "workbench:sel:"+cur.recipeId);
+    if (chosen) mark(chosen);
+    else if (cards.length) mark(cards.find(el => !el.matches(".locked,.dis,[data-status=short]")) || cards[0]);
+    else if (currentTab === "ship") mark(action("shipline:all"));
+    else if (key === "component") mark(action("compclass:all"));
+    else if (cat) mark(action("eqsub:all"));
+    else if (cur.type === "booster") {
+      const option = boosterCatList().find(c => window.BOOSTER_RECIPES.some(r => bInCat(r,c.id) && matches(r.id)));
+      if (option) mark(action("cat:"+option.id));
+    }
+    if (chosen) {
+      mark(action("add"));
+      mark(rdOverlay?.querySelector('[data-act="workbench:add"]'));
+    }
   }
   function Engine() { return window.NSK.Engine; }
   function Data() { return window.NSK.Data; }
@@ -1009,6 +1056,7 @@
       + '<span class="wb-rd-close" data-act="workbench:rdclose" aria-label="关闭" title="关闭（Esc）">×</span></div>'
       + nav
       + '<div class="wb-rd-body">' + recipeDetailHtml() + '</div>';
+    syncTutorialHighlight();
     mountShipFx(rp);   // 重写 innerHTML 后按需挂载（换配方时先销毁旧实例）
   }
 
@@ -2415,7 +2463,6 @@
     if (!cur || !cur.overlay || !cur.overlay.classList.contains("active")) return;
     const panel = cur.overlay.querySelector(".wb-panel");
     if (!panel) return;
-    syncTutorialHighlight();
     const snap = captureScroll(panel);   // 1Hz 刷新里队列块会改高度，宽屏左栏滚动位置也要保住
     const hs = headStats();
     const full = hs.used >= hs.total;
@@ -2444,7 +2491,8 @@
     if (rp) { syncCap(rp); syncAdd(rp); syncStock(rp); }
 
     restoreScroll(panel, snap);
-    __m('restoreScroll', __t);
+    syncTutorialHighlight();
+    updateRecovery(panel);
   }
 
   // 仅刷新顶部「舱段明细」块（驻舱撤下/安装模块等会改变明细内容）。容器已是 .base-focus-panel 复用样式。

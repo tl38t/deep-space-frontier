@@ -215,35 +215,24 @@
     return t;
   }
 
-  // 旧存档或初始库存可能已经有启程级所需组件；这种情况下直接完成“制造一项组件”步骤，避免卡在已满足的库存前。
+  // 组件被造船队列扣除后，仍视为已备齐。取消或消耗后重新按库存判断。
   function syncAssemblyComponentProgress(state, t) {
-    if (!state || !t || !t.progress) return;
-    const ch = chapters().find(x => x && x.id === "assembly");
-    const step = ch && (ch.steps || []).find(x => x && x.key === "component");
-    const max = Number(step && step.max) || 1;
-    if (!ch || !ch.buildShip || Number(t.progress.component) >= max) return;
-    const D = (typeof window !== "undefined" && window.NSK && window.NSK.Data) ? window.NSK.Data : null;
-    const ship = D && D.Ships && D.Ships.SHIPS && D.Ships.SHIPS[ch.buildShip];
-    const cost = ship && ship.cost;
+    if (t.progress.ship || t.done.includes("assembly")) { t.progress.component = true; return; }
+    const id = byId("assembly")?.buildShip;
+    const cost = typeof window !== "undefined" && window.NSK?.Data?.Ships?.SHIPS?.[id]?.cost;
     if (!cost) return;
-    for (const id of Object.keys(cost)) {
-      if (Number(state.res && state.res[id]) >= 1) {
-        t.progress.component = true;
-        return;
-      }
-    }
+    const items = Object.keys(cost).filter(k => cost[k] > 0);
+    t.progress.component = !!state.base?.industry?.buildQueue?.some(j => j.shipId === id)
+      || (items.length > 0 && items.every(k => Number(state.res?.[k]) >= cost[k]));
   }
-  // 步骤上限唯一出口：按 key 找到它所属 step 的 max（一个 key 只属一个 step）。
-  // 用于把进度读值/写入钳在 max 内——满 10/10 后不再往上加；老存档里已存超的值读出即钳住。
+
+  // 同一种资源允许多个章节使用不同里程碑。
   function capOf(key) {
-    const list = chapters();
-    for (let i = 0; i < list.length; i++) {
-      const steps = list[i].steps || [];
-      for (let j = 0; j < steps.length; j++) {
-        if (steps[j] && steps[j].key === key) return Number(steps[j].max || 1);
-      }
+    let cap = 0;
+    for (const ch of chapters()) for (const step of ch.steps || []) {
+      if (step.key === key) cap = Math.max(cap, Number(step.max || 1));
     }
-    return Infinity;  // 无 step 定义的 key 不钳
+    return cap || Infinity;
   }
   function valueOf(state, key) {
     const t = ensure(state);
@@ -272,11 +261,76 @@
     const list = chapters(), idx = list.indexOf(ch);
     return idx <= 0 || chapterDone(state, list[idx - 1]);
   }
+  function kitPlan(state, ch) {
+    const {Ships,Equipment} = window.NSK.Data;
+    const EI = window.NSK.Core?.EquipInstances;
+    const loose = new Set(Object.keys(state.equipment || {}).filter(id => state.equipment[id] > 0));
+    for (const item of EI?.looseInstances?.(state) || []) loose.add(item.itemId);
+    const made = id => ch.id === "combatWeapon" || state.tutorial.manufacturingLegacy || state.tutorial.manufactured.includes(id);
+    const weapons = ["t1_small_laser","t1_light_missile_launcher","t1_small_cannon"];
+    const kit = ch.kit || [{id:weapons[0],alts:weapons,slot:"high"}];
+    const ships = (state.ships || []).filter(s => {
+      if (!s || s.destroyed || s.status === "lost") return false;
+      if (ch.id === "archDestroyer") return s.shipId === "tracer";
+      if (ch.id === "industryDestroyer") return s.shipId === "miner_destroyer";
+      if (ch.id === "combatWeapon") return !!s.memberId && Ships.slotLayout(s.shipId,state)?.high > 0;
+      const def = Ships.shipById(s.shipId);
+      return def && Ships.shipClassOf(s.shipId) === 2 && !def.industrialClass && !def.archaeologyScanStrength;
+    });
+    function slots(s) {
+      return fittedIds(state, s?.fitted ? s : state.members?.find(m => m.id === s?.memberId));
+    }
+    function score(s) {
+      const bySlot = slots(s);
+      return (s.memberId ? 1 : 0) + 2 * kit.filter(p => p.slot && (p.alts || [p.id]).some(id => bySlot[p.slot].includes(id))).length;
+    }
+    const ship = ships.sort((a,b) => score(b)-score(a))[0];
+    const fitted = slots(ship);
+    let ammo = "ammo_laser";
+    const parts = kit.map(p => {
+      const choices = p.id === "ammo_laser" ? [ammo] : [...(p.alts || [p.id])];
+      if (ch.id === "combatWeapon") for (const id of loose) if (Equipment?.byId(id)?.combat?.kind === "weapon") choices.push(id);
+      const equipped = id => !!fitted[p.slot]?.includes(id);
+      const id = choices.find(x => equipped(x) && made(x)) || choices.find(x => loose.has(x) && made(x)) || choices[0];
+      if (weapons.includes(id)) ammo = ["ammo_laser","ammo_missile","ammo_cannon"][weapons.indexOf(id)];
+      const resource = p.kind === "res";
+      const have = resource ? Number(state.res?.[id] || state.archaeology?.probes?.[id] || 0) : Number(state.equipment?.[id] || (loose.has(id) ? 1 : 0));
+      return {...p,id,choices,have,made:made(id),fitted:equipped(id),ready:made(id) && (equipped(id) || have > 0)};
+    });
+    return {ship,parts};
+  }
+
+  function guidedStep(ch, step, state) {
+    const k = step.key;
+    if (k !== "combatWeapon" && !k.endsWith("Kit") && k !== "boosterFullSlots") return step;
+    const D = window.NSK.Data;
+    const route = (path, target, guide) => ({...step, path, target, guide});
+    if (k === "boosterFullSlots") {
+      const slot = (window.BOOSTER_SLOTS || []).find(id => !(state.boosters?.active?.[id]?.remainingMs > 0));
+      const group = window.NSK.Engine.Booster?.slotGroup(slot);
+      const modules = {refining:["smelt","精炼环"],ship:["manufacture","总装船坞"],equipment:["equip","制造车间"],booster:["booster","反应实验室"]};
+      const pair = modules[group];
+      if (pair) return route("舰基 → "+pair[1], {kind:"baseModule",moduleType:pair[0],stage:"load"}, "点击增强剂空槽的「装载」，选择对应瓶剂。所有槽位须同时生效。");
+      const bodyKind = {mining:"belt",gas:"gas",archaeology:"derelict"}[group];
+      return route("星系 → "+({mining:"小行星带",gas:"气云",archaeology:"遗迹",combat:"海盗据点"}[group] || "派遣"), bodyKind ? {kind:"body",bodyKind} : {kind:"tab",tab:"system"}, "在派遣面板的增强剂空槽点击「装载」。所有槽位须同时生效。");
+    }
+    const plan = kitPlan(state,ch);
+    for (const part of plan.parts) {
+      if (part.ready) continue;
+      const choices = part.choices, resource = part.kind === "res";
+      const category = resource ? (part.id === "core_probe_i" ? "probe" : "ammo") : part.slot;
+      const name = D.Equipment?.byId(choices[0])?.name || D.Resources?.meta(choices[0])?.name || part.label || "考古探针";
+      return route("舰基 → 制造车间 → "+({high:"高槽",mid:"中槽",low:"低槽",probe:"考古探针",ammo:"弹药"})[category],
+        {...step.target,category,choices}, "制作「"+name+"」"+(choices.length>1 ? "或清单中的替代品" : "")+"，完工后按清单继续。");
+    }
+    return route("舰队 → 装配", {kind:"tab",tab:"fleet",ship:plan.ship?.id,part:plan.parts.find(p => p.slot && !p.fitted)}, k === "combatWeapon" ? "点击任一在役或库存舰船的「装配」。\n选择空的高槽，装入一件战斗武器。" : "为目标驱逐舰配属驾驶员，把清单装备装到同一艘船上。弹药或探针保留在库存。");
+  }
+
   function stepOf(ch, state) {
     if (!ch || !Array.isArray(ch.steps)) return null;
     for (let i = 0; i < ch.steps.length; i++) {
       const st = ch.steps[i];
-      if (valueOf(state, st.key) < Number(st.max || 1)) return st;
+      if (valueOf(state, st.key) < Number(st.max || 1)) return guidedStep(ch, st, state);
     }
     return null;
   }
@@ -434,7 +488,8 @@
     if (recorded(state, key)) return { changed: false, completed: [] };
     const t = ensure(state);
     if (!t || !(key in t.progress)) return { changed: false, completed: [] };
-    if (BOOL_KEYS[key]) t.progress[key] = true;
+    if (key === "component") syncAssemblyComponentProgress(state, t);
+    else if (BOOL_KEYS[key]) t.progress[key] = true;
     else {
       const n = Math.max(0, Number(amount) || 0);
       if (n <= 0) return { changed: false, completed: [] };
@@ -494,8 +549,8 @@
     const max = list.reduce((a, s) => a + Number(s.max || 1), 0);
     return {
       allDone: false, chapter: ch, title: ch.title, id: ch.id,
-      goal: st ? st.label : "已完成", value: valueOf(state, st ? st.key : ""), max: st ? Number(st.max || 1) : 1,
-      got: got, total: max, path: ch.path || "", doneCount: t.done.length, chapterCount: chapterCount,
+      goal: st ? st.label : "已完成", value: st ? Math.min(st.max || 1, valueOf(state, st.key)) : 0, max: st ? Number(st.max || 1) : 1,
+      got: got, total: max, path: st?.path || ch.path || "", doneCount: t.done.length, chapterCount: chapterCount,
       track: t.track,
     };
   }
@@ -514,7 +569,7 @@
   }
 
   return {
-    ensure, chapters, byId, chapterDone, chapterUnlocked, setActive, stepOf, chapterMet, chatOf, current, isComponentId,
+    ensure, chapters, kitPlan, byId, chapterDone, chapterUnlocked, setActive, stepOf, chapterMet, chatOf, current, isComponentId,
     record, recordManufactured, sync, note, track, valueOf, duringSettlement, recorded,
     markBadgeRead, hasBadge, toggleTrack, reset,
   };

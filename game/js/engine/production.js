@@ -964,7 +964,7 @@
           log.push({ out: it.out, qty: Math.max(0, ((state.base && state.base.fuel) || 0) - before), outType: "fuel" });
           // 中级教程·探索：燃料真实入池后才完成燃料准备任务。
           const Tm = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Tutorial : null;
-          if (Tm) Tm.record(state, "fuel", 1);
+          if (Tm && it.recipeId === "fuel_t1") Tm.record(state, "fuel", 1);
         } else if (it.outType === "ammoStack") {
           // T2 弹药实例栈（2026-11-28）：1 代 manufacturing.js:334 addAmmo({type,tier,qty})。
           // ★ 12-06：res 计数必须**显式加**——旧实现靠 syncMirror 把 res 覆盖成「栈合计」，
