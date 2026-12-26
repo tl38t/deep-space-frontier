@@ -1133,6 +1133,9 @@ button:disabled { transform: none; }
 .node.quest-target > circle:first-child { stroke: #8df3ff; stroke-width: 4; }
 .node.quest-target .quest-pulse { transform-box: fill-box; transform-origin: center; animation: quest-node-pulse 1.45s ease-out infinite; }
 .base-module.quest-target { outline: 3px solid #8df3ff; outline-offset: 3px; box-shadow: 0 0 0 4px rgba(126,234,255,.2), 0 0 20px rgba(67,205,232,.55); animation: quest-button-pulse 1.3s ease-in-out infinite; }
+.base-stage .base-layout .base-module.quest-target { z-index: 20; border-color: #fff !important; outline: 4px solid #8df3ff !important; outline-offset: 3px; box-shadow: 0 0 0 6px rgba(126,234,255,.42), 0 0 28px 11px rgba(67,205,232,.75), inset 0 0 18px rgba(141,243,255,.35); animation: quest-module-pulse 900ms ease-in-out infinite !important; }
+.base-stage .base-layout .base-module.quest-target::after { content: "点这里"; position: absolute; z-index: 22; top: 3px; right: 3px; padding: 2px 5px; border: 1px solid #fff; border-radius: 4px; background: #e8fbff; color: #06212a; font-size: 9px; font-weight: 900; line-height: 1.2; white-space: nowrap; box-shadow: 0 0 10px #00d9ff; }
+@keyframes quest-module-pulse { 0%,100% { filter: brightness(1); } 50% { filter: brightness(1.35); box-shadow: 0 0 0 9px rgba(126,234,255,.55), 0 0 34px 14px rgba(67,205,232,.9), inset 0 0 22px rgba(141,243,255,.48); } }
 .slot-pick summary.quest-step-target { display: inline-flex; align-items: center; min-height: 34px; padding: 5px 10px; border: 1px solid #8df3ff; border-radius: 6px; color: #d8f8ff; background: rgba(39,132,153,.28); }
 .quest-station-pick[open] .base-station-mem { border-color: #69d7ed; box-shadow: 0 0 9px rgba(67,205,232,.25); }
 @keyframes quest-node-pulse { 0% { opacity: .9; transform: scale(.62); } 78%,100% { opacity: 0; transform: scale(1.38); } }
@@ -1152,7 +1155,7 @@ button:disabled { transform: none; }
 @keyframes quest-tab-pulse { 0%,100% { filter: brightness(1); transform: scale(1); } 50% { filter: brightness(1.25); transform: scale(1.07); } }
 .wb-overlay .wb-recipes.quest-workbench-item,.wb-overlay .wsc-grid.quest-workbench-item { border-radius: 8px; padding: 5px; }
 @keyframes quest-button-pulse { 0%,100% { filter: brightness(1); } 50% { filter: brightness(1.32); } }
-@media (prefers-reduced-motion: reduce) { .node.quest-target .quest-pulse, .quest-step-target, .wb-tab.quest-workbench-item { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .node.quest-target .quest-pulse, .quest-step-target, .wb-tab.quest-workbench-item, .base-module.quest-target { animation: none !important; } }
 /* 节点悬停信息浮层（2026-12-05）：独立 HTML，跟着鼠标走，不占 SVG 坐标，
    所以不会再压到邻近节点 / 据点名 / 下一个星系名。pointer-events:none 不挡点击。 */
 #nsk-nodetip { position: fixed; z-index: 61; display: none; pointer-events: none;
