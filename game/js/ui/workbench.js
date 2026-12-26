@@ -59,8 +59,11 @@
     if (tab) tab.classList.add("quest-workbench-item");
     if (target.workbenchTab !== cur.tab) return;
     const list = cur.overlay.querySelector(target.workbenchTab === "ship" ? ".wsc-grid" : ".wb-recipes");
+    const shipCard = target.workbenchTab === "ship" && target.shipId
+      ? cur.overlay.querySelector('.wsc-card[data-act="workbench:sel:' + target.shipId + '"]') : null;
     const add = cur.overlay.querySelector(".wb-add");
-    if (list) list.classList.add("quest-workbench-item");
+    if (shipCard) shipCard.classList.add("quest-workbench-item");
+    else if (list) list.classList.add("quest-workbench-item");
     if (add) add.classList.add("quest-workbench-item");
   }
   function Engine() { return window.NSK.Engine; }
