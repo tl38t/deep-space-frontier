@@ -4,11 +4,11 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>深空星疆 · 商业与战争</title>
-<link rel="stylesheet" href="css/main.css?v=305">
+<link rel="stylesheet" href="css/main.css?v=308">
 <link rel="stylesheet" href="css/check-in.css?v=1">
 <script type="importmap">{"imports":{"three":"js/vendor/three/three.module.js","three/addons/":"js/vendor/three/addons/"}}</script>
 <script src="js/platform/build-variant.js?v=1"></script>
-<link rel="stylesheet" href="css/tower.css?v=9">
+<link rel="stylesheet" href="css/tower.css?v=13">
 </head>
 <body>
 <div id="nsk-app">
@@ -130,14 +130,14 @@
 <script src="js/engine/ad-free.js?v=2"></script>
 <!-- Data 层 -->
 <script src="js/data/resources.js?v=75"></script>
-<script src="js/data/changelog.js?v=14"></script>
+<script src="js/data/changelog.js?v=18"></script>
 <script src="js/data/leaderboard.js?v=2"></script>
 <script src="js/data/starmap.js?v=39"></script>
 <script src="js/data/archaeology.js?v=5"></script>
 <script src="js/data/archaeology-content.js?v=6"></script>
-<script src="js/data/ships.js?v=91"></script>
-<script src="js/data/equipment.js?v=20"></script>
-<script src="js/data/icon-map.js?v=5"></script>
+<script src="js/data/ships.js?v=92"></script>
+<script src="js/data/equipment.js?v=21"></script>
+<script src="js/data/icon-map.js?v=6"></script>
 <script src="js/data/titans.js?v=4"></script>
 <script src="js/data/pirates.js?v=20"></script>
 <script src="js/data/recipes.js?v=32"></script>
@@ -187,7 +187,7 @@
 <!-- 空间站核心（宇宙奇珍）效果出口（2026-12-13）：base.js 的 stationSpeedMult 惰性取，
      必须排在 base.js 之前，保证首帧/读档后第一次算耗时就能读到 -->
 <script src="js/engine/cores.js?v=7"></script>
-<script src="js/engine/base.js?v=38"></script>
+<script src="js/engine/base.js?v=39"></script>
 <!-- 2 级舱段效果出口（经验 +15% / 精炼 ×0.95 / 产出 +8%）：惰性取 Base，
      放这里保证读档清洗时 Base 已就绪 -->
 <script src="js/engine/module-evolution.js?v=7"></script>
@@ -196,13 +196,13 @@
 <script src="js/engine/rental.js?v=4"></script>
 <script src="js/engine/booster.js?v=14"></script>
 <script src="js/engine/invention.js?v=12"></script>
-<script src="js/engine/mastery.js?v=9"></script>
+<script src="js/engine/mastery.js?v=10"></script>
 <script src="js/engine/tech.js?v=41"></script>
 <!-- 脑突触加速（2026-11-30 广告系统）：纯乘区模块，settle/combat/production/invention 惰性取 -->
 <script src="js/engine/ad-buff.js?v=6"></script>
 <script src="js/engine/research-ad.js?v=5"></script>
-<script src="js/engine/production.js?v=108"></script>
-<script src="js/engine/faction-shop.js?v=21"></script>
+<script src="js/engine/production.js?v=112"></script>
+<script src="js/engine/faction-shop.js?v=23"></script>
 <script src="js/engine/faction.js?v=49"></script>
 <script src="js/engine/contract-quota.js?v=2"></script>
 <script src="js/engine/mining-guild-contract.js?v=3"></script>
@@ -219,7 +219,7 @@
 <script src="js/narrative/story.js?v=4"></script>
 <script src="js/narrative/story-runtime.js?v=5"></script>
 <script src="js/engine/world-events.js?v=3"></script>
-<script src="js/engine/settle.js?v=164"></script>
+<script src="js/engine/settle.js?v=165"></script>
 <script src="js/engine/ship-enhancement.js?v=10"></script>
 <script src="js/engine/enhancement-chance.js?v=5"></script>
 <!-- 装备等级强化：实例级 level + 成本/成功率/预览（1 代生效版口径） -->
@@ -237,7 +237,8 @@
 <!-- UI 层 -->
 <script src="js/ui/planet-svg.js?v=4"></script>
 <script src="js/ui/portraits.js?v=5"></script>
-<script src="js/ui/fit-orbit.js?v=15"></script>
+<script src="js/ui/gear-sections.js?v=1"></script>
+<script src="js/ui/fit-orbit.js?v=17"></script>
 <script src="js/ui/baseinfo.js?v=7"></script>
 <!-- 舰船 2.5D 动效渲染器（2026-12-17）：workbench 详情预览 / 舰队卡片漂浮动效弹窗 / 战斗观测按需挂载，
      须先于 workbench.js 与 app.js；素材登记表 SHIP_LINE_ASSETS / SHIP_ASSET_BASES 与逐素材几何在 ship-fx.js（单一真源） -->
@@ -252,7 +253,7 @@
 <script src="js/ui/ship-fx-missile.js?v=4"></script>
 <script src="js/ui/ship-fx-cannon.js?v=4"></script>
 <script src="js/ui/fleet-fx.js?v=10"></script>
-<script src="js/ui/workbench.js?v=102"></script>
+<script src="js/ui/workbench.js?v=107"></script>
 <script src="js/ui/ad-buff-widget.js?v=8"></script>
 <!-- 离线归来结算报告（2026-12-22）：须先于 app.js 初始化 -->
 <script src="js/ui/offline-report.js?v=5"></script>
@@ -263,20 +264,20 @@
 <script src="js/ui/tutorial.js?v=21"></script>
 <script src="js/ui/frontier-permit.js?v=7"></script>
 <script src="js/ui/deep-space-permit.js?v=8"></script>
-<script src="js/ui/faction-shop.js?v=6"></script>
+<script src="js/ui/faction-shop.js?v=7"></script>
 <script src="js/ui/mastery.js?v=4"></script>
 <script src="js/ui/mining-guild-contract.js?v=4"></script>
 <script src="js/ui/strategic-contract.js?v=4"></script>
 <script src="js/ui/battle-stage.js?v=9"></script>
-<script src="js/engine/tower.js?v=8"></script>
+<script src="js/engine/tower.js?v=9"></script>
 <script src="js/ui/leaderboard.js?v=5"></script>
 <script src="js/ui/activity-output.js?v=4"></script>
 <script src="js/data/check-in.js?v=1"></script>
 <script src="js/engine/check-in.js?v=1"></script>
 <script src="js/ui/check-in.js?v=1"></script>
-<script src="js/platform/tower-boards.js?v=3"></script>
-<script src="js/ui/tower.js?v=16"></script>
-<script src="js/ui/app.js?v=468"></script>
+<script src="js/platform/tower-boards.js?v=4"></script>
+<script src="js/ui/tower.js?v=21"></script>
+<script src="js/ui/app.js?v=471"></script>
 <script src="js/ui/ai-bot-browser.js?v=5"></script>
 </body>
 </html>

@@ -51,9 +51,27 @@
     const active = target?.kind === "baseModule" && target.moduleType === cur.type && target.stage !== "assign" && target.stage !== "load";
     root.classList.toggle("quest-workbench-target", !!active);
     for (const host of [root,rdOverlay]) host?.querySelectorAll(".quest-workbench-item").forEach(el => el.classList.remove("quest-workbench-item"));
-    if (!active) return;
+    filterGear(root);
+    if (!active) { cur.guideNode=null; return; }
     const key = target.key, st = state(), D = Data();
-    const mark = el => { if (el && !el.disabled) el.classList.add("quest-workbench-item"); };
+    const mark = el => {
+      if (!el || el.disabled) return;
+      el.classList.add("quest-workbench-item");
+      const group=el.closest("details.gs");
+      if (group && cur.guideNode!==el) {
+        if (el.hidden) {
+          cur.gearQuery="";
+          cur.onlyReady=false;
+          root.querySelector(".gs-tools input[type=search]").value="";
+          root.querySelector(".gs-tools input[type=checkbox]").checked=false;
+          filterGear(root);
+        }
+        cur.guideNode=el;
+        el.hidden=group.hidden=false;
+        group.open=true;
+        el.scrollIntoView?.({block:"nearest"});
+      }
+    };
     const action = id => root.querySelector('[data-act="workbench:' + id + '"]');
     const currentTab = cur.tab || (cur.type === "equip" ? "make" : cur.type);
     if (target.workbenchTab && currentTab !== target.workbenchTab) {
@@ -244,6 +262,7 @@
   }
 
   function close() {
+    cur?.cancelDialog?.remove();
     closeRecipeDetail();   // 主台关闭时详情弹窗一并收走，杜绝悬空
     if (cur && cur.overlay && cur.overlay.parentNode) cur.overlay.parentNode.removeChild(cur.overlay);
     cur = null;
@@ -286,6 +305,14 @@
     // 蓝图搜索：只重建网格，绝不整面板 render —— 否则输入框失焦、光标归零，无法连续输入。
     // 与 refresh() 的「每秒只就地更新动态片段」纪律一致。
     ov.addEventListener("input", function (e) {
+      if (e.target.closest?.(".gs-tools")) {
+        if (e.target.type==="search") cur.gearQuery=e.target.value;
+        else cur.onlyReady=e.target.checked;
+        filterGear(ov);
+        const grid=ov.querySelector(".wb-recipes");
+        if(grid) grid.scrollTop=0;
+        return;
+      }
       if (!e.target || e.target.id !== "ivq" || !isStudy()) return;
       cur.studyQuery = e.target.value;
       const box = ov.querySelector(".wb-recipes");
@@ -433,6 +460,7 @@
   //   state.archaeology.artifacts，不镜像进 state.res（与 app.js archStock、Production.canAffordWithArt 同口径）。
   //   首帧明细 / 每秒实时刷新 / 可产批数 / 通用材料清单都走这里，避免再出现「持 0」误报。
   function stockOf(st, k) {
+    if (typeof k === "string" && k.startsWith("gear:")) return (st.equipment || {})[k.slice(5)] || 0;
     if (typeof k === "string" && k.indexOf("art:") === 0) {
       return (((st && st.archaeology) || {}).artifacts || {})[k.slice(4)] || 0;
     }
@@ -524,10 +552,15 @@
 
   // 按现有库存算「还能排几批」：floor(min(库存 / 单批成本))。
   // 等价于原批量制造弹窗的 batchMaxCount（该弹窗已于 2026-11-03 并入本工作台后删除）。
+  function inputLimit(eq, st) {
+    const input = eq && eq.inputEquipment;
+    return input ? Math.floor(((st.equipment || {})[input.itemId] || 0) / input.quantity) : Infinity;
+  }
   function maxBatches(cost, plan) {
     if (!cost) return 0;
     const st = state();
-    if (plan && Prod().maxBatchesForCost) return Prod().maxBatchesForCost(st, plan.base, plan.rate, plan.mrate);
+    const limit = cur.type === "equip" ? inputLimit(EData().byId(cur.recipeId), st) : Infinity;
+    if (plan && Prod().maxBatchesForCost) return Math.min(limit, Prod().maxBatchesForCost(st, plan.base, plan.rate, plan.mrate));
     let m = Infinity;
     for (const k in cost) {
       const need = cost[k];
@@ -535,7 +568,7 @@
       const have = stockOf(st, k);
       m = Math.min(m, Math.floor(have / need));
     }
-    return m === Infinity ? 0 : m;
+    return m === Infinity ? 0 : Math.min(m, limit);
   }
 
   // 步进器下方的可产批数提示。**只提示、不 clamp**：
@@ -662,18 +695,15 @@
     } else if (isModule()) {
       const S = Data().Ships;
       const def = S.moduleSpec(id);
-      const cost = S.moduleBuildCost(id);
-      const owned = (st.base.modules.owned || []).filter(m => S.moduleKeyOf(m) === id).length;
-      const queued = ((st.base.industry && st.base.industry.moduleQueue) || []).reduce((n, it) => n + (it.moduleType === id ? Math.max(0, (it.repeat || 1) - (it.done || 0)) : 0), 0);
-      const modCap = S.moduleInstanceCapOf ? S.moduleInstanceCapOf(id) : S.MODULE_INSTANCE_CAP;
+      const cost = unitCost(id);
       // 2026-12-15：28 型 2 级全部需先买断蓝图（19 势力型 + 9 拓殖议会 II 型），且舰基星堡
       const isT2 = !!(def && def.tier === 2);
       const bpOk = !isT2 || (S.hasTier2Blueprint ? S.hasTier2Blueprint(st, id) : false);
       const lvOk = !isT2 || (st.base.bodyLevel || 0) >= (S.TIER2_BODY_LEVEL_REQ || 0);
-      gateOk = !!(def && cost && bpOk && lvOk && owned + queued < modCap);
+      gateOk = !!(def && cost && bpOk && lvOk);
       gateText = !bpOk ? "需 2 级蓝图（势力商店）"
         : !lvOk ? "需母舰核心 Lv.2"
-          : gateOk ? "" : (modCap <= 1 ? "不可再制造" : "同类已满 " + modCap);
+          : gateOk ? "" : "配方不可用";
       can = gateOk && Prod().canAfford(st.res, cost);
     } else if (cur.type === "equip") {
       const am = ammoRecipe(id);              // 2026-12-06：弹药迁入制造车间
@@ -709,10 +739,11 @@
           const gate = Prod().equipGateLevel(eq.level);
           const lvOk = st.base.bodyLevel >= gate;
           const bpOk = !eq.requiresBlueprint || (E.hasBlueprint && E.hasBlueprint(st, id));
-          gateOk = lvOk && bpOk;
-          gateText = !lvOk ? "需核心 Lv" + (gate + 1) : (!bpOk ? "需蓝图" : "");
+          const repLocked = Prod().equipmentReputation(st, eq).length > 0;
+          gateOk = lvOk && bpOk && !repLocked;
+          gateText = !lvOk ? "需核心 Lv" + (gate + 1) : (!bpOk ? "需蓝图" : repLocked ? "声望不足" : "");
           // 改装件吃校准基体（`art:` 前缀键）：必须用含文物的判定，否则这些装备恒显示「材料不足」
-          can = gateOk && (Prod().canAffordWithArt ? Prod().canAffordWithArt(st, eq.cost || {}) : Prod().canAfford(st.res, eq.cost || {}));
+          can = gateOk && inputLimit(eq, st) > 0 && (Prod().canAffordWithArt ? Prod().canAffordWithArt(st, eq.cost || {}) : Prod().canAfford(st.res, eq.cost || {}));
         }
       }
     } else if (cur.type === "manufacture" && cur.tab === "component") {
@@ -832,11 +863,20 @@
 
   // 「连续生产数量」步进器 + 可产批数提示 + 加入队列按钮。
   // 标准配方类放在右侧明细面板内；研究类放在右栏底部；拆解/强化各自维护自己的按钮。
+  function reputationHint() {
+    if (cur.type !== "equip" || !cur.recipeId) return "";
+    const missing = Prod().equipmentReputation(state(), EData().byId(cur.recipeId));
+    return missing.map(r => '<div><b>' + CTX.esc(r.name) + ' · 声望不足</b>'
+      + '<div>当前' + CTX.esc(r.current) + '，需要' + CTX.esc(r.required) + '</div>'
+      + '<div>声望 ' + r.cur.toLocaleString("zh-CN") + ' / ' + r.need.toLocaleString("zh-CN")
+      + '　还差 ' + (r.need-r.cur).toLocaleString("zh-CN") + '</div></div>').join("");
+  }
   function batchControlsHtml() {
     const st = state();
     const hs = headStats();
     const full = hs.used >= hs.total;
-    let canAdd = !!cur.recipeId && !full;
+    const hint = reputationHint();
+    let canAdd = !!cur.recipeId && !full && !hint;
     if (isStudy() && cur.recipeId) {
       const M = I(), b = M && M.blueprintByKey(cur.recipeId);
       if (!b || !M.isUnlocked(st, b)) canAdd = false;
@@ -854,6 +894,7 @@
       + '<span class="wb-chip cont" data-act="workbench:chip:9999">连续</span>'
       + '</span></div>'
       + '<div class="wb-cap">' + capText() + '</div>'
+      + (cur.type === "equip" ? '<div class="wb-rep" role="status">' + hint + '</div>' : '')
       + '<button class="wb-add' + (canAdd ? "" : " off") + '" data-act="workbench:add"' + (canAdd ? "" : " disabled") + '>'
       + (isStudy() ? "加入研究队列" : "加入队列") + ' · ' + CTX.esc(selName) + '</button>';
   }
@@ -920,7 +961,7 @@
     const outName = recipeOutName(cur.recipeId);
     const dur = recipeDurText(cur.recipeId);
     const mx = maxBatches(cost, plan);
-    const mats = Object.keys(cost).length
+    let mats = Object.keys(cost).length
       ? Object.entries(cost).map(function (kv) {
           const k = kv[0], v = kv[1];
           const have = stockOf(st, k);
@@ -937,6 +978,16 @@
             + '</div>';
         }).join("")
       : '<div class="wb-detail-empty">该配方无需材料</div>';
+    const gear = cur.type === "equip" && EData().byId(cur.recipeId);
+    if (gear && gear.inputEquipment) {
+      const input = gear.inputEquipment;
+      const have = (st.equipment || {})[input.itemId] || 0;
+      const site = gear.sourceDeathspaceId && Data().DeathSpace.byId(gear.sourceDeathspaceId);
+      mats = '<div class="wb-mat' + (have < input.quantity ? ' short' : '') + '"><span>消耗库存散件 · '
+        + CTX.esc(EData().byId(input.itemId).name) + ' ×' + input.quantity + '</span>'
+        + '<span class="wb-mat-have" data-sk="gear:' + input.itemId + '" data-need="' + input.quantity + '">持 ' + CTX.fmt(have) + '</span></div>'
+        + (site ? '<div class="wb-mat">特殊材料来源 · ' + CTX.esc(site.name) + '</div>' : '') + mats;
+    }
     // ★ 舰船预览（2026-12-07）：属性面板照 1 代 renderShipAttributes 的口径（ship-attr-display），
     //   加成文案走 Data.Ships.shipBonusLinesOf（1 代 manufacturing-render.js:214-225 逐值移植）。
     //   3D 区暂留占位：1 代真 3D 依赖 ES module + importmap + three.js，实测 file:// 无
@@ -1030,8 +1081,8 @@
   function rdRecipeIds() {
     if (!cur || !cur.overlay) return [];
     return [].map.call(cur.overlay.querySelectorAll(".wb-recipe[data-act^='workbench:sel:'], .wsc-card[data-act^='workbench:sel:']"), function (n) {
-      return (n.getAttribute("data-act") || "").slice("workbench:sel:".length);
-    });
+      return n.hidden || n.closest("details:not([open])") ? null : (n.getAttribute("data-act") || "").slice("workbench:sel:".length);
+    }).filter(Boolean);
   }
 
   function ensureRdOverlay() {
@@ -1738,12 +1789,11 @@
     const S = Data().Ships;
     const def = S.moduleSpec(key);
     if (!def) return "";
-    const cost = S.moduleBuildCost(key) || {};
-    // 计数 / 入队 / 上限必须与 production.enqueueModule 同一口径（按配方键，不按 type）
+    const cost = unitCost(key) || {};
+    // 计数 / 入队必须与 production.enqueueModule 同一口径（按配方键，不按 type）
     const have = (st.base.modules.owned || []).filter(m => S.moduleKeyOf(m) === key).length;
     const queued = ((st.base.industry && st.base.industry.moduleQueue) || [])
       .reduce((n, it) => n + (it.moduleType === key ? Math.max(0, (it.repeat || 1) - (it.done || 0)) : 0), 0);
-    const modCap = S.moduleInstanceCapOf(key);
     const dur = Math.round(S.moduleBuildTime(key) * durMult);
     // ★ 2026-12-22：门禁 + 材料可负担统一走 cardState()（与实时刷新、其它配方卡同口径）。
     //   旧实现只判 lvLocked / full，漏了 Prod().canAfford → 没材料也一律挂「可制造」。
@@ -1753,7 +1803,7 @@
     const costTxt = Object.keys(cost).map(k => CTX.resName(k) + ' ' + cost[k]).join(' · ');
     return '<button class="wb-recipe' + (cur.recipeId === key ? ' sel' : '') + (cs.can ? '' : ' dis') + '" data-act="workbench:sel:' + key + '">'
       + '<div class="wb-ric"><span class="wb-ic" style="color:' + CTX.esc(def.color || '') + '">' + CTX.esc(def.icon || '▣') + '</span> '
-      + CTX.esc(def.name) + ' <span class="wb-qty">已有 ' + have + '/' + modCap + (queued ? ' · 排队 ' + queued : '') + '</span></div>'
+      + CTX.esc(def.name) + ' <span class="wb-qty">已有 ' + have + (queued ? ' · 排队 ' + queued : '') + '</span></div>'
       + '<span class="wb-badge ' + badgeCls + '">' + badge + '</span>'
       + (def.effect ? '<div class="wb-r2 wb-r2-eff">' + CTX.esc(def.effect) + '</div>' : '')
       + '<div class="wb-r2">' + durFmt(dur) + ' / 个 · ' + CTX.esc(costTxt) + '</div>'
@@ -1769,7 +1819,7 @@
     const st = state();
     const t2 = Object.keys(S.MODULE_TIER2 || {}).filter(k => !S.hasTier2Blueprint || S.hasTier2Blueprint(st, k));
     if (t2.length) {
-      h += head("2 级舱段 · 已解锁蓝图", t2.length + " 种 · 需母舰核心 Lv.2 · 势力商店买断蓝图 · 每型 1 座");
+      h += head("2 级舱段 · 已解锁蓝图", t2.length + " 种 · 需母舰核心 Lv.2 · 势力商店买断蓝图 · 可重复制造");
       h += t2.map(moduleCard).join("");
     }
     return h;
@@ -1933,6 +1983,41 @@
     if (!list.length) return "high";
     return list.some(c => c.id === cur.equipCat) ? cur.equipCat : list[0].id;
   }
+  function gearToolbar() {
+    if (cur.type !== "equip" || cur.tab === "dismantle" || ["ammo","fuel","probe"].includes(equipCat())) return "";
+    return '<div class="gs-tools"><input type="search" aria-label="搜索当前分类装备" placeholder="搜索装备或档位" value="'+CTX.esc(cur.gearQuery || "")+'">'
+      + '<label><input type="checkbox" '+(cur.onlyReady?"checked":"")+'>仅显示可制造</label></div>';
+  }
+  function filterGear(root) {
+    const box = root.querySelector(".wb-recipes");
+    if (!box || !box.querySelector(".gs")) return;
+    const q = (cur.gearQuery || "").trim().toLowerCase();
+    let total = 0;
+    for (const group of box.querySelectorAll(".gs")) {
+      const label = group.querySelector("summary span").textContent.toLowerCase();
+      let count = 0, ready = 0;
+      for (const node of group.querySelectorAll(".wb-recipe")) {
+        const can = node.classList.contains("can");
+        const match = !q || label.includes(q) || EData().byId(node.dataset.ownId).name.toLowerCase().includes(q);
+        node.hidden = !match || (!!cur.onlyReady && !can);
+        if (!node.hidden) { count++; if (can) ready++; }
+      }
+      group.hidden = !count;
+      total += count;
+      const text = ready+"/"+count+" 可制造";
+      const counter=group.querySelector("small");
+      if (counter.textContent!==text) counter.textContent=text;
+      const search = q || cur.onlyReady;
+      if (search && !group.dataset.filtering) {
+        group.dataset.filtering = group.open ? "open" : "closed";
+        group.open=true;
+      } else if (!search && group.dataset.filtering) {
+        group.open=group.dataset.filtering==="open";
+        delete group.dataset.filtering;
+      }
+    }
+    box.querySelector(".gs-empty").hidden = total>0;
+  }
   function equipCards() {
     if (cur.type === "equip" && cur.tab === "dismantle") return dismantleCards();
     if (equipCat() === "ammo") return ammoCards();
@@ -1959,12 +2044,15 @@
       if (def3) R2 = R.filter(function (eq) { return def3.of(eq) === sub2; });
     }
     if (!R2.length) return '<div class="wb-empty">该分类暂无可制造装备。</div>';
-    return R2.map(function (eq) {
+    return window.NSK.UI.GearSections.sections(R2, eq=>eq, function (eq) {
       const tier = Math.min(5, Math.floor((eq.level - 1) / 20) + 1);
       const adjDur = Math.round(eq.time * durMult);
       const IM = (Data() && Data().IconMap) ? Data().IconMap : null;
-      return recipeCardHTML(eq.id, eq.name + " T" + tier, 1, iconOf(IM ? IM.forEquipment(eq) : null), adjDur + "s / 批");
-    }).join("");
+      const improved=eq.deathspaceVariant==="supervisor";
+      const name=eq.name.replace(/·(监督者改良型|Θ)$/, "");
+      const badge=improved ? '<span class="gs-theta" title="监督者改良型" aria-label="监督者改良型">Θ</span>' : "";
+      return recipeCardHTML(eq.id, name + (eq.deathspaceTier || eq.signature ? "" : " T"+tier), 1, badge+iconOf(IM ? IM.forEquipment(eq) : null), adjDur+"s / 批");
+    }, "make") + '<div class="gs-empty" hidden>当前分类没有符合条件的装备</div>';
   }
   // 弹药卡（制造车间 · 弹药，对齐 1 代装备工程 ammunition 分类）：一次入队产出 qty 发。
   //   T1 入 state.res 计数（资源键 ammo_laser / ammo_missile / ammo_cannon），
@@ -2278,8 +2366,7 @@
       ? '<div class="wb-note">研究消耗星币与解析矩阵（发明合成，考古亦有掉落）。ME 减免在制造报价生效，'
         + 'TE 缩短该配方制造耗时；研究本身不产资源、不吃 TE。T4 / T5 保留 1 代门槛科研 Lv60 / Lv80，定位长线。</div>'
       : (cur.type === "manufacture" && cur.tab === "module")
-      ? '<div class="wb-note">舱段与造船共用总装船坞槽位，按队列耗时制造；完成后入「舱段库」，拖到甲板空位即可装配。同类最多 '
-        + Data().Ships.MODULE_INSTANCE_CAP + ' 个（含排队）；指挥塔、科研舱开局已有，不可再制造。</div>'
+      ? '<div class="wb-note">舱段与造船共用总装船坞槽位，按队列耗时制造；完成后入「舱段库」，拖到甲板空位即可装配。同型号可重复制造和装配。</div>'
       : (cur.type === "manufacture" && cur.tab === "component")
       ? '<div class="wb-note">装备制造（改装件）仍在舰基页下方「装备制造」块。总装槽位由部件 / 造船 / 舱段共用。</div>'
       : (cur.type === "booster")
@@ -2308,6 +2395,7 @@
       + (isStudy() ? '<span class="iv-catcount">共 ' + studyList().length + ' 张 · 当前 ' + studyVisible().length + ' 张</span>'
           : (hasCats && catName ? '<span class="wb-catcount">' + CTX.esc(catName) + ' · ' + catN + (cur.type === "equip" ? ' 件' : ' 个配方') + '</span>' : ''))
       + '</div>'
+      + gearToolbar()
       + (isShipTab() ? shipLineBar() + '<div style="height:10px"></div>' : "")
       + (isComponentTab() ? compClassBar() + '<div style="height:10px"></div>' : "")
       + (isEnhance
@@ -2437,7 +2525,9 @@
     const add = panel.querySelector(".wb-add");
     if (!add) return;
     const hs = headStats();
-    let canAdd = !!cur.recipeId && hs.used < hs.total;
+    const hint = reputationHint(), box = panel.querySelector(".wb-rep");
+    if (box && box.innerHTML !== hint) box.innerHTML = hint;
+    let canAdd = !!cur.recipeId && hs.used < hs.total && !hint;
     if (isStudy() && cur.recipeId) {
       const M = I(), b = M && M.blueprintByKey(cur.recipeId);
       if (!b || !M.isUnlocked(state(), b)) canAdd = false;   // 门槛未达：按钮置灰
@@ -2598,15 +2688,7 @@
           || (st.ownedBlueprints || []).includes(id);
         can = !!(s && bpOk && Sd.canBuildAt(s.id, st.base.bodyLevel) && Prod().canAfford(st.res, s.cost));
       } else if (isModule()) {
-        const S = Data().Ships;
-        const cost = S.moduleBuildCost(id);
-        const owned = (st.base.modules.owned || []).filter(m => S.moduleKeyOf(m) === id).length;
-        const queued = ((st.base.industry && st.base.industry.moduleQueue) || []).reduce((n, it) => n + (it.moduleType === id ? Math.max(0, (it.repeat || 1) - (it.done || 0)) : 0), 0);
-        const modCap = S.moduleInstanceCapOf ? S.moduleInstanceCapOf(id) : S.MODULE_INSTANCE_CAP;
-        const isT2 = !!(S.moduleSpec(id) && S.moduleSpec(id).tier === 2);
-        const bpOk = !isT2 || (S.hasTier2Blueprint ? S.hasTier2Blueprint(st, id) : false);
-        const lvOk = !isT2 || (st.base.bodyLevel || 0) >= (S.TIER2_BODY_LEVEL_REQ || 0);
-        can = !!(cost && bpOk && lvOk && owned + queued < modCap && Prod().canAfford(st.res, cost));
+        can = !!cardState(id).can;
       } else if (cur.type === "equip") {
         // ★ 2026-12-06：弹药也走制造车间，必须与 cardState / enqueueAmmo 同口径。
         //   旧实现只认 probeDef / EData().byId(id)，弹药 id（mk_ammo_*）两者都取不到
@@ -2629,15 +2711,7 @@
           const quote = Prod().probeCostPlan(st, id,cur.slotId);
           can = !!(st.base.bodyLevel >= gate && quote && Prod().canAfford(st.res, quote.first));
         } else {
-          const E = EData();
-          const eq = E && E.byId ? E.byId(id) : null;
-          if (!eq) can = false;
-          else {
-            const gate = Prod().equipGateLevel(eq.level);
-            const lvOk = st.base.bodyLevel >= gate;
-            const bpOk = !eq.requiresBlueprint || (E.hasBlueprint && E.hasBlueprint(st, id));
-            can = !!(lvOk && bpOk && Prod().canAfford(st.res, eq.cost || {}));
-          }
+          can = !!cardState(id).can;
         }
       } else if (cur.type === "manufacture" && cur.tab === "component") {
         const r = recipeTable().find(function (x) { return x.id === id; });
@@ -2729,6 +2803,49 @@
       : ("已加入队列 · " + recipeOutName(cur.recipeId) + " ×" + cur.count));
     else CTX.toast((r && r.err) || "无法加入队列");
     CTX.renderView();
+  }
+
+  function previewCancel(qk,index) {
+    const st=state(), owner=cur, key=qk.slice(0,-5);
+    const job=jobs().find(j=>j.qk===qk && j.i===index);
+    const quote=Prod().cancelQuote(st,key,index,owner.slotId);
+    if (!job || !quote || owner.cancelDialog) return;
+    const entries=Object.entries(quote.refund).map(([k,n])=>
+      (k.startsWith("art:") ? calibNameOf(k.slice(4)) : CTX.resName(k))+" × "+n.toLocaleString("zh-CN"));
+    if (quote.input) entries.push(eqName(quote.input.itemId)+" × "+quote.input.quantity);
+    const text=quote.missing ? "旧订单缺少扣款记录，取消后无法返还。可保留订单继续生产。" :
+      job.it.outType==="componentRecovery" ? "组件在拆解完成时扣除，未完成的组件不会扣除。" :
+      quote.started ? "当前批次已经开工，取消后不返还本批投入。已完成的产物保留。" :
+      entries.length ? "尚未开工，将退回以下预付材料。" : "这笔订单没有预扣材料。";
+    const dialog=document.createElement("dialog");
+    dialog.className="wb-cancel-preview";
+    dialog.setAttribute("aria-labelledby","wb-cancel-title");
+    dialog.innerHTML='<h3 id="wb-cancel-title">取消「'+CTX.esc(job.out)+'」？</h3><p>'+text+'</p>'+
+      entries.map(x=>'<div>'+CTX.esc(x)+'</div>').join("")+
+      '<footer><button type="button" autofocus>保留订单</button><button type="button">确认取消</button></footer>';
+    owner.cancelDialog=dialog;
+    function dismiss(){
+      owner.cancelDialog=null;
+      dialog.remove();
+    }
+    dialog.oncancel=dismiss;
+    const [back,confirm]=dialog.querySelectorAll("button");
+    back.onclick=dismiss;
+    const batch=job.it.done, signature=JSON.stringify(quote);
+    confirm.onclick=()=>{
+      dismiss();
+      // 等待确认时队首可能完工，原下标也可能已指向其他订单。
+      if(cur!==owner || state()!==st || st.base.industry[qk]?.[index]!==job.it || job.it.done!==batch ||
+        JSON.stringify(Prod().cancelQuote(st,key,index,owner.slotId))!==signature){
+        CTX.toast("队列已变化，请重新确认"); refresh(); return;
+      }
+      if(!Prod().cancelJob(st,key,index,Engine().GameTime?.now?.(st) ?? Date.now(),owner.slotId))return;
+      CTX.renderView();
+      if (cur===owner) { render(); if(rdIsOpen())renderRecipeDetail(); }
+      CTX.toast(entries.length ? "已取消，预付材料已退回" : "已取消订单");
+    };
+    document.body.appendChild(dialog);
+    dialog.showModal();
   }
 
   function handle(act) {
@@ -2907,7 +3024,7 @@
     else if (sub === "enhref") { cur.enhRef = p.slice(2).join(":"); render("right"); return; }
     // 切分类（反应实验室 / 制造车间共用）：清空已选配方，避免「加入队列」仍指向看不见的另一分类配方
     else if (sub === "cat") {
-      if (cur.type === "equip") { cur.equipCat = p[2]; cur.equipSub = null; cur.equipSub2 = null; } else cur.boosterCat = p[2];
+      if (cur.type === "equip") { cur.gearQuery = ""; cur.equipCat = p[2]; cur.equipSub = null; cur.equipSub2 = null; } else cur.boosterCat = p[2];
       cur.recipeId = null;
       structuralScope = "right";
     }
@@ -2922,12 +3039,7 @@
       structuralScope = "right";
     }
     else if (sub === "cancel") {
-      const qk = p[2], idx = parseInt(p[3], 10);
-      const q = state().base.industry[qk];
-      if (q && q[idx]) {
-        Prod().cancelJob(state(),qk.slice(0,-5),idx,Engine().GameTime?.now ? Engine().GameTime.now(state()) : Date.now(),cur.slotId);
-        CTX.renderView(); return;
-      }
+      previewCancel(p[2],Number(p[3])); return;
     }
     else if (sub === "move") {
       // 同一槽位局部队列内交换相邻项；idx 是全局下标，需换算到该槽位的局部相邻项

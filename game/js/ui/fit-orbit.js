@@ -18,8 +18,7 @@
 // 与 1 代的差异点（必须记住，否则改错）：
 //   1. 1 代槽位按 `ship.fitted[type][slotIndex]` 定位；本作 `m.fitted[type]` 是
 //      **无空洞数组**（卸下即 splice），所以「第 i 格」= 数组第 i 项，空格恒在末尾。
-//   2. 本作 `Engine.Production.fitEquipment` 只做 append（满了返回「该槽位已满」），
-//      不认 slotIndex。所以「替换」由本文件组合实现：先卸末尾一件 → 再装 → 失败回滚。
+//   2. 替换时将槽号和原实例交给生产引擎，校验通过后原位换装。
 //   3. 1 代直连 DOM 事件（弹窗常驻 index.html）；本作同样常驻，但数据来自传入的
 //      getState()，不持有 state 引用（state 是 UI 层常量，这里只读）。
 // ================================================================
@@ -438,9 +437,9 @@
     }
     if (!list.length) {
       html += '<div class="fo-hint empty">库存里没有「' + SLOT_CN[slot.type]
-        + '」装备。前往「舰基」页总装船坞制造。</div>';
+        + '」装备。前往「舰基」页制造车间制造。</div>';
     } else {
-      for (const item of list) html += optionCardHtml(item, slot, display);
+      html += window.NSK.UI.GearSections.sections(list, item=>item.eq, item=>optionCardHtml(item, slot, display), "fit-"+slot.type);
     }
     if (slot.equipmentId) {
       html += '<button class="fo-opt fo-unequip" data-unfit="1"><span class="fo-ic">○</span>'
@@ -524,7 +523,7 @@
   }
 
   // ref = 库存 itemId（计数件）或 实例 uid（改装件强化的游离实例，带词条）
-  function doFit(ref, isUid) {
+  function doFit(ref, isUid, confirmed) {
     const st = state();
     const d = buildDisplay(st, openMemberId);
     if (!st || !d) return;
@@ -532,31 +531,32 @@
     if (!slot) return;
     const P = ns().Engine && ns().Engine.Production;
     if (!P) { toast("装配模块未加载"); return; }
-    const cap = slot.cap || 0;
-    const arr = (d.fitted && d.fitted[slot.type]) || [];
-    // 槽位满 → 替换末尾一件（本作 fitEquipment 只 append，不认 slotIndex）
-    let replaced = null, replacedRes = null;
-    if (arr.length >= cap) {
-      replaced = arr[arr.length - 1];
-      replacedRes = P.unfitEquipment(st, openMemberId, slot.type, replaced);
-      if (!replacedRes.ok) { toast(replacedRes.err); return; }
+    const replaced = slot.ref;
+    const EI = ns().Core.EquipInstances;
+    if (confirmed && (confirmed.owner !== openMemberId || confirmed.index !== selectedIndex || confirmed.ref !== replaced)) {
+      toast("槽位已变化，请重新选择"); refresh(); return;
     }
-    const res = isUid
-      ? (P.fitInstance ? P.fitInstance(st, openMemberId, slot.type, ref) : { ok: false, err: "装配模块不支持实例" })
-      : P.fitEquipment(st, openMemberId, slot.type, ref);
-    if (!res.ok) {
-      // 回滚：replaced 是 fitted 里的 uid，须还原成 itemId 才能重新 fitEquipment（后者按 itemId 查库存/建实例）
-      if (replaced) {
-        const EI0 = (typeof window !== "undefined" && window.NSK && window.NSK.Core)
-          ? window.NSK.Core.EquipInstances : null;
-        const backId = EI0 ? EI0.itemIdOf(st, replaced) : replaced;
-        if (backId) P.fitEquipment(st, openMemberId, slot.type, backId);
-      }
-      toast(res.err);
+    if (!confirmed && slot.type === "rig" && replaced && !EI.isPersistent(st, replaced)) {
+      const box = el("fitOrbitOptions");
+      const incoming = ns().Data.Equipment.byId(isUid ? EI.itemIdOf(st, ref) : ref);
+      if (!incoming) { toast("装备不存在"); return; }
+      const expected = { owner:openMemberId, index:selectedIndex, ref:replaced };
+      box.innerHTML = '<div class="fo-hint fo-rig-note" role="alert">替换改装件 ' + (slot.slotIndex+1)
+        + ' 将永久销毁「' + esc(slot.name) + '」，并装入「' + esc(incoming.name) + '」。</div>'
+        + '<button type="button" class="fo-opt">取消</button><button type="button" class="fo-opt">确认销毁并替换</button>';
+      box.scrollTop = 0;
+      const [cancel, accept] = box.querySelectorAll("button");
+      cancel.onclick = ev => { ev.stopPropagation(); selectSlot(selectedIndex); };
+      accept.onclick = ev => { ev.stopPropagation(); doFit(ref, isUid, expected); };
+      cancel.focus();
       return;
     }
-    // 1 代原式：rig 卸下/替换即销毁，不返库存（生产引擎 unfitEquipment 已实现）。
-    // 但强化过 / 带词条的件不销毁，转为游离实例保留等级，仓库与本面板候选都能再找到。
+    const target = {index:slot.slotIndex, ref:replaced};
+    const res = isUid
+      ? P.fitInstance(st, openMemberId, slot.type, ref, target)
+      : P.fitEquipment(st, openMemberId, slot.type, ref, target);
+    if (!res.ok) { toast(res.err); refresh(); return; }
+    const replacedRes = res.replaced;
     const repNote = !replaced ? ""
       : (replacedRes && replacedRes.keptInstance) ? "（替换下的旧件已保留强化等级，可在仓库或候选列表里再装）"
       : (slot.type === "rig" ? "（替换的改装件已销毁）" : "（替换旧件已退回仓库）");

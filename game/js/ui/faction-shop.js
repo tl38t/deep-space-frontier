@@ -348,10 +348,9 @@
     var tip = it.name + "\n" + it.tag + "\n" + (it.effect ? it.effect + "\n" : "") + it.desc + "\n价格：" + paid + " " + cur.name
       + (cut ? "（原价 " + it.price + "，外交折扣 " + Math.round((1 - paid / it.price) * 100) + "%）" : "")
       + (it.relMin ? "\n声望门槛：" + (F.relText ? F.relText(it.relMin) : it.relMin) : "")
-      + (it.reqMat ? "\n另付：" + matName + " ×" + it.reqMat.qty : "")
-      + "\n编号：" + (it.key || it.id);
+      + (it.reqMat ? "\n另付：" + matName + " ×" + it.reqMat.qty : "");
     return '<article class="shop-card sr-perm-card' + (owned ? " owned" : "") + (r.tone === "lock" ? " locked" : "") + '" data-perm-key="' + esc(it.key || it.id) + '">'
-      + '<div class="shop-card-head"><b>' + esc(it.name) + '</b><span class="shop-tag">' + esc(it.tag) + '</span></div>'
+      + '<div class="shop-card-head">' + (it.img ? '<img width="36" height="36" alt="" src="' + esc(it.img) + '">' : '') + '<b>' + esc(it.name) + '</b><span class="shop-tag">' + esc(it.tag) + '</span></div>'
       + (it.effect ? '<div class="shop-card-effect">' + esc(it.effect) + '</div>' : '')
       + '<p class="shop-card-desc" title="' + esc(tip) + '">' + esc(it.desc) + '</p>'
       + '<div class="shop-card-foot"><span class="shop-price">' + esc(cur.icon || "") + " " + fmt(paid)

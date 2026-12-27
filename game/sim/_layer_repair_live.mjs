@@ -50,10 +50,11 @@ const BUILD = (json) => `(() => {
   if (!m) return { err: 'no member' };
   // 只留一个成员：多成员会各自吃伤害，把「单舰三层」的对照搅浑（其余成员未装配）
   s.members = [m];
-  m.shipId = 'rookie_corvette';
+  m.shipId = cfg.low?.length > 1 ? 'kestrel' : 'rookie_corvette';
   m.shipUid = 'u1';
-  s.ships = [{ shipId: m.shipId, uid: 'u1', enhancementLevel: 0 }];
-  m.fitted = { high: cfg.high || [], mid: cfg.mid || [], low: cfg.low || [], rig: cfg.rig || [] };
+  s.ships = [{ shipId: m.shipId, id: 'u1', memberId: m.id, enhancementLevel: 0 }];
+  s.ships[0].fitted = { high: cfg.high || [], mid: cfg.mid || [], low: cfg.low || [], rig: cfg.rig || [] };
+  E.Fleet.ensure(s);
   const cap = D.Ships.maxHpOf(m, s);
   m.hp = {
     shield: cap.shield * (cfg.shieldPct === undefined ? 1 : cfg.shieldPct),
@@ -241,8 +242,9 @@ const LOOP = `(() => {
   return { waves, secs, dmg, hp: hp, caps: window.__P.caps, fuelUsed: fuel0 - s.base.fuel };
 })()`;
 await ev(BUILD({ high: ["t1_small_laser"], mid: ["t1_large_shield_booster"], low: ["t1_armor_repairer"], shieldPct: 0.5, fuel: 200000 }));
+await ev("window.__sameStart = JSON.stringify(window.__P)");
 const segOut = await ev(LOOP);
-const capsOne = (await ev(BUILD({ high: ["t1_small_laser"], mid: ["t1_large_shield_booster"], low: ["t1_armor_repairer"], shieldPct: 0.5, fuel: 200000 })) || {}).caps;
+const capsOne = await ev("(window.__P=JSON.parse(window.__sameStart),window.NSK.Engine.Fleet.ensure(window.__P.s),window.__P.caps)");
 const oneOut = await ev(RUN(28800));
 if (segOut && oneOut && !segOut.__ex && !oneOut.__ex && oneOut.hpAfter) {
   const one = { waves: oneOut.waves, secs: oneOut.fightSec, dmg: oneOut.damage, hp: oneOut.hpAfter, caps: capsOne, fuelUsed: 200000 - oneOut.fuelAfter };
@@ -273,7 +275,7 @@ const dsOut = await ev(`(() => {
   if (!site) return { err: 'no site' };
   // 直接给钥匙 + 进入副本，再折叠推进
   s.res[site.ticket] = (s.res[site.ticket] || 0) + 5;
-  const en = DS.enter(s, window.__P.nid);
+  const en = DS.enter(s, window.__P.nid,[s.members[0].id]);
   if (!en.ok) return { err: 'enter failed: ' + en.reason };
   const r = DS.advance(s, window.__P.nid, 600, false);
   return { ok: true, waves: r.waves, clears: r.dsClears, damage: r.damage, hp: r.hp, fightSec: r.fightSec };

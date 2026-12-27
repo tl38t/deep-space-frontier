@@ -48,8 +48,11 @@
     const prior=offline&&!cycle().first&&team.length===board?trialRows(board,true,true).findIndex(x=>x.id===id):-1;
     const value=offline?(team.length!==board?'—':local<0?'未上榜':'第 '+(local+1)+' 名'):
       v.error?'读取失败':v.loading?'查询中…':v.mine||'暂不可查';
+    const tier=!offline&&!v.loading&&!v.error&&Number.isSafeInteger(v.place)&&v.place>0&&api.rewards.find(t=>v.place<=t.max);
+    const reward=tier?'本榜预计 '+tier.medals+' 勋章':offline?'全服上榜奖励 300–3000 勋章 · 本机榜不结算':
+      !v.loading&&!v.error&&v.place===0?'未上榜 · 暂无奖励':'全服上榜奖励 300–3000 勋章';
     return '<div class="tw-season"><span>'+['','单舰','双舰','三舰'][board]+(offline?' · 本机小队排名':' · 我的全服排名')+
-      ' <b>'+esc(value)+'</b></span><small>下次结算 '+cycle().label+'（北京时间）</small>'+
+      ' <b>'+esc(value)+'</b></span><strong class="tw-estimate">'+reward+'</strong><small>下次结算 '+cycle().label+'（北京时间）</small>'+
       (prior>=0?'<small>上月本机排名 第 '+(prior+1)+' 名</small>':'')+
       (!offline&&v.last?'<small>上月全服排名 '+esc(v.last)+'</small>':'')+'</div>';
   }
@@ -69,17 +72,105 @@
     return html+(rows.length?'':'<div class="tw-empty">'+(online?(remote.loading?'正在读取…':'暂无全服成绩'):'暂无本机成绩，正式挑战胜利后自动记录。')+'</div>')+'</div>';
   }
   let chosen=0,paintNotice='';
-  const finishes=s=>{
-    if(wallet(s).clears?.[zone])return true;
-    // 旧版成绩按小队成员 ID 保存在本机，不给同设备上的另一份存档补发。
-    return [1,2,3].some(n=>trialRows(n).some(row=>{
-      if(row.f!==30)return false;
+  function clearedFloor(s){
+    const w=wallet(s);
+    if(w.clears?.[zone]||w.skins?.[zone])return 30;
+    let best=w.progress?.[zone]||0;
+    for(const n of [1,2,3])for(const row of trialRows(n)){
+      if(row.f<=best)continue;
       try{
         const ids=JSON.parse(row.id);
-        return Array.isArray(ids)&&ids.length===n&&ids.every(id=>s.members.some(m=>m.id===id));
-      }catch(e){return false}
-    }));
-  };
+        if(Array.isArray(ids)&&ids.length===n&&new Set(ids).size===n&&ids.every(id=>s.members.some(m=>m.id===id)))best=row.f;
+      }catch{}
+    }
+    return best;
+  }
+  const finishes=s=>clearedFloor(s)===30;
+  let lootMessage='',pickLoot='';
+  const prizeOf=f=>NSK.Engine.Tower.firstReward(zone,f);
+  function choices(f){
+    if(f===15)return NSK.Engine.Tower.tiers[zone];
+    const gear=NSK.Data.Equipment.all().filter(e=>e.deathspaceTier===zone);
+    return ['angel_damage_control','blood_damage_control',...gear.map(e=>e.id)];
+  }
+  const choiceName=(f,id)=>f===15?NSK.Data.Ships.shipById(id).name:NSK.Data.Equipment.byId(id).name;
+  function pendingFloors(s,best){
+    const paid=wallet(s).first?.[zone]||{};
+    const out=[];
+    for(let i=1;i<=Math.min(29,best);i++)if((paid[i]||0)<prizeOf(i).q)out.push(i);
+    return out;
+  }
+  function receiveFloor(s,f,id){
+    const w=wallet(s),best=clearedFloor(s),pending=pendingFloors(s,best);
+    const list=f?[f]:pending.filter(i=>i!==15&&i!==20);
+    if(!list.length||!list.every(i=>pending.includes(i)))return;
+    const paid={...w.first?.[zone]},E=NSK.Engine;
+    const next={...w,progress:{...w.progress,[zone]:best},first:{...w.first,[zone]:paid}};
+    const draft={...s},names=[];
+    const keys=new Set();
+    function copy(k){
+      if(keys.has(k))return;
+      keys.add(k);
+      draft[k]=k==='ships'?s.ships.slice():s[k]==null?s[k]:JSON.parse(JSON.stringify(s[k]));
+    }
+    for(const i of list){
+      const {kind,q,label}=prizeOf(i);
+      let count=q;
+      switch(kind){
+        case 'credits':case 'chip':{
+          copy('res');const key=kind==='chip'?'chip_unknown':'credits';
+          draft.res[key]=(draft.res[key]||0)+q;break;
+        }
+        case 'hours':copy('tech');if(!E.Tech.addResearchHours(draft,q*3600).ok)throw Error('工时入库失败');break;
+        case 'points':
+          copy('mastery');E.Mastery.ensure(draft);
+          draft.mastery.sources.towerPts=(draft.mastery.sources.towerPts||0)+q;
+          E.Mastery.refresh(draft);break;
+        case 'ship':case 'gear':
+          if(!choices(i).includes(id))return;
+          if(kind==='ship'){copy('ships');draft.ships.push(E.Fleet.newShip(draft,id,null))}
+          else{copy('equipment');draft.equipment[id]=(draft.equipment[id]||0)+1}
+          count=(paid[i]||0)+1;names.push(choiceName(i,id));break;
+        case 'relic':{
+          for(const key of ['implants','res','adBuffs','adQuota'])copy(key);
+          const pool=E.Implants.allIds();
+          for(let j=0;j<q;j++){
+            const key=pool[Math.floor(Math.random()*pool.length)],r=E.Implants.grant(draft,key);
+            if(!r.ok&&!r.dup)throw Error('奇珍入库失败');
+            names.push(NSK.Data.Implants.byId(key).name+(r.dup?'（重复，折为小型提取剂 ×1）':''));
+          }
+          break;
+        }
+        default:return;
+      }
+      paid[i]=count;
+      if(list.length===1&&!names.length)names.push(label);
+    }
+    const old={};
+    for(const key of keys){old[key]=s[key];s[key]=draft[key]}
+    try{commit(s,next)}catch(err){Object.assign(s,old);throw err}
+    lootMessage=(list.length>1?'已领取 '+list.length+' 层首通奖励':'已领取')+(names.length?' · '+names.join('、'):'');
+  }
+  function floorReward(s,f){
+    const w=wallet(s),best=clearedFloor(s),r=prizeOf(f),paid=w.first?.[zone]||{};
+    const remaining=pendingFloors(s,best),normal=remaining.filter(i=>i!==15&&i!==20);
+    const done=f===30?!!w.skins?.[zone]:paid[f]>=r.q;
+    const status=done?'已领取':best<f?'未通关':f===30?'上方领取':'可领取';
+    const unlock=f<=20&&f%5===0?'<small>另开放'+shelves[f/5]+'奇珍兑换</small>':'';
+    const label=f===30&&!done&&NSK.UI.TowerPaint?.collection(s,zone).length===3?
+      paintPrice+' 勋章 ＋ 称号「'+r.title+'」':r.label;
+    let h='<div class="tw-reward" aria-live="polite"><div><small>第 '+f+' 层 · 首通奖励</small><strong>'+label+'</strong>'+unlock+'</div><b>'+status+'</b></div>';
+    if(normal.length)h+=btn('loot:all','领取 '+normal.length+' 层首通奖励',true,'tw-take');
+    for(const i of [15,20])if(remaining.includes(i)){
+      if(f!==i){h+=btn('peek:'+i,'第 '+i+' 层 · 待自选',false,'tw-take');continue}
+      h+='<div class="tw-loot"><small>剩余 '+(r.q-(paid[i]||0))+' 次选择</small><div class="tw-options">';
+      for(const id of choices(i))h+=btn('loot:pick:'+i+':'+id,choiceName(i,id),pickLoot===id);
+      if(choices(i).includes(pickLoot))h+=btn('loot:get:'+i+':'+pickLoot,'确认领取「'+choiceName(i,pickLoot)+'」',true);
+      h+='</div></div>';
+    }
+    if(lootMessage)h+='<p role="status">'+esc(lootMessage)+'</p>';
+    return h;
+  }
   function prize(s,shown){
     const P=NSK.UI.TowerPaint;
     if(!P)return '';
@@ -93,7 +184,7 @@
     if(own)return html+'<p>已领取「'+P.names[own]+'」 · 战域商店可兑换其余涂装，点击舰队中的舰船缩略图换装。</p></div>';
     html+='<p>'+(ready?'已通关，任选一款':'通关后任选一款')+'。同级战斗舰共用，所有编队合计限领一次。</p><div class="tw-picks">';
     for(const n of [1,2,3]){
-      html+='<section><b>'+P.names[n]+'</b><small>'+['','冰晶棱盾','熔岩装甲','日冕星盾'][n]+'</small>'+btn('wear:'+n,'试穿')+(has.includes(n)?'<small>已拥有</small>':ready?btn('pick:'+n,chosen===n?'已选':'选择',chosen===n):'')+'</section>';
+      html+='<section>'+paintPoster(n)+'<b>'+P.names[n]+'</b><small>'+['','冰晶棱盾','熔岩装甲','日冕星盾'][n]+'</small>'+btn('wear:'+n,'试穿')+(has.includes(n)?'<small>已拥有</small>':ready?btn('pick:'+n,chosen===n?'已选':'选择',chosen===n):'')+'</section>';
     }
     html+='</div>';
     if(chosen&&ready)html+='<p>永久解锁「'+P.names[chosen]+'」，自动应用到同级战斗舰。确认后不能改选。</p>'+btn('redeem:'+chosen,'确认领取「'+P.names[chosen]+'」',true)+btn('unpick','取消');
@@ -140,15 +231,16 @@
     let h='<section class="tw"><div class="tw-head"><div class="tw-options">'+btn('2','驱逐舰',zone===2)+btn('3','巡洋舰',zone===3)+'</div><div class="tw-tabs">'+tabs.map(([k,v])=>btn('page:'+k,v,page===k)).join('')+'</div></div>';
     if(page==='shop')return h+shop(s)+'</section>';
     h+=rankLine(team,id);
+    if(finishes(s))h+='<div class="tw-title">◆ '+prizeOf(30).title+'</div>';
     const msg=NSK.TowerBoards?.view(NSK.TowerBoards.key(zone,board))?.message;
     if(msg)h+='<div class="tw-sync">'+esc(msg)+'</div>';
-    if(page==='rank')return h+standings()+'</section>';
+    if(page==='rank')return h+'<div class="tw-grid tw-ranking">'+standings()+settlement(s)+'</div></section>';
     const art='assets/ships/fx/'+(zone===2?'angel':'blood')+'-t'+Math.ceil(shown/5)+'/color.webp';
     h+=prize(s,shown);
     h+='<div class="tw-grid"><div class="tw-intel"><div class="tw-hero '+(zone===3?'tw-red':'')+' "><img alt="" src="'+art+'"><div><small>第 '+pad(shown)+' 层　/　30　 ·　'+(shown===f?'当前进度':'敌情预览')+'</small><h2>'+esc(fleet.side)+'</h2><span>'+fleet.ships.length+' 艘敌舰　·　'+(fleet.bossRule?'首领战':'歼灭战')+'</span></div></div>';
     h+='<div class="tw-pane">'+btn('map',showMap?'收起航线':'选择楼层　·　第 '+shown+' 层　⌄',showMap,'map-toggle')+'<div class="tw-map'+(showMap?' expanded':'')+'"><div class="tw-flex"><h3>战域航线</h3><small>已通过 '+(best?.f||0)+' / 30　<em>◆</em> 首领</small></div><div class="tw-floors">';
     for(let i=1;i<=30;i++)h+=btn('peek:'+i,pad(i),i===shown,'floor'+(i%5?'':' boss')+(i<=best?.f?' cleared':'')+(i===f?' current':''));
-    h+='</div></div><div class="tw-effect"><strong>'+esc(buff.name)+'</strong><small>第 '+buff.from+'–'+buff.to+' 层'+(shown===30?' · 终战修正':'')+'</small><div>'+esc(buff.desc)+'</div></div>';
+    h+='</div></div>'+floorReward(s,shown)+'<div class="tw-effect"><strong>'+esc(buff.name)+'</strong><small>第 '+buff.from+'–'+buff.to+' 层'+(shown===30?' · 终战修正':'')+'</small><div>'+esc(buff.desc)+'</div></div>';
     if(fleet.bossRule)h+='<div class="tw-effect danger"><strong>'+esc(fleet.bossRule[0])+'</strong><small>首领技能</small><div>'+esc(fleet.bossRule[1])+' 首领被击沉后下一轮解除。</div></div>';
     const groups=new Map();
     fleet.ships.forEach((x,i)=>{
@@ -206,6 +298,9 @@
     return '<span class="tw-energy-icon"><img alt="" src="'+esc(x.img)+'" onerror="this.hidden=true;this.nextElementSibling.hidden=false"><span hidden>'+x.icon+'</span></span>';
   }
   const paintPrice=2500;
+  function paintPoster(n){
+    return '<img class="tw-poster" width="640" height="380" decoding="async" alt="" src="assets/ships/paint-preview/'+zone+'-'+n+'.jpg">';
+  }
   function paintShop(s){
     const P=NSK.UI.TowerPaint;
     if(!P)return '';
@@ -215,7 +310,7 @@
     html+='<p>每款 '+paintPrice+' 勋章 · 同级战斗舰永久共用。兑换后在舰队点击舰船缩略图换装。</p><div class="tw-picks">';
     for(const n of [1,2,3]){
       const key=zone+'-'+n;
-      html+='<section><b>'+P.names[n]+'</b>'+btn('previewPaint:'+key,'试穿');
+      html+='<section>'+paintPoster(n)+'<b>'+P.names[n]+'</b>'+btn('previewPaint:'+key,'试穿');
       if(owned.includes(n))html+='<small>'+(w.skins?.[zone]===n?'首通已领':'已拥有')+'</small>';
       else if(w.balance<paintPrice)html+='<small>还差 '+(paintPrice-w.balance)+'</small>';
       else html+=btn('choosePaint:'+key,'兑换',pendingBuy===key);
@@ -269,7 +364,7 @@
     return [...new Set(wallet(s).active||[])].filter(id=>s.res[id]>0&&NSK.Data.Resources.COSMIC[id]?.legend).slice(0,2);
   }
   function shop(s){
-    const w=wallet(s),history=months();
+    const w=wallet(s);
     let h='<div class="tw-season"><span>战域勋章　<b>'+w.balance+'</b></span><small>两座战域通用 · 永久保留</small></div>';
     const equipped=active(s),best=highest(s);
     h+=paintShop(s);
@@ -288,17 +383,27 @@
       else h+=btn('select:'+x.id,'兑换');
       h+='</article>';
     }
-    h+='</div></div><div class="tw-pane tw-awards"><h3>'+(zone===2?'驱逐':'巡洋')+'战域 · 月度结算</h3>';
-    h+='<p>每月 1 日零点按北京时间结算。每座战域取单舰、双舰、三舰中最高的全服名次，可补领最近三个月。</p>';
-    h+='<p>冠军 3000 · 前 3 名 2500 · 前 10 名 2000 · 前 50 名 1500 · 前 100 名 1000 · 前 500 名 600 · 其余上榜 300</p>';
-    if(!history.length)h+='<p>首次结算 '+cycle().label+'</p>';
-    const blocked=NSK.TowerBoards.view(NSK.TowerBoards.key(zone,1)).blocked;
-    if(blocked)h+='<p>'+esc(blocked)+'</p>';
+    return h+'</div></div>';
+  }
+  function settlement(s){
+    const w=wallet(s),history=months(),api=NSK.TowerBoards;
+    let h='<section class="tw-pane tw-awards tw-month"><h3>'+(zone===2?'驱逐':'巡洋')+'战域 · 月度结算</h3>';
+    h+='<p>每月 1 日 00:00（北京时间）结算，保留爬塔进度。</p>';
+
+    h+='<p>驱逐、巡洋分别领奖。每座战域取单舰、双舰、三舰中最好的 TapTap 全服名次，只发一档。本机榜不参与。</p>';
+    h+='<div class="tw-payout"><div><span>全服名次</span><span>战域勋章</span></div>';
+    for(const {min,max,medals} of api.rewards){
+      const label=max===Infinity?'第 '+min+' 名及以后':min===max?'第 '+min+' 名':'第 '+min+'–'+max+' 名';
+      h+='<div><span>'+label+'</span><b>'+medals+'</b></div>';
+    }
+    h+='</div><p>结算后可在此领取最近 3 个月的奖励。未上榜无奖励。</p>';
+    if(page==='rank'&&notice)h+='<div class="tw-report" role="status">'+esc(notice)+'</div>';
+    const blocked=[1,2,3].some(n=>api.view(api.key(zone,n)).blocked);
     for(const m of history){
       const record=w.claims[zone+':'+m.token];
       h+='<div class="tw-flex"><strong>'+m.label+'</strong>'+(record?'第 '+record.place+' 名 · 已领取 '+record.medals+' 勋章':blocked?'仅限全服榜':claiming?'查询中…':btn('claim:'+m.token,'查询并领取'))+'</div>';
     }
-    return h+'</div>';
+    return h+'</section>';
   }
   function commit(s,next,item){
     const prev=s.towerRewards,old=item?s.res[item.id]:0;
@@ -323,7 +428,7 @@
     finally{claiming=false;ctx.renderView()}
   }
   function shopAction(s,key){
-    if(key.startsWith('claim:')){claim(s,zone,key.slice(6));return}
+
     const [action,id]=key.split(':'),x=wares().find(v=>v.id===id),w=wallet(s);
     notice='';
     if(x?.legend&&action==='toggle'&&s.res[id]>0){
@@ -419,13 +524,27 @@
   function trialAction(key){
     if(replayOpen)return true;
     const s=ctx.getState();
+    lootMessage='';
+    if(key.startsWith('loot:')){
+      const [,op,num,id]=key.split(':'),f=Number(num);
+      try{
+        if(op==='all')receiveFloor(s,0);
+        else if([15,20].includes(f)&&choices(f).includes(id)){
+          if(op==='pick')pickLoot=id;
+          else if(op==='get'&&id===pickLoot){pickLoot='';receiveFloor(s,f,id)}
+        }
+      }catch(e){lootMessage=e.message}
+      ctx.renderView();return true;
+    }
+    pickLoot='';
     if(/^(compensate$|wear:|pick:|redeem:|unpick$)/.test(key)){prizeAction(s,key);return true}
     chosen=0;paintNotice='';
     if(page==='shop'&&/^(previewPaint|choosePaint|buyPaint):[23]-[123]$/.test(key)){paintAction(s,key);return true}
     if(page==='shop'&&/^shelf:[0-4]$/.test(key)){
       shelf=Number(key.slice(6));pendingBuy='';notice='';ctx.renderView();return true;
     }
-    if(page==='shop'&&/^(toggle:|claim:|select:|buy:|cancelBuy$)/.test(key)){shopAction(s,key);return true}
+    if(page==='rank'&&key.startsWith('claim:')){claim(s,zone,key.slice(6));return true}
+    if(page==='shop'&&/^(toggle:|select:|buy:|cancelBuy$)/.test(key)){shopAction(s,key);return true}
     notice='';pendingBuy='';
     const api=NSK.TowerBoards,current=api?.key(zone,board);
     const approved=confirmSync===current&&displayMonth===cycle().start;
@@ -475,9 +594,9 @@
           report+=' · '+title+(r.bossRound?'于第 '+r.bossRound+' 轮首次触发':'未触发');
         }
         if(r.win){
-          if(floor>(wallet(s).highest||0)||(floor===30&&!wallet(s).clears?.[zone])){
+          if(floor>(wallet(s).progress?.[zone]||0)||(floor===30&&!wallet(s).clears?.[zone])){
             const w=wallet(s);
-            try{commit(s,{...w,highest:Math.max(w.highest||0,floor),clears:floor===30?{...w.clears,[zone]:true}:w.clears})}
+            try{commit(s,{...w,progress:{...w.progress,[zone]:Math.max(floor,w.progress?.[zone]||0)},highest:Math.max(w.highest||0,floor),clears:floor===30?{...w.clears,[zone]:true}:w.clears})}
             catch(e){report+=' · 首通存档失败，请重试保存'}
           }
           board=team.length;

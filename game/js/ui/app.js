@@ -2704,10 +2704,6 @@
     if (occupied) {
       const oldName = (r.replaced && (Data.Ships.moduleSpecOf(r.replaced) || {}).name) || "原舱段";
       toast("已换上「" + (d.name || m.type) + "」·「" + oldName + "」退回舱段库");
-    } else if (r.replaced) {
-      // 2026-12-15：同类型唯一（指挥塔/科研舱）——装 2 级时自动摘下同类型 1 级回库
-      const oldName = (Data.Ships.moduleSpecOf(r.replaced) || {}).name || "原舱段";
-      toast("已换上「" + (d.name || m.type) + "」·同类型「" + oldName + "」已自动退回舱段库");
     } else toast("已装配「" + (d.name || m.type) + "」");
     if (Persistence) Persistence.save(state); else Core.save(state);
     renderView();
@@ -3502,7 +3498,8 @@
       const tierCn = (Data.Ships.SHIP_CLASS_CN && Data.Ships.SHIP_CLASS_CN[r.tier]) || "舰船";
       let tag = lost ? '<span class="tag bad">已损失</span>'
         : r.owner ? '<span class="tag good">在役</span>' : '<span class="tag">库存</span>';
-      if (!lost && r.owner && (r.owner.status === "repairing" || r.owner.shipRepairing)) tag += '<span class="tag warn">舰船维修中</span>';
+      if (!lost && r.owner && (r.owner.status === "repairing" || r.owner.shipRepairing)) tag += '<span class="tag warn">维修剩余 ' + fmtDur(Math.ceil(Engine.Repair.repairETA(r.owner, state))) + '</span>';
+      else if (dmg && !lost && r.owner && Engine.Repair.needsRepair(r.owner, state)) tag += '<span class="tag warn">等待维修</span>';
       if (!lost && dmg) tag += '<span class="tag warn">受损</span>';
 
       html += '<article class="fleet-card t' + r.tier + (lost ? " lost" : "") + (dmg && !lost ? " dmg" : "") + '">'
@@ -6414,6 +6411,18 @@
   // 排序后的条目 → 按 subLabel 分组输出（二级小分类标题 + 各自网格）；subLabel 为 null 时直接一个网格
   function whGroupedHtml(list, cat, showEmpty) {
     const visible = list.filter(function (e) { return e.stock > 0 || showEmpty; });
+    if (cat === "equip") {
+      const groups = new Map();
+      for (const e of visible) {
+        const label=(e._sort || whSortMeta(e)).subLabel || "其他";
+        if (!groups.has(label)) groups.set(label, []);
+        groups.get(label).push(e);
+      }
+      return [...groups].map(([label, rows]) =>
+        '<div class="wh-subhd"><span>'+esc(label)+'</span><i>'+rows.length+'</i></div>'
+        + NSK.UI.GearSections.sections(rows, e=>e.equip, e=>whCardHtml(e,cat), "wh-"+esc(label), "wh-grid")
+      ).join("");
+    }
     let html = "", curSub, gridOpen = false;
     const closeGrid = function () { if (gridOpen) { html += "</div>"; gridOpen = false; } };
     for (const e of visible) {
@@ -6720,7 +6729,7 @@
         const instN = entries.filter(function (e) { return e.kind === "equipInst"; }).length;
         html += '<div class="wh-sec" data-cat="equip"><span class="nm">舰船装备</span>'
           + '<span class="cnt">' + ownedEq + " 项在库" + (instN ? " · 含 " + instN + " 件强化实例" : "") + '</span><span class="ln"></span></div>';
-        if (!list.length) html += '<div class="wh-note">暂无装备。前往「舰基」总装船坞制造。</div>';
+        if (!list.length) html += '<div class="wh-note">暂无装备。前往「舰基」制造车间制造。</div>';
         else html += whGroupedHtml(list, "equip", whShowEmpty || forceShow);
         continue;
       }

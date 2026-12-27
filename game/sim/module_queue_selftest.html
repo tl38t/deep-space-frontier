@@ -5,7 +5,7 @@
 <iframe id="fr" style="width:1280px;height:900px;border:1px solid #ccc"></iframe>
 <script>
 // 2026-11-25 实装：舱段建造从右栏即时建造改为走总装船坞队列。
-// 覆盖：页签/卡片/详情弹窗真 DOM、入队扣费、结算入库、同类上限含队列、共享总装槽、旧档无队列字段兼容。
+// 覆盖：页签/卡片/详情弹窗真 DOM、入队扣费、结算入库、同类重复排队、共享总装槽、旧档无队列字段兼容。
 // 2026-12-15：2 级舱段 28 型全部是真蓝图（19 势力型 + 9 拓殖议会 II 型），买断后回船坞制造。
 const out=[]; let PASS=0, FAIL=0;
 const log=s=>{ out.push(s); document.getElementById("log").textContent=out.join("\n"); };
@@ -76,18 +76,17 @@ function hookErrors(){ ERRS=[]; try{ W().addEventListener("error",e=>ERRS.push(S
   const st=mk();
   ok("E1 初始 moduleQueue 存在且为空", Array.isArray(st.base.industry.moduleQueue) && st.base.industry.moduleQueue.length===0);
 
-  // 入队：能源舱当前 1 个（初始自带），可再排 2 个
+  // 入队：能源舱当前 1 个（初始自带），先排 2 个
   const before={...st.res};
   const r1=P().enqueueModule(st,"energy",2);
-  ok("E2 入队成功且数量受同类上限约束", r1.ok && r1.count===2, JSON.stringify(r1));
+  ok("E2 按所选数量入队", r1.ok && r1.count===2, JSON.stringify(r1));
   ok("E3 队列项写入 moduleType/repeat", st.base.industry.moduleQueue.length===1 && st.base.industry.moduleQueue[0].moduleType==="energy" && st.base.industry.moduleQueue[0].repeat===2);
   const cost=S().moduleBuildCost("energy");
   ok("E4 入队只扣首件 credits", st.res.credits===before.credits-cost.credits, before.credits+"->"+st.res.credits);
   ok("E5 入队只扣首件合金", st.res.fe_alloy===before.fe_alloy-cost.fe_alloy, before.fe_alloy+"->"+st.res.fe_alloy);
 
-  // 同类上限含队列：已有 1 + 队列 2 = 3 → 再入队应拒
-  const r2=P().enqueueModule(st,"energy",1);
-  ok("E6 同类上限计入队列中未完成的", !r2.ok && /上限/.test(r2.err||""), JSON.stringify(r2));
+  const r2=P().enqueueModule(JSON.parse(JSON.stringify(st)),"energy",5);
+  ok("E6 同型排队不再阻止连续制造", r2.ok && r2.count===5, JSON.stringify(r2));
 
   // 结算：把 startedAt 推到过去，触发完成
   // 2026-12-14 修夹具：舱段耗时 2026-12-12 已从 45s 拉长到 5/8/12/15 分钟，
@@ -150,8 +149,7 @@ function hookErrors(){ ERRS=[]; try{ W().addEventListener("error",e=>ERRS.push(S
     const iiCost=II_KEYS.every(k=>!!S().moduleBuildCost(k) && S().moduleBuildTime(k)===1260);
     return shopCost && iiCost;
   })());
-  ok("E15 每型上限 1 座", S().moduleInstanceCapOf("smelt2_study")===1 && S().moduleInstanceCapOf("manufacture2_speed")===1
-     && S().moduleInstanceCapOf("smelt2_ii")===1);
+  ok("E15 二级舱段均不限制数量", T2.every(k=>S().moduleInstanceCapOf(k)===Infinity));
   ok("E16 商店 19 件：1,500 功勋 + 500,000 星币 + 友善 600 + 星堡", SHOP_KEYS.every(k=>{
     const d=S().MODULE_TIER2_SHOP_DEFS[k];
     return d.price===1500 && d.currency==="lp" && d.credits===500000 && d.relMin===600 && d.bodyLevelReq===1 && d.cap===1;
@@ -436,7 +434,7 @@ function hookErrors(){ ERRS=[]; try{ W().addEventListener("error",e=>ERRS.push(S
      && B().comboLogisticsMult(q1)===1.1 && B().comboLogisticsMult(q2)===1.1,
      (q1&&q2)?(comboIds(q2)+" xp="+B().comboXpMult(q2)+" logi="+B().comboLogisticsMult(q2)):"null");
 
-  // ===== 1级材料翻倍 / 幽灵键清零 / 同类型唯一替换（2026-12-15）=====
+  // ===== 1级材料翻倍 / 幽灵键清零 / 同类型并存（2026-12-15）=====
   ok("E59 1级舱段矿物材料×2 + 指挥塔500钛材（真值）", (function(){
     const c=S().MODULE_BUILD_COST;
     const same=(k,exp)=>!!c[k] && Object.keys(exp).every(x=>c[k][x]===exp[x])
@@ -460,8 +458,8 @@ function hookErrors(){ ERRS=[]; try{ W().addEventListener("error",e=>ERRS.push(S
     }
     return ks.length>0 && ks.every(k=>!!all[k]);
   })());
-  ok("E61 指挥塔/科研舱 cap=1，装2级自动替换1级并撤下驻舱", (function(){
-    if(S().moduleInstanceCapOf("command")!==1 || S().moduleInstanceCapOf("invent")!==1) return false;
+  ok("E61 指挥塔/科研舱不限量，新增二级保留一级及驻舱", (function(){
+    if(S().moduleInstanceCapOf("command")!==Infinity || S().moduleInstanceCapOf("invent")!==Infinity) return false;
     const s=mkShop();
     // 初始档自带一座 1 级指挥塔：先摘掉清出 cap，再走「造 1 级 → 装 → 换 2 级」
     s.base.modules.installed=s.base.modules.installed.filter(e=>{
@@ -478,11 +476,11 @@ function hookErrors(){ ERRS=[]; try{ W().addEventListener("error",e=>ERRS.push(S
     const g2=B().buildModule(s,"command2_fire"); if(!g2.ok) return false;
     const c2=freeCell(); if(!c2) return false;
     const r2=B().installModule(s,c2.id,g2.module.id);
-    if(!r2.ok || !r2.replaced || r2.replaced.id!==g.module.id) return false;
+    if(!r2.ok || r2.replaced) return false;
     const cmds=s.base.modules.installed.filter(e=>{const m=s.base.modules.owned.find(x=>x.id===e.moduleId);return m&&m.type==="command";});
-    return cmds.length===1 && cmds[0].moduleId===g2.module.id
+    return cmds.length===2 && cmds.some(x=>x.moduleId===g2.module.id)
       && s.base.modules.owned.some(m=>m.id===g.module.id)
-      && (!s.members[0].assignment || s.members[0].assignment.slotId!==c1.id);
+      && s.members.some(m=>m.id==="m1" && m.assignment?.slotId===c1.id);
   })());
 
   // ===== 2 级材料 D 项：边境可产 / 总量≈1 级×3 / 9 类配方互不相同（2026-12-15）=====

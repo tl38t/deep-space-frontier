@@ -232,5 +232,20 @@
     const life=alive.reduce((v,u)=>v+sum(u.hp),0)/maxHp;
     return {bossRound:events[0]||0,maxHp,alive:alive.length,win:!left&&!r.wiped,left,life,sec:r.fireSec,ship:team.map(m=>D.Ships.shipById(m.shipId).name).join(' / '),mode};
   }
-  E.Tower={run,stage,profile,builds,tiers,fitItems,loadout,endgame};
+  function firstReward(z,f){
+    const cruiser=z===3,amount=(a,b)=>cruiser?b:a;
+    const hull=cruiser?'巡洋舰':'驱逐舰';
+    const title=cruiser?'巡洋统帅':'驱逐先锋';
+    const [kind,q]=f<5?['credits',amount(50000,100000)]:
+      f===5?['hours',amount(6,12)]:f<10?['chip',amount(3,5)]:
+      f===10?['points',amount(1,2)]:f<15?['credits',amount(150000,300000)]:
+      f===15?['ship',1]:f<20?['hours',amount(4,8)]:
+      f===20?['gear',amount(1,2)]:f<25?['chip',amount(10,15)]:
+      f===25?['relic',amount(1,2)]:f<30?['hours',amount(12,24)]:['paint',1];
+    const label={credits:q/10000+' 万星币',hours:'科研工时 '+q+' 小时',chip:'潜能芯片 ×'+q,
+      points:'精通点 ×'+q,ship:'混血'+hull+'三选一',gear:hull+'势力装备自选 ×'+q,
+      relic:'随机宇宙奇珍 ×'+q,paint:'专属涂装三选一 ＋ 称号「'+title+'」'}[kind];
+    return {kind,q,label,title};
+  }
+  E.Tower={firstReward,run,stage,profile,builds,tiers,fitItems,loadout,endgame};
 })();

@@ -12,6 +12,9 @@ ui.init({getState:()=>s,renderView:()=>{},save(){if(!ok)return false;saved=JSON.
 const click=k=>ui.handleAction('tower:'+k);
 const record=(zone,n,id,f)=>w.localStorage.setItem('nsk_tower_v2_'+zone+'_'+n,JSON.stringify([{id:JSON.stringify([id]),f,life:.5,sec:40}]));
 record(2,1,'other',30);
+for(const [f,label] of [[4,'5 万星币'],[5,'基础奇珍兑换'],[10,'武器奇珍兑换'],[15,'防御奇珍兑换'],[20,'传奇奇珍兑换'],[25,'随机宇宙奇珍'],[30,'专属涂装三选一']]){
+  click('peek:'+f);assert.ok(ui.html(s).includes(label),label);
+}
 click('peek:30');assert.match(ui.html(s),/试穿/);
 const take=n=>{click('pick:'+n);click('redeem:'+n)};
 take(1);assert.equal(s.towerRewards.skins,undefined);

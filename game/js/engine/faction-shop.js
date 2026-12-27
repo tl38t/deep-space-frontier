@@ -9,7 +9,7 @@
 //   ★ 2026-12-15：2 级舱段 28 件全 blueprint（19 势力型 + 9 拓殖议会 II 型）。
 //     19 势力型：友善 600 + 星堡，1,500 功勋 + 500,000 星币双币付清；
 //     9 张 II 型：拓殖议会，700 功勋 + 10,000 星币。
-//     ⚠️ 买断写 ownedBlueprints（键 `module:<配方键>`），回总装船坞制造，每型 1 座。
+//     ⚠️ 买断写 ownedBlueprints（键 `module:<配方键>`），回总装船坞制造，可重复制造。
 //   sansha 静默集群 14 张（10 装备 + 4 舰船）**挂起**：商店不展示、不加门禁，走战斗掉落。
 //
 // ★ 2026-12-01 变更：26 张增强剂蓝图**移出商店**（对回 1 代）。
@@ -96,6 +96,10 @@
   function eqDesc(eq) {
     const Eq = EqData();
     const labels = (Eq && Eq.BONUS_LABELS) || {};
+    if (eq.deathspaceTier && eq.combat) {
+      const c = eq.combat;
+      return c.kind === "weapon" ? "基础伤害 " + c.baseDamage + " · 命中 " + c.baseHit + "%" : "单次修复 " + c.amount;
+    }
     const b = (eq && eq.bonuses) || {};
     const out = [];
     for (const k in b) {
@@ -146,6 +150,18 @@
       for (const eq of Eq.all()) {
         if (!eq.requiresBlueprint) continue;
         if (!eq.faction) continue;                    // 考古稀有 7 件：只走稀有池，不进商店
+        if (eq.deathspaceTier <= 6 && eq.sourceDeathspaceId) {
+          const site = G()?.Data?.DeathSpace?.byId(eq.sourceDeathspaceId);
+          const home = SUSPENDED[eq.faction] ? NEUTRAL_HOME : eq.faction;
+          out.push({
+            kind: "equip", id: eq.id, key: Eq.bpKey(eq.id), name: eq.name, img: eq.img,
+            factionId: home, relFaction: home, relMin: 0, bodyLevel: 0,
+            price: Eq.shopPrice(eq), currency: "lp",
+            tag: eq.deathspaceTier + "/10 · Lv" + eq.level,
+            desc: eqDesc(eq) + (site ? " · 材料来源：" + site.name : "")
+          });
+          continue;
+        }
         if (SUSPENDED[eq.faction]) continue;          // sansha：挂起
         if (!known[eq.faction]) continue;
         out.push({
@@ -193,7 +209,7 @@
   // ③ 2 级舱段势力蓝图（19 型，唯一真值 Ships.MODULE_TIER2_SHOP_DEFS）
   //   · 归属按 v6 表；门槛友善 600 + 星堡；价 1,500 功勋 + 500,000 星币（reqMat 通道）双币同扣。
   //   · 2026-12-15 用户最终口径：卖的是**蓝图**，买断写 ownedBlueprints（键 `module:<配方键>`），
-  //     再回总装船坞按造价表制造（1 级星币 ×5 + 材料 6 项 + 1800s），每型 1 座。
+  //     再回总装船坞按造价表制造（1 级星币 ×5 + 材料 6 项 + 1800s），可重复制造。
   function tier2ModuleItems(Ship, known, out) {
     const defs = (Ship && Ship.MODULE_TIER2_SHOP_DEFS) || {};
     for (const rk in defs) {
@@ -213,7 +229,7 @@
         cap: d.cap || 1,
         tag: "2 级舱段蓝图",
         effect: (sp.effect || "永久产能"),
-        desc: "解锁后可在总装船坞制造「" + sp.name + "」（一次性买断，每型 1 座）",
+        desc: "解锁后可在总装船坞制造「" + sp.name + "」（一次性买断，可重复制造）",
         reqMat: (d.credits ? { key: "credits", qty: d.credits } : null),
       });
     }
@@ -242,7 +258,7 @@
         cap: d.cap || 1,
         tag: "2 级舱段蓝图",
         effect: (sp.effect || "通用效果"),
-        desc: "解锁后可在总装船坞制造「" + sp.name + "」（一次性买断，每型 1 座）",
+        desc: "解锁后可在总装船坞制造「" + sp.name + "」（一次性买断，可重复制造）",
         reqMat: (d.credits ? { key: "credits", qty: d.credits } : null),
       });
     }

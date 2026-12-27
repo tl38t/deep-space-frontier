@@ -397,7 +397,10 @@
     "雷霆级": "assets/icons/ship-blueprints/雷霆级蓝图-thunder-blueprint.webp",
   };
 
+  const equipment = typeof window !== "undefined" && window.NSK?.Data?.Equipment;
+  const gearIcons = new Map((equipment ? equipment.all() : []).filter(e => e.img).map(e => [e.name, e.img]));
   function lookup(name) {
+    if (gearIcons.has(name)) return gearIcons.get(name);
     if (!name) return null;
     if (BY_NAME[name]) return BY_NAME[name];
     for (let i = 0; i < KEYWORD.length; i++) {
@@ -416,6 +419,7 @@
   // 装备：名称 → 别名 / 关键词 → cat|slot 兜底
   function forEquipment(eq) {
     if (!eq) return null;
+    if (eq.img) return eq.img;
     const byName = lookup(eq.name);
     if (byName) return byName;
     return FALLBACK[(eq.cat || "") + "|" + (eq.slot || "")] || null;

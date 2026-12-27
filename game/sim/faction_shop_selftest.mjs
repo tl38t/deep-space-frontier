@@ -59,7 +59,9 @@ const all = FS.items();
 ok("装备键 = equipment:<id>", all.filter(x => x.kind === "equip").every(x => x.key === "equipment:" + x.id));
 ok("无增强剂商品（1 代即不可购买）", all.every(x => x.kind !== "booster"));
 ok("舰船键 = 裸 shipId", all.filter(x => x.kind === "ship").every(x => x.key === x.id && !!Ship.shipById(x.id)));
-ok("无 sansha 商品泄漏", all.every(x => !String(x.key).includes("sansha") && x.factionId !== "sansha"));
+const proxy = all.filter(x => String(x.key).includes("sansha"));
+ok("静默仅由联邦代售四档死亡空间蓝图", proxy.length === 16 && proxy.every(x =>
+  x.kind === "equip" && x.factionId === "federation" && [2,3,4,6].includes(Eq.byId(x.id).deathspaceTier)));
 ok("无考古稀有 7 件", all.every(x => !Eq.RARE_BLUEPRINT_ONLY || !Eq.RARE_BLUEPRINT_ONLY[x.id]));
 
 // ---------- 3. 定价（1 代 equipment.js:580-596 公式） ----------

@@ -936,8 +936,10 @@
           continue;
         }
         const thr = (prev && prev.full && prev.full[k] != null) ? Number(prev.full[k]) : target;
-        if (m.hp[k] >= thr - 1e-6) m.hp[k] = target;   // 满血层 → 跟随技能/舱段新上限
-        else if (m.hp[k] > c) m.hp[k] = c;               // 技能被削/换小船 → 夹回上限
+        // 扣除潜能的上限只限制自动扩容，不能抹掉船坞或战斗实际修回的耐久。
+        // 仅在基准上升时补到新基准，减容时只按真实上限裁剪。
+        if (target > thr && m.hp[k] >= thr - 1e-6) m.hp[k] = Math.max(m.hp[k], target);
+        if (m.hp[k] > c) m.hp[k] = c;
         nextFull[k] = target;
       }
       m.capSnap = { shield: cap.shield || 0, armor: cap.armor || 0, structure: cap.structure || 0, cm: cm, full: nextFull };

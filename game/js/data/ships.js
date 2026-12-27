@@ -256,8 +256,8 @@
     return hullCells(hullOrId).find(c => c.special) || null;
   }
 
-  // 同类模块实例上限（避免无限堆叠破坏布局平衡），提议值待标定。
-  const MODULE_INSTANCE_CAP = 3;
+  // 数量不封顶，保留旧接口供外部工具查询。
+  const MODULE_INSTANCE_CAP = Infinity;
   // 2026-12-08：基础舱段材料照搬 1 代空间站建筑 Lv1 共享成本表
   //   （station.js:427-438 「三钛250 / 类银94 / 镓125 / 稳定富勒烯150 / 同位素38」）。
   //   · 镓 125 → 40（本次标定：高安原 125 需挂 3–4h，40 约 1.1h）。
@@ -273,7 +273,6 @@
   });
   // 资源建造造价（按模块耗电分档），锚定本体升级曲线，一个舱段显著便宜于升一次本体。
   // 2026-12-08：energy 标定为 300 标准钛材 + 300 稀有气体 + 2000 燃料（星币档位不动）；
-  // command / invent 禁增造（上限锁 1，造价保留原样仅作存档兼容）。
   // 2026-12-15：矿物金属 ×2 → 能源舱钛材 300→600（稀有气体/燃料不动）；
   //   指挥塔钛材 20→500（用户指定「虽然没有用但是弄上」）；
   //   科研舱 struct 20 → mx_alloy 20（struct 是未注册幽灵键，见下方说明）。
@@ -288,9 +287,6 @@
     manufacture: Object.assign({ credits: 12000 }, STATION_LV1_MODULE_MATERIALS),
     invent:      { credits: 16000, ni_alloy: 180, mx_alloy: 20 },
   };
-  // 2026-12-08：按舱段类型的实例上限。指挥塔 / 科研舱开局各送 1 座且不允许再多制造 → 锁 1。
-  // 唯一出口；引擎（base.buildModule / production.enqueueModule）与 UI 门禁必须统一走这里。
-  const MODULE_CAP_OVERRIDE = Object.freeze({ command: 1, invent: 1 });
 
   // ============================================================
   // 2 级舱段（2026-12-12 立项；★ 2026-12-15 用户最终口径：**全部是真蓝图 + 船坞两段式制造**）
@@ -314,7 +310,7 @@
   //   （TIER2_MATERIAL_BY_TYPE / MODULE_TIER2_COST / TIER2_BUILD_SEC），II 型走同配方 ×0.7。
   //   商店售价（1,500 功勋 + 500,000 星币 / II 型 700 + 10k）只买蓝图，不再代替建造成本。
   const TIER2_BODY_LEVEL_REQ = 1;        // 本体升到「星堡」才能买（1 代「建筑等级 ≤ 本体等级」同层）
-  const TIER2_CAP_PER_KEY = 1;           // 每型 1 座（商店也按此封顶，买不动第二座）
+  const TIER2_CAP_PER_KEY = MODULE_INSTANCE_CAP;
   // 显示名 / 效果文案沿用原进化面板措辞，让老玩家一眼认出这是同一个东西。
   const MODULE_TIER2 = {
     smelt2_study:       { type:"smelt",       branch:"study", name:"研习精炼环",     effect:"精炼技能经验 +15%",     desc:"精炼环的 2 级版本，驻舱者精炼经验 +15%。" },
@@ -427,7 +423,7 @@
     MODULE_TIER2_II_DEFS[rk] = {
       recipeKey: rk, factionId: "settlers",
       price: TIER2_II_PRICE_LP, currency: "lp", relMin: TIER2_II_REL_MIN,
-      bodyLevelReq: TIER2_BODY_LEVEL_REQ, credits: TIER2_II_PRICE_CREDITS, cap: TIER2_CAP_PER_KEY,
+      bodyLevelReq: TIER2_BODY_LEVEL_REQ, credits: TIER2_II_PRICE_CREDITS, cap: 1,
       buildSec: TIER2_II_BUILD_SEC,
       buildCost: Object.assign({ credits: Math.round(base.credits * 5 * 0.7) }, tier2MaterialsOf(t, 0.7)),
     };
@@ -468,7 +464,7 @@
   //   · 门槛：全部「友善」（Reputation.THRESHOLD.friendly = 600）+ 舰基「星堡」。
   //   · 价格：1,500 功勋 + 500,000 星币**同时扣**（星币这一半走商店条目 reqMat 通道）。
   //   · 产出：**蓝图**。买断写 `ownedBlueprints`（键 `module:<配方键>`），
-  //     再回「总装船坞 → 舱段」按造价表制造（1,800s、星币 1 级 ×5、材料按类型走边境料配方、每型 1 座）。
+  //     再回「总装船坞 → 舱段」按造价表制造（1,800s、星币 1 级 ×5、材料按类型走边境料配方）。
   //
   // ⚠️ 归属判据 = 蓝图键（`Ships.hasTier2Blueprint`），不再是 owned 里的实例；
   //    建造成本/时长真值在 MODULE_TIER2_COST / TIER2_BUILD_SEC（II 型走 ×0.7 的 MODULE_TIER2_II_DEFS）。
@@ -507,7 +503,7 @@
     d.relMin = TIER2_SHOP_REL_MIN;
     d.bodyLevelReq = TIER2_BODY_LEVEL_REQ;
     d.credits = TIER2_SHOP_PRICE_CREDITS;
-    d.cap = TIER2_CAP_PER_KEY;
+    d.cap = 1; // Blueprint purchase only
   }
   function tier2ShopDef(recipeKey) { return MODULE_TIER2_SHOP_DEFS[recipeKey] || null; }
   // 已拥有的该型 2 级舱段座数（唯一计数口径：商店门禁 / 上限 / 装配前预览必须同走这里）
@@ -553,11 +549,7 @@
     return Number(x.energyOut) || 0;
   }
   function moduleSpecOf(inst) { return moduleSpec(moduleKeyOf(inst)); }
-  // 二阶按型号限量，科研舱与指挥塔安装时另有跨阶上限。
-  function moduleInstanceCapOf(type) {
-    if (MODULE_TIER2[type]) return TIER2_CAP_PER_KEY;
-    return MODULE_CAP_OVERRIDE[type] || MODULE_INSTANCE_CAP;
-  }
+  function moduleInstanceCapOf() { return MODULE_INSTANCE_CAP; }
   const BUILD_TIER_LABEL = { 4000: "轻型", 8000: "中型", 12000: "重型", 16000: "特种" };
   // 舱段建造耗时（2026-11-25：从即时建造改为走总装船坞队列，与造船同管线）。
   // ★ 2026-12-12 整体拉长（用户决策）：按造价四档 5 / 8 / 12 / 15 分钟。

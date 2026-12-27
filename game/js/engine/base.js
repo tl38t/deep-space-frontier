@@ -400,8 +400,6 @@
     const cost = Ships.moduleBuildCost(type);
     if (!cost) return { ok: false, err: "该舱段不可建造" };
     const owned = state.base.modules.owned.filter(m => Ships.moduleKeyOf(m) === type);
-    const cap = Ships.moduleInstanceCapOf ? Ships.moduleInstanceCapOf(type) : Ships.MODULE_INSTANCE_CAP;
-    if (owned.length >= cap) return { ok: false, err: "已达同类上限 " + cap };
     if (!payBaseCost(state, cost)) return { ok: false, err: "资源不足" };
     const n = owned.length + 1;
     const inst = { id: "module_" + type + "_" + String(n).padStart(2, "0"), type: def.type };
@@ -411,8 +409,7 @@
   }
 
   // 队列完成入库（2026-11-25：舱段建造改走总装队列，与造船同管线）。
-  // 与 buildModule 的区别：成本已在入队时扣除、同类上限已在入队时校验，这里只做入库，
-  // 避免「排队期间材料被挪作他用 / 上限被别的队列项抢先」导致完成时才失败。
+  // 入队时已扣费，完成后直接入库。
   // type = 配方键（1 级类型名或 2 级配方键），2 级实例落 type+tier+branch 三字段。
   function finishModuleBuild(state, type) {
     const def = Ships.moduleSpec(type);
@@ -426,8 +423,6 @@
   }
 
   // 直接授予一座舱段（2026-12-14 遗留接口）：2026-12-15 起 2 级全走蓝图+船坞，此处只认 1 级。
-  //   · 与 finishModuleBuild 同一实例构造（唯一路径），这里只补「每型上限」这一层门禁；
-  //   · 上限口径 = Ships.moduleInstanceCapOf（2 级 = TIER2_CAP_PER_KEY = 1），禁 UI 另抄；
   //   · 成品进 `owned`（库存），不进 `installed` —— 装配仍由玩家在「舰基 → 舱段库」拖到格位，
   //     电网 / 类型 / 唯一核心三道门禁全部留在 installModule，商店不预判。
   function grantModule(state, type) {
@@ -437,9 +432,6 @@
     if (!def) return { ok: false, err: "未知舱段类型" };
     // 2026-12-15：28 型 2 级全是「蓝图 → 船坞制造」，任何直接授予路径都关闭
     if (def.tier === 2) return { ok: false, err: "2 级舱段需在总装船坞凭蓝图制造，不能直接授予" };
-    const cap = Ships.moduleInstanceCapOf(type);
-    const have = state.base.modules.owned.filter(m => Ships.moduleKeyOf(m) === type).length;
-    if (have >= cap) return { ok: false, err: "已达上限（最多 " + cap + " 座）" };
     return finishModuleBuild(state, type);
   }
 
@@ -507,41 +499,6 @@
     if ((module.tier || 1) > (Number(state.base.bodyLevel) || 0) + 1)
       return { ok: false, err: "舱段阶级超过母舰核心等级" };
     if (state.base.modules.installed.some(x => x.moduleId === moduleId)) return { ok: false, err: "该模块已安装" };
-    // ★ 2026-12-15 用户口径：「指挥塔只能放 1 个，造了二级也只能替换，不能两个等级一起放进船里」。
-    //   cap=1 的类型（command / invent）按 baseType 判定，1 级与 2 级共享这 1 座：装新件时先把
-    //   同类型的旧件摘下退回库存（自动替换），驻舱成员随之撤下；若后续门禁失败则整体回滚
-    //   （installed 原位回插 + 驻舱派遣原样恢复），保证不出现半截状态。
-    //   ⚠️ 必须在电网门禁**之前**摘旧件，否则旧件耗电占位会让替换后的真实负载算错。
-    let kicked = null;
-    const _cap = Ships.moduleInstanceCapOf ? Ships.moduleInstanceCapOf(module.type) : Ships.MODULE_INSTANCE_CAP;
-    if (_cap === 1) {
-      const clash = state.base.modules.installed.find(x => {
-        if (x.moduleId === moduleId) return false;
-        const om = state.base.modules.owned.find(m => m.id === x.moduleId);
-        return !!(om && om.type === module.type);
-      });
-      if (clash) {
-        const assigned = [];
-        for (const mm of (state.members || [])) {
-          if (!mm || mm.destroyed || !mm.assignment || mm.assignment.type !== "station") continue;
-          if (mm.assignment.slotId !== clash.slotId) continue;
-          assigned.push({ member: mm, assignment: Object.assign({}, mm.assignment), status: mm.status });
-        }
-        const at = state.base.modules.installed.indexOf(clash);
-        state.base.modules.installed.splice(at, 1);
-        clearStationAssignments(state, clash.slotId);
-        kicked = {
-          entry: clash, at: at, assigned: assigned,
-          module: state.base.modules.owned.find(m => m.id === clash.moduleId) || null,
-        };
-      }
-    }
-    const rollbackKick = function () {
-      if (!kicked) return;
-      state.base.modules.installed.splice(kicked.at, 0, kicked.entry);
-      for (const a of kicked.assigned) { a.member.assignment = a.assignment; a.member.status = a.status; }
-      kicked = null;
-    };
     // 能源门禁（§1.5）：安装后将超出电网预算则拒绝。
     // 注意：装「能源舱」会即时提升预算（+ENERGY_OUTPUT），故其可用预算须计入自身发电，否则过载时永远无法自救（死锁）。
     const def = Ships.moduleSpecOf(module);
@@ -561,11 +518,10 @@
     }
     if (energyUsed(state) + extra > effBudget) {
       const need = Math.ceil((energyUsed(state) + extra) - effBudget);
-      rollbackKick();
       return { ok: false, err: "电网超载：需额外供能 " + need + "（装能源舱或升级核心）" };
     }
     state.base.modules.installed.push({ slotId: slotId, moduleId: moduleId });
-    return { ok: true, slot: slot, module: module, replaced: kicked ? kicked.module : null };
+    return { ok: true, slot: slot, module: module, replaced: null };
   }
 
   // ===== 能源电网（§1.5，2026-10-27 落地）=====

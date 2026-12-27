@@ -4744,3 +4744,46 @@ input.wb-count:focus { outline: 2px solid var(--acc); outline-offset: 1px; }
 .ao-fill i { display:block; height:100%; background:#65cad9; }
 @media(max-width:360px){#nsk-activity .act-row{padding-left:9px}.ao-face{display:none}.ao-summary{padding:9px}.ao-summary b{font-size:16px}}
 .nsk-android-apk .ad-info-banner { display:none !important; }
+
+/* 装备档位：制造、仓库、装配共用 */
+.gs { --grade:#9ab6ca; min-width:0; grid-column:1/-1; margin:3px 0; }
+.gs-2,.gs-3 { --grade:#78dfaf }
+.gs-4 { --grade:#82bdff }
+.gs-6 { --grade:#c2a1ff }
+.gs-8 { --grade:#ffb568 }
+.gs-10 { --grade:#ff9175 }
+.gs > summary { min-height:40px; padding:0 10px; display:flex; align-items:center; gap:9px;
+  cursor:pointer; color:var(--grade); background:#122532; border-left:3px solid var(--grade);
+  font-weight:650; font-size:14px; list-style:none; user-select:none }
+.gs-10 > summary { background:linear-gradient(100deg,#3e2025,#202029);color:#ffda8d }
+.gs > summary::-webkit-details-marker { display:none }
+.gs > summary::before { content:""; width:6px; height:6px; border:solid currentColor; border-width:0 2px 2px 0; transform:rotate(-45deg) }
+.gs[open] > summary::before { transform:rotate(45deg) translateY(-2px) }
+.gs > summary small { margin-left:auto; color:#c0d5df; font-weight:400; font-variant-numeric:tabular-nums }
+.gs > summary:hover { background-color:#1c3849 }
+.gs > summary:focus-visible,.gs-tools input:focus-visible { outline:2px solid #8beafa;outline-offset:-2px }
+.gs-items { margin-top:7px }
+.wb-recipes .gs-items { display:grid; grid-template-columns:repeat(3,minmax(0,1fr));gap:8px }
+.wb-recipes .gs .wb-recipe { min-width:0; overflow-wrap:anywhere; border-top-color:var(--grade) }
+.wb-recipes .gs .wb-recipe.dis { opacity:.8;filter:none }
+.gs-theta { display:inline-block; color:#ffdc83; font-weight:800; margin-right:5px }
+.gs-tools { display:flex; align-items:center; gap:12px; margin:0 0 8px; flex-wrap:wrap }
+.gs-tools input[type=search] { flex:1 1 140px; min-width:0; height:38px; padding:0 10px; background:#091822; border:1px solid #365564; border-radius:6px; color:#e1f2f8; font-size:16px }
+.gs-tools label { display:flex; align-items:center; gap:6px; color:#c5dde6; cursor:pointer; min-height:38px; font-size:14px }
+.gs-tools input[type=checkbox] { width:17px; height:17px; accent-color:#65d6cd }
+.gs-empty { grid-column:1/-1; padding:20px 6px;color:#b1c8d5;text-align:center }
+.gs[hidden],.gs .wb-recipe[hidden],.gs-empty[hidden] {display:none!important}
+@media(max-width:899px){.wb-recipes .gs-items{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:520px){.wb-recipes .gs-items{grid-template-columns:minmax(0,1fr)}.gs > summary{min-height:44px}}
+
+.wb-rep:not(:empty){margin-top:12px;padding:10px 12px;border-left:3px solid #efac68;background:#352922;color:#ffdfb0;font-size:14px;line-height:1.6;overflow-wrap:anywhere}
+.wb-rep b{color:#ffbd86}
+
+.wb-cancel-preview{box-sizing:border-box;width:min(390px,92vw);max-height:85vh;overflow:auto;margin:auto;padding:20px;border:1px solid #426478;border-radius:12px;color:#d7e6ee;background:#101f2c;font:inherit;line-height:1.65}
+.wb-cancel-preview::backdrop{background:#030913c9}
+.wb-cancel-preview h3{margin:0;font-size:17px}
+.wb-cancel-preview p{color:#ffd296;margin:10px 0}
+.wb-cancel-preview footer{display:flex;gap:12px;margin-top:16px}
+.wb-cancel-preview button{flex:1;min-height:44px;border-radius:6px;border:1px solid #507589;background:#1a3243;color:#dcf4ff}
+.wb-cancel-preview button:last-child{border-color:#d68d71;color:#ffc4ac}
+.wb-recipe.dis.sel{border-color:#be8068;background:#302729}

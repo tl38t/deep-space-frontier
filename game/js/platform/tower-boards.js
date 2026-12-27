@@ -44,7 +44,7 @@
     const month=period().start;
     if(v.month!==month){
       v.seq++;v.push++;
-      Object.assign(v,{month,rows:[],mine:null,last:null,loading:false,loaded:false,message:'',error:''});
+      Object.assign(v,{month,rows:[],place:null,mine:null,last:null,loading:false,loaded:false,message:'',error:''});
     }
     v.blocked=!cfg?.resolveTapTapLeaderboardId(id)?'战域榜尚未绑定 TapTap 客户端 ID。':
       !cfg.detectTapTapAvailable()?'请在 TapTap 小游戏内查看全服榜。':'';
@@ -79,6 +79,7 @@
         return entry?[{...entry,rank:row.rank,name:row.name}]:[];
       });
       const own=data.rows.find(row=>row.isCurrentPlayer);
+      v.place=mine?.place??(own?Number(own.rank):null);
       v.mine=mine?.rank||(own?'第 '+own.rank+' 名':'暂不可查');
       v.last=last?.rank;
       v.loaded=true;
@@ -102,6 +103,8 @@
     }
   }
   // 只结算已结束且平台回传的周期一致的全服榜，不读本地预览。
+  const rewards=[[1,3000],[3,2500],[10,2000],[50,1500],[100,1000],[500,600],[Infinity,300]]
+    .map(([max,medals],i,rows)=>({min:i?rows[i-1][0]+1:1,max,medals}));
   async function monthlyReward(zone,token){
     if(![2,3].includes(zone)||![1,2,3].every(n=>!view(key(zone,n)).blocked))throw Error("请在 TapTap 小游戏内领取。");
     const ranks=await Promise.all([1,2,3].map(n=>personal(key(zone,n),token)));
@@ -109,8 +112,8 @@
     const places=ranks.map(x=>x.place).filter(n=>Number.isSafeInteger(n)&&n>0);
     if(!places.length)throw Error("该月没有有效参赛名次。");
     const place=Math.min(...places);
-    const medals=place===1?3000:place<=3?2500:place<=10?2000:place<=50?1500:place<=100?1000:place<=500?600:300;
+    const {medals}=rewards.find(t=>place<=t.max);
     return {place,medals};
   }
-  root.NSK.TowerBoards={monthlyReward,key,period,view,encode,decode,fetchBoard,submit};
+  root.NSK.TowerBoards={rewards,monthlyReward,key,period,view,encode,decode,fetchBoard,submit};
 })(window);

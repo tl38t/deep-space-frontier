@@ -278,6 +278,55 @@
   }
 
   // ================================================================
+  const DEATHSPACE_EQUIPMENT_TIERS = Object.freeze({
+    // 设计锚点（2026-08-28 定稿）：标准型 = 通关船级T1 ×1.10；监督者型 = 下一阶船级T1 ×1.03 余量
+    // tier2/3/4/6 通关船级 = 驱逐(small)/巡洋(medium)/战列(large)/旗舰(capital)
+    2:{ level:10, effect:1.10, supEffect:2.05, coreRequired:2, materialMultiplier:1.0, time:30, xp:18 },
+    3:{ level:40, effect:1.10, supEffect:2.05, coreRequired:4, materialMultiplier:1.5, time:50, xp:32 },
+    4:{ level:60, effect:1.10, supEffect:1.30, coreRequired:6, materialMultiplier:2.0, time:80, xp:55 },
+    6:{ level:85, effect:1.10, supEffect:1.35, coreRequired:10, materialMultiplier:2.5, time:120, xp:90 },
+  });
+  const DEATHSPACE_EQUIPMENT_ROUTES = Object.freeze({
+    angel:{ prefix:{2:"劫团试制",3:"劫团强化",4:"劫团精锐",6:"劫团A型"}, weapon:{2:"t1_small_laser",3:"t1_medium_laser",4:"t1_large_laser",6:"t1_capital_laser"}, repair:{2:"t1_shield_booster",3:"t1_medium_shield_booster",4:"t1_large_shield_booster",6:"t1_capital_shield_array"} },
+    blood:{ prefix:{2:"赤誓试制",3:"赤誓强化",4:"赤誓精锐",6:"赤誓A型"}, weapon:{2:"t1_light_missile_launcher",3:"t1_heavy_missile_launcher",4:"t1_cruise_missile_launcher",6:"t1_capital_missile_array"}, repair:{2:"t1_armor_repairer",3:"t1_medium_armor_repairer",4:"t1_large_armor_repairer",6:"t1_capital_armor_array"} },
+    sansha:{ prefix:{2:"静默试制",3:"静默强化",4:"静默精锐",6:"静默A型"}, weapon:{2:"t1_small_cannon",3:"t1_medium_cannon",4:"t1_large_cannon",6:"t1_capital_cannon"}, repair:{2:"t1_structure_repairer",3:"t1_medium_structure_repairer",4:"t1_large_structure_repairer",6:"t1_capital_structure_array"} },
+  });
+  const DEATHSPACE_BASE_SUFFIX = Object.freeze({
+    t1_capital_laser:"laser", t1_capital_missile_array:"missile", t1_capital_cannon:"cannon",
+    t1_capital_shield_array:"shield", t1_capital_armor_array:"armor", t1_capital_structure_array:"structure"
+  });
+
+  for (const [faction, route] of Object.entries(DEATHSPACE_EQUIPMENT_ROUTES)) {
+    for (const tier of [2, 3, 4, 6]) {
+      const cfg = DEATHSPACE_EQUIPMENT_TIERS[tier];
+      for (const role of ["weapon", "repair"]) {
+        const base = EQUIPMENT[route[role][tier]];
+        const suffix = DEATHSPACE_BASE_SUFFIX[base.id] || base.id.replace(/^t1_/, "");
+        const standard = "ded_" + faction + "_" + tier + "_" + role + "_" + suffix;
+        for (const improved of [false, true]) {
+          const id = standard + (improved ? "_supervisor" : "");
+          const combat = { ...base.combat };
+          const stat = role === "weapon" ? "baseDamage" : "amount";
+          combat[stat] = Math.round(combat[stat] * (improved ? cfg.supEffect : cfg.effect));
+          const cost = _scaleDsCost(base.cost, improved ? Math.max(1, cfg.materialMultiplier * .75) : cfg.materialMultiplier);
+          cost["ds_core_" + faction + "_" + tier] = improved ? Math.ceil(cfg.coreRequired / 2) : cfg.coreRequired;
+          if (improved) cost["ds_proto_" + faction + "_" + tier] = 1;
+          EQUIPMENT[id] = {
+            id, faction, combat, cost, slot: base.slot, cat: base.cat, bonuses: { ...base.bonuses },
+            name: route.prefix[tier] + base.name.replace(/ I$/, "") + (improved ? "·监督者改良型" : ""),
+            level: cfg.level + (improved ? 5 : 0), time: improved ? Math.round(cfg.time * 1.4) : cfg.time,
+            xp: improved ? Math.round(cfg.xp * 1.5) : cfg.xp, requiresBlueprint: true,
+            inputEquipment: { itemId: improved ? standard : base.id, quantity: 1 },
+            deathspaceTier: tier, deathspaceVariant: improved ? "supervisor" : "standard",
+            sourceDeathspaceId: faction + "_ded_" + tier + "_10", baseItemId: base.id,
+            img: "assets/icons/deathspace-gear/" + id + ".svg"
+          };
+          if (base.shipTypes) EQUIPMENT[id].shipTypes = [...base.shipTypes];
+        }
+      }
+    }
+  }
+
   // 死亡空间 8/10 X 型装备 —— 1 代 tier8 逐值（equipment.js:287,446-459）
   //   每势力 1 武器底子 + 1 维修底子，各出标准型 + Θ 型 = 12 件。
   //   xEffect 只挂武器；三种效果对应 1 代 getDeathspaceXWeaponEffect 的势力分支。
@@ -532,6 +581,11 @@
   }
   function shopPrice(eq) {
     if (!eq) return 60;
+    if (eq.sourceDeathspaceId && eq.deathspaceTier <= 6) {
+      const site = typeof window !== "undefined" && window.NSK?.Data?.DeathSpace?.byId(eq.sourceDeathspaceId);
+      return site ? (site.waveLp * site.maxWave + site.clearLpBonus) * 10
+        : ({2:120, 3:220, 4:400, 6:600})[eq.deathspaceTier];
+    }
     return BLUEPRINT_PRICE_BY_BAND[blueprintBandOfLevel(eq.level)] || 60;
   }
 

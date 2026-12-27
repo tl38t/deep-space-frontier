@@ -308,15 +308,43 @@
     if (slotId) return choices.find(x=>x.slotId===slotId) || {used:0,total:0};
     return choices.sort((a,b)=>Number(a.used>=a.total)-Number(b.used>=b.total)||a.used-b.used)[0] || {used:0,total:0};
   }
-  function cancelJob(state,key,index,now,slotId) {
+  // 队列按生产线和舱段实例分别施工。排队时已有 startedAt，不能据此判断是否开工。
+  function cancelQuote(state,key,index,slotId) {
+    if (![...dockKeys,"smelt","equip","invent","booster"].includes(key) || !Number.isInteger(index)) return null;
     const q=state.base.industry[key+"Queue"], it=q?.[index];
-    if (!it) return false;
+    if (!it) return null;
     const list=lines(state,key);
-    if (slotId && !list.some(e=>e.slotId===slotId && e.moduleId===it.unitId)) return false;
-    const local=q.filter(x=>x.unitId===it.unitId);
+    if (slotId && !list.some(e=>e.slotId===slotId && e.moduleId===it.unitId)) return null;
+    const active=q.find(x=>x.unitId===it.unitId)===it;
+    const started=active || !!it.wasStarted || it.done>0;
+    const missing=!started && !it.in && it.outType!=="componentRecovery";
+    const refund={};
+    if (!started && !missing && it.outType!=="componentRecovery") {
+      // 仅退预付的当前一批，不按 repeat 乘算，也不按当前折扣重新报价。
+      for (const [k,n] of Object.entries(it.in)) if (Number.isFinite(n) && n>0) refund[k]=n;
+    }
+    const input=!started && !missing && it.inEquip?.itemId ? it.inEquip : null;
+    return {active,started,missing,refund,input};
+  }
+  function cancelJob(state,key,index,now,slotId) {
+    const info=cancelQuote(state,key,index,slotId);
+    if (!info) return false;
+    const q=state.base.industry[key+"Queue"], it=q[index];
     q.splice(index,1);
+    for (const [k,n] of Object.entries(info.refund)) {
+      const art=artKeyOf(k);
+      if (art) {
+        state.archaeology ||= {};
+        gain(state.archaeology.artifacts ||= {},art,n);
+      } else if (key==="module" && k==="fuel") {
+        Base.setFuel(state,(state.base.fuel ?? state.res.fuel ?? 0)+n);
+      } else gain(state.res,k,n);
+    }
+    if (info.input) gain(state.equipment,info.input.itemId,Math.max(1,Math.floor(Number(info.input.quantity)||1)));
     if (key==="smelt") markSmelt(q);
-    if (local[0]===it && local[1]) { local[1].startedAt=now; delete local[1].boostMarkAt; }
+    const next=info.active && q.find(x=>x.unitId===it.unitId);
+    if (next) { next.startedAt=now; delete next.boostMarkAt; }
+    state._dirty=true;
     return true;
   }
   function cancelSmelt(state,index,now) { return cancelJob(state,"smelt",index,now); }
@@ -333,11 +361,16 @@
       const list = lines(state, key);
       if (!list.some(e => e.slotId === slotId && e.moduleId === it.unitId)) return false;
     }
+    const prior=q.find(x=>x.unitId===it.unitId);
     q[fromIndex] = other;
     q[toIndex] = it;
     // 新队首从现在起表；runLines 的 qi>0 分支也会在结算时接力，这里让 UI 立即反映
     const local = q.filter(x => x.unitId === it.unitId);
-    if (local[0]) { local[0].startedAt = now; delete local[0].boostMarkAt; }
+    if (local[0] !== prior) {
+      prior.wasStarted = true;
+      local[0].startedAt = now;
+      delete local[0].boostMarkAt;
+    }
     if (key === "smelt") markSmelt(q);
     return true;
   }
@@ -1171,9 +1204,6 @@
 
   // ---- 舱段建造队列（2026-11-25：从「右栏即时建造」改为走总装船坞队列，与造船同管线）----
   // 与造船共用 manufacture 槽位、共用入队时的特化格/成套组合耗时乘区，完成入 state.base.modules.owned。
-  // 同类上限校验要把「已拥有 + 队列中同类型未完成」一起算，否则连续入队会绕开 MODULE_INSTANCE_CAP。
-  // ★ 2026-12-12：type 既可以是 1 级类型名，也可以是 2 级配方键（"smelt2_study"）。
-  //   2 级实例的 type 字段仍是 1 级类型，故计数必须走 Ships.moduleKeyOf 合成同一个键再比。
   // 🔒 2026-12-15 用户最终口径：28 型 2 级**全是蓝图**（买断写 ownedBlueprints → 回船坞造）。
   //   1 级直接可造；2 级先验蓝图键，再按 MODULE_TIER2_COST（1800s）或 II 型 ×0.7 表（1260s）扣料。
   function enqueueModule(state, type, repeat, slotId) {
@@ -1198,14 +1228,10 @@
     }
     const cost = Ship.moduleBuildCost(type);
     if (!cost) return { ok: false, err: "该舱段不可建造" };
-    const owned = (state.base.modules.owned || []).filter(m => (Ship.moduleKeyOf ? Ship.moduleKeyOf(m) : m.type) === type).length;
     const ind = state.base.industry;
-    const queued = (ind.moduleQueue || []).reduce((n, it) => n + (it.moduleType === type ? Math.max(0, (it.repeat || 1) - (it.done || 0)) : 0), 0);
-    const cap = Ship.moduleInstanceCapOf ? Ship.moduleInstanceCapOf(type) : Ship.MODULE_INSTANCE_CAP;
-    if (owned + queued >= cap) return { ok: false, err: "同类舱段已达上限 " + cap + "（含队列中）" };
     if (unit.used >= unit.total)
       return { ok: false, err: "总装船坞槽位已满（需加装总装船坞舱段）" };
-    const n = Math.max(1, Math.min(repeat || 1, cap - owned - queued));
+    const n = Number.isSafeInteger(Number(repeat)) && repeat > 0 ? Number(repeat) : 1;
     const shipCost = (Booster && Booster.discountedCost) ? Booster.discountedCost(state, cost, "ship") : cost;
     // 入队预付第一件，后续每件开工前续扣。
     if (!Base.payBaseCost(state, shipCost)) return { ok: false, err: "材料不足" };
@@ -1296,6 +1322,18 @@
   // 复刻 1 代舰船装配：装备按 T1-T5 分档（equipment.level: 1/15/35/55/80），
   // 映射到舰基核心等级门禁（bodyLevel 0-3，提议值）；消耗 equipment.cost，耗时 equipment.time。
   function equipGateLevel(equipLevel) { return Math.min(3, Math.floor((equipLevel - 1) / 20)); }
+  // 配方卡、详情与实际入队共用同一组未满足的声望要求。
+  function equipmentReputation(state, eq) {
+    const missing = [];
+    for (const [fid, need] of Object.entries(eq?.requiresRel || {})) {
+      const cur = Number((state.factions || []).find(x => x.id === fid)?.rep) || 0;
+      if (cur >= need) continue;
+      const name = Data.Factions?.factionById?.(fid)?.name || fid;
+      const tier = v => Data.Reputation?.tierName?.(v) || String(v);
+      missing.push({ name, cur, need, current: tier(cur), required: tier(need) });
+    }
+    return missing;
+  }
   function buildEquipment(state, equipId, repeat, slotId) {
     const unit = unitStats(state, "equip", slotId);
     const Eq = (Data.Equipment && Data.Equipment.byId) ? Data.Equipment.byId(equipId) : null;
@@ -1311,19 +1349,8 @@
     }
     // 势力声望门槛（Phase 2 → 2026-12-01 改刻度）：1 代「势力装备生产许可 A/B/C/D/S」
     //   改为本作声望档门槛（600/3800/12600/25200 = 友善/尊敬/崇敬/崇拜下界）。
-    if (Eq.requiresRel) {
-      for (const fid in Eq.requiresRel) {
-        const ent = (state.factions || []).find(x => x.id === fid);
-        const cur = ent ? (Number(ent.rep) || 0) : 0;
-        const need = Eq.requiresRel[fid];
-        if (cur < need) {
-          const fdef = (Data.Factions && Data.Factions.factionById) ? Data.Factions.factionById(fid) : null;
-          const R = (Data && Data.Reputation) ? Data.Reputation : null;
-          const nm = (v) => R ? R.tierName(v) : String(v);
-          return { ok: false, err: "势力声望不足（" + (fdef ? fdef.name : fid) + " 需「" + nm(need) + "」，当前「" + nm(cur) + "」）" };
-        }
-      }
-    }
+    const missing = equipmentReputation(state, Eq)[0];
+    if (missing) return { ok: false, err: "势力声望不足（" + missing.name + " 需「" + missing.required + "」，当前「" + missing.current + "」）" };
     // 装备输入门禁（10/10 Θ 型签名装，1 代 inputEquipment 原式）：先于资源扣费校验。
     // 本作制造成品走 state.equipment[itemId] 计数池（processQueue:353），故这里扣同一池。
     const inEq = Eq.inputEquipment;
@@ -1705,7 +1732,7 @@
     const dur = 30 * durationMult; // 短耗时（提议 30s，待标定）：与造船同构但快得多
     const q = state.base.industry.enhanceQueue || (state.base.industry.enhanceQueue = []);
     const queueMemberId = shipInst.memberId || (m && m.id) || null;
-    q.push({ unitId: unit.id, memberId: queueMemberId, shipUid: shipInst.id, shipId: shipId, level: curL, fromLevel: curL, toLevel: curL + 1, repeat: repeat || 1, dur: dur, startedAt: gameNow(state), done: 0 });
+    q.push({ unitId: unit.id, memberId: queueMemberId, in: cost, shipUid: shipInst.id, shipId: shipId, level: curL, fromLevel: curL, toLevel: curL + 1, repeat: repeat || 1, dur: dur, startedAt: gameNow(state), done: 0 });
     return { ok: true, fromLevel: curL, toLevel: curL + 1, shipUid: shipInst.id };
   }
 
@@ -1799,6 +1826,7 @@
         const nextCost = ES.getCost(state, m, shipId, Math.max(0, Math.floor(Number(shipInst.enhancementLevel) || 0)));
         if (!canAfford(state.res, nextCost)) { keep = false; break; }
         spend(state.res, nextCost);
+        it.in = nextCost;
       }
       q.reportWork?.(workStart, keep ? now : finishedAt);
       if (keep) {
@@ -1866,7 +1894,7 @@
     const durationMult = Base && Base.queueDurationMultiplier ? Base.queueDurationMultiplier(state, "manufacture", unit.slotId) : 1;
     const dur = 30 * durationMult;
     const q = state.base.industry.equipEnhanceQueue || (state.base.industry.equipEnhanceQueue = []);
-    q.push({ unitId: unit.id, memberId: memberId, uid: uid, itemId: inst.itemId, level: curL, fromLevel: curL, toLevel: curL + 1,
+    q.push({ unitId: unit.id, memberId: memberId, uid: uid, itemId: inst.itemId, in:cost.res, inEquip:cost.donor ? {itemId:cost.donor,quantity:1} : null, level: curL, fromLevel: curL, toLevel: curL + 1,
       repeat: repeat || 1, dur: dur, startedAt: gameNow(state), done: 0 });
     return { ok: true, uid: uid, fromLevel: curL, toLevel: curL + 1 };
   }
@@ -1931,6 +1959,8 @@
         const nextCost = EE.costOf(it.itemId, EI.levelOf(state, it.uid) + 1);
         if (!nextCost || !canAfford(state.res, nextCost.res) || !equipDonorOk(state, nextCost)) { keep = false; break; }
         spendEquipCost(state, nextCost);
+        it.in = nextCost.res;
+        it.inEquip = nextCost.donor ? {itemId:nextCost.donor,quantity:1} : null;
       }
       q.reportWork?.(workStart, keep ? now : finishedAt);
       if (keep) {
@@ -1975,7 +2005,23 @@
     }
     return null;
   }
-  function fitEquipment(state, memberId, slot, equipId) {
+  // Validate the selected occupant before touching inventory. Empty slots remain packed.
+  function fitTarget(arr, cap, target) {
+    if (target && (!Number.isInteger(target.index) || target.index < 0 || target.index >= cap ||
+        (arr[target.index] || null) !== target.ref))
+      return { ok:false, err:"槽位已变化，请重新选择" };
+    if (target?.ref) return { ok:true, index:target.index };
+    if (arr.length >= cap) return { ok:false, err:"该槽位已满（" + cap + "）" };
+    return { ok:true, index:arr.length };
+  }
+  function installAt(state, fit, slot, arr, index, uid) {
+    const old = arr[index];
+    const next = arr.slice();
+    next[index] = uid;
+    fit[slot] = next;
+    return old ? releaseFitted(state, slot, old) : null;
+  }
+  function fitEquipment(state, memberId, slot, equipId, target) {
     if (FIT_SLOTS.indexOf(slot) < 0) return { ok: false, err: "槽位类型非法" };
     const Eq = (Data.Equipment && Data.Equipment.byId) ? Data.Equipment.byId(equipId) : null;
     if (!Eq) return { ok: false, err: "装备不存在" };
@@ -1987,22 +2033,23 @@
     const cap = layout[slot] || 0;
     if (cap <= 0) return { ok: false, err: "该舰无「" + (SLOT_CN[slot] || slot) + "」槽位" };
     const cur = (o.fit && o.fit[slot]) || [];
-    if (cur.length >= cap) return { ok: false, err: "该槽位已满（" + cap + "）" };
+    const dest = fitTarget(cur, cap, target);
+    if (!dest.ok) return dest;
     if ((state.equipment[equipId] || 0) <= 0) return { ok: false, err: "库存不足" };
     state.equipment[equipId] -= 1;
     const EI = _EI();
     const uid = EI ? EI.create(state, equipId, []) : equipId;  // 无实例模块时回退裸 id（防御）
-    o.fit[slot] = cur.concat(uid);
+    const replaced = installAt(state, o.fit, slot, cur, dest.index, uid);
     noteCombatWeaponFitted(state, equipId);
     const Tm = (window.NSK && window.NSK.Engine) ? window.NSK.Engine.Tutorial : null;
     if (Tm) Tm.sync(state);
-    return { ok: true, equip: Eq, uid: uid };
+    return { ok: true, replaced, equip: Eq, uid: uid };
   }
   // 装配**已有的游离实例**（改装件强化的产物）：不扣库存、不改词条，直接装进 fitted。
   // 存在的理由：本作库存是「id→数量」计数表，强化后的词条只能挂在实例上（EquipInstances），
   // 而 fitEquipment 只会从计数库存新建空词条实例。所以强化产物需要这条装配通道，
   // 等价于 1 代把 equipment.instances[] 里 installedOn=null 的实例装上去。
-  function fitInstance(state, memberId, slot, uid) {
+  function fitInstance(state, memberId, slot, uid, target) {
     if (FIT_SLOTS.indexOf(slot) < 0) return { ok: false, err: "槽位类型非法" };
     const EI = _EI();
     if (!EI) return { ok: false, err: "实例模块未加载" };
@@ -2018,7 +2065,8 @@
     const cap = layout[slot] || 0;
     if (cap <= 0) return { ok: false, err: "该舰无「" + (SLOT_CN[slot] || slot) + "」槽位" };
     const cur = (o.fit && o.fit[slot]) || [];
-    if (cur.length >= cap) return { ok: false, err: "该槽位已满（" + cap + "）" };
+    const dest = fitTarget(cur, cap, target);
+    if (!dest.ok) return dest;
     // 已装配在别处则拒绝（同一实例不能同时装两处）
     for (const mm of (state.members || []).concat(state.ships || [])) {
       const f = mm && mm.fitted;
@@ -2027,11 +2075,11 @@
         if (Array.isArray(f[sl]) && f[sl].indexOf(inst.uid) >= 0) return { ok: false, err: "该实例已装配在别处" };
       }
     }
-    o.fit[slot] = cur.concat(inst.uid);
+    const replaced = installAt(state, o.fit, slot, cur, dest.index, inst.uid);
     noteCombatWeaponFitted(state, inst.itemId);
     const Tm = (window.NSK && window.NSK.Engine) ? window.NSK.Engine.Tutorial : null;
     if (Tm) Tm.sync(state);
-    return { ok: true, equip: Eq, uid: inst.uid };
+    return { ok: true, replaced, equip: Eq, uid: inst.uid };
   }
   function unfitEquipment(state, memberId, slot, ref) {
     if (FIT_SLOTS.indexOf(slot) < 0) return { ok: false, err: "槽位类型非法" };
@@ -2053,9 +2101,13 @@
     }
     if (idx < 0) return { ok: false, err: "该槽未装配此装备" };
     const stored = arr[idx];
-    const itemId = EI ? EI.itemIdOf(state, stored) : stored;
     arr.splice(idx, 1);
     o.fit[slot] = arr;
+    return releaseFitted(state, slot, stored);
+  }
+  function releaseFitted(state, slot, stored) {
+    const EI = _EI();
+    const itemId = EI ? EI.itemIdOf(state, stored) : stored;
     // 1 代原式：改装件（rig）卸下/被替换即销毁，不返库存（1 代 actions.js:2191,2212,2278
     //   destroyRigRefFromFitting + rig:destroyed 事件）；普通装备退回库存。
     const isRig = slot === "rig" || (EqOf(state, itemId) && EqOf(state, itemId).slot === "rig");
@@ -2177,5 +2229,5 @@
     });
   }
 
-  return { componentRecovery, enqueueRecovery, salvageDock, scrapQuote, scrapShip, unitStats, cancelJob, moveJob, operatorPlan, equipmentPlan, shipBuildQuote, enqueue, cancelSmelt, enqueueFuel, enqueueAmmo, enqueueStudy, boosterSpeedFor, liveDurOf, slowdownsOf, penaltySecOf, boostSecOf, applyStallOf, processWithFuel, processAll, processQueue, processBuildQueue, processModuleQueue, processEnhanceQueue, enhanceEquipment, processEquipEnhanceQueue, buildShip, enqueueModule, enhanceShip, buildEquipment, probeCostOf, fuelCostPlan, ammoCostPlan, componentCostPlan, boosterCostPlan, probeCostPlan, maxBatchesForCost, rebaseMasteryProgress, buildProbe, equipGateLevel, fitEquipment, fitInstance, unfitEquipment, buildStatus, manufactureUsed, queueStatus, canAfford, canAffordWithArt, spend, spendWithArt, gain, dismantleEquipment, dismantlePreview, recoverRate };
+  return { equipmentReputation, componentRecovery, enqueueRecovery, salvageDock, scrapQuote, scrapShip, unitStats, cancelQuote, cancelJob, moveJob, operatorPlan, equipmentPlan, shipBuildQuote, enqueue, cancelSmelt, enqueueFuel, enqueueAmmo, enqueueStudy, boosterSpeedFor, liveDurOf, slowdownsOf, penaltySecOf, boostSecOf, applyStallOf, processWithFuel, processAll, processQueue, processBuildQueue, processModuleQueue, processEnhanceQueue, enhanceEquipment, processEquipEnhanceQueue, buildShip, enqueueModule, enhanceShip, buildEquipment, probeCostOf, fuelCostPlan, ammoCostPlan, componentCostPlan, boosterCostPlan, probeCostPlan, maxBatchesForCost, rebaseMasteryProgress, buildProbe, equipGateLevel, fitEquipment, fitInstance, unfitEquipment, buildStatus, manufactureUsed, queueStatus, canAfford, canAffordWithArt, spend, spendWithArt, gain, dismantleEquipment, dismantlePreview, recoverRate };
 });

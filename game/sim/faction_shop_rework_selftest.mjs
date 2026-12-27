@@ -17,7 +17,7 @@ const storage = {};
 const sandbox = {
   console, Date, Math, JSON, Object, Array, String, Number, isNaN, parseInt, parseFloat, isFinite,
   Set, Map, RegExp, Promise, Error, Symbol, setTimeout, clearTimeout, Uint8Array, ArrayBuffer,
-  TextEncoder, TextDecoder, btoa, atob,
+  TextEncoder, TextDecoder, URLSearchParams, btoa, atob,
 };
 sandbox.localStorage = {
   getItem: k => (k in storage ? storage[k] : null),
@@ -175,14 +175,14 @@ ok("10 家可交易势力", Supply.stores.length === 10 && FS.supplyStores().len
 }
 
 // ============================================================
-// A2. 永久品：69 蓝图 / 10 母舰；14 项门槛变更；其余与快照逐项一致
+// A2. 永久品：117 蓝图 / 10 母舰；14 项门槛变更；其余与快照逐项一致
 // ============================================================
 section("A2 永久品目录与门槛");
 {
   const all = FS.items();
   const cnt = k => all.filter(x => x.kind === k).length;
-  ok("27 装备 / 14 舰船 / 28 舱段蓝图", cnt("equip") === 27 && cnt("ship") === 14 && cnt("modulebp") === 28, { equip: cnt("equip"), ship: cnt("ship"), modulebp: cnt("modulebp") });
-  ok("共 69 张永久蓝图", all.length === 69, all.length);
+  ok("75 装备 / 14 舰船 / 28 舱段蓝图", cnt("equip") === 75 && cnt("ship") === 14 && cnt("modulebp") === 28, { equip: cnt("equip"), ship: cnt("ship"), modulebp: cnt("modulebp") });
+  ok("共 117 张永久蓝图", all.length === 117, all.length);
   const cat = FS.catalog();
   const hulls = cat.list.reduce((n, r) => n + r.hull.length, 0);
   ok("10 艘势力母舰", hulls === 10, hulls);
@@ -225,7 +225,9 @@ section("A2 永久品目录与门槛");
     && neutral.every(x => x.currency === "credits" && x.price === 50000 && (x.relMin || 0) === 0 && x.factionId === "federation")
     && cat.byId.federation.ship.filter(x => x.neutral).length === 6, neutral.map(x => x.id));
   // 公社六张装备门槛
-  const fedEq = all.filter(x => x.kind === "equip" && x.factionId === "federation");
+  const proxy = all.filter(x => x.id.startsWith("ded_sansha_"));
+  ok("静默死亡空间蓝图由公社代售", proxy.length === 16 && proxy.every(x => x.factionId === "federation" && x.relMin === 0));
+  const fedEq = all.filter(x => x.kind === "equip" && x.factionId === "federation" && !proxy.includes(x));
   ok("公社装备蓝图 2 张友善 600 + 4 张尊敬 3800", fedEq.length === 6
     && fedEq.filter(x => x.relMin === 600).map(x => x.id).sort().join() === "raider_gas_harvester,raider_mining_laser"
     && fedEq.filter(x => x.relMin === 3800).length === 4, fedEq.map(x => x.id + ":" + x.relMin));
