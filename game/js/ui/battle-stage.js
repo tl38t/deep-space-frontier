@@ -143,10 +143,12 @@
       const nextWave=[d.wave,d.curComp,d.bt.waves].join("/");
       const same=waveKey===nextWave;
       waveKey=nextWave; ended=d.ended;
+      if(ended)field.querySelectorAll(".bs-trace").forEach(el=>el.remove());
+      field.classList.toggle("tw-moving",!!d.replay&&!ended);
       const rows=d.fighters.map((m,i)=>({key:"p/"+m.id+"/"+m.shipId+"/"+(d.paints?.[m.id]||0),paint:d.paints?.[m.id]||0,shipId:m.shipId,slot:i,count:d.fighters.length,
         name:Data.Ships.shipById(m.shipId)?.name||m.name,hp:hp(m),enemy:false}));
       ships.forEach((s,i)=>rows.push({key:["e",faction,tier,i,s.id].join("/"),slot:i,count:ships.length,enemy:true,
-        faction,tier,renderer,modelId:s.modelId,name:s.modelId?s.name:(name||s.name),role:s.name,hp:hp(s),max:s.maxHp,values:s.hp,down:s.cleared}));
+        faction,tier,renderer,modelId:s.modelId,name:d.replay?s.role:s.modelId?s.name:(name||s.name),role:s.name,hp:hp(s),max:s.maxHp,values:s.hp,down:s.cleared}));
       const old=new Map(list.map(u=>[u.key,u]));
       list=rows.map(row=>{
         const previous=old.get(row.key);
@@ -177,7 +179,7 @@
         if(u.moving!==moving) { u.fx?.setActive?.(moving);u.moving=moving; }
       }
       // Snapshots only report damage per recipient. Never roll hits or alter targeting here.
-      if(!active||ended||!same) return;
+      if(!active||ended||!same||d.replay) return;
       for(const enemy of [false,true]) {
         const victims=list.filter(v=>v.enemy!==enemy&&v.damaged&&v.alive);
         if(!victims.length) continue;
@@ -190,7 +192,45 @@
     const observer=new ResizeObserver(layout);
     observer.observe(field);
     update(initial);
-    return {update,setActive(on){
+    // 回放先开火、再扣血，最后一击也能看到弹道。
+    // WebGL may reject file:// textures. Keep combat readable on poster-only hulls.
+    function trace(u,v,ms) {
+      const dx=(v.x-u.x)*field.clientWidth,dy=(v.y-u.y)*field.clientHeight;
+      const line=document.createElement("i");
+      line.className="bs-trace";
+      const color=u.enemy?"#ff926e":"#85edff";
+      Object.assign(line.style,{position:"absolute",pointerEvents:"none",zIndex:2,
+        left:u.x*100+"%",top:u.y*100+"%",height:"2px",width:Math.hypot(dx,dy)+"px",
+        transformOrigin:"left center",transform:"rotate("+Math.atan2(dy,dx)+"rad)",
+        background:"white",boxShadow:"0 0 5px 2px "+color});
+      field.append(line);
+      const flight=line.animate([{clipPath:"inset(0 100% 0 0)"},{clipPath:"inset(0)",offset:.58},
+        {clipPath:"inset(0 0 0 100%)"}],ms);
+      flight.onfinish=()=>{
+        line.remove();
+        if(disposed||ended||!v.alive)return;
+        u.beam.contact();
+        v.el.animate([{filter:"brightness(2.4)"},{filter:"brightness(1)"}],ms*.55);
+      };
+    }
+    function volley(frame,speed=1) {
+      if(disposed||!active||ended)return;
+      const hit=list.filter(u=>u.alive&&!u.enemy&&u.hp>hp(frame.fighters[u.slot]));
+      const enemy=list.find(u=>u.enemy&&u.slot===frame.snap.targetIdx&&u.alive);
+      const ally=list.find(u=>!u.enemy&&u.alive);
+      for(const u of list){
+        if(!u.alive)continue;
+        const victim=u.enemy?(hit[u.slot%Math.max(1,hit.length)]||ally):enemy;
+        if(!victim)continue;
+        u.target=victim;u.pending=true;
+        const fired=u.fx?.fire?.();
+        if(!u.fx?.fire||fired===false||u.el.querySelector("img:not([hidden])")||location.protocol==="file:"){
+          trace(u,victim,520/speed);
+        }
+        if(!u.slot)sound(u.weaponStyle==="missile"?"missile":u.weaponStyle==="cannon"?"cannon":"laser");
+      }
+    }
+    return {update,volley,setActive(on){
       active=on;
       for(const u of list){u.moving=on&&u.alive&&!ended;u.fx?.setActive?.(u.moving)}
     },destroy(){disposed=true;observer.disconnect();list.forEach(release);list=[];sky.remove()}};

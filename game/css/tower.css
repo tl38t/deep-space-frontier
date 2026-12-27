@@ -131,3 +131,33 @@
  @keyframes tw-orbit{from{transform:translate(20%,-30%) rotate(54deg) scale(.5);opacity:0}to{transform:none;opacity:1}}
 }
 .tw-shelves{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px}.tw .tw-shelves button{padding-inline:1px}.tw-goods .tw-energy-icon:has(img[src*="cosmic_war_"]){mix-blend-mode:normal}
+
+.tw-battle{width:min(960px,96vw);max-width:96vw;max-height:94dvh;box-sizing:border-box;margin:auto;padding:14px;border:1px solid #41657a;border-radius:14px;color:#deeff8;background:#0b1824;box-shadow:0 18px 90px #000b;overflow:auto}
+.tw-battle::backdrop{background:#02070edf}
+.tw-battle header,.tw-battle footer{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.tw-clock,.tw-next{margin-left:auto}
+.tw-clock,.tw-vitals{font-variant-numeric:tabular-nums}
+.tw-clock{color:#a9c9db;font-size:13px}
+.tw-vitals{display:grid;grid-template-columns:1fr 1fr;gap:5%;margin:12px 0;font-size:12px}
+.tw-vitals b{color:#7de1ed}.tw-vitals section+section b{color:#ff9e88}
+.tw-vitals section>div{display:grid;grid-template-columns:2.2em 1fr 3.1em;align-items:center;gap:6px;text-align:right;margin-top:3px}
+.tw-vitals i,.tw-vitals em{height:5px;display:block;border-radius:4px;background:#283b49}
+.tw-vitals em{background:#73d6f2}.tw-vitals div:nth-of-type(2) em{background:#f1b968}.tw-vitals div:nth-of-type(3) em{background:#e27d7e}
+.tw-battle .bs-space{height:clamp(190px,43dvh,470px)}
+.tw-event{padding:12px 0;color:#f2c881;line-height:1.5;font-size:14px}
+.tw-event.won{color:#87e5bc}.tw-event.lost{color:#ffac95}
+.tw-battle button{min-height:42px;min-width:44px;border-radius:6px;border:1px solid #385568;background:#172b3a;color:#dbedf8;padding:6px 12px;cursor:pointer}
+.tw-battle button[aria-pressed=true],.tw-battle .tw-next{background:#81dbe5;color:#091822;border-color:#acf3ff}
+.tw-battle button:disabled{opacity:.45}
+@media(max-width:540px){.tw-battle{padding:10px}.tw-clock,.tw-vitals{font-size:11px}.tw-battle header{font-size:14px}.tw-battle .bs-space{height:clamp(215px,39dvh,340px)}.tw-event{font-size:13px}}
+@media(max-height:500px){.tw-battle .bs-space{height:42dvh}.tw-vitals{margin:4px 0}.tw-battle{padding:6px}.tw-event{padding:4px 0}}
+
+.tw-battle .bs-hostile{filter:brightness(1.65) drop-shadow(0 0 4px #f998765e)}
+.tw-battle .bs-space .bs-hostile~.bs-label.bs-many{color:#ffc0ab;border-color:#885346}
+
+@media (prefers-reduced-motion:no-preference){
+  .tw-moving .bs-hull{animation:tw-drift 3.2s ease-in-out infinite alternate}
+  .tw-moving .bs-hostile{animation-direction:alternate-reverse;animation-duration:2.6s}
+  .tw-moving .bs-hull:nth-child(odd){animation-delay:-1.4s}
+}
+@keyframes tw-drift{from{translate:-1% -3%}to{translate:1% 3%}}

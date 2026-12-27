@@ -342,7 +342,82 @@
     }
     pendingBuy='';ctx.renderView();
   }
+  let replayOpen=false;
+  function playBattle(state,team,floor,frames,result,summary){
+    if(!NSK.UI.BattleStage || frames.length<2 || typeof document==="undefined")return;
+    const fleet=NSK.Engine.Tower.stage(zone,floor);
+    const paints=Object.fromEntries(team.map(m=>[m.id,NSK.UI.TowerPaint.current(state,state.ships.find(x=>x.id===m.shipUid))]));
+    const dialog=document.createElement("dialog");
+    dialog.className="tw-battle";
+    dialog.setAttribute("aria-label","战域交战");
+    dialog.innerHTML='<header><b>'+(zone===2?'驱逐':'巡洋')+'战域 · 第 '+floor+' 层</b><span class="tw-clock"></span></header>'+
+      '<div class="tw-vitals"></div><div class="bs-space"></div><div class="tw-event" role="status"></div>'+
+      '<footer><button type="button" data-speed="1" aria-pressed="true">1×</button><button type="button" data-speed="2">2×</button><button type="button" data-speed="4">4×</button><button type="button" class="tw-next">跳过战斗</button></footer>';
+    const find=q=>dialog.querySelector(q);
+    const event=find(".tw-event"),next=find(".tw-next");
+    const last=frames.length-1;
+    let stage,index=0,speed=1,clock=0,prev=0,raf=0,shot=false,closed=false;
+    const scene=i=>({...frames[i],bt:{waves:1},wave:1,band:Math.ceil(floor/5),faction:fleet.faction,paints,replay:true,ended:i===last});
+    function side(name,units){
+      const alive=units.filter(u=>u.hp.structure>0).length;
+      const bars=["shield","armor","structure"].map((k,i)=>{
+        const total=prop=>units.reduce((v,u)=>v+u[prop][k],0);
+        const pct=Math.min(100,Math.ceil(100*total("hp")/Math.max(1,total("maxHp"))));
+        return '<div><span>'+["护盾","装甲","结构"][i]+'</span><i><em style="width:'+pct+'%"></em></i>'+pct+'%</div>';
+      }).join("");
+      return '<section><b>'+esc(name)+' · '+alive+'/'+units.length+'</b>'+bars+'</section>';
+    }
+    function draw(i){
+      const f=frames[i];
+      find(".tw-clock").textContent='第 '+Math.min(i+1,last)+' / '+last+' 轮 · '+Math.round(f.sec)+' 秒';
+      find(".tw-vitals").innerHTML=side('我方',f.fighters)+side(fleet.side,f.snap.ships);
+      const boss=fleet.bossRule;
+      event.textContent=boss&&result.bossRound&&i+1>=result.bossRound
+        ?'首领 · '+boss[0]+'（第 '+result.bossRound+' 轮触发）'
+        :fleet.buff.name+' · '+(f.snap.ships[f.snap.targetIdx]?.name||fleet.side);
+    }
+    function close(){
+      if(closed)return;
+      closed=true;replayOpen=false;cancelAnimationFrame(raf);
+      stage?.destroy();dialog.remove();
+    }
+    function finish(){
+      if(index===last)return;
+      cancelAnimationFrame(raf);index=last;stage.update(scene(last));draw(last);
+      event.textContent=summary;event.classList.add(result.win?'won':'lost');
+      next.textContent='返回战域';
+      dialog.querySelectorAll('[data-speed]').forEach(b=>b.disabled=true);
+    }
+    function tick(now){
+      if(closed||index===last)return;
+      clock+=prev?Math.min(100,now-prev)*speed:0;prev=now;
+      const duration=1000*(frames[index+1].sec-frames[index].sec);
+      if(!shot&&clock>=duration*.32){
+        stage.volley({...frames[index+1],snap:frames[index].snap},speed);shot=true;
+      }
+      if(clock>=duration){
+        if(index+1===last){finish();return}
+        clock-=duration;shot=false;index++;stage.update(scene(index));draw(index);
+      }
+      raf=requestAnimationFrame(tick);
+    }
+    dialog.onclick=e=>{
+      e.stopPropagation();
+      if(e.target===next){if(index===last)close();else finish();return}
+      if(!e.target.dataset.speed)return;
+      speed=Number(e.target.dataset.speed);
+      dialog.querySelectorAll('[data-speed]').forEach(b=>b.setAttribute('aria-pressed',String(b===e.target)));
+    };
+    dialog.oncancel=e=>{e.preventDefault();if(index===last)close();else finish()};
+    dialog.onclose=close;
+    try{
+      document.body.append(dialog);dialog.showModal();replayOpen=true;
+      stage=NSK.UI.BattleStage.mount(find(".bs-space"),scene(0));
+      draw(0);raf=requestAnimationFrame(tick);
+    }catch(err){close();console.warn("战域画面加载失败",err)}
+  }
   function trialAction(key){
+    if(replayOpen)return true;
     const s=ctx.getState();
     if(/^(compensate$|wear:|pick:|redeem:|unpick$)/.test(key)){prizeAction(s,key);return true}
     chosen=0;paintNotice='';
@@ -392,7 +467,8 @@
       preview=0;
       if(!team.length)return true;
       try{
-        const r=NSK.Engine.Tower.run(s,zone,floor,pilots,tactic,undefined,undefined,undefined,undefined,formation);
+        const frames=[],previousRank=rows.findIndex(x=>x.id===id)+1;
+        const r=NSK.Engine.Tower.run(s,zone,floor,pilots,tactic,undefined,undefined,undefined,undefined,formation,undefined,frames);
         report=r.ship+' · 第 '+floor+' 层 · '+(r.win?'胜利':'未通过，残敌 '+r.left+' 艘')+' · '+r.sec+' 秒 · 存活 '+r.alive+' 艘 · 剩余耐久 '+Math.round(r.life*100)+'%';
         if(floor%5===0){
           const title=NSK.Engine.Tower.stage(zone,floor).bossRule[0];
@@ -411,9 +487,12 @@
             const monthly=trialRows(board,true);
             saveBest(trialKey(board),rows,entry);
             saveBest(monthlyKey(board),monthly,entry);
+            const rank=rows.findIndex(x=>x.id===id)+1;
+            if(rank)report+=' · 本机排名 '+(previousRank&&previousRank!==rank?'第 '+previousRank+' → ':'')+'第 '+rank+' 名';
           }
           catch(e){report+=' · 本机存储不可用，进度未保存'}
         }
+        playBattle(s,team,floor,frames,r,report);
       }catch(e){report=e.message}
     }
     if(page==='fight')board=trialInfo(s).team.length||1;

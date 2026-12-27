@@ -179,7 +179,7 @@
     for(const k in items)m.fitted[k]=items[k].map(item=>Core.EquipInstances.create(s,item,[],level));
     return m;
   }
-  function run(source,cls,f,memberId,mode='formation',level=10,hull=10,route=0,seed=206100+f,formation='standard',kit=f>20?'dc':'precursor'){
+  function run(source,cls,f,memberId,mode='formation',level=10,hull=10,route=0,seed=206100+f,formation='standard',kit=f>20?'dc':'precursor',replay=null){
     const s=JSON.parse(JSON.stringify(source));
     const demo=memberId==null;
     const ids=[].concat(demo?route:memberId);
@@ -208,7 +208,23 @@
     if(!C.targetModeUnlockedFor(s,node,mode))mode='formation';
     const stock=Object.fromEntries(C.AMMO_TYPES.map(t=>[C.AMMO_OF[t],1e7]));
     const events=[];
-    const r=C.volleyEnemies(P,C.enemiesFromFleet(P.fleet),stock,300,mode,{trial:true,onRound:roundEffects(cls,f,fleet,events),random:Core.makeRng(seed)});
+    const effects=roundEffects(cls,f,fleet,events);
+    // 只为画面复制回合快照，回放不进入成绩、存档或战斗随机序列。
+    function capture(enemies,ledger,targetIdx,sec){
+      const fighters=ledger.units.map(u=>({id:u.id,shipId:u.shipId,name:u.name,hp:{...u.hp},maxHp:{...u.caps}}));
+      const ships=enemies.map((e,i)=>{
+        const def=P.fleet.ships[i];
+        const [shield,armor,structure]=e.hp;
+        return {id:def.id,name:def.name,role:({boss:"首领",elite:"精英",normal:"护卫"})[def.kind]||def.name,hp:{shield,armor,structure},maxHp:def.maxHp,cleared:!C.enemyAlive(e)};
+      });
+      replay.push({fighters,snap:{ships,targetIdx},sec});
+    }
+    const onRound=replay?(round,list,target,ledger)=>{
+      capture(list,ledger,target,(round-1)*C.ROUND_SEC);
+      return effects(round,list,target,ledger);
+    }:effects;
+    const r=C.volleyEnemies(P,C.enemiesFromFleet(P.fleet),stock,300,mode,{trial:true,onRound,random:Core.makeRng(seed)});
+    if(replay)capture(r.next,r.ledger,-1,r.fireSec);
     const left=C.enemiesAliveCount(r.next);
     const sum=h=>C.LAYER_ORDER.reduce((v,k)=>v+h[k],0);
     const maxHp=team.reduce((v,m)=>v+sum(m.hp),0);
