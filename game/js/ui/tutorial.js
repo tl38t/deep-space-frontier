@@ -95,14 +95,18 @@
   function kitPartsOf(state, ch) {
     if (!ch || !Array.isArray(ch.kit) || !ch.kit.length) return [];
     const D = window.NSK.Data;
-    return T().kitPlan(state,ch).parts.map(p => {
+    const plan = T().kitPlan(state,ch);
+    const pilot = state.members?.find(m => m.id === plan.ship?.memberId);
+    const crew = {key:"pilot",name:plan.shipName + " · 驾驶员",icon:"♟",met:!!pilot,
+      detail:pilot ? "✓ " + pilot.name : plan.ship ? "待配属" : "待造舰"};
+    return [crew, ...plan.parts.map(p => {
       const meta = D.Resources.meta(p.id === "core_probe_i" ? "probe:" + p.id : p.id);
       const resource = p.kind === "res";
       const met = p.made && (resource ? p.have > 0 : p.fitted);
       return {key:p.id, name:p.label || D.Resources.displayName(p.id, resource ? "所需物资" : "所需装备"),
         icon:meta?.icon || (resource ? "▫" : "🔧"), have:p.have, need:1, met,
-        detail:(met ? "✓ " : "") + (resource ? "持有 " + p.have : (p.fitted ? "已装" : "未装") + " · 仓 " + p.have) + (p.made ? " · 已造" : " · 未造")};
-    });
+        detail:(met ? "✓ " : "") + (resource ? "持有 " + (p.have > 0 && p.have < 1 ? "不足 1" : Math.floor(p.have).toLocaleString("zh-CN")) : (p.fitted ? "已装" : "未装") + " · 仓 " + Math.floor(p.have)) + (p.made ? " · 已造" : " · 未造")};
+    })];
   }
   function partsOf(state, ch) {
     if (!ch) return [];
@@ -119,7 +123,7 @@
           const need = Number(sp.cost[k]) || 0;
           if (!(need > 0)) continue;
           const m = meta ? meta(k) : null;
-          const have = Number(res[k]) || 0;
+          const have = Math.floor(Number(res[k]) || 0);
           out.push({ key: k, name: D.Resources.displayName(k, "舰船组件"), icon: (m && m.icon) || "", need: need, have: have, met: have >= need });
         }
       }
@@ -401,7 +405,7 @@
         const filled = slots.filter(k => active[k] && active[k].itemId && Number(active[k].remainingMs) > 0).length;
         partsTitle = "强化剂槽位 · 已装 " + filled + " / " + slots.length;
       } else if (ch && Array.isArray(ch.kit) && ch.kit.length) {
-        partsTitle = "需要制造并装配 · " + parts.length + " 项";
+        partsTitle = "配属与装配 · " + parts.length + " 项";
       }
       h += '<div class="qx-parts"><div class="qx-lb">' + esc(partsTitle) + "</div>";
       for (let i = 0; i < parts.length; i++) {
@@ -554,7 +558,7 @@
         if (node === false) return true;
         ctx.openSystem(node || state.base.nodeId);
       }
-      else ctx.goto(target);
+      else ctx.goto(target, t.stepOf(ch,state)?.target);
       ctx.toast("操作路径「" + pathForStep(ch,t.stepOf(ch,state)) + "」");
       return true;
     }

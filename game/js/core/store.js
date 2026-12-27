@@ -123,8 +123,28 @@
     return c;
   }
 
+  // 同一旧档的本地、云端和导出副本必须得到相同编号。UID 只标识军团，不作授权凭据。
+  function ensureCorpsUid(s) {
+    if (!s || typeof s !== "object") return "";
+    if (/^DSF(?:-[A-F0-9]{4}){4}$/.test(s.corpsUid)) return s.corpsUid;
+    const seed = s.rngSeed, born = s.createdAt;
+    let hex;
+    if (Codec && Number.isSafeInteger(born) && Number.isInteger(seed)) {
+      hex = _digest("corps:" + born + ":" + seed) + _digest("dsf:" + seed + ":" + born);
+    } else {
+      // 极早期存档可能没有开局种子。只在首次迁移时生成，随后随存档持久化。
+      const words = new Uint32Array(2);
+      if (globalThis.crypto?.getRandomValues) globalThis.crypto.getRandomValues(words);
+      else for (let i=0; i<2; i++) words[i] = Math.random() * 4294967296;
+      hex = Array.from(words, n => n.toString(16).padStart(8,"0")).join("");
+    }
+    s.corpsUid = "DSF-" + hex.toUpperCase().match(/.{4}/g).join("-");
+    return s.corpsUid;
+  }
+
   function normalizeMembers(s) {
     if (!s || typeof s !== "object") return s;
+    ensureCorpsUid(s);
     ensureCheckIn(s);
     // 蓝图所有权（1 代同义，state.ownedBlueprints）：旧档补字段。
     // 放在 members 校验之前，避免 members 异常时整段规范化被提前 return 掉。
@@ -977,5 +997,5 @@
     return Promise.resolve(true);
   }
 
-  return { SAVE_KEY, STATE_VERSION, ensureCheckIn, save, load, wipe, hasLocal, normalize: normalizeMembers, encodeLocalSave, decodeLocalSave, saveStats, SAVE_SOFT_LIMIT_BYTES };
+  return { SAVE_KEY, STATE_VERSION, ensureCorpsUid, ensureCheckIn, save, load, wipe, hasLocal, normalize: normalizeMembers, encodeLocalSave, decodeLocalSave, saveStats, SAVE_SOFT_LIMIT_BYTES };
 });

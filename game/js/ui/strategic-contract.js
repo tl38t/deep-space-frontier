@@ -100,10 +100,10 @@
         var plan = v.plan;
         var rows = plan && plan.demands ? plan.demands.map(function (dmd) {
           var haveTxt = dmd.kind === "resource"
-            ? fmt(dmd.have) + " / " + fmt(dmd.qty)
+            ? fmt(Math.floor(dmd.have)) + " / " + fmt(dmd.qty)
             : dmd.kind === "ship"
-              ? fmt(dmd.have) + " / " + fmt(dmd.qty) + " 艘闲置安全舰"
-              : fmt(dmd.have) + " / " + fmt(dmd.qty) + " 件（安全库存/实例）";
+              ? fmt(Math.floor(dmd.have)) + " / " + fmt(dmd.qty) + " 艘闲置安全舰"
+              : fmt(Math.floor(dmd.have)) + " / " + fmt(dmd.qty) + " 件（安全库存/实例）";
           return '<div class="sgc-plan-row' + (dmd.ok ? "" : " lack") + '"><span>' + esc(dmd.label) + '</span><b>' + haveTxt + '</b></div>';
         }).join("") : "";
         progressHtml = '<div class="sgc-stage-box"><div class="sgc-stage-head"><small>当前阶段</small><b>第' + (v.stage === 1 ? "一" : "二") + '阶段 · ' + esc(v.stageCfg.title) + '</b></div>'
@@ -233,7 +233,7 @@
   function planConfirmLines(plan) {
     var lines = plan.demands.map(function (d) {
       if (d.kind === "resource") {
-        return { html: '<b>' + esc(d.label) + '</b>：扣除 ' + fmt(d.qty) + '（当前可用 ' + fmt(d.have) + '）' };
+        return { html: '<b>' + esc(d.label) + '</b>：扣除 ' + fmt(d.qty) + '（当前可用 ' + fmt(Math.floor(d.have)) + '）' };
       }
       if (d.kind === "ship") {
         return { html: '<b>' + esc(d.label) + '</b>：扣除 ' + fmt(d.uids.length) + ' 艘闲置安全舰 · UID '

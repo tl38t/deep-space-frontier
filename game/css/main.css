@@ -3869,7 +3869,8 @@ input.wb-count:focus { outline: 2px solid var(--acc); outline-offset: 1px; }
 .qx-part { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--dim); padding: 3px 0; }
 .qx-part + .qx-part { border-top: 1px dashed rgba(255,255,255,.055); }
 .qx-part .qx-pic { flex: 0 0 auto; width: 15px; text-align: center; opacity: .9; }
-.qx-part .qx-pname { color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.qx-part .qx-pname { color: var(--fg); min-width: 0; overflow-wrap: anywhere; white-space: normal; }
+.qx-part .qx-pv { max-width: 54%; white-space: normal; overflow-wrap: anywhere; text-align: right; }
 .qx-part.met .qx-pname, .qx-part.met .qx-pv { color: var(--good); }
 .qx-t-foot { padding: 9px 12px; border-top: 1px solid var(--line); font-size: 11px; color: var(--dim); }
 .qx-t-foot .on { color: var(--good); }

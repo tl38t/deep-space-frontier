@@ -297,7 +297,8 @@
       const have = resource ? Number(state.res?.[id] || state.archaeology?.probes?.[id] || 0) : Number(state.equipment?.[id] || (loose.has(id) ? 1 : 0));
       return {...p,id,choices,have,made:made(id),fitted:equipped(id),ready:made(id) && (equipped(id) || have > 0)};
     });
-    return {ship,parts};
+    const shipName = window.NSK.Engine.Fleet?.displayNameOf(ship) || Ships.shipById(ship?.shipId)?.name || "目标驱逐舰";
+    return {ship,shipName,parts};
   }
 
   function guidedStep(ch, step, state) {
@@ -315,6 +316,10 @@
       return route("星系 → "+({mining:"小行星带",gas:"气云",archaeology:"遗迹",combat:"海盗据点"}[group] || "派遣"), bodyKind ? {kind:"body",bodyKind} : {kind:"tab",tab:"system"}, "在派遣面板的增强剂空槽点击「装载」。所有槽位须同时生效。");
     }
     const plan = kitPlan(state,ch);
+    if (k.endsWith("Kit") && plan.ship && !plan.ship.memberId) {
+      const label = "为" + plan.shipName + "配属驾驶员";
+      return {...route("舰队 → 配属给成员", {kind:"tab",tab:"fleet",ship:plan.ship.id,assign:true}, label + "，装备保留在这艘舰船上。"), label};
+    }
     for (const part of plan.parts) {
       if (part.ready) continue;
       const choices = part.choices, resource = part.kind === "res";

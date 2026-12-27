@@ -346,7 +346,7 @@
     }
     // 只更新会变的数字 / 显隐，按钮节点保持不变
     for (const k of order) {
-      $hudParts.res[k].textContent = fmt(k === "fuel" ? fuelOf(state) : (state.res[k] || 0));
+      $hudParts.res[k].textContent = fmt(Math.floor(k === "fuel" ? fuelOf(state) : (state.res[k] || 0)));
       if (k === "fuel") {
         const m = Engine.Base.maintenance(state);
         $hudParts.res[k].title = "母舰维护 " + m.hourly + " 燃料/小时 · " + (m.speed < 1 ? "燃料耗尽，工业速度 30%" : "仅计维护可用 " + fmtSpan(Math.ceil(m.hours * 3600)));
@@ -1962,7 +1962,7 @@
     const C = Engine.Combat;
     if (!C || !C.AMMO_TYPES || !C.AMMO_OF) return 0;
     let n = 0;
-    for (const ty of C.AMMO_TYPES) n += Number(((st && st.res) || {})[C.AMMO_OF[ty]] || 0);
+    for (const ty of C.AMMO_TYPES) n += Math.floor(((st && st.res) || {})[C.AMMO_OF[ty]] || 0);
     return n;
   }
   function prepAmmoText(nodeId, prepared) {
@@ -2378,7 +2378,7 @@
       for (const p of (AC && AC.PROBES ? AC.PROBES : [])) {
         const qty = (archA && archA.probes && archA.probes[p.id]) || 0;
         html += '<option value="' + p.id + '"' + (curProbe === p.id ? " selected" : "") + (qty ? "" : " disabled")
-          + ">" + esc(p.name) + (p.scanBonus ? " +" + p.scanBonus : "") + " ×" + qty + "</option>";
+          + ">" + esc(p.name) + (p.scanBonus ? " +" + p.scanBonus : "") + " ×" + Math.floor(qty) + "</option>";
       }
       html += "</select></div>";
       html += '<div class="dim arch-readout" id="body-arch-info"></div>';
@@ -2440,7 +2440,7 @@
     if (picker) for (const opt of picker.options) {
       const p = opt.value && Data.ArchaeologyContent.probeById(opt.value);
       const label = p ? p.name + (p.scanBonus ? " +" + p.scanBonus : "") + " ×" + (stock[p.id] || 0)
-        : "自动（当前：" + (probe ? probe.name + " ×" + stock[probe.id] : "无可用探针") + "）";
+        : "自动（当前：" + (probe ? probe.name + " ×" + Math.floor(stock[probe.id]) : "无可用探针") + "）";
       if (opt.textContent !== label) opt.textContent = label;
       opt.disabled = !!p && !stock[p.id];
     }
@@ -2464,7 +2464,7 @@
       const fuel = (S && S.archaeologyFuelCost) ? S.archaeologyFuelCost(state, m, body.band, period) : 0;
       const pc = Arch.probeCostState(state);
       const probeTxt = pc.charged >= 0.5
-        ? (probe ? esc(probe.name) + " ×1（剩余 " + stock[probe.id] + "）" : '<span class="bad">缺货停摆</span>')
+        ? (probe ? esc(probe.name) + " ×1（剩余 " + Math.floor(stock[probe.id]) + "）" : '<span class="bad">缺货停摆</span>')
         : "本周期免扣";
       info.innerHTML = "扫描强度 <b>" + (Math.round(Arch.scanStrength(m, fit, state) * 10) / 10) + "</b>"
         + " · 周期 <b>" + (Math.round(period * 10) / 10) + "s</b>"
@@ -4161,7 +4161,7 @@
         + '<tr><td>每层功勋</td><td>' + num(pv.lp.perWave, 0) + ' 🎖</td></tr>'
         + '<tr><td>全通奖励</td><td>' + num(pv.lp.clear, 0) + ' 🎖</td></tr>'
         + '<tr><td>每本合计</td><td><b>' + num(pv.lp.perBook, 0) + ' 🎖</b></td></tr>'
-        + (pv.ticket ? '<tr><td>通行密钥</td><td>' + esc(pv.ticket.name || pv.ticket.key) + ' · 持有 ' + pv.ticket.have + '</td></tr>' : '')
+        + (pv.ticket ? '<tr><td>通行密钥</td><td>' + esc(pv.ticket.name || pv.ticket.key) + ' · 持有 ' + Math.floor(pv.ticket.have) + '</td></tr>' : '')
         + '</tbody></table>';
 
       body += '<div class="rdp-group-title">逐层掉落（每层击破 BOSS 时结算）</div>'
@@ -5574,7 +5574,7 @@
       + '<div class="fac-mission-top"><span class="fac-mission-type">' + typeLabel + '</span>' + diffBadge(q) + '<span class="fac-mission-code">SUPPLY / ' + esc(q.item || "CARGO") + '</span></div>'
       + '<h4>交付 ' + esc(itemName) + (q.enhance ? ' <span class="fac-enh-tag">+' + q.enhance + '</span>' : '') + '</h4>'
       + '<p>' + esc(q.desc || "提交指定物资以换取势力报酬。") + '</p>'
-      + '<div class="fac-stock"><div><span>' + (asset ? "可交付" : "库存进度") + '</span><b>' + fmt(have) + ' / ' + fmt(q.qty) + unit + '</b></div><i><b style="width:' + progress + '%"></b></i></div>'
+      + '<div class="fac-stock"><div><span>' + (asset ? "可交付" : "库存进度") + '</span><b>' + fmt(Math.floor(have)) + ' / ' + fmt(q.qty) + unit + '</b></div><i><b style="width:' + progress + '%"></b></i></div>'
       + '<div class="fac-mission-bottom">' + reward + '<button class="sm primary" data-act="deliver:' + esc(f.id) + ':' + esc(q.id) + '"' + (can ? "" : " disabled") + '>' + actLabel + '</button>' + abandonButton(f, q) + '</div>'
       + '</article>';
   }
@@ -6002,12 +6002,11 @@
 
   function showAdFreeRequestCode() {
     const AdFree = Engine.AdFree;
-    const installId = Persistence && Persistence.deviceId;
     if (AdFree && AdFree.isSupported && !AdFree.isSupported()) {
       toast("当前运行环境暂不支持离线授权码验证"); return;
     }
-    const request = AdFree && AdFree.requestCode ? AdFree.requestCode(installId) : "";
-    if (!request) { toast("当前设备申请码暂不可用，请稍后重试"); return; }
+    const request = AdFree && AdFree.requestCode ? AdFree.requestCode(state) : "";
+    if (!request) { toast("当前军团申请码暂不可用，请稍后重试"); return; }
     const d = document.createElement("dialog");
     d.className = "save-picker";
     d.setAttribute("aria-labelledby", "adfree-request-title");
@@ -6398,7 +6397,7 @@
         + '<div class="wh-q">×' + e.stock + ' <small>' + slotCN + (bonuses ? " · " + bonuses : "") + '</small></div></div>';
     }
     const m = e.meta;
-    const val = e.stock;
+    const val = Math.floor(e.stock);
     const empty = val <= 0;
     const tier = m.tier ? '<span class="wh-tier t' + m.tier + '">T' + m.tier + "</span>" : "";
     const tip = m.name + (m.tier ? " · T" + m.tier : "") + " · 持有 " + fmt(val);
@@ -6625,7 +6624,7 @@
       html += '<div class="wh-stat click" data-act="whinfo:' + k + '" data-res="' + k + '">'
         + '<span class="st-ic">' + resIcon(k) + '</span>'
         + '<span class="st-l">' + esc(m.name) + '</span>'
-        + '<span class="st-v">' + fmt(k === "fuel" ? fuelOf(state) : (res[k] || 0)) + '</span></div>';
+        + '<span class="st-v">' + fmt(Math.floor(k === "fuel" ? fuelOf(state) : (res[k] || 0))) + '</span></div>';
     }
     html += "</div>";
 
@@ -6776,7 +6775,7 @@
       html += '<div class="wh-item" data-cat="' + (calib ? "special" : "trade") + '">'
         + '<div class="wh-top"><span class="wh-ic">' + (calib ? "🧬" : isLp ? "📡" : "🏺") + "</span>"
         + '<span class="wh-nm">' + esc(a.name) + '</span><span class="wh-tier">' + esc(a.tier) + "</span></div>"
-        + '<div class="wh-q">×' + fmt(n) + " <small>" + rate + "</small></div>"
+        + '<div class="wh-q">×' + fmt(Math.floor(n)) + " <small>" + rate + "</small></div>"
         + (calib ? "" : '<button class="sm" data-act="archSell:' + a.id + '">' + (isLp ? "兑换 1 件" : "回收 1 件") + "</button>")
         + "</div>";
     }
@@ -6802,7 +6801,7 @@
     for (const p of probes) {
       html += '<div class="wh-item" data-cat="consumable"><div class="wh-top"><span class="wh-ic">🔎</span>'
         + '<span class="wh-nm">' + esc(p.name) + '</span></div>'
-        + '<div class="wh-q">×' + fmt(A.probes[p.id]) + '</div></div>';
+        + '<div class="wh-q">×' + fmt(Math.floor(A.probes[p.id])) + '</div></div>';
     }
     html += "</div>";
     html += '<div class="wh-note">探针制造在「舰基 → 制造车间 → 考古探针」；文物同步显示在「仓库 → 交易品/特殊物资」。</div>';
@@ -7036,7 +7035,7 @@
       d.equipId = ref.equipId;
       d.desc = "舰基总装船坞制造的成品，可装配到舰船；不再需要时可按冶炼回收率拆解返还材料。";
       d.src = WI_SOURCE.component;
-      d.qty = "×" + fmt(n);
+      d.qty = "×" + fmt(Math.floor(n));
       d.quantity = n;
       return d;
     }
@@ -7090,7 +7089,7 @@
       d.desc = meta.desc || "";
       d.src = WI_SOURCE_OVERRIDE[key] || WI_SOURCE[meta.cat] || WI_SOURCE.special;
       d.usage = craftUsageOf(key);
-      d.qty = (!isStr && ref.qtyText) ? ref.qtyText : ("×" + fmt(qtyOf(key)));
+      d.qty = (!isStr && ref.qtyText) ? ref.qtyText : ("×" + fmt(Math.floor(qtyOf(key))));
       d.quantity = qtyOf(key);
       if (meta.cat === "cargo") d.cargoSize = key.replace(/^cargo_/, "");
       if (key.indexOf("art:") === 0) d.artId = key.slice(4);
@@ -8143,7 +8142,7 @@
       + '<span><small>下一位签约费</small><b>' + (nextPrice.free
         ? '免费'
         : '◆ ' + fmt(nextPrice.credits) + (nextPrice.lp > 0 ? ' + ' + fmt(nextPrice.lp) + ' 功勋' : '')) + '</b></span>'
-      + '<span><small>可用星币</small><b>◆ ' + fmt(state.res.credits) + '</b></span>'
+      + '<span><small>可用星币</small><b>◆ ' + fmt(Math.floor(state.res.credits)) + '</b></span>'
       + '</div></div>'
       + '<div class="dim" style="padding:6px 12px">品质决定词条数量。指挥和外交附赠仅在担任指挥官时生效。前三个在册名额免薪。</div>'
       + '<div class="dim" style="padding:0 12px 6px">传奇基础率：普通候选 1%，人才猎头额外候选 2%。第 ' + rs.legendPitySoftStart + ' 名起逐名线性提高；当前下一名普通候选 ' + nextNormalLegendPct + '%、猎头候选 ' + nextHunterLegendPct + '%。自然刷新与免费、付费换批共用计数。' + legendPityText + '</div>'
@@ -8351,7 +8350,7 @@
     const resNodes = $view.querySelectorAll('[data-live^="res:"]');
     for (let i = 0; i < resNodes.length; i++) {
       const k = resNodes[i].getAttribute("data-live").slice(4);
-      resNodes[i].textContent = fmt(k === "fuel" ? fuelOf(state) : (state.res[k] || 0));
+      resNodes[i].textContent = fmt(Math.floor(k === "fuel" ? fuelOf(state) : (state.res[k] || 0)));
     }
     // 3) 舱段队列百分比与进度条宽度（按 slot 定位，复用 baseModuleLiveOf）
     const slots = Engine.Base.stateSlots(state);
@@ -10416,6 +10415,8 @@
       return;
     }
     if (!AdFree) return hintSettings("礼包码无效，请检查后重试。");
+    if (Persistence?.tempReadOnly || Persistence?.switching || Persistence?.deleting)
+      return hintSettings("当前无法保存，请恢复正常存档后再兑换。");
     const previous = state.adFreeLicense || "";
     button.disabled = true;
     button.textContent = "验证中…";
@@ -10423,7 +10424,9 @@
     try { result = await AdFree.redeem(state, code, installId); }
     catch (_) { result = { ok: false, reason: "error" }; }
     if (!result.ok) {
-      const message = result.reason === "device" ? "这串兑换码不属于当前安装。"
+      const message = result.reason === "corps" ? "这串兑换码不适用于当前存档。"
+        : result.reason === "already-corps" ? "奖励已生效，无需重复兑换。"
+        : result.reason === "device" ? "这串兑换码不属于当前安装。"
         : result.reason === "signature" ? "兑换码校验失败，请检查是否完整复制。"
           : result.reason === "crypto-unavailable" ? "当前运行环境暂不支持授权码验证。"
             : "兑换码格式无效，请检查后重试。";
@@ -10922,13 +10925,14 @@
         tab = "starmap"; renderTabs(); renderView();
         return fail("已探明星系里没有合适目标，请先探索其他星系。");
       },
-      goto: (target) => {
+      goto: (target, objective) => {
         const parts = String(target || "quest").split(":");
         tab = parts[0] || "quest";
         if (tab === "members") membersSubtab = "roster";
         if (tab === "fleet") fleetFilter = "all";
         if (tab === "factions") factionSubtab = (parts[1] === "missions" || parts[1] === "shop") ? parts[1] : "factions";
         renderTabs(); renderView();
+        if (tab === "fleet" && objective?.assign && state.ships.some(s => s.id === objective.ship && !s.memberId)) openFleetPicker(objective.ship);
         if (tab === "members" && parts[1] === "recruit") { openRecruitHub(); syncActionGuide(); }
       },
       // 新手任务正文点星系名 / 前往星系类目标：定位到母舰当前所在星系。

@@ -477,7 +477,7 @@
       const have = stockOf(st, k);
       const short = show && have < v;
       const stock = show
-        ? '<i class="wb-stock">持 ' + CTX.fmt(have) + '</i>'
+        ? '<i class="wb-stock">持 ' + CTX.fmt(Math.floor(have)) + '</i>'
         : '';
       return '<span class="wb-io' + (short ? " short" : "") + (show ? '" data-sk="' + k + '" data-need="' + v + '"' : '"') + '>'
         + '<span class="wb-ic">' + CTX.resIcon(k) + '</span>' + CTX.resName(k) + ' <b>×' + CTX.fmt(v) + '</b>' + stock + '</span>';
@@ -819,7 +819,7 @@
     return '<button class="wb-recipe' + sel + stateCls + '" data-act="workbench:sel:' + id + '" data-own-id="' + id + '">'
       + '<div class="wb-ric">' + (icon || "") + CTX.esc(name) + (qty > 1 ? ' <span class="wb-qty">×' + qty + '</span>' : '') + '</div>'
       + '<span class="wb-badge ' + badgeCls + '">' + badgeTxt + '</span>'
-      + '<div class="wb-r2">' + durTxt + ' · 库存 <span class="wb-own">' + CTX.fmt(owned) + '</span></div>'
+      + '<div class="wb-r2">' + durTxt + ' · 库存 <span class="wb-own">' + CTX.fmt(Math.floor(owned)) + '</span></div>'
       + '</button>';
   }
 
@@ -974,7 +974,7 @@
             + ' title="查看「' + CTX.esc(CTX.resName(k)) + '」的出产位置与用途">'
             + '<span class="wb-ic">' + CTX.resIcon(k) + '</span>' + CTX.resName(k)
             + ' <b>×' + CTX.fmt(v) + '</b><span class="wb-mat-more">ⓘ</span></button>'
-            + '<span class="wb-mat-have" data-sk="' + k + '" data-need="' + v + '">持 ' + CTX.fmt(have) + '</span>'
+            + '<span class="wb-mat-have" data-sk="' + k + '" data-need="' + v + '">持 ' + CTX.fmt(Math.floor(have)) + '</span>'
             + '</div>';
         }).join("")
       : '<div class="wb-detail-empty">该配方无需材料</div>';
@@ -985,7 +985,7 @@
       const site = gear.sourceDeathspaceId && Data().DeathSpace.byId(gear.sourceDeathspaceId);
       mats = '<div class="wb-mat' + (have < input.quantity ? ' short' : '') + '"><span>消耗库存散件 · '
         + CTX.esc(EData().byId(input.itemId).name) + ' ×' + input.quantity + '</span>'
-        + '<span class="wb-mat-have" data-sk="gear:' + input.itemId + '" data-need="' + input.quantity + '">持 ' + CTX.fmt(have) + '</span></div>'
+        + '<span class="wb-mat-have" data-sk="gear:' + input.itemId + '" data-need="' + input.quantity + '">持 ' + CTX.fmt(Math.floor(have)) + '</span></div>'
         + (site ? '<div class="wb-mat">特殊材料来源 · ' + CTX.esc(site.name) + '</div>' : '') + mats;
     }
     // ★ 舰船预览（2026-12-07）：属性面板照 1 代 renderShipAttributes 的口径（ship-attr-display），
@@ -1058,7 +1058,7 @@
       }
     }
     return '<div class="wb-detail-title">' + CTX.esc(outName) + '</div>'
-      + (cur.type === "booster" ? '<div class="wb-booster-stock" data-own-id="' + CTX.esc(cur.recipeId) + '">成品库存 <b class="wb-own">' + CTX.fmt(ownedOf(cur.recipeId)) + '</b> 瓶</div>' : '')
+      + (cur.type === "booster" ? '<div class="wb-booster-stock" data-own-id="' + CTX.esc(cur.recipeId) + '">成品库存 <b class="wb-own">' + CTX.fmt(Math.floor(ownedOf(cur.recipeId))) + '</b> 瓶</div>' : '')
       + shipPreviewHtml
       + traitHtml
       + attrHtml
@@ -2492,7 +2492,7 @@
       const k = node.getAttribute("data-sk");
       const need = parseFloat(node.getAttribute("data-need")) || 0;
       const have = stockOf(st, k);
-      const t = "持 " + CTX.fmt(have);
+      const t = "持 " + CTX.fmt(Math.floor(have));
       if (node.textContent !== t) node.textContent = t;
       const short = have < need;
       const mat = node.closest(".wb-mat");
@@ -2503,7 +2503,7 @@
       const id = node.getAttribute("data-own-id");
       const tgt = node.querySelector(".wb-own");
       if (!tgt || !id) return;
-      const t = CTX.fmt(ownedOf(id));
+      const t = CTX.fmt(Math.floor(ownedOf(id)));
       if (tgt.textContent !== t) tgt.textContent = t;
     });
   }

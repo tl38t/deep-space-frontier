@@ -261,6 +261,7 @@
 
     // 等星图、初始舰船和免费蓝图就绪，再按正常补单规则发首单。
     window.NSK.Engine.Faction?.refreshFactions(st, now);
+    window.NSK.Core.ensureCorpsUid?.(st);
     return st;
   }
 

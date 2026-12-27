@@ -1,4 +1,4 @@
-// 深空星疆 —— Engine.AdFree：设备绑定的离线免广授权
+// 深空星疆 —— Engine.AdFree：军团绑定的离线免广授权，兼容旧设备码
 (function (root) {
   "use strict";
 
@@ -14,18 +14,18 @@ wwIDAQAB
 
   let importedKey = null;
   let activeCode = "";
-  let activeInstallId = "";
+  let activeBinding = "";
 
   function codec() {
     return (root.NSK && root.NSK.Core && root.NSK.Core.Codec) || null;
   }
 
-  function requestCode(installId) {
+  function requestCode(state) {
     const C = codec();
-    const id = String(installId || "").trim();
+    const id = root.NSK.Core.ensureCorpsUid(state);
     if (!C || !id) return "";
-    const request = { v: 1, p: "DSF", i: id };
-    return "NSK-REQ1." + C.bytesToBase64Url(C.utf8Encode(JSON.stringify(request)));
+    const request = { v: 2, p: "DSF", u: id };
+    return "NSK-REQ2." + C.bytesToBase64Url(C.utf8Encode(JSON.stringify(request)));
   }
 
   function isSupported() {
@@ -35,12 +35,14 @@ wwIDAQAB
   function decodeLicense(code) {
     const C = codec();
     const parts = String(code || "").replace(/\s+/g, "").split(".");
-    if (!C || parts.length !== 3 || parts[0] !== "NSK-AD1") return null;
+    if (!C || parts.length !== 3 || !["NSK-AD1","NSK-AD2"].includes(parts[0])) return null;
     let payload;
     try { payload = JSON.parse(C.utf8Decode(C.base64UrlToBytes(parts[1]))); }
     catch (_) { return null; }
-    if (!payload || payload.v !== 1 || payload.p !== "DSF" || payload.e !== "adfree"
-      || typeof payload.i !== "string" || !payload.i || !Number.isFinite(Number(payload.t))) return null;
+    if (!payload || parts[0] !== "NSK-AD" + payload.v || ![1,2].includes(payload.v) || payload.p !== "DSF" || payload.e !== "adfree"
+      || !Number.isFinite(Number(payload.t))) return null;
+    if (payload.v === 1 ? typeof payload.i !== "string" || !payload.i
+        : typeof payload.u !== "string" || !/^DSF(?:-[A-F0-9]{4}){4}$/.test(payload.u)) return null;
     return { payload: payload, signed: parts[1], signature: C.base64UrlToBytes(parts[2]), normalized: parts.join(".") };
   }
 
@@ -55,12 +57,15 @@ wwIDAQAB
     return importedKey;
   }
 
-  async function verify(code, installId) {
+  async function verify(code, installId, state) {
     const C = codec();
-    const parsed = decodeLicense(code);
+    let parsed;
+    try { parsed = decodeLicense(code); } catch (_) { return { ok:false, reason:"format" }; }
     const id = String(installId || "").trim();
     if (!parsed) return { ok: false, reason: "format" };
-    if (!id || parsed.payload.i !== id) return { ok: false, reason: "device" };
+    const legacy = parsed.payload.v === 1;
+    if (legacy && (!id || parsed.payload.i !== id)) return { ok: false, reason: "device" };
+    if (!legacy && parsed.payload.u !== state?.corpsUid) return { ok: false, reason: "corps" };
     if (!C || !root.crypto || !root.crypto.subtle) return { ok: false, reason: "crypto-unavailable" };
     try {
       const key = await getPublicKey();
@@ -68,7 +73,7 @@ wwIDAQAB
         { name: "RSASSA-PKCS1-v1_5" }, key, parsed.signature, C.utf8Encode(parsed.signed)
       );
       if (!valid) return { ok: false, reason: "signature" };
-      return { ok: true, code: parsed.normalized, installId: id };
+      return { ok: true, code: parsed.normalized, binding: legacy ? id : parsed.payload.u };
     } catch (_) {
       return { ok: false, reason: "crypto-unavailable" };
     }
@@ -76,30 +81,33 @@ wwIDAQAB
 
   async function restore(state, installId) {
     activeCode = "";
-    activeInstallId = "";
+    activeBinding = "";
     const code = state && typeof state.adFreeLicense === "string" ? state.adFreeLicense : "";
     if (!code) return false;
-    const result = await verify(code, installId);
+    const result = await verify(code, installId, state);
     if (!result.ok) return false;
     activeCode = result.code;
-    activeInstallId = result.installId;
+    activeBinding = result.binding;
     return true;
   }
 
   async function redeem(state, code, installId) {
     if (!state || typeof state !== "object") return { ok: false, reason: "state" };
-    const result = await verify(code, installId);
+    const result = await verify(code, installId, state);
     if (!result.ok) return result;
+    if (result.code.startsWith("NSK-AD1.") && state.adFreeLicense?.startsWith("NSK-AD2.")
+        && (await verify(state.adFreeLicense, installId, state)).ok) return { ok:false, reason:"already-corps" };
     state.adFreeLicense = result.code;
     activeCode = result.code;
-    activeInstallId = result.installId;
+    activeBinding = result.binding;
     return { ok: true };
   }
 
   function isActive(state, installId) {
     if (root.NSK && root.NSK.Build && root.NSK.Build.alwaysAdFree) return true;
     const code = state && typeof state.adFreeLicense === "string" ? state.adFreeLicense : "";
-    return !!(activeCode && code === activeCode && String(installId || "").trim() === activeInstallId);
+    const binding = code.startsWith("NSK-AD2.") ? state.corpsUid : String(installId || "").trim();
+    return !!(activeCode && code === activeCode && binding === activeBinding);
   }
 
   const api = { requestCode, isSupported, verify, restore, redeem, isActive };

@@ -152,8 +152,8 @@
       + '<div class="sr-rep-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + ratio + '"><i style="width:' + ratio + '%"></i></div>'
       + '<small class="sr-unlock-note">' + esc(unlockTxt) + '</small></div>'
       + '<div class="sr-bals">'
-      + '<div class="sr-bal"><small>' + esc(curC.name) + '</small><b>' + esc(curC.icon || "") + " " + fmt(Number(state.res && state.res.credits) || 0) + '</b></div>'
-      + '<div class="sr-bal"><small>' + esc(curL.name) + '</small><b>' + esc(curL.icon || "") + " " + fmt(Number(state.res && state.res.lp) || 0) + '</b></div>'
+      + '<div class="sr-bal"><small>' + esc(curC.name) + '</small><b>' + esc(curC.icon || "") + " " + fmt(Math.floor(Number(state.res && state.res.credits) || 0)) + '</b></div>'
+      + '<div class="sr-bal"><small>' + esc(curL.name) + '</small><b>' + esc(curL.icon || "") + " " + fmt(Math.floor(Number(state.res && state.res.lp) || 0)) + '</b></div>'
       + '</div></div>';
   }
 
@@ -200,7 +200,7 @@
     var reason = "";
     if (q.locked) reason = q.missing.map(function (m) { return m.text; }).join("；") || q.why;
     else if (q.soldOut) reason = "今日已售罄";
-    else if (!pw.enough) reason = meta.name + "不足（还差 " + fmt(pw.shortfall) + "）";
+    else if (!pw.enough) reason = meta.name + "不足（还差 " + fmt(Math.ceil(pw.shortfall)) + "）";
     else reason = "支付 " + pw.now + " " + meta.name + "（第 " + (q.bought + 1) + " 份）";
     var label = '<i>' + esc(meta.icon || "") + '</i><b>' + fmt(pw.now) + '</b><span>' + esc(meta.name) + '</span>';
     if (!can) return '<button type="button" class="sr-pay" disabled title="' + esc(reason) + '">' + label + '</button>';
@@ -231,7 +231,7 @@
     var shared = q.shared ? '<span class="sr-shared">多店共享今日次数</span>' : "";
     var foot = "";
     if (q.soldOut) {
-      foot = '<div class="sr-next sr-soldout">库存 ' + fmt(q.stock) + ' · 北京时间 00:00 刷新（剩 <span data-shop-cd>' + fmtCd(q.resetInMs) + '</span>）' + shared + '</div>';
+      foot = '<div class="sr-next sr-soldout">库存 ' + fmt(Math.floor(q.stock)) + ' · 北京时间 00:00 刷新（剩 <span data-shop-cd>' + fmtCd(q.resetInMs) + '</span>）' + shared + '</div>';
     } else {
       var nextTxt = "";
       if (q.credits.next != null) {
@@ -241,7 +241,7 @@
       }
       foot = '<div class="sr-next-line">' + nextTxt + shared + '</div>';
       if (q.group === "poor") {
-        foot += '<div class="sr-poor-hint">还差 ' + fmt(q.credits.shortfall) + ' 星币 / ' + fmt(q.lp.shortfall) + ' 功勋</div>';
+        foot += '<div class="sr-poor-hint">还差 ' + fmt(Math.ceil(q.credits.shortfall)) + ' 星币 / ' + fmt(Math.ceil(q.lp.shortfall)) + ' 功勋</div>';
       }
     }
     var tipName = p.name + "（" + names.join(" / ") + "）";
@@ -249,7 +249,7 @@
       + '<div class="sr-card-head"><div class="sr-card-title"><b>' + esc(p.name) + '</b><span class="sr-qty">×' + fmt(q.qty) + '</span>'
       + '<span class="sr-kind">' + esc(KIND_LABEL[p.kind] || p.kind) + '</span></div>'
       + '<div class="sr-badges">' + tierBadge + permitBadge + '</div></div>'
-      + '<div class="sr-card-meta"><span>库存 ' + fmt(q.stock) + '</span>'
+      + '<div class="sr-card-meta"><span>库存 ' + fmt(Math.floor(q.stock)) + '</span>'
       + '<span>今日已购 ' + q.bought + '/' + q.limit + ' · 本次 ×' + mult + '</span></div>'
       + lockList(q)
       + '<div class="sr-pay-row">' + priceButton(q, "credits", state) + priceButton(q, "lp", state) + '</div>'
@@ -525,9 +525,9 @@
       kicker: "势力商店 · 每日补给",
       titleHtml: "确认购买 " + esc(q.product.name) + " ×" + q.qty + "？",
       lines: [
-        "商品：" + esc(q.product.name) + " ×" + q.qty + "（库存 " + fmt(q.stock) + "）",
+        "商品：" + esc(q.product.name) + " ×" + q.qty + "（库存 " + fmt(Math.floor(q.stock)) + "）",
         "支付：" + fmt(pw.now) + " " + info.name + "（第 " + (q.bought + 1) + " 份，本次 ×" + ((q.mult != null) ? q.mult : Math.pow(2, q.bought)) + "）",
-        "购买后余额：" + fmt(pw.balance - pw.now) + " " + info.name,
+        "购买后余额：" + fmt(Math.floor(pw.balance - pw.now)) + " " + info.name,
         "购买后剩余次数：" + (q.remaining - 1) + " / " + q.limit,
       ],
       okText: "确认支付 " + fmt(pw.now) + " " + info.name,
