@@ -292,6 +292,87 @@
     }
     return list;
   }
+  // 只在读档及成功改变布局时重算。按原始配方计时，不在旧折扣上继续乘。
+  function layoutRecipeSeconds(key, it) {
+    const recipes = Data.Recipes;
+    const find = list => list?.find(r => r.id === it.recipeId)?.dur;
+    if (it.outType === "componentRecovery") return recipes.COMPONENT.find(r => r.out === it.out)?.dur / 2;
+    if (it.outType === "study") {
+      const inv = _Invention(), bp = inv?.blueprintByKey(it.studyKey);
+      return bp && inv.cycleSecondsOf(bp);
+    }
+    switch (key) {
+      case "smelt": return find(recipes.SMELT);
+      case "manufacture": return find(recipes.COMPONENT);
+      case "invent": return find(recipes.INVENT);
+      case "booster": return globalThis.window?.NSK?.Engine?.Booster?.getRecipe(it.recipeId)?.time;
+      case "equip":
+        if (it.outType === "probe") return _AC()?.probeById(it.out)?.craft?.time;
+        return find(recipes.AMMO) || find(recipes.FUEL) || Data.Equipment?.byId(it.out)?.time;
+      case "build": return Data.Ships.shipById(it.shipId)?.buildTime;
+      case "module": return Data.Ships.moduleBuildTime(it.moduleType);
+      case "enhance": case "equipEnhance": return 30;
+    }
+  }
+
+  // 每座舱段、每条队列只有队首在计时。移动组合里的其他舱段也会影响该产线。
+  function eachProductionLine(state, visit) {
+    const ind = state?.base?.industry;
+    if (!ind || !state.base.modules?.installed) return;
+    for (const key of ["smelt","equip","booster","invent",...dockKeys]) {
+      const q = ind[key + "Queue"];
+      if (!Array.isArray(q) || !q.length) continue;
+      const type = family(key);
+      for (const unit of lines(state,key)) {
+        const jobs = q.filter(it => it.unitId === unit.moduleId);
+        if (jobs.length) visit(key,type,unit.slotId,jobs);
+      }
+    }
+  }
+
+  function repriceLayout(state, now, previous) {
+    eachProductionLine(state, (key,type,slot,jobs) => {
+      const head = jobs[0];
+      const prior = previous?.get(head);
+      const oldSeconds = prior?.seconds ?? head.pausedBatchSeconds ?? liveDurOf(state,key,head,now,slot);
+      const mult = Base.queueDurationMultiplier(state,type,slot)
+        / (key === "build" ? 1 + Data.Ships.hullBonus(state,"build") : 1);
+      for (const it of jobs) {
+        const raw = layoutRecipeSeconds(key,it);
+        if (raw > 0 && Number.isFinite(raw)) it.dur = raw * mult;
+      }
+      const seconds = liveDurOf(state,key,head,now,slot);
+      const anchor = head.pausedAt ?? now;
+      if (seconds > 0 && oldSeconds > 0 && seconds !== oldSeconds && anchor > head.startedAt) {
+        head.startedAt = anchor - (anchor - head.startedAt) * seconds / oldSeconds;
+      }
+      delete head.pausedBatchSeconds;
+      if (previous) {
+        previous.delete(head);
+        for (const it of jobs) {
+          if (it.pausedAt == null) continue;
+          it.startedAt += Math.max(0,now-it.pausedAt);
+          delete it.pausedAt;
+        }
+      }
+    });
+    // 拆下的产线冻结，重装后按原进度恢复；等待项不提前生产。
+    if (previous) for (const [head,line] of previous) {
+      head.pausedBatchSeconds = line.seconds;
+      for (const it of line.jobs) it.pausedAt ??= now;
+    }
+  }
+
+  function changeProductionLayout(state, change) {
+    const now = gameNow(state), previous = new Map();
+    eachProductionLine(state, (key,type,slot,jobs) => {
+      previous.set(jobs[0], {jobs, seconds:liveDurOf(state,key,jobs[0],now,slot)});
+    });
+    const result = change();
+    if (result?.ok) repriceLayout(state,now,previous);
+    return result;
+  }
+
   function unitStats(state, type, slotId) {
     const keys = type === "manufacture" ? dockKeys : [type];
     const list = units(state,type);
@@ -712,7 +793,7 @@
   }
 
   // ===== 运行时耗时乘区（2026-12-18）：结算与 UI 进度条共用同一份算式 =====
-  // 背景：入队时烘进 it.dur 的只有静态布局乘区；电网棕化/增强剂/精通/科技/驻舱/欠薪/研究加速/
+  // 背景：入队和布局变化时写入 it.dur 的只有布局乘区；电网棕化/增强剂/精通/科技/驻舱/欠薪/研究加速/
   //   植入体/泰坦工艺都是「运行时算」。UI 过去直接用 it.dur 算进度和剩余时间，被这些乘区拖慢时
   //   （断油×3.33 + 欠薪×2 + 无人驻舱×1.4 ≈ 9.3 倍）20s 就把进度条走满并定格在「剩余 ≈ 20s」，
   //   看起来像卡死。这里把 processQueue 的 effDur 原式整体提出，processQueue 与 liveDurOf 同调。
@@ -768,8 +849,8 @@
       //   ⚠️ 键必须已在 Resources.ALL 登记，否则 store.js 读档会删掉它。
       if ((Number(state.res && state.res.stellar_forge_core) || 0) > 0) smeltFit += 0.50;
     }
-    // 驻舱技能因子（2026-11-01）：**运行时算**。queueDurationMultiplier 是入队时烘进 it.dur 的
-    // 布局乘区（物理结构不变），而驻舱的人随时会被撤走 —— 撤走就该立刻变慢，所以放这里。
+    // 驻舱技能因子（2026-11-01）：**运行时算**。queueDurationMultiplier 在入队和换位时更新
+    // 布局乘区，而驻舱的人随时会被撤走 —— 撤走就该立刻变慢，所以放这里。
     // 无人驻舱时 sf = 1.4（UNMANNED_PENALTY），不会被布局那一层的 clamp(0.65~1) 钳掉。
     const sf = (Base && Base.stationSpeedMult) ? Base.stationSpeedMult(state, queueType, slotId) : 1;
     // 发明树·研究加速（支柱③，2026-11-29）：实验室速度 ×(1+5%×级) ⇒ 单循环耗时 ÷ 该乘区。
@@ -790,7 +871,7 @@
     // ★ 12-07 欠薪：工业效率减半 ⇒ 单批耗时 ×2（产出/成本等比，不产生小数件）。
     //   走耗时侧而非产出侧：原料已在入队/续批时扣除，改产出会白耗原料；耗时翻倍等价于「单位时间产出 ×0.5」。
     const _WgProd = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Wage : null;
-    const wageTime = (_WgProd && _WgProd.teamOverdue(state)) ? (1 / _WgProd.OUTPUT_MULT_OVERDUE) : 1;
+    const wageTime = (_WgProd && Base.stationWorker(state, queueType, slotId) && _WgProd.teamOverdue(state)) ? (1 / _WgProd.OUTPUT_MULT_OVERDUE) : 1;
     const TitanTech = _Tech();
     const effDur = (it) => {
       const titanForge = queueType === "manufacture" && it && isTitanRecipe(queueType, it.recipeId)
@@ -861,7 +942,7 @@
       if (Base && Base.stationWorker && !Base.stationWorker(state, queueType, slotId))
         out.push({ key: "unmanned", mult: (Base.UNMANNED_PENALTY || 1.4) });
       const Wg = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Wage : null;
-      if (Wg && Wg.teamOverdue && Wg.teamOverdue(state))
+      if (Wg && Base.stationWorker(state, queueType, slotId) && Wg.teamOverdue(state))
         out.push({ key: "overdue", mult: 1 / (Wg.OUTPUT_MULT_OVERDUE || 0.5) });
     }
     return out;
@@ -967,6 +1048,8 @@
         // 该种子与在线/离线无关（恒由 it.startedAt 决定），保证在线离线一致。
         let outQty = it.qty;
         const doubleCategory = queueType === "equip" ? equipDoubleCategoryOf(it) : null;
+        // 本订单累计实收，独立于已有库存和战斗消耗，含翻倍及精通额外批次。
+        const ammoBefore = doubleCategory === "ammo" ? (state.res[it.out] || 0) : 0;
         const dblChance = doubleChanceFor(it);
         if (dblChance > 0) {
           const salt = queueType === "smelt" ? 0x5001 : queueType === "booster" ? 0x5002
@@ -1088,6 +1171,14 @@
           if (it.paidRecycle && MgB && MgB.recycleReturn) {
             MgB.recycleReturn(state, it.in);
           }
+        }
+        if (doubleCategory === "ammo") {
+          if (it.ammoProduced == null) {
+            // 旧单只知道已完成批数，无法追溯先前翻倍。
+            it.ammoProduced = it.done * it.qty;
+            if (it.done > 0) it.ammoProducedPartial = true;
+          }
+          it.ammoProduced += Math.round(state.res[it.out] - ammoBefore);
         }
         it.done += 1;
         finishedAt = it.startedAt + d * 1000;   // 本批完成的虚拟时刻（接力给下一项起表）
@@ -1241,7 +1332,7 @@
     return { ok: true, module: def, count: n };
   }
 
-  // 结算舱段队列：并行槽位、逐项复利式推进，与造船共享制造乘区（电网 / 增强剂 / 精通 / 特化格已烘入 dur）。
+  // 结算舱段队列：并行槽位、逐项复利式推进，与造船共享制造乘区（特化格计入 dur，电网、增强剂和精通在运行时计算）。
   function processModuleQueue(state, now, q, slotId, onWork) {
     if (!q) return runLines(state,"module",now,(items,id)=>processModuleQueue(state,now,items,id),onWork);
     const pm = (Base && Base.powerMult) ? Base.powerMult(state) : 1;
@@ -2229,5 +2320,5 @@
     });
   }
 
-  return { equipmentReputation, componentRecovery, enqueueRecovery, salvageDock, scrapQuote, scrapShip, unitStats, cancelQuote, cancelJob, moveJob, operatorPlan, equipmentPlan, shipBuildQuote, enqueue, cancelSmelt, enqueueFuel, enqueueAmmo, enqueueStudy, boosterSpeedFor, liveDurOf, slowdownsOf, penaltySecOf, boostSecOf, applyStallOf, processWithFuel, processAll, processQueue, processBuildQueue, processModuleQueue, processEnhanceQueue, enhanceEquipment, processEquipEnhanceQueue, buildShip, enqueueModule, enhanceShip, buildEquipment, probeCostOf, fuelCostPlan, ammoCostPlan, componentCostPlan, boosterCostPlan, probeCostPlan, maxBatchesForCost, rebaseMasteryProgress, buildProbe, equipGateLevel, fitEquipment, fitInstance, unfitEquipment, buildStatus, manufactureUsed, queueStatus, canAfford, canAffordWithArt, spend, spendWithArt, gain, dismantleEquipment, dismantlePreview, recoverRate };
+  return { changeProductionLayout, repriceLayout, equipmentReputation, componentRecovery, enqueueRecovery, salvageDock, scrapQuote, scrapShip, unitStats, cancelQuote, cancelJob, moveJob, operatorPlan, equipmentPlan, shipBuildQuote, enqueue, cancelSmelt, enqueueFuel, enqueueAmmo, enqueueStudy, boosterSpeedFor, liveDurOf, slowdownsOf, penaltySecOf, boostSecOf, applyStallOf, processWithFuel, processAll, processQueue, processBuildQueue, processModuleQueue, processEnhanceQueue, enhanceEquipment, processEquipEnhanceQueue, buildShip, enqueueModule, enhanceShip, buildEquipment, probeCostOf, fuelCostPlan, ammoCostPlan, componentCostPlan, boosterCostPlan, probeCostPlan, maxBatchesForCost, rebaseMasteryProgress, buildProbe, equipGateLevel, fitEquipment, fitInstance, unfitEquipment, buildStatus, manufactureUsed, queueStatus, canAfford, canAffordWithArt, spend, spendWithArt, gain, dismantleEquipment, dismantlePreview, recoverRate };
 });

@@ -864,10 +864,21 @@
     return 1 / (1 + memberSkillLv(w.member, w.skill, state) * SKILL_COEF_BASE * eff) / (1+(mods.work||0)+(mods.industry||0)+(queueType==="manufacture"?mods.manufacture||0:0));
   }
 
+  // 只包住外部操作。换船、替换舱段内部的拆装是同一次变更。
+  function layoutAction(action) {
+    return function (state, ...args) {
+      const production = globalThis.window?.NSK?.Engine?.Production;
+      const apply = () => action(state, ...args);
+      return production?.changeProductionLayout ? production.changeProductionLayout(state, apply) : apply();
+    };
+  }
+
   return {
     normalize, hullOf, stateSlots, slotById, adjacentSlots, moduleAt, availableModules,
-    swapSlots, moveModule, resetSlotPos, hasCustomLayout, installModule, buildModule, finishModuleBuild, grantModule,
-    boost, specialMatch, hullPrice, buyBlueprint, switchHull, uninstallModule, replaceModule, slotEffects,
+    swapSlots: layoutAction(swapSlots), moveModule: layoutAction(moveModule), resetSlotPos: layoutAction(resetSlotPos),
+    hasCustomLayout, installModule: layoutAction(installModule), buildModule, finishModuleBuild, grantModule,
+    boost, specialMatch, hullPrice, buyBlueprint, switchHull: layoutAction(switchHull),
+    uninstallModule: layoutAction(uninstallModule), replaceModule: layoutAction(replaceModule), slotEffects,
     queueDurationMultiplier, comboXpMult, comboLogisticsMult, activeCombos, COMBOS, hullStatus,
     energyBudget, energyUsed, maintenance, powerReport, powerMult, setFuel, grantFuel, payBaseCost, coreUpgradeAffordable, upgradeCore,
     installedTypeCount, queueCap, unitEffects,

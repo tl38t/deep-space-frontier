@@ -535,6 +535,7 @@
       const ME = (typeof window !== "undefined" && window.NSK && window.NSK.Engine)
         ? window.NSK.Engine.Mastery : null;
       if (ME && ME.ensure) ME.ensure(s, Date.now());
+      globalThis.window?.NSK?.Engine?.Tutorial?.reconcileTaskMastery?.(s);
       // 三防上限快照（缺省补记当前值，不改变 any hp；供 refreshHpCaps 区分精通改上限）
       const ShipsD = (typeof window !== "undefined" && window.NSK && window.NSK.Data) ? window.NSK.Data.Ships : null;
       if (ShipsD && ShipsD.maxHpOf && Array.isArray(s.members)) {
@@ -883,6 +884,8 @@
 
     // 仅补新增势力，既有任务板和离线补单计时器留给正常结算。
     if (newBoards.length) window.NSK.Engine?.Faction?.refreshFactions(s, Date.now(), newBoards);
+    // 旧订单可能仍带有移动前的格位折扣。用存档时钟校正，离线时段交给正常结算。
+    globalThis.window?.NSK?.Engine?.Production?.repriceLayout?.(s, s.gameClock ?? s.lastSeen);
     return s;
   }
 

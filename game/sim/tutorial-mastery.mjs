@@ -1,0 +1,35 @@
+import assert from 'node:assert/strict';
+import {Engine as E, Data, Core} from './economy_runtime.mjs';
+const T=E.Tutorial, fresh=()=>E.State.defaultState(Date.now(),Data);
+const basic=['mining','refine','planet','assembly','research'];
+const adv=T.chapters().filter(c=>!basic.includes(c.id));
+assert.equal(adv.length,32);
+const s=fresh(),t=T.ensure(s);
+t.done=basic.slice();
+Object.assign(t.progress,{industrygas1:10,fuel:true,warp:true});
+const completed=T.sync(s).completed;
+assert.equal(completed.length,3);
+assert.equal(s.mastery.sources.advancedTasks,3);
+T.reset(s);
+const r=T.ensure(s);
+r.done=basic.slice();
+Object.assign(r.progress,{industrygas1:10,fuel:true,warp:true});
+assert.equal(T.sync(s).completed.length,3);
+assert.equal(s.mastery.sources.advancedTasks,3);
+const old=fresh(), prev=T.ensure(old);
+prev.done=[...basic,...adv.map(c=>c.id),'gas','unknown'];
+prev.rewarded=adv.filter(c=>c.reward).map(c=>c.id);
+old.mastery.sources.advancedTasks=2;
+E.Mastery.refresh(old);
+const start=old.mastery.cache.available;
+const load=x=>Core.normalize(Core.decodeLocalSave(Core.encodeLocalSave(x)));
+let restored=load(old);
+for(let n=0;n<3;n++){
+  assert.equal(restored.mastery.sources.advancedTasks,32);
+  assert.equal(restored.mastery.cache.available,start+30);
+  assert.equal(restored.ships.length,old.ships.length);
+  assert.equal(restored.res.destroyer_integrated_hull,old.res.destroyer_integrated_hull ?? 0);
+  T.reset(restored);
+  restored=load(restored);
+}
+console.log('PASS consecutive tasks, replay, legacy 2 -> 32, repeated loads and reset');

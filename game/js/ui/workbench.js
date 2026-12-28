@@ -395,7 +395,7 @@
         // 单看 outType 分不出弹药 → 先按 recipeId 查 AMMO 表，避免显示成裸 key。
         const am = ammoRecipe(j.recipeId);
         return {
-          qk: "equipQueue", i: i, it: j,
+          qk: "equipQueue", i: i, it: j, ammo: am,
           out: (j.outType === "fuel") ? "燃料"
             : am ? ((am.name || "弹药") + " · " + (am.tier === "T2" ? "T2" : "T1"))
             : eqName(j.out),
@@ -635,7 +635,15 @@
       let found = false;
       if (target.kind === "equip") found = (loc.equipmentBlueprints || []).includes(target.id);
       if (target.kind === "booster") found = (loc.boosterBlueprints || []).includes(target.id);
-      if (found) sources.push({ type: "archaeology", label: "考古遗址 · " + loc.tier + "级 · " + loc.name, detail: "遗址等级 " + loc.level });
+      if (found) {
+        const band = Object.keys(AC.TIER_BY_BAND).find(k => AC.TIER_BY_BAND[k] === loc.tier);
+        const names = D.Archaeology?.SITE_NAMES?.[band] || [];
+        sources.push({
+          type: "archaeology",
+          label: D.Archaeology?.TIER_LABEL?.[band] || "遗址 " + loc.tier,
+          detail: "遗址等级 " + loc.level + (names.length ? " · " + names.join("、") : "")
+        });
+      }
     });
 
     const Cargo = N.Engine && N.Engine.Cargo;
@@ -778,19 +786,9 @@
       return (st.base.modules.owned || []).filter(function (m) { return Data().Ships.moduleKeyOf(m) === id; }).length;
     }
     if (cur.type === "equip") {
-      // 弹药（2026-12-06）：T1 读资源计数，T2 读实例栈合计——两者是不同真值源，不能混
+      // 资源计数包含两档弹药，使用仓库的分档口径。
       const am = ammoRecipe(id);
-      if (am) {
-        if (am.tier === "T2") {
-          const list = (st.ammo && Array.isArray(st.ammo)) ? st.ammo : [];
-          return list.reduce(function (n, s) {
-            if (!s || s.tier !== "T2") return n;
-            if (am.weapon && s.type !== am.weapon) return n;
-            return n + (Number(s.qty) || 0);
-          }, 0);
-        }
-        return (st.res && st.res[am.out]) || 0;
-      }
+      if (am) return CTX.ammoStockOf(st, am.out + (am.tier === "T2" ? "@t2" : ""));
       if (fuelRecipe(id)) return (st.base && typeof st.base.fuel === "number") ? st.base.fuel : ((st.res && st.res.fuel) || 0);
       if (probeDef(id)) return ((st.archaeology && st.archaeology.probes && st.archaeology.probes[id]) || 0);
       return (st.equipment && st.equipment[id]) || 0;
@@ -807,18 +805,23 @@
 
   // 紧凑产品卡（1 代式）：产出图标 + 名称×qty + 状态徽章(可制造/缺料/锁定) + 耗时/库存(已拥有产物)。
   // durTxt 已含单位（如「20s / 批」「20s / 艘」），不再在此拼接。
-  function recipeCardHTML(id, name, qty, icon, durTxt) {
+  function recipeCardHTML(id, name, qty, icon, durTxt, effect) {
     const s = cardState(id);
     const badgeCls = s.gateOk ? (s.can ? "can" : "short") : "lock";
     const badgeTxt = s.gateOk ? (s.can ? "可制造" : "缺料") : (s.gateText || "锁定");
+    const badge = '<span class="wb-badge ' + badgeCls + '">' + badgeTxt + '</span>';
+    const status = effect
+      ? '<div class="wb-dose-status">' + badge + '<span class="wb-dose-effect">'
+        + CTX.esc(effect).replace(/([+×−-]?\d+(?:\.\d+)?%?)$/, '<strong>$1</strong>') + '</span></div>'
+      : badge;
     const owned = ownedOf(id);
     const sel = cur.recipeId === id ? " sel" : "";
     // 2026-12-06：可制造卡加 can 亮态类（底色转亮青），缺料走 dis（压暗 + 去饱和）。
     //   之前两者共用同一个暗底、只差整体透明度，深色页面上「可制造」看着跟缺料一样暗。
     const stateCls = s.can ? " can" : (s.gateOk ? " dis" : " dis locked");
-    return '<button class="wb-recipe' + sel + stateCls + '" data-act="workbench:sel:' + id + '" data-own-id="' + id + '">'
+    return '<button class="wb-recipe' + (effect ? " wb-dose" : "") + sel + stateCls + '" data-act="workbench:sel:' + id + '" data-own-id="' + id + '">'
       + '<div class="wb-ric">' + (icon || "") + CTX.esc(name) + (qty > 1 ? ' <span class="wb-qty">×' + qty + '</span>' : '') + '</div>'
-      + '<span class="wb-badge ' + badgeCls + '">' + badgeTxt + '</span>'
+      + status
       + '<div class="wb-r2">' + durTxt + ' · 库存 <span class="wb-own">' + CTX.fmt(Math.floor(owned)) + '</span></div>'
       + '</button>';
   }
@@ -1841,7 +1844,7 @@
       const item = (B && B.getItem(r.itemId)) || { name: r.name };
       const IM = (Data() && Data().IconMap) ? Data().IconMap : null;
       return recipeCardHTML(r.id, item.name, (r.output && r.output.qty) || 1,
-        iconOf(IM ? IM.lookup(item.name) : null), durTxt);
+        iconOf(IM ? IM.lookup(item.name) : null), durTxt, CTX.boosterFxLabel(item));
     }).join("");
   }
 
@@ -2180,15 +2183,31 @@
       const status = it.done >= it.repeat ? '完成'
         : queued ? '排队中'
         : it.outType === "componentRecovery" ? '拆解中' : it.outType === "study" ? '研究中' : (QK_LABEL[job.qk] || '生产中');
+      let batch = '批 ' + it.done + '/' + it.repeat;
+      let progressText = status + (queued ? ' · ' + remainTxt : ' · 剩余 ≈ ' + remainTxt);
+      let output = "";
+      if (job.ammo) {
+        const qty = it.qty || job.ammo.qty;
+        const count = it.ammoProduced ?? it.done * qty;
+        const estimate = it.ammoProducedPartial || (it.ammoProduced == null && it.done > 0);
+        batch = queued ? '已完成 ' + it.done + '/' + it.repeat + ' 批'
+          : '第 ' + Math.min(it.done + 1, it.repeat) + '/' + it.repeat + ' 批';
+        output = '<div class="wb-job-sub wb-ammo-output">已入库' + (estimate ? '至少 ' : ' ')
+          + count.toLocaleString("zh-CN") + ' 发 · 每批基础 ' + qty + ' 发</div>';
+        if (!queued) {
+          const seconds = Math.ceil((1 - p) * liveDur * wallMult);
+          progressText = '本批剩余 ' + durFmt(seconds) + ' · 整单约剩 ' + durFmt(Math.ceil(remain));
+        }
+      }
       // ★ 2026-12-24 调序：↑/↓ 在同一槽位局部队列内交换相邻项（含正在生产的队首），不跨槽位
       const moves = (li > 0 ? '<span class="wb-move" data-act="workbench:move:' + job.qk + ':' + job.i + ':-1" title="上移">↑</span>' : '')
         + (li < list.length - 1 ? '<span class="wb-move" data-act="workbench:move:' + job.qk + ':' + job.i + ':1" title="下移">↓</span>' : '');
       return '<div class="wb-job' + (queued ? ' queued' : '') + '">'
-        + '<div class="wb-job-top"><span>' + CTX.esc(job.out) + ' · 批 ' + it.done + '/' + it.repeat + '</span>'
+        + '<div class="wb-job-top"><span>' + CTX.esc(job.out) + ' · ' + batch + '</span>'
         + '<span class="wb-moves">' + moves + '</span>'
         + '<span class="wb-x" data-act="workbench:cancel:' + job.qk + ':' + job.i + '">×</span></div>'
         + '<div class="wb-bar"><i style="width:' + (Math.round(p * 1000) / 10) + '%"></i></div>'
-        + '<div class="wb-job-sub">' + status + (queued ? ' · ' + remainTxt : ' · 剩余 ≈ ' + remainTxt) + '</div>'
+        + output + '<div class="wb-job-sub">' + progressText + '</div>'
         + slowHtml
         + '</div>';
     }).join("");
@@ -2519,6 +2538,23 @@
   // 「加入队列」按钮的文案 / 可用态：随 recipeId、槽位占用、科研门槛变化。
   // 拆解回收页每张卡片自带 .wb-add（不是底部主按钮）、强化页文案带次数，两者由各自页面维护，跳过。
   function syncAdd(panel) {
+    if (isDecodeTab()) {
+      const top = panel.querySelector(".cd-top");
+      const chips = CH();
+      if (!top || !chips) return;
+      const have = chips.resOf(state(), chips.SOURCE), cap = chips.bulkCap(state());
+      const stock = top.querySelector("span b");
+      if (stock.textContent !== String(have)) stock.textContent = String(have);
+      for (const btn of top.querySelectorAll("button")) {
+        const bulk = btn.dataset.act === "workbench:decode:all";
+        const disabled = have <= 0 || (bulk && cap <= 1);
+        btn.disabled = disabled;
+        btn.classList.toggle("off", disabled);
+        const label = bulk ? "全部解码（上限 " + cap + "）" : "解码 1 片";
+        if (btn.textContent !== label) btn.textContent = label;
+      }
+      return;
+    }
     if (cur.type === "smelt" && cur.tab === "recovery") return;
     if (cur.type === "equip" && cur.tab === "dismantle") return;
     if (cur.type === "manufacture" && cur.tab === "enhance") return;
@@ -2834,8 +2870,9 @@
     const batch=job.it.done, signature=JSON.stringify(quote);
     confirm.onclick=()=>{
       dismiss();
-      // 等待确认时队首可能完工，原下标也可能已指向其他订单。
-      if(cur!==owner || state()!==st || st.base.industry[qk]?.[index]!==job.it || job.it.done!==batch ||
+      // 冶炼可在确认期间完成若干批。仍须是同一订单且退款条件未变。
+      if(cur!==owner || state()!==st || st.base.industry[qk]?.[index]!==job.it ||
+        (key!=="smelt" && job.it.done!==batch) ||
         JSON.stringify(Prod().cancelQuote(st,key,index,owner.slotId))!==signature){
         CTX.toast("队列已变化，请重新确认"); refresh(); return;
       }

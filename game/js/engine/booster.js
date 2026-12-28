@@ -145,23 +145,21 @@
     return state.boosters;
   }
 
-  // 同种唯一（2026-12-12）：同一种瓶全局只能占一个槽。
-  // 玩家口径「同种只能放一个」——canEquip 已挡新装载，这里兜旧存档：
-  // 历史上（含上一版「两槽等价 + 可叠加」）可能残留同款占两槽，读档时保留剩余时间更长的那个，其余丢弃。
-  // 幂等：每 tick 调 ensure 也只是扫 16 个键。
+  // 同款只在同一装填组内互斥。旧档同组冲突时保留剩余时间较长的一瓶。
   function dedupeActive(b) {
     if (!b || !b.active) return;
     const all = slots();
-    const owner = Object.create(null); // itemId → slot
+    const owner = Object.create(null); // group + itemId → slot
     for (let i = 0; i < all.length; i++) {
       const slot = all[i];
       const e = b.active[slot];
       if (!e || !e.itemId) continue;
-      const prev = owner[e.itemId];
-      if (prev === undefined) { owner[e.itemId] = slot; continue; }
+      const key = (slotGroup(slot) || slot) + ":" + e.itemId;
+      const prev = owner[key];
+      if (prev === undefined) { owner[key] = slot; continue; }
       if ((Number(e.remainingMs) || 0) > (Number(b.active[prev].remainingMs) || 0)) {
         delete b.active[prev];
-        owner[e.itemId] = slot;
+        owner[key] = slot;
       } else {
         delete b.active[slot];
       }
@@ -176,7 +174,7 @@
     const all = slots();
     for (let i = 0; i < all.length; i++) {
       const slot = all[i];
-      if (slot === exceptSlot) continue;
+      if (slot === exceptSlot || (exceptSlot && slotGroup(slot) !== slotGroup(exceptSlot))) continue;
       const e = b.active[slot];
       if (e && e.itemId === id) return slot;
     }
@@ -251,9 +249,9 @@
     const item = getItem(itemId);
     if (!item) return { ok: false, err: "物品不存在" };
     if (!isCompatible(item, slot)) return { ok: false, err: "槽位不兼容" };
-    // 同种唯一：同一种瓶全局只能占一个槽（本槽自己重装同款不算冲突，走「替换」）
+    // 同组内同款只能占一个槽（本槽自己重装同款不算冲突，走「替换」）
     const holder = slotHolding(state, item.itemId || ("booster:" + item.id), slot);
-    if (holder) return { ok: false, err: "同款已装在其它槽", holder: holder };
+    if (holder) return { ok: false, err: "本组另一槽已装载同款", holder: holder };
     if (inventoryCount(state, item.itemId) < 1) return { ok: false, err: "库存不足" };
     return { ok: true, item: item };
   }
@@ -389,6 +387,7 @@
       skillXpMultBySkill: { mining: 1, gas: 1, refine: 1, manufacture: 1, research: 1, archaeology: 1, combat: 1 },
       activeEntries: {},
     };
+    const xpApplied = new Set();
     for (const slot of slots()) {
       const entry = active[slot];
       if (!entry || !entry.itemId) continue;
@@ -412,6 +411,7 @@
         case "miningSpeed": eff.miningSpeedMultiplier *= (1 + Number(item.effectValue)); break;
         case "doubleMineral": { const v = Number(item.effectValue) || 0; if (v > eff.doubleMineralChance) eff.doubleMineralChance = v; break; }
         case "gasSpeed": eff.gasSpeedMultiplier *= (1 + Number(item.effectValue)); break;
+        case "gasDouble":
         case "doubleGas": { const v = Number(item.effectValue) || 0; if (v > eff.doubleGasChance) eff.doubleGasChance = v; break; }
         case "archaeologySpeed": eff.archaeologySpeedMultiplier *= (1 + Number(item.effectValue)); break;
         case "rareShift": eff.rareShiftMultiplier *= (Number(item.effectValue) || 1); break;
@@ -442,8 +442,7 @@
             eff.repairMultiplier[item.repairTarget] *= (1 + Number(item.effectValue));
           break;
         case "skillLevelBonus": {
-          // 取最大值：同种唯一后，同一技能等级的临时加成不可能来自两瓶（skill_overdrive 是通用件，
-          // 全局只能占一个槽），所以不必相加；若将来出现第二种技能等级物品，这里仍按最高值生效。
+          // 同一技能等级加成取最高值。
           const sB = Number(item.effectValue) || 0;
           const sSkill = SLOT_XP_SKILL[slot];
           if (sSkill && eff.skillLevelBySkill[sSkill] !== undefined && sB > eff.skillLevelBySkill[sSkill])
@@ -452,8 +451,12 @@
         }
         case "skillXpMultiplier": {
           const xpSkill = SLOT_XP_SKILL[slot];
-          if (xpSkill && eff.skillXpMultBySkill[xpSkill] !== undefined)
+          // 舰船与装备共用制造技能，同款经验剂对同一技能只计一次。
+          const xpKey = xpSkill + ":" + item.id;
+          if (xpSkill && eff.skillXpMultBySkill[xpSkill] !== undefined && !xpApplied.has(xpKey)) {
+            xpApplied.add(xpKey);
             eff.skillXpMultBySkill[xpSkill] *= (1 + Number(item.effectValue));
+          }
           break;
         }
       }

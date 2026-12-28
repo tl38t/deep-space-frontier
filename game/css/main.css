@@ -826,7 +826,7 @@ button:disabled { transform: none; }
 .system-aside > .panel { margin:0; }
 .system-aside .panel.squad-panel { margin:0; }
 .system-aside .map-hint { margin:0; justify-content:flex-start; align-items:center; gap:8px; }
-.system-aside .map-hint .sys-sel { min-width:0; flex:1; }
+.system-aside .map-hint .sys-sel { min-width:0; flex:1 1 100%; width:100%; }
 .system-aside .map-hint > .dim:last-child { margin-left:auto; }
 .system-aside .map-hint > b { color:#e4eff1; font-size:14px; }
 .sys-home { display:inline-flex; align-items:center; flex:0 0 auto; white-space:nowrap; font-size:11px; font-weight:400; line-height:1.5; padding:2px 8px; border:1px solid #3d7466; border-radius:10px; background:rgba(26,66,57,.42); color:#bdebdc; cursor:pointer; font-family:inherit; user-select:none; }
@@ -2150,6 +2150,13 @@ div.fc-thumb.is-lost { cursor: default; border-color: rgba(150,86,86,.36); }
 .wb-recipe.dis:hover { opacity: .62; }
 .wb-recipe.sel { border-color: var(--cyan); background: rgba(29,78,120,.55); }
 .wb-recipe.dis.sel { opacity: 1; filter: none; }
+.wb-recipe.wb-dose { min-width: 0; }
+.wb-recipe.wb-dose.dis:not(.sel) { opacity: 1; filter: none; background: #101d28; border-color: #334657; }
+.wb-dose.dis:not(.sel) .wb-ric { color: #a6b9c7; }
+.wb-dose-status { display: flex; align-items: center; justify-content: space-between; width: 100%; gap: 4px 8px; margin-top: 5px; flex-wrap: wrap; }
+.wb-dose-status .wb-badge { flex: none; margin-top: 0; }
+.wb-dose-effect { margin-left: auto; color: #c0d6e2; font-size: 12px; line-height: 1.4; text-align: right; }
+.wb-dose-effect strong { color: #8ef0b8; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .wb-r1 { font-size: 12px; color: #dceaf0; line-height: 1.5; }
 .wb-r2 { font-size: 11px; color: var(--dim); margin-top: 3px; }
 /* 1 代式紧凑产品卡：产出名 + 状态徽章(可制造/缺料/锁定) + 耗时/库存(已拥有产物) */
@@ -2322,6 +2329,7 @@ input.wb-count:focus { outline: 2px solid var(--acc); outline-offset: 1px; }
 .wb-move:hover { color: #9df0ff; }
 .wb-bar { height: 5px; background: #0f1726; border-radius: 3px; margin-top: 5px; overflow: hidden; }
 .wb-bar i { display: block; height: 100%; background: var(--cyan); }
+.wb-job-sub.wb-ammo-output { color: #8fe1d9; }
 .wb-job-sub { font-size: 11px; color: var(--dim); margin-top: 3px; }
 .wb-job-slow { font-size: 11px; color: var(--warn); margin-top: 3px; line-height: 1.45; }
 /* 顺序队列（2026-12-11）：排队项灰化，与正在跑的队首区分 */

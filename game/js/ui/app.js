@@ -1012,6 +1012,25 @@
   function workIcon(t) {
     return { mine: "⛏", explore: "⚒", combat: "⚔", train: "🎓", logistics: "🚚", transport: "🚚", station: "💠" }[t] || "•";
   }
+  function bodyWorkerLine(workers, body, node) {
+    if (!workers.length) return "";
+    const ab = body.abundance || node.abundance || {};
+    const labels = workers.map(m => {
+      const a = m.assignment;
+      let label = jobName(a.type, a);
+      if (a.type === "mine") {
+        // 与采集结算一致，自动派遣或原目标无产出时使用丰度最高的资源。
+        const id = ab[a.oreId] > 0 ? a.oreId
+          : Object.keys(ab).sort((x, y) => ab[y] - ab[x])[0];
+        const gas = id ? Data.Resources.GAS?.[id] : body.kind === "gas";
+        label = gas ? "采气中" : "采矿中";
+        if (id && Data.Resources.meta(id)) label += " · " + resName(id);
+      }
+      return esc(m.name) + "（" + esc(label) + "）";
+    });
+    return '<div class="dim wk-line">⛏ 在岗：' + labels.join("、") + '</div>';
+  }
+
   function bodyWorkers(nodeId, bodyId) {
     const out = [];
     const want = bodyId || null;
@@ -1265,9 +1284,31 @@
     const bodies = node.bodies || [];
     const tutorialObjective = activeTutorialObjective();
     const regions = Object.fromEntries(state.starMap.regions.map(r => [r.id, r]));
-    const opts = state.starMap.nodes.filter(n => n.discovered)
-      .map(n => '<option value="' + n.id + '"' + (n.id === node.id ? " selected" : "") + ">"
-        + esc(n.name) + "（" + esc(String(nodeSecurity(n, regions)).split("-")[0]) + "）</option>").join("");
+    const targets = new Map();
+    for (const f of state.factions || []) {
+      for (const q of f.quests || []) {
+        if (q.mode !== "kill" || !(Number(q.progress || 0) < q.qty)) continue;
+        const key = q.band + ":" + (q.targetFaction || "");
+        targets.set(key, (targets.get(key) || 0) + 1);
+      }
+    }
+    const factions = { angel:"劫团", blood:"赤誓", sansha:"静默" };
+    const classes = ["", "护卫", "驱逐", "巡洋", "战列", "旗舰", "超旗", "泰坦"];
+    const systems = state.starMap.nodes.filter(n => n.discovered).map(n => {
+      const raid = n.raid;
+      const sec = String(nodeSecurity(n, regions)).split("-")[0];
+      const site = raid && Data.DeathSpace.siteFor(raid.band, raid.faction);
+      const matches = raid ? (targets.get(raid.band + ":") || 0)
+        + (targets.get(raid.band + ":" + raid.faction) || 0) : 0;
+      const tags = raid ? [factions[raid.faction], classes[raid.band],
+        site?.band ? site.dedTier + "/10" : ""].filter(Boolean) : [];
+      const label = (matches ? "★ " : "") + (tags.length ? "[" + tags.join("·") + "] " : "")
+        + n.name + "（" + sec + "）";
+      return {id:n.id, label, matches};
+    });
+    if (targets.size) systems.sort((a,b) => b.matches - a.matches);
+    const opts = systems.map(item => '<option value="' + esc(item.id) + '"'
+      + (item.id === node.id ? " selected" : "") + ">" + esc(item.label) + "</option>").join("");
     let html = "<h2>星系视图 · " + esc(node.name) + "</h2>";
     // 母舰所在星系标识 + 一键跳回（data-act=sysHome，不把 nodeId 塞进属性，避免三段拆分踩坑）。
     // 当前正在看的不是母舰星系时才高亮成可点按钮，避免与「已探明」状态标签挤在一起。
@@ -1282,8 +1323,9 @@
     // 缩放按钮（2026-12-12 从画布浮层搬到这里）：做过三版浮层——右上角压到海盗据点底板、
     // 右侧垂直居中压到右侧天体的名字、右下角在桌面端被贴底栏吃掉半截。
     // 画布上任何固定位置都会盖住东西；放进右栏面板行则永远零遮挡，也顺手露出当前倍率。
-    const systemSelectPanel = '<div class="panel map-hint"><span class="dim">选择星系</span>' +
-      '<select class="sys-sel">' + opts + "</select>" +
+    const systemSelectPanel = '<div class="panel map-hint"><span class="dim">选择星系 · 阵营 / 舰级 / 死亡空间' +
+      (systems[0]?.matches ? ' · ★ 赏金目标' : '') + '</span>' +
+      '<select class="sys-sel" aria-label="选择星系">' + opts + "</select>" +
       homeTag +
       '<span class="dim">' + (node.discovered ? "已探明" : "未探明") + "</span>" +
       '<span class="sys-zoom"><span class="dim">缩放</span>' +
@@ -1510,9 +1552,8 @@
           const wk = bodyWorkers(node.id, b.id);
           const S = Engine.Sites;
           const site = (S && b.kind === "planet") ? S.byBody(state, b.id) : null;
-          if (!site) return wk.length
-            ? '<div class="dim wk-line">⛏ 在岗：' + wk.map(m => esc(m.name) + "（" + jobName(m.assignment.type, m.assignment) + "）").join("、") + "</div>"
-            : "";
+          const workerLine = bodyWorkerLine(wk, b, node);
+          if (!site) return workerLine;
           // ★ 2026-11-27 S6：装置卡补维护费状态（1 代到期停产、手动续期）
           const act = S.isActive ? S.isActive(state, b.id) : true;
           const cost = S.renewCostOf ? S.renewCostOf(state, b.id) : 0;
@@ -1534,9 +1575,7 @@
           line += '<div class="dim">自动续费：' + (arOn ? "已开启" : "已关闭")
             + ' · 开关与储备金在科技 → 研究协议</div>';
           if (site.lastRenewFail) line += '<div class="dim bad">上次自动续费失败：' + esc(site.lastRenewFail) + "</div>";
-          return line + (wk.length
-            ? '<div class="dim wk-line">⛏ 在岗：' + wk.map(m => esc(m.name) + "（" + jobName(m.assignment.type, m.assignment) + "）").join("、") + "</div>"
-            : "");
+          return line + workerLine;
         })() +
         "<div class='row'>" + actHtml + "</div></div>";
     }
@@ -3083,7 +3122,8 @@
     // 工业三队列（精炼 / 制造 / 发明 / 造船）已迁入「舱段工作台」：点击舰基页对应舱段卡片打开。
     // 2026-12-12：原先这里还有一段「统一在舱段工作台操作」的说明条（109px）。它是一次性教学文案，
     // 入口本身就在甲板卡片上，常驻等于永久噪音 —— 按用户决策删除。
-    html += repairDockBlock();
+    // 维修读数单独更新，避免每秒替换整张甲板。
+    html += '<div data-repair-dock hidden></div>';
     // 能源电网面板（2026-12-12 按用户决策删除）：电网读数仍在甲板页脚常驻（⚡ 负载 / 供能 / 百分比，
     // 超载时变红），舱段安装门禁与超载降速都在引擎侧生效，不依赖这块面板。
     // 唯一丢失的是「总供能怎么算出来的 + 各舱段电耗清单」这段说明文字（见 1 代 §1.5）。
@@ -3180,9 +3220,9 @@
       case "gasDouble": return "采气翻倍概率 " + pct(v);
       case "smeltSpeed": return "冶炼速度 +" + pct(v);
       case "smeltDouble": return "冶炼翻倍概率 " + pct(v);
-      case "shipSpeed": return "舰船工程速度 +" + pct(v);
+      case "shipSpeed": return "舰船制造速度 +" + pct(v);
       case "equipmentSpeed": return "装备制造速度 +" + pct(v);
-      case "shipMaterialDiscount": return "材料减免 -" + pct(v);
+      case "shipMaterialDiscount": return "舰船/装备制造材料 −" + pct(v);
       case "boosterSpeed": return "增幅剂制造速度 +" + pct(v);
       case "boosterDouble": return "增幅剂翻倍概率 " + pct(v);
       case "skillXpMultiplier": return "对应技能经验 +" + pct(v);
@@ -3281,7 +3321,7 @@
   }
 
   // 增强剂装载选择器（body-level 弹窗，复用批量弹窗遮罩样式）
-  // 2026-12-12：同种只能放一个 —— 已占其它槽的同款不再隐身，改为灰行「同种已在用」，
+  // 同组内同款只能装一瓶，已占另一槽的同款不再隐身，改为灰行「同种已在用」，
   // 让玩家知道瓶去哪儿了（直接过滤掉会被误认为"瓶丢了"）。
   let boosterPickSlot = null;
   function boosterSlotLabel(slot) {
@@ -3299,15 +3339,16 @@
     const free = [], busy = [];
     for (const id in items) {
       const it = items[id];
+      if (!B.isCompatible(it, slot)) continue;
       const inv = B.inventoryCount(state, it.itemId);
       if (inv <= 0) continue;                            // 没瓶不列
       const fx = boosterFxLabel(it);
       const qcn = QUALITY_CN[it.quality] || it.quality;
       const holder = B.slotHolding(state, it.itemId, slot);
-      if (holder) {                                       // 同种只能放一个：已在别的槽
+      if (holder) {                                       // 已在同组的另一槽
         busy.push('<div class="bp-item off"><span class="bp-left">'
           + '<span class="bp-name">' + esc(it.name) + ' <span class="q q-' + it.quality + '">' + qcn + '</span></span>'
-          + '<span class="bp-meta">' + esc(fx) + ' · 已装在「' + esc(boosterSlotLabel(holder)) + '」</span></span>'
+          + '<span class="bp-meta">' + esc(fx) + ' · 已装在「' + esc(boosterSlotLabel(holder)) + '」，请先卸下再换槽</span></span>'
           + '<span class="bp-q">已占用</span></div>');
         continue;
       }
@@ -3846,7 +3887,7 @@
       const nextH = Math.max(0, Math.ceil((ws.nextAt - Date.now()) / 3600000));
       const freeLabel = '免费名额 ' + ws.freeCount + '/' + ws.freeSlots;
       const mainText = ws.overdue
-        ? '<b>欠薪中 · 全团产出与物品掉率减半</b>'
+        ? '<b>欠薪中 · 产出与掉率减半，空舱除外 · 星币足够时自动补发</b>'
         : (ws.payingCount === 0
           ? '<b>薪资正常 · 免费名额内，暂无需发薪</b>'
           : '<b>薪资正常 · 应付薪 ' + ws.payingCount + ' 人</b>');
@@ -3983,6 +4024,40 @@
       + '<div><span>悬赏倍率</span><b>⛁ ×' + raid.iskMult + '</b><small>肃清 🎖 ×' + raid.repMult + '</small></div>'
       + '<div><span>我方编制</span><b>' + participants + ' / ' + cap + '</b></div>'
       + '</div>';
+  }
+
+  // 与战斗结算共用装配快照和弹药总库存。混编队只要仍有武器可用就允许出战。
+  function raidAmmoStatus(ids) {
+    const C = Engine.Combat;
+    const missing = new Set();
+    let armed = false;
+    for (const id of ids) {
+      const m = state.members.find(x => x.id === id);
+      if (!m || m.destroyed || m.pendingHull) continue;
+      const fit = C.scanFit(m, 0, 1, null, state);
+      for (const w of fit.weapons) {
+        const key = C.AMMO_OF[w.type];
+        if (!key || !w.ammoCost || state.res[key] > 0) armed = true;
+        else missing.add(C.AMMO_CN[w.type]);
+      }
+    }
+    const names = [...missing].join("、");
+    return {
+      blocked: missing.size > 0 && !armed,
+      message: !names ? "" : names + (armed ? "已耗尽，部分武器无法开火。" : "已耗尽，编队无法开火。")
+        + "请到「舰基 → 制造车间 → 弹药」补充。"
+    };
+  }
+  function raidAmmoHint(ids) {
+    const status = raidAmmoStatus(ids);
+    return status.message ? '<div class="ds-warn" role="status">' + esc(status.message) + '</div>' : "";
+  }
+  function checkRaidAmmo(ids) {
+    const status = raidAmmoStatus(ids);
+    if (!status.blocked) return true;
+    refreshRaidDlg();
+    toast(status.message);
+    return false;
   }
 
   function raidDispatchBody() {
@@ -4225,7 +4300,7 @@
     html += raidOverviewHtml(raid, pf ? pf.name : raid.faction, sel.length, cap);
     html += '<div class="raid-select-heading"><b>选择参战舰船</b><span>已选 ' + sel.length + ' / ' + cap +
       ' · 确认后本据点人员按此名单重设</span></div>';
-    html += raidRosterHtml(sel, here, "本据点");
+    html += raidRosterHtml(sel, here, "本据点") + raidAmmoHint(sel);
     html += '<div class="raid-actions">' +
       '<button class="sm primary" data-act="raidCommit:' + nodeId + '"' + (sel.length ? "" : " disabled") + ">确认派遣</button>" +
       '<button class="sm ghost" data-raidclose="1">取消</button></div>';
@@ -4279,7 +4354,7 @@
         && m.assignment.mode === "deathspace").map(m => m.id);
       html += '<div class="raid-select-heading"><b>选择参战成员</b><span>已选 ' + sel.length + ' / ' + cap
         + ' · 进入后从原岗位撤离，出本回原岗位</span></div>';
-      html += raidRosterHtml(sel, here, "本副本");
+      html += raidRosterHtml(sel, here, "本副本") + raidAmmoHint(sel);
       html += '<div class="raid-actions"><button class="sm primary" data-dsenter="' + nodeId + '"'
         + (chk.ok && sel.length ? "" : " disabled") + '>进入死亡空间 · 消耗 1 密钥</button></div>';
       if (!chk.ok) html += '<div class="ds-warn">' + esc(chk.reason || "") + '</div>';
@@ -4354,6 +4429,7 @@
       const enterBtn = ev.target.closest("[data-dsenter]");
       if (enterBtn) {
         const dsNodeId = enterBtn.getAttribute("data-dsenter");
+        if (!checkRaidAmmo(raidSel?.ids || [])) return;
         const r = Engine.DeathSpace.enter(state, dsNodeId, raidSel ? raidSel.ids : []);
         toast(r.ok ? "已进入 " + r.site.name : (r.reason || "无法进入"));
         // 12-20 进副本后自动切到该星系页：combatFocus 才会指向该节点、走逐波真仿真并显示交火。
@@ -7833,36 +7909,52 @@
   }
 
   // ---------- 1-E：舰基船坞自动修复面板（泊位占用 + 在修/排队列表，模型 C） ----------
-  function repairDockBlock() {
-    const R = Engine.Repair;
-    if (!R) return "";
-    const info = R.repairInfo(state);
+  function refreshRepairDock() {
+    const dock = $view.querySelector("[data-repair-dock]");
+    if (!dock || !Engine.Repair) return;
+    const info = Engine.Repair.repairInfo(state);
     const rows = info.repairing.concat(info.waiting);
-    // 2026-12-12：无受损舰船时整块隐藏（-169px）。船坞是「有船修才需要看」的面板，
-    // 空态只输出一句「无受损舰船」，等于常驻占位。
-    if (!rows.length) return "";
-    let html = '<div class="panel"><h3>船坞 · 自动修复 ' + info.used + "/" + info.bays + '</h3>';
-    html += '<div class="dim">受损舰船回港待命即自动入坞修复（护盾→装甲→结构）；泊位有限，越残越优先。修复不消耗资源。</div>';
-    for (const e of rows) {
-      const m = state.members.find(x => x.id === e.id);
-      const ship = m ? Data.Ships.shipById(m.shipId) : null;
-      const isRep = info.repairing.indexOf(e) >= 0;
-      const badge = isRep ? '<span class="tag warn">修复中</span>' : '<span class="tag">排队中</span>';
-      const eta = isRep ? ("预计 " + fmtDur(e.eta) + " 回满") : ("约 " + fmtDur(e.startEta || 0) + " 后开始");
-      // 血条上限必须与 repair.js 的 maxHpOf 同口径，否则防御技能扩容后条宽与 ETA 对不上
-      const hpMax = m ? Data.Ships.maxHpOf(m, state) : Data.Ships.maxHp(e.shipId, 0);
-      const hp = (m && m.hp) || { shield: 0, armor: 0, structure: 0 };
-      const bars = [["shield", "护盾"], ["armor", "装甲"], ["struct", "结构"]].map(([k, lab]) => {
-        const max = (hpMax && hpMax[k === "struct" ? "structure" : k]) || 0;
-        const cur = hp[k === "struct" ? "structure" : k] || 0;
-        const pct = max ? Math.max(0, Math.min(100, cur / max * 100)) : 0;
-        return '<div class="mini-hp"><span>' + lab + '</span><i style="width:' + pct.toFixed(1) + '%"></i></div>';
-      }).join("");
-      html += '<div class="repair-row"><div class="repair-row-head"><b>' + esc(e.name) + '</b>' + badge
-        + '<small>' + esc(m ? memberShipDispName(m) : (ship ? ship.name : "")) + ' · ' + eta + '</small></div>' + bars + "</div>";
+    if (!rows.length) {
+      if (!dock.hidden) {
+        dock.hidden = true;
+        dock.replaceChildren();
+        delete dock.dataset.roster;
+      }
+      return;
     }
-    html += "</div>";
-    return html;
+    const roster = JSON.stringify([info.used, info.bays, rows.map(e => e.id)]);
+    const layers = [["shield", "护盾"], ["armor", "装甲"], ["structure", "结构"]];
+    if (dock.dataset.roster !== roster) {
+      const bars = layers.map(([,label]) => '<div class="mini-hp"><span>' + label + '</span><i></i></div>').join("");
+      dock.className = "panel";
+      dock.innerHTML = '<h3>船坞 · 自动修复 ' + info.used + "/" + info.bays + '</h3>'
+        + '<div class="dim">受损舰船回港待命即自动入坞修复（护盾→装甲→结构）；泊位有限，越残越优先。修复不消耗资源。</div>'
+        + rows.map((e, i) => {
+          const badge = i < info.used ? '<span class="tag warn">修复中</span>' : '<span class="tag">排队中</span>';
+          return '<div class="repair-row"><div class="repair-row-head"><b></b>' + badge
+            + '<small></small></div>' + bars + '</div>';
+        }).join("");
+      dock.dataset.roster = roster;
+      dock.hidden = false;
+    }
+    const nodes = dock.querySelectorAll(".repair-row");
+    rows.forEach((e, i) => {
+      const m = state.members.find(x => x.id === e.id);
+      if (!m) return;
+      const eta = i < info.used ? "预计 " + fmtDur(e.eta) + " 回满" : "约 " + fmtDur(e.startEta || 0) + " 后开始";
+      const name = nodes[i].querySelector("b");
+      const detail = nodes[i].querySelector("small");
+      const text = memberShipDispName(m) + " · " + eta;
+      if (name.textContent !== e.name) name.textContent = e.name;
+      if (detail.textContent !== text) detail.textContent = text;
+      const max = Data.Ships.maxHpOf(m, state);
+      const bars = nodes[i].querySelectorAll(".mini-hp i");
+      layers.forEach(([key], j) => {
+        const pct = max[key] ? Core.clamp((m.hp?.[key] || 0) / max[key] * 100, 0, 100) : 0;
+        const width = Number(pct.toFixed(1)) + "%";
+        if (bars[j].style.width !== width) bars[j].style.width = width;
+      });
+    });
   }
 
   function openNpcDetail(memberId) {
@@ -8439,7 +8531,11 @@
     const html = fn ? fn() : "";
     // 内容无变化（如星图缓存命中、仅燃料数值变化）则不重设 innerHTML，
     // 避免 207 节点 SVG 每秒销毁重建导致的整图刷新 / 脉冲重播 / 视角闪烁。
-    if (html === _lastViewHtml) { if (boNodeId) refreshBattleObserve(); return; }
+    if (html === _lastViewHtml) {
+      if (tab === "base") refreshRepairDock();
+      if (boNodeId) refreshBattleObserve();
+      return;
+    }
     // ★ 2026-12-22 原生下拉保护：此刻整页重建会把 <select> 节点换掉 →
     //   安卓 Chrome 的原生弹层锚点消失 → 弹层当场关闭（「一闪而过」）。
     //   保护窗口内跳过本次重建（_lastViewHtml 不更新，窗口结束后下一次 tick 自动补画）。
@@ -8479,7 +8575,7 @@
     }
     if (boNodeId) refreshBattleObserve();
     if (tab === "starmap") applyMapTransform();   // 重建后保持平移/缩放视角
-    if (tab === "base") refreshBaseLive();        // 舰基页秒级字段占位回填（重建后首帧）
+    if (tab === "base") { refreshBaseLive(); refreshRepairDock(); }
     if (tab === "system") refreshSystemLive();    // 星系页秒级字段占位回填（重建后首帧）
   }
 
@@ -8763,7 +8859,7 @@
       } else if (sub === "equip") {
         const slot = parts[2], id = parts[3];
         const r = Engine.Booster.equip(state, slot, id);
-        if (!r.ok) toast(r.holder ? ("同种已装在「" + boosterSlotLabel(r.holder) + "」，同种只能放一个") : (r.err || "装载失败"));
+        if (!r.ok) toast(r.holder ? ("同种已装在「" + boosterSlotLabel(r.holder) + "」，本组同款只能装一瓶") : (r.err || "装载失败"));
         else toast("已装载 " + Data.Resources.displayName(id, "增强剂"));
         closeBoosterPicker();
         // 槽块分散后要同时更新：舰基总览 / 舱段工作台 / 天体浮层 / 据点浮层
@@ -9151,6 +9247,7 @@
         toast("编队已变化，请重新确认。原编队已保留。");
         return;
       }
+      if (!checkRaidAmmo(ids)) return;
       // 重设编制：先撤掉本据点原有人员，再按名单派遣
       Engine.Dispatch.recallGroup(state, a);
       const r = Engine.Dispatch.assignGroup(state, ids, a);
@@ -11006,7 +11103,7 @@
     const FitOrbit = NSK.UI && NSK.UI.FitOrbit;
     if (FitOrbit && FitOrbit.init) FitOrbit.init({ getState: () => state, toast: toast, onChanged: () => renderView() });
     const Workbench = NSK.UI && NSK.UI.Workbench;
-    if (Workbench && Workbench.init) Workbench.init({ openShipScrap, getState: () => state, getTutorialTarget: () => { const objective = activeTutorialObjective(); const target = objective && objective.tracked ? objective.step.target : null; return target && objective.chapter.buildShip ? Object.assign({}, target, { shipId: objective.chapter.buildShip, key:objective.step.key }) : target && {...target,key:objective.step.key}; }, renderView: renderView, toast: toast, resIcon: resIcon, resName: resName, esc: esc, fmt: fmt, skillCn: (k) => SKILL_CN[k] || k, openItemDetail: openWhDetail, boosterStripHtml: boosterStripHtml });
+    if (Workbench && Workbench.init) Workbench.init({ openShipScrap, boosterFxLabel, ammoStockOf, getState: () => state, getTutorialTarget: () => { const objective = activeTutorialObjective(); const target = objective && objective.tracked ? objective.step.target : null; return target && objective.chapter.buildShip ? Object.assign({}, target, { shipId: objective.chapter.buildShip, key:objective.step.key }) : target && {...target,key:objective.step.key}; }, renderView: renderView, toast: toast, resIcon: resIcon, resName: resName, esc: esc, fmt: fmt, skillCn: (k) => SKILL_CN[k] || k, openItemDetail: openWhDetail, boosterStripHtml: boosterStripHtml });
     const BaseInfo = NSK.UI && NSK.UI.BaseInfo;
     if (BaseInfo && BaseInfo.init) BaseInfo.init({ getState: () => state, renderView: renderView, toast: toast, detailHtml: moduleDetailHtml });
     initBoosterPicker(); // 增强剂装载选择器弹窗

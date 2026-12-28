@@ -1603,7 +1603,7 @@
   //   1 代：每轮「伤害按盾→甲→构逐层溢出」后「每件维修器修自己 combat.target 那层，满则不修」。
   //   本作战斗早已连续化（fireSegments 按秒推进），故等价成净速率模型：
   //     · 承伤层 L = 第一个还有血的层，伤害全打在它身上
-  //     · L 的净速率 = rep[L] − dmgRate（> 0 表示在掉）
+  //     · L 的净速率 = dmgRate − rep[L]（> 0 表示在掉）
   //     · L 打穿后它的 rep 继续有效（修了立刻被打掉）⇒ 溢出给内层前先扣掉 rep[L]
   //     · 非承伤层按各自 rep 涨，封顶 caps（1 代「满则不修」）
   //   段内四大速率都是常数 ⇒ 拐点只有「某层归零 / 某层涨满 / 时间到」，段数 ≤ 3×2，
@@ -1630,82 +1630,31 @@
     let left = total;
     let dmg = Math.max(0, dmgRate || 0);
     let withdrew = false;
-    let guard = 0;
-
-    // 推进 step 秒：承伤层按带符号净速率，其它层按各自 rep 涨（封顶），并记「在修」秒数。
-    function advance(li, k, net, step) {
-      if (net > 0) hp[k] = Math.max(0, hp[k] - net * step);
-      else if (net < 0) hp[k] = Math.min(caps[k], hp[k] - net * step);
-      // 承伤层「在修」：该层未满，或正被伤害打着（打就未满 ⇒ 修）
-      if (rep[k] > 0 && (dmg > 1e-12 || hp[k] < caps[k] - 1e-9)) repSec[k] += step;
-      for (let i = 0; i < 3; i++) {
-        if (i === li) continue;
-        const kk = LAYER_ORDER[i];
-        if (!(rep[kk] > 0) || hp[kk] >= caps[kk] - 1e-9) continue;
-        hp[kk] = Math.min(caps[kk], hp[kk] + rep[kk] * step);
-        repSec[kk] += step;
-      }
-    }
-    // 稳态收尾：内层按各自 rep 涨到满（若还剩时间）
-    function fillInner(li, secLeft) {
-      let tRest = 0;
-      for (let i = 0; i < 3; i++) {
-        const kk = LAYER_ORDER[i];
-        if (i === li || hp[kk] >= caps[kk] - 1e-9 || !(rep[kk] > 0)) continue;
-        const t = (caps[kk] - hp[kk]) / rep[kk];
-        if (t > tRest) tRest = t;
-      }
-      if (!(tRest > 1e-12) || !(secLeft > 1e-12)) return;
-      const s = Math.min(tRest, secLeft);
-      for (let i = 0; i < 3; i++) {
-        const kk = LAYER_ORDER[i];
-        if (i === li || hp[kk] >= caps[kk] - 1e-9 || !(rep[kk] > 0)) continue;
-        hp[kk] = Math.min(caps[kk], hp[kk] + rep[kk] * s);
-        repSec[kk] += s;
-      }
-    }
-
-    while (left > 1e-9 && guard++ < 24) {
-      let li = -1;
-      for (let i = 0; i < 3; i++) { if (hp[LAYER_ORDER[i]] > 1e-9) { li = i; break; } }
-      if (li < 0) { withdrew = true; break; }         // 三层全空 = 结构被打穿
+    if (hp.structure <= 1e-9 && hp.shield + hp.armor <= 1e-9)
+      return { hp, sec: 0, withdrew: true, repSec };
+    // 已耗尽的外层维修只抵消来伤，不能同时回填血量再抵消一次。
+    // 每个时间段只推进到当前层耗尽，随后把剩余火力交给下一层。
+    for (let li = 0; li < 3 && left > 0; li++) {
       const k = LAYER_ORDER[li];
+      if (caps[k] <= 0 && hp[k] <= 0) continue;
       const net = dmg - rep[k];
-      const tDown = net > 1e-12 ? hp[k] / net : Infinity;
-      const tUp = net < -1e-12 ? (caps[k] - hp[k]) / (-net) : Infinity;
-
-      let step = Math.min(tDown, tUp);
-      let why = tDown <= tUp ? "down" : "up";
-      if (!isFinite(step)) {
-        // net 恰为 0：该层血量不动，本段唯一的变化是内层涨满
-        let tRest = 0;
-        for (let i = 0; i < 3; i++) {
-          const kk = LAYER_ORDER[i];
-          if (i === li || hp[kk] >= caps[kk] - 1e-9 || !(rep[kk] > 0)) continue;
-          const t = (caps[kk] - hp[kk]) / rep[kk];
-          if (t > tRest) tRest = t;
+      const step = net > 0 ? Math.min(left, hp[k] / net) : left;
+      for (let i = 0; i < 3; i++) {
+        const key = LAYER_ORDER[i];
+        if (!(rep[key] > 0) || !(caps[key] > 0)) continue;
+        if (i <= li && dmg > 0) {
+          repSec[key] += step;
+        } else if (i >= li) {
+          const active = Math.min(step, Math.max(0, caps[key] - hp[key]) / rep[key]);
+          repSec[key] += active;
+          hp[key] += rep[key] * active;
         }
-        step = tRest;
-        why = "steady";
       }
-      if (!(step > 1e-12) || step >= left - 1e-12) {
-        // 走不完（dt 先到）或已稳态：整段推进后收尾
-        advance(li, k, net, left);
-        left = 0;
-        break;
-      }
-      advance(li, k, net, step);
+      if (dmg > 0) hp[k] = Math.max(0, Math.min(caps[k], hp[k] - net * step));
       left -= step;
-      if (why === "down") {
-        // 该层已空：它的修理量抵消了一部分伤害，剩余溢出给内层（1 代逐层口径的连续化）
-        dmg = Math.max(0, dmg - rep[k]);
-        if (k === "structure") { withdrew = true; break; }
-        continue;
-      }
-      // why === up / steady：承伤层已满且 rep ≥ dmg ⇒ 伤害被它完全吸收，内层不再受击
-      fillInner(li, left);
-      left = 0;
-      break;
+      if (net <= 0) break;
+      dmg = net;
+      if (k === "structure" && hp[k] <= 1e-9) withdrew = true;
     }
     return { hp: hp, sec: Math.max(0, total - left), withdrew: withdrew, repSec: repSec };
   }

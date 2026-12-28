@@ -161,8 +161,13 @@
       const NpcW = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Npc : null;
       if (NpcW && NpcW.recordWageTick) NpcW.recordWageTick(state);
     }
+    // 两个发薪日之间只补已欠成员，不移动下次发薪日，也不重复扣当期工资。
+    if (!periods && teamOverdue(state)) {
+      const result = payNow(state, { now });
+      if (result.ok) totalPaid += result.paid;
+    }
     return {
-      settled: periods > 0,
+      settled: periods > 0 || totalPaid > 0,
       periods: periods,
       totalPaid: totalPaid,
       overdue: teamOverdue(state),

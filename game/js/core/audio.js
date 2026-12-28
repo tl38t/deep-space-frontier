@@ -39,11 +39,58 @@
     try { return !!(S && S.setItem && S.setItem(STORE_KEY, JSON.stringify(prefs))); }
     catch (_) { return false; }
   }
+  // 平台、页面、窗口可以分别进入后台。只解除对应的暂停原因。
+  const blocked = new Set();
+  function background() {
+    return blocked.size > 0 || !!root.document?.hidden;
+  }
+  function lifecycle(reason, inactive) {
+    const wasBlocked = blocked.size > 0;
+    if (inactive) blocked.add(reason);
+    else blocked.delete(reason);
+    if (background()) {
+      pauseBgm();
+      if (audioCtx?.state === "running") {
+        try { audioCtx.suspend().catch(function () {}); } catch (_) {}
+      }
+    } else if (wasBlocked && prefs.bgmEnabled) {
+      startBgm();
+    }
+  }
+  let tapBound = false;
+  function bindPlatform() {
+    const tap = root.tap;
+    if (tapBound || typeof tap?.onHide !== "function" || typeof tap?.onShow !== "function") return;
+    try {
+      tap.onShow(() => lifecycle("tap", false));
+      tap.onHide(() => lifecycle("tap", true));
+      tapBound = true;
+    } catch (_) {}
+  }
+  function bindLifecycle() {
+    const doc = root.document;
+    if (!doc) return;
+    doc.addEventListener("visibilitychange", () => lifecycle("visibility", doc.hidden));
+    doc.addEventListener("freeze", () => lifecycle("freeze", true));
+    doc.addEventListener("resume", () => lifecycle("freeze", false));
+    root.addEventListener("pagehide", () => lifecycle("page", true));
+    root.addEventListener("pageshow", () => lifecycle("page", false));
+    root.addEventListener("blur", () => lifecycle("focus", true));
+    root.addEventListener("focus", () => lifecycle("focus", false));
+    if (doc.hidden) blocked.add("visibility");
+    bindPlatform();
+    if (!tapBound && root.setTimeout) {
+      for (const delay of [500, 2000, 5000]) root.setTimeout(bindPlatform, delay);
+    }
+  }
   function ensureBgm() {
     if (bgm || !root.document) return bgm;
     bgm = root.document.createElement("audio");
     bgm.src = "assets/audio/deep_space_voyage_gameloop_v7.m4a";
     bgm.loop = true;
+    bgm.addEventListener("playing", () => {
+      if (background() || !prefs.bgmEnabled) pauseBgm();
+    });
     bgm.preload = "none";
     bgm.setAttribute("aria-hidden", "true");
     bgm.volume = prefs.bgmVolume / 100;
@@ -51,17 +98,24 @@
   }
   function startBgm() {
     const el = ensureBgm();
-    if (!el || !prefs.bgmEnabled) return Promise.resolve(false);
+    if (!el || background() || !prefs.bgmEnabled) return Promise.resolve(false);
+    el.muted = false;
     el.volume = prefs.bgmVolume / 100;
+    if (!el.paused) return Promise.resolve(true);
     try {
       const result = el.play();
-      return result && typeof result.then === "function" ? result.then(function () { return true; }, function () { return false; }) : Promise.resolve(true);
+      return result && typeof result.then === "function" ? result.then(function () {
+        if (background() || !prefs.bgmEnabled) { pauseBgm(); return false; }
+        return true;
+      }, function () { return false; }) : Promise.resolve(true);
     } catch (_) { return Promise.resolve(false); }
   }
   function pauseBgm() {
-    if (bgm) { try { bgm.pause(); } catch (_) {} }
+    if (bgm) { try { bgm.muted = true; bgm.pause(); } catch (_) {} }
   }
   function unlockAudio() {
+    bindPlatform();
+    if (background()) return;
     startBgm();
     if (audioCtx && audioCtx.state === "suspended") {
       try { audioCtx.resume().catch(function () {}); } catch (_) {}
@@ -129,7 +183,7 @@
     else { tone(ctx, t, 260, 78, 0.12, "triangle", 0.10 * v); noise(ctx, t, 0.10, 0.055 * v, 2100); }
   }
   function playSfx(kind) {
-    if (!prefs.sfxEnabled || prefs.sfxVolume <= 0) return false;
+    if (background() || !prefs.sfxEnabled || prefs.sfxVolume <= 0) return false;
     const now = Date.now();
     const id = String(kind || "hit");
     const perKind = id === "destroy" ? 200 : id === "ui" ? 70 : 95;
@@ -137,7 +191,7 @@
     lastSfxAt[id] = lastAnySfxAt = now;
     const ctx = ensureContext();
     if (!ctx) return false;
-    const run = function () { synth(id, ctx, prefs.sfxVolume / 100); };
+    const run = function () { if (!background() && prefs.sfxEnabled) synth(id, ctx, prefs.sfxVolume / 100); };
     if (ctx.state === "suspended") { try { ctx.resume().then(run).catch(function () {}); } catch (_) {} }
     else run();
     return true;
@@ -159,6 +213,7 @@
     if (initialized) return;
     initialized = true;
     readPrefs();
+    bindLifecycle();
     bindUnlock();
     bindUiSounds();
     ensureBgm();

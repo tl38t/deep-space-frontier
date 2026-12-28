@@ -343,6 +343,27 @@
     return !stepOf(ch, state);
   }
 
+  const basicTasks = new Set(["mining", "refine", "planet", "assembly", "research"]);
+  function grantsMastery(ch) { return !!ch && !basicTasks.has(ch.id); }
+
+  // 精通点独立于实物奖励。重置任务会清空 done，但保留 rewarded。
+  function reconcileTaskMastery(state) {
+    const t = state?.tutorial, sources = state?.mastery?.sources;
+    if (!t || !sources) return;
+    if (!Array.isArray(t.rewarded)) t.rewarded = [];
+    const ids = new Set(t.rewarded);
+    if (Array.isArray(t.done)) for (const id of t.done) ids.add(id);
+    let count = 0;
+    for (const ch of chapters()) {
+      if (!grantsMastery(ch) || !ids.has(ch.id)) continue;
+      count++;
+      if (!t.rewarded.includes(ch.id)) t.rewarded.push(ch.id);
+    }
+    if (count <= (Number(sources.advancedTasks) || 0)) return;
+    sources.advancedTasks = count;
+    globalThis.window?.NSK?.Engine?.Mastery?.refresh?.(state);
+  }
+
   function grantReward(state, ch) {
     const t = ensure(state);
     const resources = ch && ch.reward && ch.reward.resources;
@@ -376,13 +397,6 @@
     if (ch.id === "research") {
       const Tech = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Tech : null;
       if (Tech && Tech.addResearchHours) Tech.addResearchHours(state, 2 * 3600, "tutorial_research");
-    }
-    // 船只总装之后的所有进阶任务首次完成奖励 1 精通点。
-    const basic = { mining: true, refine: true, planet: true, assembly: true, research: true };
-    if (!basic[ch.id] && state.mastery && state.mastery.sources) {
-      state.mastery.sources.advancedTasks = (Number(state.mastery.sources.advancedTasks) || 0) + 1;
-      const Mastery = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Mastery : null;
-      if (Mastery && Mastery.refresh) Mastery.refresh(state);
     }
     return granted;
   }
@@ -432,6 +446,7 @@
     const a = chatOf(state, ch.id);
     t.done.push(ch.id);
     const reward = grantReward(state, ch);
+    reconcileTaskMastery(state);
     (ch.doneLines || []).forEach(x => a.push({ type: x.type, text: x.text }));
     const list = chapters();
     const children = list.filter(x => Array.isArray(x.requires) && x.requires.indexOf(ch.id) >= 0 && !chapterDone(state, x) && chapterUnlocked(state, x));
@@ -567,6 +582,7 @@
   function reset(state) {
     const t = ensure(state);
     if (!t) return;
+    reconcileTaskMastery(state);
     const keepTrack = t.track;
     state.tutorial = { v: 1, contentVersion: Number(data() && data().version) || 1, progress: {}, done: [], rewarded: (t.rewarded || []).slice(), active: null, chat: {}, badge: false, track: keepTrack };
     const first = chapters()[0];
@@ -574,7 +590,7 @@
   }
 
   return {
-    ensure, chapters, kitPlan, byId, chapterDone, chapterUnlocked, setActive, stepOf, chapterMet, chatOf, current, isComponentId,
+    ensure, chapters, grantsMastery, reconcileTaskMastery, kitPlan, byId, chapterDone, chapterUnlocked, setActive, stepOf, chapterMet, chatOf, current, isComponentId,
     record, recordManufactured, sync, note, track, valueOf, duringSettlement, recorded,
     markBadgeRead, hasBadge, toggleTrack, reset,
   };

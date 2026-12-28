@@ -152,8 +152,7 @@
       out.push({ icon: "🚀", label: (ship && ship.name || "奖励舰船") + " ×" + qty.toLocaleString("zh-CN") });
     }
     if (ch.id === "research") out.push({ icon: "⌬", label: "科研工时 ×2 小时" });
-    const basic = { mining: true, refine: true, planet: true, assembly: true, research: true };
-    if (!basic[ch.id]) out.push({ icon: "✦", label: "精通点 ×1" });
+    if (T()?.grantsMastery(ch)) out.push({ icon: "✦", label: "精通点 ×1" });
     return out;
   }
   function display(state, text) {
