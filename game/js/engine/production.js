@@ -1617,6 +1617,7 @@
       return { err: "只能拆解已解除配属的闲置舰船。" };
     if (state.base.industry.enhanceQueue?.some(j => j.shipUid === uid))
       return { err: "舰船正在强化，请先完成或取消强化。" };
+    if (ship.droneWing) return {ok:false,err:"请先卸下无人机"};
     if (Object.values(ship.fitted || {}).some(slots => slots.some(Boolean)))
       return { err: "请先卸下全部装备和改装件。" };
     const cost = Data.Ships.shipBuildCost(ship.shipId);
@@ -2113,6 +2114,7 @@
     return old ? releaseFitted(state, slot, old) : null;
   }
   function fitEquipment(state, memberId, slot, equipId, target) {
+    if (slot === "drone") return {ok:false,err:"请使用无人机编队装配"};
     if (FIT_SLOTS.indexOf(slot) < 0) return { ok: false, err: "槽位类型非法" };
     const Eq = (Data.Equipment && Data.Equipment.byId) ? Data.Equipment.byId(equipId) : null;
     if (!Eq) return { ok: false, err: "装备不存在" };

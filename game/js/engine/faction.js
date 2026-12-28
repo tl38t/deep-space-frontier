@@ -616,6 +616,7 @@
     return Math.max(0, Number(state.res && state.res[q.item]) || 0);
   }
   function shipHasFitted(state, ship) {
+    if (ship.droneWing) return true;
     if (Object.values(ship.fitted || {}).some(arr => Array.isArray(arr) && arr.length)) return true;
     for (const m of (state.members || [])) {
       if (m.shipUid !== ship.id || m.destroyed) continue;

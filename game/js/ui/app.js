@@ -6312,10 +6312,11 @@
   }
 
   // 装备功能分组（1 代 getEquipmentFunctionGroup 同口径；2 代 bonus 键名补 *Percent/shieldRepair 变体）
-  const WH_EQUIP_GROUPS = ["武器", "维修", "采矿", "采气", "打捞", "考古", "改装件", "其他"];
+  const WH_EQUIP_GROUPS = ["武器", "无人机", "维修", "采矿", "采气", "打捞", "考古", "改装件", "其他"];
   const WH_EQUIP_RANK = WH_EQUIP_GROUPS.reduce((a, g, i) => { a[g] = i; return a; }, {});
   function whEquipGroup(eq) {
     if (!eq) return "其他";
+    if (eq.drone) return "无人机";
     if (eq.slot === "rig") return "改装件";
     const c = eq.combat || {};
     if (c.kind === "weapon") return "武器";
@@ -6448,7 +6449,7 @@
     if (e.kind === "equipInst") {
       const eq = e.equip;
       const nm = eq ? eq.name : (e.itemId || e.key);
-      const slotCN = eq ? ({ high: "高槽", mid: "中槽", low: "低槽", rig: "改装件" }[eq.slot] || eq.slot) : "";
+      const slotCN = eq ? ({ high: "高槽", mid: "中槽", low: "低槽", rig: "改装件", drone:"无人机" }[eq.slot] || eq.slot) : "";
       const bonuses = eq ? Object.keys(eq.bonuses || {}).map(function (bk) { return Data.Equipment.BONUS_LABELS[bk] || bk; }).join("·") : "";
       const lv = e.level > 0 ? "Lv" + e.level + " · ×" + Number(e.mult).toFixed(3) : "";
       const af = (e.affixes || []).map(function (a) {
@@ -6456,7 +6457,7 @@
       }).join(" · ");
       const tip = nm + " · 强化实例 ×1" + (lv ? " · " + lv : "") + (af ? " · " + af : "");
       return '<div class="wh-item click is-inst" data-act="whinfo:equipuid:' + esc(e.uid) + '" data-cat="' + cat + '" title="' + esc(tip) + '">'
-        + '<div class="wh-top"><span class="wh-ic">🔧</span>'
+        + '<div class="wh-top"><span class="wh-ic">' + (eq?.drone ? '<img src="'+eq.img+'" alt="" width="30" height="30">' : '🔧') + '</span>'
         + '<span class="wh-nm">' + esc(nm) + "</span>"
         + (lv ? '<span class="wh-inst-lv">' + esc(lv) + "</span>" : "") + "</div>"
         + '<div class="wh-q">×1 <small>' + esc(slotCN + (bonuses ? " · " + bonuses : "")) + "</small></div>"
@@ -6465,10 +6466,10 @@
     if (e.kind === "equip") {
       const eq = e.equip;
       const nm = eq ? eq.name : e.key;
-      const slotCN = eq ? ({ high: "高槽", mid: "中槽", low: "低槽", rig: "改装件" }[eq.slot] || eq.slot) : "";
+      const slotCN = eq ? ({ high: "高槽", mid: "中槽", low: "低槽", rig: "改装件", drone:"无人机" }[eq.slot] || eq.slot) : "";
       const bonuses = eq ? Object.keys(eq.bonuses || {}).map(function (bk) { return Data.Equipment.BONUS_LABELS[bk] || bk; }).join("·") : "";
       return '<div class="wh-item click" data-act="whinfo:equip:' + e.key + '" data-cat="' + cat + '" title="' + esc(nm + " · 持有 ×" + e.stock) + '">'
-        + '<div class="wh-top"><span class="wh-ic">🔧</span>'
+        + '<div class="wh-top"><span class="wh-ic">' + (eq?.drone ? '<img src="'+eq.img+'" alt="" width="30" height="30">' : '🔧') + '</span>'
         + '<span class="wh-nm">' + esc(nm) + '</span></div>'
         + '<div class="wh-q">×' + e.stock + ' <small>' + slotCN + (bonuses ? " · " + bonuses : "") + '</small></div></div>';
     }
@@ -6975,7 +6976,7 @@
     trade:      { tab: "archaeology", label: "考古 · 遗址回收",   hint: "考古遗址与文物回收产出" },
     cargo:      { tab: "starmap",     label: "星图 · 战斗",       hint: "击坠海盗按敌人档位掉落" },
   };
-  const WI_SLOT_CN = { high: "高槽", mid: "中槽", low: "低槽", rig: "改装件" };
+  const WI_SLOT_CN = { drone:"无人机", high: "高槽", mid: "中槽", low: "低槽", rig: "改装件" };
   // 按资源键的出处覆盖（类别默认值会骗人时用）：
   //   暗质晶核 cat=mineral，但 2026-12-12 已按 1 代删掉「极星矿精炼」，唯一来源是外环侵袭区战斗
   //   —— 不覆盖的话物品卡会写「点舰基页的精炼环」，玩家照做也炼不出来。
@@ -7066,7 +7067,7 @@
       const lv = EIm.levelOf(state, ref.equipUid);
       const mult = EIm.effectMultiplier(lv);
       d.name = eq.name;
-      d.icon = "🔧";
+      d.icon = eq.drone ? '<img src="'+eq.img+'" width="44" height="44" alt="">' : "🔧";
       d.catName = "装备实例";
       d.cat = "equip";
       d.equipUid = ref.equipUid;
@@ -7105,11 +7106,11 @@
       if (!eq) return null;
       const n = ((state.equipment && state.equipment[ref.equipId]) || 0);
       d.name = eq.name;
-      d.icon = "🔧";
+      d.icon = eq.drone ? '<img src="'+eq.img+'" width="44" height="44" alt="">' : "🔧";
       d.catName = "装备 / 组件";
       d.cat = "equip";
       d.equipId = ref.equipId;
-      d.desc = "舰基总装船坞制造的成品，可装配到舰船；不再需要时可按冶炼回收率拆解返还材料。";
+      d.desc = eq.drone ? "在制造车间制造，前往舰船装配的无人机栏部署。每艘舰船同时部署一种。" : "舰基总装船坞制造的成品，可装配到舰船；不再需要时可按冶炼回收率拆解返还材料。";
       d.src = WI_SOURCE.component;
       d.qty = "×" + fmt(Math.floor(n));
       d.quantity = n;

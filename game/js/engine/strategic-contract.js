@@ -104,6 +104,7 @@
     if (ship.status && ship.status !== "idle") return false;
     if (Number(ship.enhancementLevel) || 0) return false;
     if (ship.busy || ship.reserved || ship.locked || ship.inUse || ship.occupied || ship.assignment) return false;
+    if (ship.droneWing) return false;
     if (Array.isArray(ship.fitted) && ship.fitted.length) return false;
     if (Object.values(ship.fitted || {}).some(arr => Array.isArray(arr) && arr.length)) return false;
     for (var i = 0; i < (state.members || []).length; i++) {

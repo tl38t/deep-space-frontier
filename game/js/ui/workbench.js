@@ -1851,7 +1851,7 @@
   // 制造车间（装备）分类：槽位分组 + 探针 + 燃料，对齐 1 代装备工程页
   // （1 代 EQUIPMENT_ENGINEERING_CATEGORIES 里 fuel / probes 就是同级分类）。
   // 改装件（rig）本作无装备数据 → 该组恒空，自动从标签条里消失。
-  const EQ_SLOT_META = [{ id: "high", name: "高槽" }, { id: "mid", name: "中槽" }, { id: "low", name: "低槽" }, { id: "rig", name: "改装件" }];
+  const EQ_SLOT_META = [{ id: "high", name: "高槽" }, { id: "mid", name: "中槽" }, { id: "low", name: "低槽" }, { id: "rig", name: "改装件" }, { id:"drone", name:"无人机" }];
   // 可制造池 = 槽位内剔除 droppableOnly（10/10 签名装标准型只掉不造）。
   // ★ 一级标签数字 / 二级子标签数字 / 卡片列表必须同池：旧实现标签数取 bySlot().length 未剔，
   //   于是「高槽 52」点进去只有 49 张（高槽多算 3 / 中槽 1 / 低槽 2），数字对不上。
@@ -1869,9 +1869,9 @@
   // 弹药 / 燃料 / 考古探针是单一品类，不出二级。
   // 同一个 cat 键在不同槽位含义不同（mid|mining = 无人机控制单元，low|mining = 采矿提升器），
   // 所以标签必须按槽位分开写，不能共用一张表。
-  const EQ_SUB_LABEL = {
+  const EQ_SUB_LABEL = { drone:{drone:"轻型无人机"},
     high: { combat: "武器", mining: "采矿", gas: "采气", archaeology: "考古" },
-    mid:  { mining: "无人机", shield: "护盾", repair: "维修", industry: "冶炼", archaeology: "考古" },
+    mid:  { mining: "工业无人机", shield: "护盾", repair: "维修", industry: "冶炼", archaeology: "考古" },
     low:  { mining: "采矿", gas: "采气", salvage: "打捞", repair: "维修", archaeology: "考古" },
   };
   const EQ_SUB_ORDER = {
@@ -2054,6 +2054,7 @@
       const improved=eq.deathspaceVariant==="supervisor";
       const name=eq.name.replace(/·(监督者改良型|Θ)$/, "");
       const badge=improved ? '<span class="gs-theta" title="监督者改良型" aria-label="监督者改良型">Θ</span>' : "";
+      if (eq.drone) return recipeCardHTML(eq.id,name,1,iconOf(eq.img),adjDur+"s · "+eq.drone.mbps+" Mbit/s",eq.description);
       return recipeCardHTML(eq.id, name + (eq.deathspaceTier || eq.signature ? "" : " T"+tier), 1, badge+iconOf(IM ? IM.forEquipment(eq) : null), adjDur+"s / 批");
     }, "make") + '<div class="gs-empty" hidden>当前分类没有符合条件的装备</div>';
   }

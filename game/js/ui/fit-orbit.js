@@ -582,12 +582,49 @@
     if (deps.onChanged) deps.onChanged();
   }
 
+  function renderDrones(display) {
+    const box = el("foDrones"), api = ns().Engine.Drones, ship = display.ship;
+    if (!box) return;
+    box.hidden = !ship || !api;
+    if (box.hidden) return;
+    const expanded = box.querySelector("details")?.open;
+    const wing = api.wing(ship), cap = api.capacity(ship);
+    const title = wing ? wing.name+" ×"+wing.count : "未部署";
+    box.innerHTML = '<details'+(expanded?' open':'')+'><summary style="cursor:pointer;color:#9edfe9;line-height:2">无人机 · '+title+
+      '　通信链路带宽 '+(wing?.used||0)+' / '+cap+' Mbit/s</summary>'+
+      '<div style="color:#9cb5c0;font-size:12px">单频道 · 换型自动回收原编队。制造车间 → 无人机</div>'+
+      D().Equipment.bySlot("drone").map(eq=>{
+        const current = wing?.id===eq.id ? wing.count : 0;
+        const stock = state().equipment?.[eq.id] || 0;
+        const limit = Math.min(Math.floor(cap/eq.drone.mbps),stock+current);
+        const btn = (text,n,off)=>'<button class="sm ghost" data-wing="'+eq.id+'" data-count="'+n+'"'+(off?' disabled':'')+'>'+text+'</button>';
+        return '<div style="padding:9px 0;border-top:1px solid #284351;margin-top:6px">'+
+          '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap"><img src="'+eq.img+'" alt="" width="34" height="34"><b>'+eq.name+' ×'+current+'</b> 库存 '+stock+
+          btn("−",current-1,!current)+btn(current||!wing?"＋":"换装",current+1,current>=limit)+btn("装满",limit,!limit||current===limit)+
+          (current?btn("回收",0,false):"")+'</div><div style="font-size:12px;line-height:1.6;color:#adc4d1">'+eq.description+
+          ' · '+eq.drone.mbps+' Mbit/s · 燃料 '+eq.drone.fuel+'/轮</div></div>';
+      }).join("")+'</details>';
+    box.onclick = ev=>{
+      const b = ev.target.closest("button[data-wing]");
+      if (!b || b.disabled) return;
+      ev.stopPropagation(); // 重绘会移除点击目标，避免被外层判为点击遮罩。
+      const d = buildDisplay(state(),openMemberId);
+      if (!d || d.ship?.id!==ship.id) return;
+      const res = api.deploy(state(),ship.id,b.dataset.wing,Number(b.dataset.count));
+      if (!res.ok) return toast(res.err);
+      renderDrones(d);
+      if (deps.onChanged) deps.onChanged();
+    };
+  }
+
   function clearAll() {
     const st = state();
     const d = buildDisplay(st, openMemberId);
     if (!st || !d) return;
     const P = ns().Engine && ns().Engine.Production;
     let n = 0, kept = 0;
+    const api = ns().Engine.Drones, w = api?.wing(d.ship);
+    if (w && api.deploy(st,d.ship.id,w.id,0).ok) n += w.count;
     for (const slot of d.orbitSlots) {
       if (!slot.equipmentId) continue;
       const res = P.unfitEquipment(st, openMemberId, slot.type, slot.ref || slot.equipmentId);
@@ -612,6 +649,7 @@
     buildOrbit(d);
     renderLibrary(d);
     renderStats(d);
+    renderDrones(d);
     if (selectedIndex != null) {
       const still = d.orbitSlots.find(s => s.index === selectedIndex);
       if (still) selectSlot(selectedIndex, d); else hidePanel();

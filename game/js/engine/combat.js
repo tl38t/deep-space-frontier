@@ -545,6 +545,17 @@
       }
       out.dmgRed += Math.max(0, Number(formation.dmgRed) || 0);
     }
+    // 独立编队没有弹药类型，使用相同的战斗时钟和母舰燃料池。
+    const wing = globalThis.window?.NSK?.Engine?.Drones?.active(state,m);
+    if (wing) {
+      out.wing = wing;
+      if (!wing.repair) out.fuelPerVolley += wing.fuel * wing.count;
+      if (wing.damage) {
+        const dmg = wing.damage * wing.count, chance = hitCoeff(wing.hit,evasion);
+        out.weapons.push({type:"drone",mid:m.id,dmg,hitChance:chance,ammoCost:0});
+        out.dpsByType.drone = dmg * chance / ROUND_SEC;
+      }
+    }
     // 泰坦推进与供能只减泰坦自身战斗燃料；电容回充协议减全舰队战斗燃料（含实际发生的维修耗油）。
     if (m && m.shipId === "titan" && Th && Th.titanFuelMult) out.fuelPerVolley *= Th.titanFuelMult(state);
     if (Th && Th.titanCapFuelMult) {
@@ -603,7 +614,8 @@
         sum += (c.fuelCost || 0) * relicFuel(s,c.kind);
       }
     }
-    return sum;
+    const wing = globalThis.window?.NSK?.Engine?.Drones?.active(s,m);
+    return sum + (wing ? wing.fuel * wing.count : 0);
   }
 
   // ★ 2026-12-07：考古舰油耗求和。与 fittedFuelCost 的区别——
@@ -717,6 +729,7 @@
 
       // 装配战斗贡献（每门武器按自己的类型取技能：命中 +lv×4、伤害 ×(1+lv×0.02)，见 scanFit）
       const f = scanFit(m, fleet.evasion, fleet.split, cmdBuff, state, formation, combatTechProfile);
+      if (f.dpsByType.drone) dpsByType.drone = (dpsByType.drone || 0) + f.dpsByType.drone;
       fuelPerVolley += f.fuelPerVolley;
       emergencyRepairSum += f.emergencyRepair || 0;
       for (const rk of ["shield", "armor", "structure"]) {
@@ -750,7 +763,7 @@
           structure: Math.max(0, hU.structure || 0),
         };
         units.push({
-          id: m.id, name: m.name, shipId: m.shipId,
+          id: m.id, name: m.name, shipId: m.shipId, wing:f.wing,
           hp: hpU,
           caps: mxU ? {
             shield: Math.max(0, mxU.shield || 0),
@@ -774,6 +787,7 @@
           capitalTrait: shpU ? (shpU.capitalTrait || null) : null,
           // ★ 12-06：逐成员输出/弹耗/武器（口径与上面聚合值同源，供按存活成员重算用）
           dpsByType: {
+            drone: f.dpsByType.drone || 0,
             laser: f.dpsByType.laser || 0,
             missile: f.dpsByType.missile || 0,
             cannon: f.dpsByType.cannon || 0,
@@ -815,7 +829,7 @@
     // 我方每秒伤害 = 所有装配武器的伤害之和。
     // ⚠️ 伤害 100% 来自武器：没有武器 = 没有伤害（1 代同规则）。
     //    此前这里有一项自创的「本能输出」，已整段删除（见文件头说明）。
-    let weaponDps = 0;
+    let weaponDps = dpsByType.drone || 0;
     for (const t of AMMO_TYPES) weaponDps += dpsByType[t];
     const squadDps = weaponDps;
 
@@ -846,11 +860,12 @@
     //   真正结算的承伤走 squadLedger（逐段只统计存活者，且逐单位各自结算）。
     //   两者不等是正常的：敌舰陆续阵亡后实际火力低于此值。
     const auraMult = fleetAuraMult(fleet);
+    const jam = Math.min(30,units.reduce((sum,u)=>sum+(u.wing?.jam ? u.wing.jam*u.wing.count : 0),0));
     let incomingRaw = 0;
     // 每轮期望命中次数 K = Σ 存活敌舰 hitCoeff —— 偏导护盾按它分摊「前 N 发减伤」。
     let hitsPerRound = 0;
     for (const s of (fleet.ships || [])) {
-      const hc = hitCoeff(s.hit, playerDodge);
+      const hc = hitCoeff(Math.max(1,s.hit-jam), playerDodge);
       hitsPerRound += hc;
       const base = (Number(s.baseDamage) || 0) * (Number(s.auraDamage) ? 1 : auraMult);
       incomingRaw += base * hc / ROUND_SEC;
@@ -928,7 +943,7 @@
       squadDps: squadDps,
       playerDodge: playerDodge,
       fleetHpSum: fleet.hpSum,   // 三防总量（layerAt 判定当前层用）
-      dpsByType: dpsByType,
+      dpsByType: dpsByType, jam,
       ammoRate: ammoRate,
       // T2 弹耗占比（每型 0~1）：段首按每船开关快照，供 settle 把 ammoUsed 分摊到两栈。
       ammoTier2Share: {
@@ -1086,7 +1101,7 @@
   //   dryMask 省略 = 全部弹种有弹（用于 prepareNode 预算「一波真实耗时」）
   //   cannonMult：结构过载的火炮倍率（**所有层**都乘，与 1 代一致；省略 = 无过载）
   function layerDps(dpsByType, layer, dryMask, cannonMult) {
-    let d = 0;
+    let d = dpsByType.drone || 0;
     const od = (cannonMult > 1) ? cannonMult : 1;
     for (const t of AMMO_TYPES) {
       let v = dpsByType[t] || 0;
@@ -1131,7 +1146,7 @@
   // 返回 { segs:[{sec,dps,layer,waves?}], dmg, waves, fireSec, ammoUsed, allDry, noWeapon }
   function fireSegments(P, res, dt, waveHp) {
     const stock = {};
-    let hasWeapon = false;
+    let hasWeapon = P.dpsByType.drone > 0;
     for (const t of AMMO_TYPES) {
       if (P.dpsByType[t] > 0) hasWeapon = true;
       stock[t] = Math.max(0, (res && res[AMMO_OF[t]]) || 0);
@@ -1259,7 +1274,7 @@
     }
 
     if (!allDry) {
-      let anyLive = false;
+      let anyLive = P.dpsByType.drone > 0;
       for (const ty of AMMO_TYPES) if (P.dpsByType[ty] > 0 && !dryMask[ty]) anyLive = true;
       allDry = !anyLive;
     }
@@ -1320,7 +1335,7 @@
       const used = before - stock[t];
       if (used > 0) ammoUsed[AMMO_OF[t]] = used;
     }
-    let anyLeft = false;
+    let anyLeft = P.weapons.some(w=>w.type==="drone");
     for (const t of AMMO_TYPES) if (P.ammoRate[t] > 0 && stock[t] > 0) anyLeft = true;
     return { dmg: dmg, hits: hits, misses: misses, ammoUsed: ammoUsed, allDry: P.weapons.length > 0 && !anyLeft };
   }
@@ -1551,10 +1566,10 @@
       const maxTotal = (Math.max(0, mh.shield || 0) + Math.max(0, mh.armor || 0) + Math.max(0, mh.structure || 0))
         || (Number(s.total) || 0);
       out.push({
-        dps: (Number(s.baseDamage) || 0) * hitCoeff(s.hit, P.playerDodge) / ROUND_SEC,
+        dps: (Number(s.baseDamage) || 0) * hitCoeff(Math.max(1,s.hit-(P.jam||0)), P.playerDodge) / ROUND_SEC,
         // 命中概率单独留存：偏导护盾要按「每轮期望命中次数 K」分摊前 N 发减伤，
         // K 只由存活者的命中率决定（与伤害量无关）。
-        hit: hitCoeff(s.hit, P.playerDodge),
+        hit: hitCoeff(Math.max(1,s.hit-(P.jam||0)), P.playerDodge),
         // ★ 12-06 逐单位承伤：上面的 dps/hit 用的是**队均闪避**（P.playerDodge），
         //   只够队级估算与面板。逐单位账本要按每个单位自己的闪避现算
         //   （1 代 resolveTargetDamage:1910 对每个目标各自 calcDamage(attacker.hit, 该目标 dodge)），
@@ -1711,7 +1726,7 @@
       }
       const alive = (hp.shield + hp.armor + hp.structure) > 1e-9;
       units.push({
-        id: s.id, name: s.name, shipId: s.shipId,
+        id: s.id, name: s.name, shipId: s.shipId, wing:s.wing,
         hp: hp, hp0: { shield: hp.shield, armor: hp.armor, structure: hp.structure },
         caps: caps, dodge: dodge,
         red: Math.max(0, Math.min(DMG_RED_CAP, s.red || 0)),
@@ -1822,6 +1837,26 @@
     }
     suppr = Math.min(0.95, suppr);
     const supMul = 1 - suppr;
+    // 只有存活舰船能提供支援。按护盾比例索敌，同值优先友舰。
+    let jam = 0;
+    for (const src of led.units) {
+      src.droneRep = src.droneFuel = 0;
+      if (src.alive && src.wing?.jam) jam += src.wing.jam * src.wing.count;
+    }
+    jam = Math.min(30,jam);
+    for (const src of led.units) {
+      if (!src.alive || !src.wing?.repair) continue;
+      let target = null, ratio = Infinity;
+      for (const dst of led.units) {
+        if (!dst.alive || !(dst.caps.shield > 0)) continue;
+        const r = dst.hp.shield / dst.caps.shield;
+        if (r < ratio || (r === ratio && target === src)) { target = dst; ratio = r; }
+      }
+      if (target) {
+        target.droneRep += src.wing.repair*src.wing.count*(target===src ? 0.7 : 1)/ROUND_SEC;
+        target.droneFuel += src.wing.fuel*src.wing.count/ROUND_SEC;
+      }
+    }
     const uticks = new Array(led.units.length);
     let sumRaw = 0, sumDmg = 0, sumRep = 0, sumRepT = 0;
     for (let i = 0; i < led.units.length; i++) {
@@ -1833,12 +1868,13 @@
         if (!enemyAlive(list[j])) continue;
         const p = led.profile[j];
         if (!p) continue;
-        let d = u.dpsOf[j] * (p.aura > 0 ? 1 : aura);
+        const hc = jam ? hitCoeff(Math.max(1,p.hitRaw-jam), u.dodge) : u.hitOf[j];
+        let d = (jam ? p.baseDamage*hc/ROUND_SEC : u.dpsOf[j]) * (p.aura > 0 ? 1 : aura);
         if (p.enrageMul > 1 && p.enrageAt > 0 && p.maxTotal > 0) {
           if (enemyTotalHp(list[j]) / p.maxTotal < p.enrageAt) d *= p.enrageMul;
         }
         rawI += d;
-        hitsI += u.hitOf[j] || 0;
+        hitsI += hc || 0;
       }
       const rawShare = rawI * share;
       const kU = hitsI * share;              // 本单位期望挨的命中数（偏导护盾分摊用）
@@ -1865,7 +1901,7 @@
       if(war.last&&war.startCount>1&&n===1)mult*=1.2;
       if(war.life&&u.hp.shield+u.hp.armor+u.hp.structure<=.3*(u.caps.shield+u.caps.armor+u.caps.structure))mult*=1.15;
       const repBy = {
-        shield: Math.max(0, u.repBy.shield) * mult * supMul,
+        shield: (Math.max(0, u.repBy.shield) * mult + u.droneRep) * supMul,
         armor: Math.max(0, u.repBy.armor) * mult * supMul,
         structure: Math.max(0, u.repBy.structure) * mult * supMul,
       };
@@ -1964,7 +2000,7 @@
       for (const k of LAYER_ORDER) {
         const s = (ev.repSec && ev.repSec[k]) || 0;
         u.repSecBy[k] += s;
-        u.repFuelUsed += (u.repFuelBy[k] || 0) * s;
+        u.repFuelUsed += ((u.repFuelBy[k] || 0) + (k==="shield" ? u.droneFuel : 0)) * s;
       }
       if (ev.withdrew&&!reviveWar(led,u)) { u.alive = false; u.withdrew = true; }
     }
@@ -2105,7 +2141,7 @@
     const profile = enemyShotProfile(P, P.fleet);     // ★ P1c：逐舰静态系数（一次算，逐段复用）
     const led = squadLedgerNew(P, profile, opts);     // ★ 12-06：逐单位承伤账本（1 代编队口径）
     const stock = {};
-    let hasWeapon = false;
+    let hasWeapon = P.dpsByType.drone > 0;
     for (const t of AMMO_TYPES) {
       if (P.dpsByType[t] > 0) hasWeapon = true;
       stock[t] = Math.max(0, (res && res[AMMO_OF[t]]) || 0);
@@ -2125,13 +2161,14 @@
     // ★ 12-06 逐单位口径：某艘船被结构打穿后要**立刻停止开火与耗弹**（1 代「打穿即移出目标池」，
     //   它的武器不再算进输出）。P 本身是共享的（advanceCore 后面还要读），故在这里用一份**本段私有**的
     //   存活输出/弹耗副本，丢弃单位时按它自己的 dpsByType / ammoRate 扣减。
-    const dpsLive = { laser: P.dpsByType.laser || 0, missile: P.dpsByType.missile || 0, cannon: P.dpsByType.cannon || 0 };
+    const dpsLive = { drone:P.dpsByType.drone || 0, laser: P.dpsByType.laser || 0, missile: P.dpsByType.missile || 0, cannon: P.dpsByType.cannon || 0 };
     const ammoRateLive = { laser: P.ammoRate.laser || 0, missile: P.ammoRate.missile || 0, cannon: P.ammoRate.cannon || 0 };
     // tNow：本段已过的秒数（重算「某个弹种还能打多久」要基于它）。
     //   ⚠️ 弹耗速率变小后，打空时刻必须**推后**，否则会提前判「弹尽」白停火。
     function dropUnitOutput(idx, tNow) {
       const us = (P.units && P.units[idx]) ? P.units[idx] : null;
       if (!us) return;
+      dpsLive.drone = Math.max(0,dpsLive.drone-(us.dpsByType?.drone || 0));
       for (const t of AMMO_TYPES) {
         const dv = (us.dpsByType && us.dpsByType[t]) || 0;
         const av = (us.ammoRate && us.ammoRate[t]) || 0;
@@ -2307,7 +2344,7 @@
       if (!flipDry()) break;                   // 既没到 dt 也不是弹尽/回血 → 防呆退出
     }
 
-    let allDry = true;
+    let allDry = !(dpsLive.drone > 0);
     for (const ty of AMMO_TYPES) { if (P.dpsByType[ty] > 0 && !dryMask[ty]) { allDry = false; break; } }
 
     const ammoUsed = {};
@@ -2481,7 +2518,7 @@
       }
     }
 
-    let anyLeft = false;
+    let anyLeft = led.units.some(u => u.alive && u.wing?.damage);
     for (const t of AMMO_TYPES) if (P.ammoRate[t] > 0 && stock[t] > 0) anyLeft = true;
     const ammoUsed = {};
     for (const t of AMMO_TYPES) {
@@ -2923,7 +2960,7 @@
     const aura = fleetAuraMult(fleet);
     let raw = 0, hits = 0;
     for (const s of (fleet.ships || [])) {
-      const hc = hitCoeff(s.hit, P.playerDodge);
+      const hc = hitCoeff(Math.max(1,s.hit-(P.jam||0)), P.playerDodge);
       hits += hc;
       const base = (Number(s.baseDamage) || 0) * (Number(s.auraDamage) ? 1 : aura);
       raw += base * hc / ROUND_SEC;
@@ -3836,7 +3873,7 @@
         if (!P) break;
 
         // ---- 整轮折叠：只允许在「轮首 + 满血 + 大 dt」发生 ----
-        if (!focus && !acc.allDry && wHp <= 1e-9 && (state.combatWave[nodeId] || 1) === 1 && remaining > SIM_MAX_SEC) {
+        if (!focus && !P.units.some(u=>u.wing?.repair) && !acc.allDry && wHp <= 1e-9 && (state.combatWave[nodeId] || 1) === 1 && remaining > SIM_MAX_SEC) {
           const e = expectedRound(P, band, P.faction, dryMask, state, nodeId, targetModeOf(state, nodeId, P.targetUnlocked));
           if (e && isFinite(e.sec) && e.sec > 1e-9) {
             // 弹药约束：折叠不能跨过最早打空时刻
