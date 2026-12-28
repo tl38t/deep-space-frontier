@@ -131,6 +131,7 @@
   // 舰船制造所需技能等级：沿用旧版舰船工程技能档位 1/15/35/55/80/90，
   // 按造船材料所代表的物理舰级写入每艘船。泰坦与超级旗舰同属最高技能档 Lv90；
   // bodyLevelReq 仍是独立的舰基核心门槛，不作为成员技能等级使用。
+  const LINK_MBPS = [0, 5, 10, 20, 35, 50, 75, 100];
   const SHIP_MANUFACTURE_LEVEL_BY_CLASS = { 1: 1, 2: 15, 3: 35, 4: 55, 5: 80, 6: 90, 7: 90 };
   function shipManufactureLevelOf(shipId) {
     const ship = SHIPS[shipId];
@@ -141,6 +142,7 @@
   }
   // 所有舰船数据都显式带有需求字段；舰级推导只提供旧版数据的默认值，单舰可覆盖。
   for (const shipId of Object.keys(SHIPS)) {
+    SHIPS[shipId].linkMbps = LINK_MBPS[shipClassOf(shipId)];
     SHIPS[shipId].manufactureLevelReq = shipManufactureLevelOf(shipId);
   }
   function shipClassName(shipId) {

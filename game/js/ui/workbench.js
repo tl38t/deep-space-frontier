@@ -1007,7 +1007,7 @@
           ["舰级", Sd.shipClassName(sd.id)], ["定位", Sd.shipRoleOf(sd.id)],
           ["护盾", hp.shield || 0], ["装甲", hp.armor || 0],
           ["结构", hp.structure || 0], ["总血量", (hp.shield || 0) + (hp.armor || 0) + (hp.structure || 0)],
-          ["闪避", sd.dodge || 0],
+          ["闪避", sd.dodge || 0], ["通信链路带宽", sd.linkMbps+" Mbit/s"],
           ["燃料效率", Math.round((sd.fuelEfficiency || 1) * 100) + "%"]
         ];
         if (displayStats) rows.push(["速度", displayStats.speed], ["锁定", displayStats.targeting], ["电容容量", displayStats.capacitor]);

@@ -2195,7 +2195,8 @@
       const target = next[ti];
 
       let L = -1;
-      for (let i = 0; i < 3; i++) { if (target.hp[i] > 1e-9) { L = i; break; } }
+      // 与 enemyAlive 一致，正数残血必须通过伤害结算才能记击杀。
+      for (let i = 0; i < 3; i++) { if (target.hp[i] > 0) { L = i; break; } }
       if (L < 0) { target.hp = [0, 0, 0]; continue; }
 
       // 结构过载（capitalTrait）：按**我方**当前结构比现算火炮倍率，逐段重取。
@@ -2418,7 +2419,7 @@
       if (ti < 0) break;                                  // 全灭 → 提前收
       const target = next[ti];
       let L = 0;
-      for (let i = 0; i < 3; i++) { if (target.hp[i] > 1e-9) { L = i; break; } }
+      for (let i = 0; i < 3; i++) { if (target.hp[i] > 0) { L = i; break; } }
       const layer = LAYER_ORDER[L];
       const MgV = _Mastery();
       const kindMulV = ((target.k === "e" || target.k === "b") && MgV && MgV.combatEliteMult && led.masteryState)
@@ -3939,11 +3940,21 @@
         // ★ P1a：本波还剩多久要按「逐敌血」算（与聚合版 remainingWaveSec 数学等价，见文件头推导）
         const ensW = ensureEnemies(state, nodeId, P.fleet, wHp);
         const need = enemiesRemainSec(P, ensW.list, dryMask, targetModeOf(state, nodeId, P.targetUnlocked));
-        if (!isFinite(need) || need <= 1e-9) break;         // 打不穿（无武器/被弹种锁死）→ 停
+        if (!isFinite(need)) break; // 无有效输出
+        // 旧档可能在最后一击后因断油/撤离中断，敌舰已空血但波次尚未推进。
+        // 只恢复指针，不重发已入账的击杀和掉落。
+        if (ensW.list.length && !enemiesAliveCount(ensW.list)) {
+          delete state.combatEnemies[nodeId];
+          wHp = 0;
+          advanceWavePointer(state, nodeId, band, 1);
+          continue;
+        }
         // ★ P1c：血池截断不再预判「hpLeft / incomingDps」（那要求承伤速率恒定，
         //   而敌舰陆续阵亡后速率是递减的）—— 改把逐单位血量交账本，
         //   由 squadCap 在段内精确求出「打到第几秒有单位被打穿」。
-        const segSec = Math.min(need, remaining);
+        // 高输出打残血时预计耗时可能小于循环精度。给最后一击至少 1 微秒的
+        // 结算窗口，仍按实际命中、弹药和燃料判定，且不超过本次剩余时间。
+        const segSec = Math.min(Math.max(need, 1e-6), remaining);
         if (segSec <= 1e-9) break;
 
         const r = advanceCore(state, nodeId, segSec, wHp, focus, curComp, resView, { units: unitHp });
@@ -4010,8 +4021,8 @@
             setCombatFuel(state, fuelNow - repFuel);
           }
         }
-        if (acc.allDry || acc.wiped || acc.fuelStarved) break;
-        if (hpSum() <= 1e-9) { acc.wiped = true; break; }
+        if (hpSum() <= 1e-9) acc.wiped = true;
+        const stopAfterWave = acc.allDry || acc.wiped || acc.fuelStarved;
 
         const cleared = r.waves || 0;
         // 浮点兜底：分段误差可能让 wHp 差一点点没到 fleetHp，此时仍应判定打穿，
@@ -4036,8 +4047,10 @@
             const clp = (Pirates0 && Pirates0.clearLpOf) ? Pirates0.clearLpOf(P.band) : 0;
             if (clp > 0) acc.rep += clp * roundDone;
           }
+          if (stopAfterWave) break;
           continue;                                       // 继续下一波
         }
+        if (stopAfterWave) break;
         // ★ 2026-11-28 修「在线弹药少扣 28.7%」：焦点路径（focus=true）是**随机**逐轮仿真，
         //   enemiesRemainSec 给的是解析预测，实打 segSec 秒后未必真打穿。旧代码在这里无条件
         //   break，把本 tick 的剩余时间整段丢掉 —— 实测 1s tick 只记 0.54~0.96s 开火，
