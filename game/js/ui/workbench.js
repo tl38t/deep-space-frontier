@@ -341,7 +341,7 @@
       if (cur.tab === "dismantle") return [];
       if (equipCat() === "ammo") return R.AMMO || [];       // 2026-12-06：弹药迁入制造车间
       if (equipCat() === "fuel") return R.FUEL || [];
-      const E = EData(); return E ? E.bySlot(equipCat()) : [];
+      const E = EData(); return E ? equipCraftPool(equipCat()) : [];
     }
     if (cur.type === "manufacture" && cur.tab === "component") return R.COMPONENT;
     return [];
@@ -1863,13 +1863,14 @@
   // 制造车间（装备）分类：槽位分组 + 探针 + 燃料，对齐 1 代装备工程页
   // （1 代 EQUIPMENT_ENGINEERING_CATEGORIES 里 fuel / probes 就是同级分类）。
   // 改装件（rig）本作无装备数据 → 该组恒空，自动从标签条里消失。
-  const EQ_SLOT_META = [{ id: "high", name: "高槽" }, { id: "mid", name: "中槽" }, { id: "low", name: "低槽" }, { id: "rig", name: "改装件" }, { id:"drone", name:"无人机" }];
+  const EQ_SLOT_META = [{ id: "high", name: "高槽" }, { id: "mid", name: "中槽" }, { id: "low", name: "低槽" }, { id: "rig", name: "改装件" }, { id:"drone", name:"无人机" }, {id:"drone_gear",name:"无人机装备"}];
   // 可制造池 = 槽位内剔除 droppableOnly（10/10 签名装标准型只掉不造）。
   // ★ 一级标签数字 / 二级子标签数字 / 卡片列表必须同池：旧实现标签数取 bySlot().length 未剔，
   //   于是「高槽 52」点进去只有 49 张（高槽多算 3 / 中槽 1 / 低槽 2），数字对不上。
   function equipCraftPool(slot) {
     const E = EData();
     if (!E) return [];
+    if(slot==="drone_gear")return E.byCategory(slot);
     return (E.bySlot(slot) || []).filter(function (eq) { return !eq.droppableOnly; });
   }
   // 二级子标签（2026-12-06 实装）：槽位是一级，功能类别是二级。
@@ -1882,14 +1883,14 @@
   // 同一个 cat 键在不同槽位含义不同（mid|mining = 无人机控制单元，low|mining = 采矿提升器），
   // 所以标签必须按槽位分开写，不能共用一张表。
   const EQ_SUB_LABEL = { drone:{drone:"轻型",drone_medium:"中型",drone_heavy:"重型"},
-    high: { combat: "武器", mining: "采矿", gas: "采气", archaeology: "考古" },
-    mid:  { mining: "工业无人机", shield: "护盾", repair: "维修", industry: "冶炼", archaeology: "考古" },
-    low:  { mining: "采矿", gas: "采气", salvage: "打捞", repair: "维修", archaeology: "考古" },
+    high: {drone_gear:"无人机装备", combat: "武器", mining: "采矿", gas: "采气", archaeology: "考古" },
+    mid:  {drone_gear:"无人机装备", mining: "工业无人机", shield: "护盾", repair: "维修", industry: "冶炼", archaeology: "考古" },
+    low:  {drone_gear:"无人机装备", mining: "采矿", gas: "采气", salvage: "打捞", repair: "维修", archaeology: "考古" },
   };
   const EQ_SUB_ORDER = { drone:["drone","drone_medium","drone_heavy"],
-    high: ["combat", "mining", "gas", "archaeology"],
-    mid:  ["mining", "shield", "repair", "industry", "archaeology"],
-    low:  ["mining", "gas", "salvage", "repair", "archaeology"],
+    high: ["drone_gear","combat", "mining", "gas", "archaeology"],
+    mid:  ["drone_gear","mining", "shield", "repair", "industry", "archaeology"],
+    low:  ["drone_gear","mining", "gas", "salvage", "repair", "archaeology"],
   };
   // 三级子标签（2026-12-06，用户选 A：完全复刻 1 代三层结构）。
   // 判定口径直接照 1 代 getEquipEngSubtabId（js/data/equipment.js:774-802）：
@@ -1955,6 +1956,7 @@
     const cat = equipCat();
     const pool = equipCraftPool(cat);
     if (!pool.length) return [];
+    if(cat==="drone_gear")return [{id:"all",name:"全部",n:pool.length},...["high","mid","low","rig"].map((id,i)=>({id,name:["高槽","中槽","低槽","改装件"][i],n:pool.filter(eq=>eq.slot===id).length}))];
     if (cat === "rig") {
       const RS = (EData() && EData().RIG_SERIES) || [];
       const out = [];
@@ -2049,7 +2051,7 @@
     // 1 代 droppableOnly（10/10 签名装标准型）只掉不造，从制造卡池剔除（已由 equipCraftPool 处理）；
     // Θ 改进型带 inputEquipment，照常可造。
     const R = (sub && sub !== "all")
-      ? pool.filter(function (eq) { return cat === "rig" ? eq.stackGroup === sub : (eq.cat || "other") === sub; })
+      ? pool.filter(function (eq) { return cat==="drone_gear"?eq.slot===sub:cat === "rig" ? eq.stackGroup === sub : (eq.cat || "other") === sub; })
       : pool;
     // 三级子标签过滤（2026-12-06，A 方案）：只在二级已选定且该二级有三级定义时叠加
     const sub2 = equipSub2();
@@ -2066,6 +2068,7 @@
       const improved=eq.deathspaceVariant==="supervisor";
       const name=eq.name.replace(/·(监督者改良型|Θ)$/, "");
       const badge=improved ? '<span class="gs-theta" title="监督者改良型" aria-label="监督者改良型">Θ</span>' : "";
+      if (eq.droneGear) return recipeCardHTML(eq.id,name,1,iconOf(eq.img),adjDur+"s",eq.description);
       if (eq.drone) return recipeCardHTML(eq.id,name,1,iconOf(eq.img),adjDur+"s · "+eq.drone.mbps+" Mbit/s",eq.description);
       return recipeCardHTML(eq.id, name + (eq.deathspaceTier || eq.signature ? "" : " T"+tier), 1, badge+iconOf(IM ? IM.forEquipment(eq) : null), adjDur+"s / 批");
     }, "make") + '<div class="gs-empty" hidden>当前分类没有符合条件的装备</div>';

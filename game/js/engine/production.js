@@ -2005,6 +2005,7 @@
       fromStock = true;
       inst = { itemId: ref };
     }
+    if (EqOf(state,inst.itemId)?.drone) return {ok:false,err:"无人机本体不能强化"};
     if (!fromStock && (state.base.industry.equipEnhanceQueue || []).some(it => it.uid === uid))
       return { ok: false, err: "该装备已有强化任务，请等待完成" };
     if (unit.used >= unit.total)
@@ -2164,6 +2165,8 @@
     const cur = (o.fit && o.fit[slot]) || [];
     const dest = fitTarget(cur, cap, target);
     if (!dest.ok) return dest;
+    if (Eq.maxFit && cur.filter((ref,i)=>i!==dest.index && Data.Equipment.byId(_EI()?.itemIdOf(state,ref) || ref)?.group===Eq.group).length>=Eq.maxFit)
+      return {ok:false,err:"该系列每舰限装 "+Eq.maxFit+" 件"};
     if ((state.equipment[equipId] || 0) <= 0) return { ok: false, err: "库存不足" };
     state.equipment[equipId] -= 1;
     const EI = _EI();
@@ -2196,6 +2199,8 @@
     const cur = (o.fit && o.fit[slot]) || [];
     const dest = fitTarget(cur, cap, target);
     if (!dest.ok) return dest;
+    if (Eq.maxFit && cur.filter((ref,i)=>i!==dest.index && Data.Equipment.byId(_EI()?.itemIdOf(state,ref) || ref)?.group===Eq.group).length>=Eq.maxFit)
+      return {ok:false,err:"该系列每舰限装 "+Eq.maxFit+" 件"};
     // 已装配在别处则拒绝（同一实例不能同时装两处）
     for (const mm of (state.members || []).concat(state.ships || [])) {
       const f = mm && mm.fitted;

@@ -69,6 +69,10 @@
       farscope: { id:"farscope", name:"远镜级", bodyLevelReq:2, cost:{"battleship_integrated_hull":6,"battleship_power_core":5,"battleship_functional_system":5}, buildTime:100, xp:160, slots:13, dodge:9, hp:{shield:1400,armor:600,structure:400}, archaeologyScanStrength:80, archaeologyFailureDamageReduction:0.15, fuelEfficiency:0.85 },
       illuminator: { id:"illuminator", name:"启明级", type:"archaeology_capital", bodyLevelReq:2, cost:{"capital_integrated_hull":10,"capital_power_core":8,"capital_functional_system":10}, buildTime:320, xp:500, slots:16, dodge:6, hp:{shield:2900,armor:1100,structure:800}, archaeologyScanStrength:120, archaeologyFailureDamageReduction:0.20, fuelEfficiency:0.8 },
 
+      hummingbird: {"id":"hummingbird","name":"蜂鸟级","bodyLevelReq":0,"cost":{"integrated_hull":2,"power_core":2,"functional_system":3},"buildTime":35,"xp":30,"slots":6,"dodge":23,"hp":{"shield":280,"armor":100,"structure":100},"archaeologyScanStrength":0,"fuelEfficiency":1,"linkMbps":15,"wingLimit":2,"bonuses":{"droneDamage":0.25,"droneRepair":0.1,"shieldCapacity":0}},
+      hive: {"id":"hive","name":"蜂巢级","bodyLevelReq":0,"cost":{"destroyer_integrated_hull":3,"destroyer_power_core":3,"destroyer_functional_system":6},"buildTime":55,"xp":60,"slots":8,"dodge":16,"hp":{"shield":550,"armor":150,"structure":150},"archaeologyScanStrength":0,"fuelEfficiency":0.95,"linkMbps":30,"wingLimit":2,"bonuses":{"droneDamage":0.4,"droneRepair":0.15,"shieldCapacity":0}},
+      weaver: {"id":"weaver","name":"织网者级","bodyLevelReq":1,"cost":{"cruiser_integrated_hull":4,"cruiser_power_core":5,"cruiser_functional_system":7},"buildTime":85,"xp":100,"slots":12,"dodge":10,"hp":{"shield":1200,"armor":250,"structure":250},"archaeologyScanStrength":0,"fuelEfficiency":0.9,"linkMbps":75,"wingLimit":3,"bonuses":{"droneDamage":0.5,"droneRepair":0.2,"shieldCapacity":0.1}},
+      minerva: {"id":"minerva","name":"密涅瓦级","bodyLevelReq":2,"cost":{"battleship_integrated_hull":6,"battleship_power_core":6,"battleship_functional_system":8},"buildTime":120,"xp":160,"slots":15,"dodge":6,"hp":{"shield":2400,"armor":500,"structure":500},"archaeologyScanStrength":0,"fuelEfficiency":0.85,"linkMbps":150,"wingLimit":4,"bonuses":{"droneDamage":0.6,"droneRepair":0.25,"shieldCapacity":0.15}},
       // ===== 工业舰（1 代 INDUSTRIAL_SHIPS × 11，忠实移植）=====
       // industrialClass 保留旧科技分组键，普通工业舰按实际船体显示舰级。
       // bonuses 仅搬运引擎真读的键：miningLaserEfficiency（采矿）/ gasLaserEfficiency（采气）/ fleetMiningSpeed（星系采矿光环）。
@@ -141,7 +145,7 @@
   }
   // 所有舰船数据都显式带有需求字段；舰级推导只提供旧版数据的默认值，单舰可覆盖。
   for (const shipId of Object.keys(SHIPS)) {
-    SHIPS[shipId].linkMbps = LINK_MBPS[shipClassOf(shipId)];
+    SHIPS[shipId].linkMbps ??= LINK_MBPS[shipClassOf(shipId)];
     SHIPS[shipId].manufactureLevelReq = shipManufactureLevelOf(shipId);
   }
   function shipClassName(shipId) {
@@ -154,6 +158,10 @@
   // 舰船装配槽位布局（2026-10-31 舰船装配系统）：把原有扁平 slots 拆成 high/mid/low/rig 四槽，总数与 slots 对齐。
   // 深空星疆成员以单舰执行全部活动，故每艘舰都给到考古/战斗/工业可共用的槽位；装配加成由 Engine.Archaeology / Combat / Production 读取。
     const SLOT_LAYOUT = {
+      minerva: {"high":2,"mid":6,"low":4,"rig":3},
+      weaver: {"high":2,"mid":5,"low":3,"rig":2},
+      hive: {"high":1,"mid":3,"low":3,"rig":1},
+      hummingbird: {"high":1,"mid":2,"low":2,"rig":1},
       rookie_corvette: { high:2, mid:1, low:1, rig:0 },
       rifter: { high:2, mid:2, low:1, rig:1 },
       kestrel: { high:2, mid:1, low:2, rig:1 },
@@ -734,6 +742,10 @@
   // 舰船详情面板的速度 / 锁定 / 电容基础读数，沿用一代舰船档案值。
   // 本作战斗结算不读取这些字段；它们只作为船体档案展示，避免把旧机制误接进新战斗公式。
   const SHIP_DISPLAY_STATS = {
+    minerva: {"speed":120,"targeting":180,"capacitor":420},
+    weaver: {"speed":170,"targeting":155,"capacitor":260},
+    hive: {"speed":230,"targeting":135,"capacitor":170},
+    hummingbird: {"speed":280,"targeting":120,"capacitor":120},
     rookie_corvette:{speed:240,targeting:105,capacitor:90}, rifter:{speed:280,targeting:120,capacitor:120},
     kestrel:{speed:250,targeting:135,capacitor:100}, atron:{speed:320,targeting:110,capacitor:100},
     raylight:{speed:230,targeting:135,capacitor:170}, spearfalcon:{speed:210,targeting:155,capacitor:160},
@@ -957,6 +969,7 @@
     { id:"shield_laser", name:"护盾激光系" },
     { id:"armor_missile", name:"装甲导弹系" },
     { id:"structure_cannon", name:"结构火炮系" },
+    {id:"drone_carrier",name:"无人机母舰系"},
     { id:"industrial", name:"工业系" },
     { id:"archaeology", name:"考古系" },
     { id:"special", name:"特殊" }
@@ -967,6 +980,7 @@
     const b = s.bonuses || {};
     if ((s.archaeologyScanStrength || 0) > 0) return "archaeology";
     if ((b.miningLaserEfficiency || 0) > 0 || (b.gasLaserEfficiency || 0) > 0 || (b.fleetMiningSpeed || 0) > 0) return "industrial";
+    if (s.wingLimit) return "drone_carrier";
     if (s.type === "titan") return "special";
     if ((b.laserDamage || 0) > 0) return "shield_laser";
     if ((b.missileDamage || 0) > 0) return "armor_missile";
@@ -979,6 +993,7 @@
     const s = (typeof shipId === "string") ? SHIPS[shipId] : shipId;
     if (!s) return "舰船";
     const line = shipLineOf(s), b = s.bonuses || {};
+    if (s.wingLimit) return "无人机母舰";
     if (line === "archaeology") return "考古";
     if (line === "industrial") {
       if ((b.fleetMiningSpeed || 0) > 0) return "采集指挥";
@@ -995,6 +1010,7 @@
   //   扫描强度 = 绝对值；失败反噬减免 = 固定百分比；hitBonus = 绝对值；其余 ×100。
   //   structureEmergencyRepair 不单列，并入 structureRepair 的「结构<70%」说明。
   const SHIP_BONUS_LABELS = {
+    droneDamage:"无人机伤害",droneRepair:"无人机维修量",
     shieldCapacity:"护盾容量", laserDamage:"激光伤害", armorCapacity:"装甲容量", missileDamage:"导弹伤害",
     targetingSpeed:"锁定速度", structureCapacity:"结构容量", cannonDamage:"炮台伤害", speed:"速度",
     armorRepair:"装甲维修", structureRepair:"结构维修", hitBonus:"命中",
@@ -1004,6 +1020,8 @@
     const s = (typeof shipId === "string") ? SHIPS[shipId] : shipId;
     if (!s) return [];
     const out = [];
+    if (s.wingLimit) out.push("混编上限 "+s.wingLimit+" 种型号");
+    if (s.id==="minerva") out.push("集群意识 · 全队每种无人机功能提供伤害与维修 +6%、电子战 +3%、耗油 −2%，最多 8 种，同名不叠加");
     if ((s.archaeologyScanStrength || 0) > 0) out.push("扫描强度 " + s.archaeologyScanStrength);
     if ((s.archaeologyFailureDamageReduction || 0) > 0) {
       out.push("失败反噬减免 " + Math.round(s.archaeologyFailureDamageReduction * 100) + "%（固定）");

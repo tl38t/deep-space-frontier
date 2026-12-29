@@ -1825,7 +1825,7 @@
       structure: (Number(rawRepair.structure) || 0) * repairFactor,
     };
     const repairFuel = unit.repFuelBy || {};
-    const typeRows = [["激光", Number(dps.laser) || 0], ["导弹", Number(dps.missile) || 0], ["炮台", Number(dps.cannon) || 0]]
+    const typeRows = [["激光", Number(dps.laser) || 0], ["导弹", Number(dps.missile) || 0], ["炮台", Number(dps.cannon) || 0], ["无人机", Number(dps.drone) || 0]]
       .filter(function (row) { return row[1] > 0; });
     const repairRows = [["护盾", Number(repair.shield) || 0], ["装甲", Number(repair.armor) || 0], ["结构", Number(repair.structure) || 0]]
       .filter(function (row) { return row[1] > 0; });
@@ -3739,28 +3739,30 @@
     if (!ship) return;
     const find = sel => dialog.querySelector(sel);
     const list = find(".bay-list");
-    const hint = "每舰限一种型号，换装自动回收原编队。仅显示本舰可用的规格。";
+    const mixed=api.models(ship)>1;
+    const hint = mixed ? "可混编 "+api.models(ship)+" 种型号，单独调节数量，共用带宽。" : "每舰限一种型号，换装自动回收原编队。仅显示本舰可用的规格。";
     find("#bayShip").textContent = Engine.Fleet.displayNameOf(ship);
     find("p").textContent = hint;
     function draw() {
       const current = getShip();
       if (!current) { dialog.close(); return; }
-      const wing = api.wing(current), cap = api.capacity(current), used = wing?.used || 0;
-      find("#bayWing").textContent = wing ? wing.name+" × "+wing.count : "未部署";
+      const ws=api.wings(current),wing=ws[0],cap=api.capacity(current,state),used=api.used(ws);
+      find("p").textContent=used>cap?"带宽不足，编队停飞。请减少数量或装回控制单元。":hint;
+      find("#bayWing").textContent = wing ? ws.map(w=>w.name+" × "+w.count).join("、") : "未部署";
       find("[data-recall]").disabled = !wing;
       find("#bayUsage").textContent = used+" / "+cap+" Mbit/s";
       find("progress").max = cap;
       find("progress").value = used;
       const scroll = list.scrollTop;
-      list.innerHTML = Data.Equipment.bySlot("drone").filter(eq=>api.limit(current,eq)>0).map(eq=>{
-        const count = wing?.id===eq.id ? wing.count : 0;
+      list.innerHTML = Data.Equipment.bySlot("drone").filter(eq=>eq.drone.minClass<=Data.Ships.shipClassOf(current.shipId)).map(eq=>{
+        const count=ws.find(w=>w.id===eq.id)?.count||0;
         const stock = state.equipment?.[eq.id] || 0;
-        const max = Math.min(api.limit(current,eq),stock+count);
+        const max = Math.min(api.limit(current,eq,state),stock+count);
         const btn = (text,action,off)=>'<button class="sm ghost" data-bay-action="'+action+'" aria-label="'+esc(eq.name+" "+text)+'"'+(off?' disabled':'')+'>'+text+'</button>';
         return '<article data-bay-id="'+eq.id+'" class="'+(count?'deployed':'')+'">'+
           '<img width="54" height="54" alt="" src="'+eq.img+'"><div><b>'+esc(eq.name)+'</b> · '+eq.drone.size+' · 库存 '+stock+
-          '<div>'+esc(eq.description)+'</div></div><div class="bay-controls"><span>'+eq.drone.mbps+' Mbit/s · 燃料 '+eq.drone.fuel+'/轮</span>'+
-          btn("−","minus",!count)+'<b>'+count+'</b>'+btn(wing&&!count?"换装":"＋","plus",count>=max)+btn("装满","fill",count>=max)+'</div></article>';
+          '<div>'+esc(eq.description)+'</div></div><div class="bay-controls"><span>'+eq.drone.mbps+' Mbit/s · 燃料 '+eq.drone.fuel+(eq.drone.loot?'/次':'/轮')+'</span>'+
+          btn("−","minus",!count)+'<b>'+count+'</b>'+btn(!mixed&&wing&&!count?"换装":"＋","plus",count>=max)+btn("装满","fill",count>=max)+'</div></article>';
       }).join("");
       list.scrollTop = scroll;
     }
@@ -3775,14 +3777,15 @@
       const id=b.closest("article")?.dataset.bayId || wing?.id;
       const eq=Data.Equipment.byId(id);
       if (!eq?.drone) return;
-      const n=wing?.id===id ? wing.count : 0;
+      const n=api.wings(current).find(w=>w.id===id)?.count||0;
       const action=b.dataset.bayAction;
-      const qty=action==="fill" ? Math.min(api.limit(current,eq),n+(state.equipment?.[id]||0))
+      const qty=action==="fill" ? Math.min(api.limit(current,eq,state),n+(state.equipment?.[id]||0))
         : action==="plus" ? n+1 : action==="minus" ? n-1 : 0;
-      const result=api.deploy(state,uid,id,qty);
+      const result=action?api.deploy(state,uid,id,qty):(api.recall(state,current),{ok:true});
       find("p").textContent=result.ok ? hint : result.err;
       if (result.ok) { state._dirty=true; renderView(); }
       draw();
+      if(!result.ok)find("p").textContent=result.err;
       if (action) find('[data-bay-id="'+id+'"] [data-bay-action="'+action+'"]')?.focus({preventScroll:true});
     };
     draw();
@@ -6381,7 +6384,7 @@
   const WH_EQUIP_RANK = WH_EQUIP_GROUPS.reduce((a, g, i) => { a[g] = i; return a; }, {});
   function whEquipGroup(eq) {
     if (!eq) return "其他";
-    if (eq.drone) return "无人机";
+    if (eq.drone || eq.droneGear) return "无人机";
     if (eq.slot === "rig") return "改装件";
     const c = eq.combat || {};
     if (c.kind === "weapon") return "武器";
@@ -6522,7 +6525,7 @@
       }).join(" · ");
       const tip = nm + " · 强化实例 ×1" + (lv ? " · " + lv : "") + (af ? " · " + af : "");
       return '<div class="wh-item click is-inst" data-act="whinfo:equipuid:' + esc(e.uid) + '" data-cat="' + cat + '" title="' + esc(tip) + '">'
-        + '<div class="wh-top"><span class="wh-ic">' + (eq?.drone ? '<img src="'+eq.img+'" alt="" width="30" height="30">' : '🔧') + '</span>'
+        + '<div class="wh-top"><span class="wh-ic">' + ((eq?.drone||eq?.droneGear) ? '<img src="'+eq.img+'" alt="" width="30" height="30">' : '🔧') + '</span>'
         + '<span class="wh-nm">' + esc(nm) + "</span>"
         + (lv ? '<span class="wh-inst-lv">' + esc(lv) + "</span>" : "") + "</div>"
         + '<div class="wh-q">×1 <small>' + esc(slotCN + (bonuses ? " · " + bonuses : "")) + "</small></div>"
@@ -6534,7 +6537,7 @@
       const slotCN = eq ? ({ high: "高槽", mid: "中槽", low: "低槽", rig: "改装件", drone:"无人机" }[eq.slot] || eq.slot) : "";
       const bonuses = eq ? Object.keys(eq.bonuses || {}).map(function (bk) { return Data.Equipment.BONUS_LABELS[bk] || bk; }).join("·") : "";
       return '<div class="wh-item click" data-act="whinfo:equip:' + e.key + '" data-cat="' + cat + '" title="' + esc(nm + " · 持有 ×" + e.stock) + '">'
-        + '<div class="wh-top"><span class="wh-ic">' + (eq?.drone ? '<img src="'+eq.img+'" alt="" width="30" height="30">' : '🔧') + '</span>'
+        + '<div class="wh-top"><span class="wh-ic">' + ((eq?.drone||eq?.droneGear) ? '<img src="'+eq.img+'" alt="" width="30" height="30">' : '🔧') + '</span>'
         + '<span class="wh-nm">' + esc(nm) + '</span></div>'
         + '<div class="wh-q">×' + e.stock + ' <small>' + slotCN + (bonuses ? " · " + bonuses : "") + '</small></div></div>';
     }
@@ -7132,7 +7135,7 @@
       const lv = EIm.levelOf(state, ref.equipUid);
       const mult = EIm.effectMultiplier(lv);
       d.name = eq.name;
-      d.icon = eq.drone ? '<img src="'+eq.img+'" width="44" height="44" alt="">' : "🔧";
+      d.icon = (eq.drone||eq.droneGear) ? '<img src="'+eq.img+'" width="44" height="44" alt="">' : "🔧";
       d.catName = "装备实例";
       d.cat = "equip";
       d.equipUid = ref.equipUid;
@@ -7171,11 +7174,11 @@
       if (!eq) return null;
       const n = ((state.equipment && state.equipment[ref.equipId]) || 0);
       d.name = eq.name;
-      d.icon = eq.drone ? '<img src="'+eq.img+'" width="44" height="44" alt="">' : "🔧";
+      d.icon = (eq.drone||eq.droneGear) ? '<img src="'+eq.img+'" width="44" height="44" alt="">' : "🔧";
       d.catName = "装备 / 组件";
       d.cat = "equip";
       d.equipId = ref.equipId;
-      d.desc = eq.drone ? "在制造车间制造，前往舰队 → 无人机舱部署。每艘舰船同时部署一种。" : "舰基总装船坞制造的成品，可装配到舰船；不再需要时可按冶炼回收率拆解返还材料。";
+      d.desc = eq.droneGear ? eq.description : eq.drone ? "在制造车间制造，前往舰队 → 无人机舱部署。普通舰限一种型号，母舰可混编。" : "舰基总装船坞制造的成品，可装配到舰船；不再需要时可按冶炼回收率拆解返还材料。";
       d.src = WI_SOURCE.component;
       d.qty = "×" + fmt(Math.floor(n));
       d.quantity = n;

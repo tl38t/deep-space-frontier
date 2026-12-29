@@ -77,6 +77,7 @@
 
   // ---------- 数值摘要（对应 1 代 equipmentStatSummary / Number / Delta / TierText）----------
   function statSummary(eq) {
+    if(eq?.droneGear)return eq.description;
     if (!eq) return "";
     if (eq.combat && eq.combat.kind === "weapon") return "伤害 " + (Number(eq.combat.baseDamage) || 0);
     if (eq.combat && eq.combat.kind === "repair") {
@@ -99,6 +100,7 @@
     return "";
   }
   function statNumber(eq) {
+    if(eq?.droneGear)return Object.values(eq.droneGear)[0];
     if (!eq) return null;
     if (eq.combat && eq.combat.kind === "weapon") return Number(eq.combat.baseDamage) || 0;
     if (eq.combat && eq.combat.kind === "repair") return Number(eq.combat.amount) || 0;
@@ -107,6 +109,7 @@
   }
   // 只在「同类量纲」之间比差值（伤害 vs 采集效率没有可比性）
   function statKind(eq) {
+    if(eq?.droneGear)return "drone:"+eq.group;
     if (!eq) return null;
     if (eq.combat) return "combat:" + eq.combat.kind + (eq.combat.target || "");
     if (eq.bonuses) { for (const k in eq.bonuses) if (Number(eq.bonuses[k])) return "bonus:" + k; }
@@ -128,6 +131,7 @@
     return m ? "T" + m[1] : "";
   }
   function equipGlyph(eq) {
+    if(eq?.droneGear)return "◈";
     if (!eq) return "";
     if (eq.combat) {
       if (eq.combat.kind === "weapon") return "⚔";
@@ -151,6 +155,14 @@
     const mult = ei.effectMultiplier(r.level);
     const view = Object.assign({}, eq);
     view.bonuses = ei.bonusesOf(st, ref);
+    if(eq.droneGear && mult>1){
+      view.droneGear={...eq.droneGear};
+      if(eq.droneGear.link)view.description+=" · 节油 +"+Number(((mult-1)*10).toFixed(2))+"%";
+      else {
+        for(const key in view.droneGear)view.droneGear[key]*=mult;
+        view.description=eq.description.replace(/\+(\d+)/g,(_,n)=>"+"+Number((Number(n)*mult).toFixed(2)));
+      }
+    }
     if (eq.combat) {
       const c = Object.assign({}, eq.combat);
       if (typeof c.baseDamage === "number") c.baseDamage = c.baseDamage * mult;

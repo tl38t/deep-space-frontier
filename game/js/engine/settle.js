@@ -1306,7 +1306,7 @@
           // ★ 12-12：不再传 band —— 船级改由账本里的敌舰模板 key 直接查 1 代表，
           //   少一层「(band,kind) → 唯一模板」的反查（那层是折叠架构的权宜，多模板时会串档）。
           const wageDrop = Wg ? Wg.dropChanceMult(state) : 1;
-          const got = Cargo.drawKills(state, r.kills, r.faction, Math.random, salvageEff,
+          const got = Cargo.drawKills(state, Eng.Drones?.salvage(state,r) || r.kills, r.faction, Math.random, salvageEff,
             ((r.difficulty && r.difficulty.drop) ? r.difficulty.drop : 1) * wageDrop,
             (Tch && Tch.combatCargoBonus) ? Tch.combatCargoBonus(state) : 0);
           cargoGot = got.total || 0;

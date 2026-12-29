@@ -1896,6 +1896,8 @@
     var base = normBase(assetDef);
     if (base && MISSILE_CFG[base]) line = "armor_missile";
     if (base && CANNON_CFG[base]) line = "structure_cannon";
+    // 母舰复用同级护盾舰的分层舰体与护盾动画。
+    if(line==="drone_carrier")line="shield_laser";
     var lineTable = SHIP_LINE_ASSETS[line];
     if (!lineTable) return null;
     var cls = shipClassOfSafe(shipId);

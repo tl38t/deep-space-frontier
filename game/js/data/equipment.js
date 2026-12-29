@@ -547,6 +547,59 @@
     }
   })();
 
+  // 母舰编队。各自沿用同规格攻击机的原料、制造技能和基础工时。
+  for (const [i,base] of ["wasp","hawk","hornet"].entries()) {
+    const ref=EQUIPMENT["drone_"+base], {hit,fuel}=ref.drone;
+    const add=(role,names,stats,description)=>{
+      const item=drone(role+"_"+i,names[i],ref.cat,{...ref.cost},{role,...stats});
+      item.description=description;
+      item.img="assets/icons/combat-drones/"+role+"-"+i+".svg";
+      EQUIPMENT[item.id]=item;
+    };
+    for (const [layer,names,amount,label] of [
+      ["armor",["工蜂","修补者","铸甲者"],[5,12,35],"装甲"],
+      ["structure",["蚂蚁","重构者","不朽者"],[4,10,30],"结构"]]) {
+      add(layer,names,{layer,repair:amount[i],fuel:[.3,.7,2][i]},
+        "每轮维修"+label+"比例最低的存活舰船 "+amount[i]+" 点"+label+"，自修 70%，实际维修才耗油");
+    }
+    const mark=[3,7,20][i], loot=[2,5,14][i], drain=[25,30,35][i], over=[3,7,20][i], damage=[16,38,110][i];
+    add("mark",["蜻蜓","鹰眼","先知"],{mark,fuel:[.5,1.1,3][i]},"全体敌舰闪避 −"+mark+"，上限 45，按生效比例耗油");
+    add("loot",["拾荒者","渡鸦","秃鹫"],{loot:loot/100,fuel:[1,2.5,7][i]},"击毁时 "+loot+"% 概率额外打捞普通货柜，上限 50%，触发才耗油");
+    add("drain",["水蛭","蚀骨者","噬魂者"],{damage,hit,drain:drain/100,fuel:[1,2.3,6][i]},"伤害 "+damage+"，命中 "+hit+"，实际伤害的 "+drain+"% 转为母舰护盾");
+    add("over",["脉冲","共振者","超新星"],{over:over/100,fuel:[.6,1.4,4][i]},"本舰攻击、寄生、维修机额外行动率 +"+over+"%，上限 60%，额外行动等比耗油");
+  }
+  const droneGearLabels={link:"带宽",damage:"伤害",repair:"维修",hit:"命中",ew:"电子战",self:"自修效率",save:"节油",drain:"吸能转化率"};
+  for (const [group,label,slot,values,maxFit] of [
+    ["control","无人机控制单元","high",{link:[5,10,15,20,25]},2],
+    ["tactics","无人机战术协调阵列","high",{damage:[8,12,16,20,25],repair:[8,12,16,20,25]}],
+    ["track","无人机全方位追踪计算机","mid",{hit:[8,12,16,20,25]}],
+    ["ew","无人机电子战处理器","mid",{ew:[10,15,20,25,30]}],
+    ["medical","无人机远程维修协调器","mid",{repair:[8,12,16,20,25],self:[3,5,7,10,15]}],
+    ["amp","无人机伤害增效器","low",{damage:[10,15,20,25,30]}],
+    ["energy","无人机能源管理单元","low",{save:[5,8,11,14,18]}],
+    ["siphon","无人机吸能增幅器","low",{drain:[3,5,7,10,15]},1],
+    ["fire","无人机火控优化改装件","rig",{damage:[4,6,8,10,12],hit:[3,5,7,9,12]}],
+    ["service","无人机维护优化改装件","rig",{repair:[5,8,11,14,18],save:[3,4,5,6,8]}]
+  ]) {
+    const stackGroup="wing_"+group;
+    if(slot==="rig") RIG_SERIES.push({stackGroup,label});
+    for(const [i,tier] of ["I","II","III","IV","V"].entries()){
+      const id=stackGroup+"_"+tier.toLowerCase(), ref=EQUIPMENT["fe_rig_t"+(i+1)];
+      const cost={},droneGear={},lines=[];
+      for(const [k,v] of Object.entries(ref.cost)) if(!k.startsWith("art:")) cost[k]=Math.ceil(v*1.2);
+      for(const [k,v] of Object.entries(values)){
+        droneGear[k]=v[i];
+        lines.push(droneGearLabels[k]+" +"+v[i]+(k==="link"?" Mbit/s":k==="hit"?"":"%"));
+      }
+      if(maxFit) lines.push("限装 "+maxFit+" 件");
+      if(group==="control") lines.push("最多增加基础带宽的 50%，向下取整至 5，强化只节油");
+      if(group==="amp") lines.push("同类按强度递减至 100/70/40/20%");
+      EQUIPMENT[id]={id,name:label+" "+tier,slot,cat:"drone_gear",level:ref.level,time:ref.time,xp:ref.xp,cost,
+        droneGear,group,maxFit,description:lines.join(" · "),img:"assets/icons/combat-drones/"+group+".svg",
+        ...(slot==="rig"?{stackGroup,rigTier:tier,rigCategory:"combat"}:{})};
+    }
+  }
+
   // 装备旧版 level 字段就是制造技能需求档位；显式复制为统一字段，
   // 供强化成功率与舰船 manufactureLevelReq 使用。舰基核心门槛仍由 Production 单独换算。
   for (const item of Object.values(EQUIPMENT)) {
@@ -677,7 +730,7 @@
   // 因无共用口径而立，现口径统一到此处，故四处均可显示数值。新增加成键只改 ABS_BONUS_KEYS。
   const ABS_BONUS_KEYS = { archaeologyScan: 1 };
   const SLOT_CN = { drone:"无人机", high: "高槽", mid: "中槽", low: "低槽", rig: "改装件" };
-  const CAT_CN = { drone:"轻型无人机", drone_medium:"中型无人机", drone_heavy:"重型无人机",
+  const CAT_CN = { drone_gear:"无人机装备", drone:"轻型无人机", drone_medium:"中型无人机", drone_heavy:"重型无人机",
     combat: "战斗", repair: "维修", shield: "防护", archaeology: "考古",
     mining: "采矿", gas: "采气", salvage: "打捞", industry: "工业", capacitor: "电容",
   };
@@ -696,7 +749,8 @@
     if (!eq) return [];
     const out = [];
     out.push({ label: "槽位", value: SLOT_CN[eq.slot] || eq.slot || "—" });
-    if (eq.drone) out.push({label:"最低舰级",value:({1:"护卫舰",3:"巡洋舰",4:"战列舰"})[eq.drone.minClass]}, {label:"通信链路带宽",value:eq.drone.mbps+" Mbit/s"}, {label:"效果",value:eq.description}, {label:"燃料/轮",value:String(eq.drone.fuel)});
+    if (eq.droneGear) out.push({label:"效果",value:eq.description});
+    if (eq.drone) out.push({label:"最低舰级",value:({1:"护卫舰",3:"巡洋舰",4:"战列舰"})[eq.drone.minClass]}, {label:"通信链路带宽",value:eq.drone.mbps+" Mbit/s"}, {label:"效果",value:eq.description}, {label:eq.drone.loot?"燃料/次":"燃料/轮",value:String(eq.drone.fuel)});
     if (eq.level) out.push({ label: "制造门禁", value: "Lv" + eq.level });
     if (eq.cat) out.push({ label: "类别", value: CAT_CN[eq.cat] || eq.cat });
     const c = eq.combat;
