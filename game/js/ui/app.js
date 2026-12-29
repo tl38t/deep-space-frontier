@@ -8505,13 +8505,17 @@
   // 舰基页 HTML 里不再写燃料/星币读数、维护倒计时、队列百分比与进度条宽度（那些每秒变，
   // 会让 renderView 的整页 innerHTML 比对永不相等 → 1Hz 整页重建 → 移动端 WebView 闪屏）。
   // 这里只改文本/宽度，不碰 DOM 结构，也不写回 _lastViewHtml，因此不会触发重绘。
+  function basePanelOpen() {
+    return NSK.UI.Workbench?.isOpen?.() || NSK.UI.BaseInfo?.isOpen?.();
+  }
   function refreshBaseLive() {
-    if (tab !== "base") return;
+    if (tab !== "base" || basePanelOpen()) return;
     // 1) 顶栏资源读数（baseInventoryStrip 里的 <b data-live="res:k">）
     const resNodes = $view.querySelectorAll('[data-live^="res:"]');
     for (let i = 0; i < resNodes.length; i++) {
       const k = resNodes[i].getAttribute("data-live").slice(4);
-      resNodes[i].textContent = fmt(Math.floor(k === "fuel" ? fuelOf(state) : (state.res[k] || 0)));
+      const value = fmt(Math.floor(k === "fuel" ? fuelOf(state) : (state.res[k] || 0)));
+      if (resNodes[i].textContent !== value) resNodes[i].textContent = value;
     }
     // 3) 舱段队列百分比与进度条宽度（按 slot 定位，复用 baseModuleLiveOf）
     const slots = Engine.Base.stateSlots(state);
@@ -8521,11 +8525,13 @@
       const bar = $view.querySelector('[data-live-bar="' + sid + '"]');
       if (!pct && !bar) continue;
       const live = baseModuleLiveOf(slots[i]);
-      if (pct) pct.textContent = live.progress ? " · " + Math.round(live.progress * 100) + "%" : "";
+      const label = live.progress ? " · " + Math.round(live.progress * 100) + "%" : "";
+      if (pct && pct.textContent !== label) pct.textContent = label;
       if (bar) {
         const w = live.mobileProgress == null ? 0 : Math.round(live.mobileProgress * 1000) / 10;
-        bar.firstElementChild.style.width = w + "%";
-        bar.setAttribute("aria-label", "本批进度 " + Math.round(w) + "%");
+        if (bar.firstElementChild.style.width !== w + "%") bar.firstElementChild.style.width = w + "%";
+        const progressLabel = "本批进度 " + Math.round(w) + "%";
+        if (bar.getAttribute("aria-label") !== progressLabel) bar.setAttribute("aria-label", progressLabel);
       }
     }
   }
@@ -8596,6 +8602,8 @@
     // 焦点战场：只有正看着星系页、且该星系里有我们在打的仗，才走逐轮真仿真；
     // 其余一律闭式（成本与离线时长无关）。切页签时引擎会自动退回闭式，进度不丢。
     state.combatFocus = (tab === "system" && curSystem) ? curSystem : null;
+    // 舱段弹窗独立刷新。关闭后下一次 renderView 会按最新状态补画舰基和维修坞。
+    if (tab === "base" && basePanelOpen()) return;
     const fn = { starmap: viewStarMap, system: viewSystem, base: viewBase, fleet: viewFleet, tower: () => NSK.UI.Tower.html(state), warehouse: viewWarehouse, archaeology: viewArchaeology, members: viewMembers, factions: viewFactions, tech: viewTech, quest: viewQuest, report: viewReport, achievements: viewAchievements, leaderboard: viewLeaderboard }[tab];
     const html = fn ? fn() : "";
     // 内容无变化（如星图缓存命中、仅燃料数值变化）则不重设 innerHTML，

@@ -2018,6 +2018,10 @@ div.fc-thumb.is-lost { cursor: default; border-color: rgba(150,86,86,.36); }
 .bm-actions button { flex: 1;}
 
 /* ===== 舱段工作台弹窗（2026-11-02，点击工业舱段卡片打开） ===== */
+@media (max-width: 899px), (pointer: coarse) {
+  .base-layout .base-module { -webkit-backdrop-filter: none; backdrop-filter: none; }
+  body .wb-overlay.active, body .bi-overlay.active { background: #060d13; }
+}
 .wb-overlay { position: fixed; inset: 0; z-index: 10002; display: none; align-items: center; justify-content: center;
   padding: 16px; background: rgba(4,10,16,.9); }
 .wb-overlay.active { display: flex; }
