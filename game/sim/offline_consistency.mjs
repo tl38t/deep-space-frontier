@@ -289,10 +289,10 @@ console.log("[8] 弹耗与伤害同步缩放");
   const sa = mk([LASER, MISSILE, CANNON]);
   sa.res.ammo_laser = sa.res.ammo_missile = sa.res.ammo_cannon = ammoStart;
   for (const m of sa.members) m.hp = { shield: 1e12, armor: 1e12, structure: 1e12 };
-  let wHpA = 0;
+  let wHpA = 0, firing = 0, waiting = 0;
   for (let i = 0; i < TOT; i++) {
     const r = Combat.advance(sa, nid, 1, wHpA, true);
-    wHpA = r.waveHp;
+    wHpA = r.waveHp; firing += r.fightSec; waiting += r.waitSec;
     for (const k in (r.ammoUsed || {})) sa.res[k] -= r.ammoUsed[k];
   }
   const usedA = ammoStart - sa.res.ammo_laser;
@@ -309,9 +309,10 @@ console.log("[8] 弹耗与伤害同步缩放");
     "逐tick=" + usedA.toFixed(1) + " 发 闭式=" + usedB.toFixed(1) + " 发 偏差=" + (dev * 100).toFixed(2) + "%");
 
   // 弹耗 = 每秒弹耗 × 秒数。若还在「每 tick 扣整发」，1s tick 会得到 3 倍（ROUND_SEC）的量。
-  const expectA = P.ammoRate.laser * TOT;
+  ok(waiting > 0 && Math.abs(firing + waiting - TOT) < 1e-6, "交火与波间等待合计覆盖整个窗口");
+  const expectA = P.ammoRate.laser * firing;
   ok(Math.abs(usedA - expectA) / Math.max(expectA, 1e-9) < 0.05,
-    "弹耗 = ammoRate(每秒) × 秒数（不随 tick 频率翻倍）",
+    "弹耗 = ammoRate(每秒) × 实际交火秒数（不随 tick 频率翻倍）",
     "实测=" + usedA.toFixed(1) + " 期望=" + expectA.toFixed(1));
 }
 

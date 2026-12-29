@@ -227,19 +227,15 @@
   // ---- 三防按损伤比例迁移到新船上限 ----
   // 强化等级挂在船实例上（2026-12-02），换船时取「旧船等级 → 新船等级」分别算上限，
   // 等级本身不跟着人走（1 代 instance.enhancementLevel 口径）。
-  function carryHp(m, oldShipId, oldLvl, newShipId, newLvl) {
-    const from = maxHp(oldShipId, oldLvl || 0);
-    const to = maxHp(newShipId != null ? newShipId : oldShipId, newLvl || 0);
-    const ratio = (k) => (from[k] > 0 ? Math.max(0, Math.min(1, (m.hp[k] || 0) / from[k])) : 1);
-    const r = { shield: ratio("shield"), armor: ratio("armor"), structure: ratio("structure") };
-    m.hp = {
-      shield: Math.round(to.shield * r.shield),
-      armor: Math.round(to.armor * r.armor),
-      structure: Math.round(to.structure * r.structure),
-    };
+  function carryHp(state, m, from) {
+    const to = Data.Ships.maxHpOf(m, state);
+    for (const k of ["shield", "armor", "structure"]) {
+      const ratio = from[k] > 0 ? Math.max(0, Math.min(1, (m.hp[k] || 0) / from[k])) : 1;
+      m.hp[k] = to[k] * ratio;
+    }
+    Data.Ships.recordHpCap(state, m, to);
   }
 
-  // ---- 槽位缩水：溢出装备退回库存（与 store.js 旧档越界回收同口径）----
   function reclaimOverflow(state, m) {
     if (!m.fitted) return;
     const layout = m.pendingHull ? {} : Data.Ships.slotLayout(m.shipId, state);
@@ -285,11 +281,9 @@
     // 编号 37 第一步：装备真源在船实例，换驾驶者不再交换装备，只重排归属并重新绑定别名。
     target.fitted = ensureFitObj(target.fitted);
     if (myShip) myShip.fitted = ensureFitObj(myShip.fitted);
-    const oldShipId = m.shipId;
-    const prevOldShipId = prev && prev.id !== m.id ? prev.shipId : null;
-    // 强化等级跟着船走（2026-12-02）：记录两艘船各自的等级，迁移 hp 时各取各的上限。
-    const myLvl = myShip ? (Number(myShip.enhancementLevel) || 0) : 0;
-    const tgtLvl = Number(target.enhancementLevel) || 0;
+    // 解绑前读取原船、装备及驾驶员的实际三防上限。
+    const oldCap = Data.Ships.maxHpOf(m, state);
+    const prevCap = prev && prev.shipId ? Data.Ships.maxHpOf(prev, state) : null;
 
     // 1) 重排归属 + 重绑 m.fitted 别名（装备始终留在原船实例上）
     target.memberId = m.id;
@@ -306,13 +300,11 @@
     m.pendingHull = false;   // 交付完成：解除「待配船」标记（新档第 3 人从此可出征）
     target.nodeId = state.base ? state.base.nodeId : target.nodeId;
 
-    // 2) 三防按比例迁移 + 槽位溢出回收（先迁移 hp 再回收装备，顺序无关但都要做）
-    carryHp(m, oldShipId, myLvl, m.shipId, tgtLvl);
     reclaimOverflow(state, m);
-    if (prev && prev.id !== m.id && prevOldShipId) {
-      // 交换：prev 接手 myShip（用 myLvl）；若 prev 被踢回库存（无新船）则沿用 target 等级。
-      carryHp(prev, prevOldShipId, tgtLvl, prev.shipId, prev.shipUid ? myLvl : tgtLvl);
+    carryHp(state, m, oldCap);
+    if (prevCap) {
       reclaimOverflow(state, prev);
+      carryHp(state, prev, prevCap);
     }
     return {
       ok: true, ship: target, member: m,
@@ -333,7 +325,7 @@
     }
     for (const m of (state.members || [])) {
       if (m.destroyed || !m.hp) continue;
-      const mx = maxHp(m.shipId, Data.Ships.enhLevelOf(state, m));
+      const mx = Data.Ships.maxHpOf(m, state);
       if (m.hp.shield < mx.shield || m.hp.armor < mx.armor || m.hp.structure < mx.structure) damaged++;
     }
     return { total: list.length, crewed: crewed, stock: stock, lost: lost, damaged: damaged };
@@ -346,7 +338,7 @@
     for (const s of shipsOf(state)) {
       const def = Data.Ships.shipById(s.shipId) || null;
       const owner = s.memberId ? ((state.members || []).find(x => x.id === s.memberId) || null) : null;
-      const mx = def ? maxHp(s.shipId, s.enhancementLevel) : null;
+      const mx = owner ? Data.Ships.maxHpOf(owner, state) : (def ? maxHp(s.shipId, s.enhancementLevel) : null);
       const layout = Data.Ships.slotLayout(s.shipId, state);
       const fitted = s.fitted || (owner && owner.fitted);
       const used = {};

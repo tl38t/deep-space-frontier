@@ -5,11 +5,15 @@
   function capacity(ship) {
     return Data.Ships.shipById(ship?.shipId)?.linkMbps || 0;
   }
+  function limit(ship,eq) {
+    if (!eq?.drone || Data.Ships.shipClassOf(ship?.shipId) < eq.drone.minClass) return 0;
+    return Math.floor(capacity(ship)/eq.drone.mbps);
+  }
   function wing(ship) {
     const w = ship?.droneWing;
     if (!w || !Number.isSafeInteger(w.count) || w.count < 1) return null;
     const eq = Data.Equipment.byId(w.id);
-    if (!eq?.drone || w.count * eq.drone.mbps > capacity(ship)) return null;
+    if (!eq?.drone || w.count > limit(ship,eq)) return null;
     return { ...eq.drone, id:eq.id, name:eq.name, count:w.count, used:w.count*eq.drone.mbps };
   }
   function active(state, member) {
@@ -22,6 +26,7 @@
     const eq = Data.Equipment.byId(id);
     if (!ship || !eq?.drone || !Number.isSafeInteger(count) || count < 0)
       return {ok:false,err:"无效编队"};
+    if (count && !limit(ship,eq)) return {ok:false,err:"该舰级不能部署此规格无人机"};
     if (count*eq.drone.mbps > capacity(ship)) return {ok:false,err:"通信链路带宽不足"};
     const old = wing(ship);
     const stock = state.equipment ||= {};
@@ -35,5 +40,5 @@
     } else delete ship.droneWing;
     return {ok:true};
   }
-  Engine.Drones = {capacity,wing,active,deploy};
+  Engine.Drones = {capacity,limit,wing,active,deploy};
 })(window);

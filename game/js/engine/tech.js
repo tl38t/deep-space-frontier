@@ -1120,7 +1120,11 @@
     // 多级节点：+1 级（旧档没有 targetLevel 字段时按「当前级 + 1」推）
     const cur = state.tech.levels[a.id] || 0;
     const want = (isFinite(a.targetLevel) && a.targetLevel > cur) ? a.targetLevel : cur + 1;
+    // 与 researchHpMult 使用相同的容量加成项，在维修检测之前同步。
+    const hpChange = ["tierHp","shield","armor","structure","tactical","coreDefenseCruiserBattleship","coreDefenseFlagship"]
+      .some(k => node.bonus?.[k]) ? globalThis.window?.NSK?.Data?.Ships?.captureHpChange?.(state) : null;
     state.tech.levels[a.id] = want;
+    hpChange?.apply();
     if (state.tech.prog[a.id] !== undefined) delete state.tech.prog[a.id];  // 升级后进度归零
     state.tech.active = null;
     // 累计科研时长（循环研究解锁门）：这一级真的走完了才计入，与 1 代 accumulatedResearchSeconds 同口径。

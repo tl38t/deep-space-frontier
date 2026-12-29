@@ -134,13 +134,13 @@ const SHIP_BIG = "raylight";            // 盾 600（同级但槽位/血池更�
   Fleet.ensure(st);
   const lb = Ships.slotLayout(SHIP_BIG);       // 大船布局（high3 mid3 low1 rig1）
   const lf = Ships.slotLayout(SHIP_SMALL);     // 小船布局（high2 mid1 low1 rig0）
-  // 按大船满槽装配，再换小船 → 超出的那部分必须退回仓库
+  // 装备随船保存。模拟旧档中小船错误保留大船满槽装配，配属时只退超出的部分。
   const fill = (n, pre) => Array.from({ length: n }, (_, i) => pre + (i + 1));
-  st.members[0].fitted = {
+  const small = Fleet.newShip(st, SHIP_SMALL, null);
+  small.fitted = {
     high: fill(lb.high, "eq_h"), mid: fill(lb.mid, "eq_m"),
     low: fill(lb.low, "eq_l"), rig: fill(lb.rig, "eq_r"),
   };
-  const small = Fleet.newShip(st, SHIP_SMALL, null);
   st.ships.push(small);
   Fleet.assign(st, small.id, "a");
   ok("high 槽位裁到小船布局", st.members[0].fitted.high.length === lf.high,

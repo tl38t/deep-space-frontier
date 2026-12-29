@@ -784,7 +784,7 @@
     //   ① fe_alloy 标准钛材（1 档，太基础，不进池）
     //   ② ni_alloy 银镍合金  ③ bo_alloy 同位复材  ④ mx_alloy 晶格聚合物   ← 本池
     //   ⑤ no_alloy 诺瓦陶金  ⑥ zr_alloy 重锆晶材  ⑦ px_alloy 奇点合金（5~7 档，太贵，禁入池）
-    //   ⑧ morph_alloy 暗质晶核是极星矿副产物，不属常规档位，禁入池。
+    //   ⑧ morph_alloy 暗质晶核是外环战斗掉落物，不属常规档位，禁入池。
     // ⚠️ 矿材在 resources.js 里**没有 tier 字段**（有 tier 的是 ore/gas/planet），
     //   所以档位只能按这张显式名单表达，禁写成「按 tier 过滤」。
     if (payload.randomAlloy) {

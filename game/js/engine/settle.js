@@ -922,19 +922,11 @@
       // 潜能解锁带来的上限增量不算「免费回血」：满血层只补到扣除潜能增量后的目标
       const capped = (Npc && Npc.noFillCap) ? Npc.noFillCap(m, state, cap) : cap;
       const prev = m.capSnap;
-      const cmChanged = !!(prev && prev.cm != null && Math.abs((Number(prev.cm) || 1) - cm) > 1e-9);
       const nextFull = {};
       for (const k of ["shield", "armor", "structure"]) {
         const c = cap[k] || 0;
         if (!(c > 0)) { nextFull[k] = 0; continue; }
         const target = (capped && capped[k] > 0) ? capped[k] : c;
-        if (cmChanged) {
-          // 精通改变三防上限（升级/重置）：保留当前绝对耐久并夹到新上限，不免费回血；
-          //   满血基准留在新上限 ⇒ 后续 tick 也不会用旧「基础满血」判据把新增上限补满。
-          if (m.hp[k] > c) m.hp[k] = c;
-          nextFull[k] = target;
-          continue;
-        }
         const thr = (prev && prev.full && prev.full[k] != null) ? Number(prev.full[k]) : target;
         // 扣除潜能的上限只限制自动扩容，不能抹掉船坞或战斗实际修回的耐久。
         // 仅在基准上升时补到新基准，减容时只按真实上限裁剪。

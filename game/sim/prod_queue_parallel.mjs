@@ -375,5 +375,33 @@ for (const type of ["smelt","manufacture","equip","invent","booster"]) {
   const q=st.base.industry.smeltQueue;
   ok("订单绑定所选实例",q[0].unitId===b.moduleId&&q[1].unitId===b.moduleId&&q[2].unitId===a.moduleId);
 }
+for (const mixed of [false,true]) {
+  const st=state0(2), m=st.members[0], id="integrated_hull";
+  const slotId=st.base.modules.installed.find(e=>Engine.Base.moduleAt(st,e.slotId)?.type==="smelt").slotId;
+  const assign=()=>Engine.Dispatch.assign(st,m.id,"station",{slotId});
+  const q=st.base.industry.smeltQueue, tick=ms=>Prod.processQueue(st,"smelt",T0+ms,1);
+  st.res[id]=12;
+  const add=()=>Prod.enqueueRecovery(st,slotId,id,3).ok;
+  ok("精炼环入队",assign().ok && add() && (mixed ? Prod.enqueue(st,"smelt","smelt_fe_alloy",10,slotId).ok : add()));
+  for (const it of q) it.startedAt=T0;
+  tick(1000);
+  Engine.Dispatch.recall(st,m.id);
+  tick(2000); tick(3600000);
+  ok("撤岗保留拆解和排队订单",q.length===2 && q[0].pausedAt-q[0].startedAt===1000 && st.res[id]===12);
+  assign(); tick(3601000);
+  ok("重新驻舱保留进度且不补产",q.length===2 && T0+3601000-q[0].startedAt===1000 && st.res[id]===12);
+  tick(4601000);
+  ok("拆解恢复并接续后单",q.length===0 && st.res[id]===(mixed?9:6));
+}
+{
+  const st=setup(), m=st.members[0], q=st.base.industry.smeltQueue;
+  const slotId=st.base.modules.installed.find(e=>e.moduleId===q[0].unitId).slotId;
+  Engine.Dispatch.assign(st,m.id,"station",{slotId});
+  Engine.Dispatch.recall(st,m.id);
+  Prod.processQueue(st,"smelt",T0+1000,1);
+  ok("普通冶炼撤岗不清队",q.length===2 && q[0].pausedAt==null);
+  Prod.processQueue(st,"smelt",T0+300000,1);
+  ok("普通冶炼无人时仍接续生产",q.length===1 && q[0].done>0);
+}
 console.log("\n结果：" + pass + " PASS / " + fail + " FAIL");
 if (fail) process.exit(1);

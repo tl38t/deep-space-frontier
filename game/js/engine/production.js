@@ -421,7 +421,12 @@
         Base.setFuel(state,(state.base.fuel ?? state.res.fuel ?? 0)+n);
       } else gain(state.res,k,n);
     }
-    if (info.input) gain(state.equipment,info.input.itemId,Math.max(1,Math.floor(Number(info.input.quantity)||1)));
+    if (info.input?.instance) {
+      const {uid,instance} = info.input;
+      _EI().ensure(state);
+      if (!state.equipInstances[uid]) state.equipInstances[uid] = instance;
+      else _EI().create(state, instance.itemId, instance.affixes, instance.level);
+    } else if (info.input) gain(state.equipment,info.input.itemId,Math.max(1,Math.floor(Number(info.input.quantity)||1)));
     if (key==="smelt") markSmelt(q);
     const next=info.active && q.find(x=>x.unitId===it.unitId);
     if (next) { next.startedAt=now; delete next.boostMarkAt; }
@@ -449,6 +454,10 @@
     const local = q.filter(x => x.unitId === it.unitId);
     if (local[0] !== prior) {
       prior.wasStarted = true;
+      if (prior.outType === "componentRecovery") {
+        delete prior.recoveryCheckedAt;
+        delete prior.pausedAt;
+      }
       local[0].startedAt = now;
       delete local[0].boostMarkAt;
     }
@@ -464,7 +473,11 @@
       if (!local.length) continue;
       const before=local.slice();
       for (const it of local) {
-        if (it.pausedAt != null) { it.startedAt+=Math.max(0,now-it.pausedAt); delete it.pausedAt; }
+        if (it.pausedAt != null) {
+          it.startedAt+=Math.max(0,now-it.pausedAt);
+          if (it.outType === "componentRecovery") it.recoveryCheckedAt = now;
+          delete it.pausedAt;
+        }
       }
       // local 是本次结算临时队列。只向实际驻舱人报告作业区间，不写入存档。
       const worker = onWork && Base.stationedAt(state,e.slotId);
@@ -1024,7 +1037,13 @@
         const S = window.NSK.Engine.Settle;
         while (guard < MAX_BATCHES && it.done < it.repeat) {
           const p = componentRecovery(state, slotId, it.out);
+          // 撤岗或换班未达标时保留队列，沿用产线暂停时钟，不补算无人期间的产量。
+          if (p && (!p.worker || p.refine < p.required)) {
+            it.pausedAt = Math.min(now, Math.max(it.startedAt, it.recoveryCheckedAt ?? it.startedAt));
+            break;
+          }
           if (!p || p.err) { keep = false; break; }
+          it.recoveryCheckedAt = now;
           if ((now - it.startedAt) / 1000 < d) break;
           state.res[it.out] -= 1;
           for (const [k,n] of Object.entries(p.back)) { gain(state.res,k,n); gain(returned,k,n); }
@@ -1227,7 +1246,7 @@
         it.in = nextIn;   // 快照跟着走：取消/展示读到的都是真实扣过的那一份
         guard += 1;
       }
-      q.reportWork?.(workStart, keep ? now : finishedAt);
+      if (it.pausedAt == null) q.reportWork?.(workStart, keep ? now : finishedAt);
       if (keep) {
         // 队首本帧没跑完 → 后续项都还排队，保持原样（不结算、不改 startedAt）。
         alive.push(it);
@@ -1425,7 +1444,15 @@
     }
     return missing;
   }
-  function buildEquipment(state, equipId, repeat, slotId) {
+  // 只允许主动选择未装配、未参加强化的独立装备。普通批量生产始终仅消耗散件。
+  function availableInstances(state, itemId) {
+    const EI = _EI();
+    const busy = new Set((state.base?.industry?.equipEnhanceQueue || []).map(it => it.uid));
+    return (EI?.looseInstances(state) || []).filter(e => EI.looksLikeUid(e.uid)
+      && (!itemId || e.itemId === itemId) && !busy.has(e.uid) && !state.equipInstances[e.uid].locked);
+  }
+
+  function buildEquipment(state, equipId, repeat, slotId, inputUid) {
     const unit = unitStats(state, "equip", slotId);
     const Eq = (Data.Equipment && Data.Equipment.byId) ? Data.Equipment.byId(equipId) : null;
     if (!Eq) return { ok: false, err: "装备不存在" };
@@ -1445,7 +1472,11 @@
     // 装备输入门禁（10/10 Θ 型签名装，1 代 inputEquipment 原式）：先于资源扣费校验。
     // 本作制造成品走 state.equipment[itemId] 计数池（processQueue:353），故这里扣同一池。
     const inEq = Eq.inputEquipment;
-    if (inEq && inEq.itemId) {
+    if (inputUid != null) {
+      if (!inEq?.itemId || (inEq.quantity || 1) !== 1 || repeat !== 1 ||
+          !availableInstances(state, inEq.itemId).some(e => e.uid === inputUid))
+        return {ok:false, err:"选中的前置装备不可用，请重新选择"};
+    } else if (inEq && inEq.itemId) {
       const need = Math.max(1, Math.floor(Number(inEq.quantity) || 1));
       const have = Number((state.equipment || {})[inEq.itemId]) || 0;
       if (have < need) {
@@ -1470,15 +1501,14 @@
         return { ok: false, err: "校准基体不足（需 " + ((m && m.name) || artId) + " ×" + spCost.artCost[artId] + "，持有 " + have + "）" };
       }
     }
+    const inputInstance = inputUid != null ? state.equipInstances[inputUid] : null;
+    if (inputInstance && !_EI().remove(state, inputUid)) return {ok:false, err:"前置装备已变化"};
     spendWithArt(state, eqCost);
-    if (inEq && inEq.itemId) {
-      const need = Math.max(1, Math.floor(Number(inEq.quantity) || 1));
-      state.equipment[inEq.itemId] = (state.equipment[inEq.itemId] || 0) - need;
-      if (state.equipment[inEq.itemId] <= 0) delete state.equipment[inEq.itemId];
-    }
+    if (!inputInstance) consumeInputEquipment(state, inEq);
     const durationMult = Base && Base.queueDurationMultiplier ? Base.queueDurationMultiplier(state, "equip", unit.slotId) : 1;
     const q = state.base.industry.equipQueue || (state.base.industry.equipQueue = []);
     const eqItem = { unitId: unit.id, recipeId: equipId, outType: "equipment", out: equipId, qty: 1, inBase:eqPlan.base,inMaterialDiscount:eqPlan.rate,in: eqCost, inEquip: inEq ? Object.assign({}, inEq) : null, dur: Eq.time * durationMult, startedAt: gameNow(state), repeat: repeat || 1, done: 0 };
+    if (inputInstance) eqItem.inEquip = {itemId:inEq.itemId, quantity:1, uid:inputUid, instance:inputInstance};
     masterySnapBatch(state, "equip", eqItem);
     q.push(eqItem);
     return { ok: true, equip: Eq };
@@ -1672,13 +1702,16 @@
     return { rate: rate, back: back };
   }
   // 实际拆解：校验库存 → 回收材料 → 扣库存。
-  function dismantleEquipment(state, equipId, count) {
+  function dismantleEquipment(state, equipId, count, uid) {
     count = Math.floor(Number(count) || 0);
     if (count < 1) return { ok: false, err: "数量无效" };
     const Eq = (Data.Equipment && Data.Equipment.byId) ? Data.Equipment.byId(equipId) : null;
     if (!Eq) return { ok: false, err: "装备不存在" };
     const have = ((state.equipment && state.equipment[equipId]) || 0);
-    if (have < count) return { ok: false, err: "库存不足（拥有 " + have + "）" };
+    if (uid != null) {
+      if (count !== 1 || !availableInstances(state, equipId).some(e => e.uid === uid))
+        return {ok:false, err:"选中的装备不可用，请重新选择"};
+    } else if (have < count) return { ok: false, err: "库存不足（拥有 " + have + "）" };
     const rate = recoverRate(state);
     const back = {};
     const cost = Eq.cost || {};
@@ -1688,8 +1721,11 @@
     }
     state.res = state.res || {};
     for (const k in back) state.res[k] = (state.res[k] || 0) + back[k];
-    state.equipment[equipId] = have - count;
-    if (state.equipment[equipId] <= 0) delete state.equipment[equipId];
+    if (uid != null) _EI().remove(state, uid);
+    else {
+      state.equipment[equipId] = have - count;
+      if (state.equipment[equipId] <= 0) delete state.equipment[equipId];
+    }
     return { ok: true, back: back, rate: rate, count: count, name: Eq.name };
   }
 
@@ -2322,5 +2358,5 @@
     });
   }
 
-  return { changeProductionLayout, repriceLayout, equipmentReputation, componentRecovery, enqueueRecovery, salvageDock, scrapQuote, scrapShip, unitStats, cancelQuote, cancelJob, moveJob, operatorPlan, equipmentPlan, shipBuildQuote, enqueue, cancelSmelt, enqueueFuel, enqueueAmmo, enqueueStudy, boosterSpeedFor, liveDurOf, slowdownsOf, penaltySecOf, boostSecOf, applyStallOf, processWithFuel, processAll, processQueue, processBuildQueue, processModuleQueue, processEnhanceQueue, enhanceEquipment, processEquipEnhanceQueue, buildShip, enqueueModule, enhanceShip, buildEquipment, probeCostOf, fuelCostPlan, ammoCostPlan, componentCostPlan, boosterCostPlan, probeCostPlan, maxBatchesForCost, rebaseMasteryProgress, buildProbe, equipGateLevel, fitEquipment, fitInstance, unfitEquipment, buildStatus, manufactureUsed, queueStatus, canAfford, canAffordWithArt, spend, spendWithArt, gain, dismantleEquipment, dismantlePreview, recoverRate };
+  return { availableInstances, changeProductionLayout, repriceLayout, equipmentReputation, componentRecovery, enqueueRecovery, salvageDock, scrapQuote, scrapShip, unitStats, cancelQuote, cancelJob, moveJob, operatorPlan, equipmentPlan, shipBuildQuote, enqueue, cancelSmelt, enqueueFuel, enqueueAmmo, enqueueStudy, boosterSpeedFor, liveDurOf, slowdownsOf, penaltySecOf, boostSecOf, applyStallOf, processWithFuel, processAll, processQueue, processBuildQueue, processModuleQueue, processEnhanceQueue, enhanceEquipment, processEquipEnhanceQueue, buildShip, enqueueModule, enhanceShip, buildEquipment, probeCostOf, fuelCostPlan, ammoCostPlan, componentCostPlan, boosterCostPlan, probeCostPlan, maxBatchesForCost, rebaseMasteryProgress, buildProbe, equipGateLevel, fitEquipment, fitInstance, unfitEquipment, buildStatus, manufactureUsed, queueStatus, canAfford, canAffordWithArt, spend, spendWithArt, gain, dismantleEquipment, dismantlePreview, recoverRate };
 });

@@ -501,6 +501,8 @@
     if (!check.ok) return { ok: false, err: check.err };
     const M = state.mastery;
     const snap = clone(M);
+    const hpChange = (M.nodes.combat_defense || 0) !== (check.nodes.combat_defense || 0)
+      ? globalThis.window?.NSK?.Data?.Ships?.captureHpChange?.(state) : null;
     // 应用已确认节点（draft 仅包含非零）
     M.nodes = clone(check.nodes);
     const unlockedNow = [];
@@ -511,6 +513,7 @@
       }
     }
     rebuild(state);
+    hpChange?.apply();
     const newSpC = _speedsOf(state);
     _rebaseProd(state, now, oldSpC, newSpC);
     _rebaseTech(state, now);
@@ -520,6 +523,7 @@
       if (!ok) {
         state.mastery = snap;
         rebuild(state);
+        hpChange?.restore();
         // 存档失败回滚：把时间锚按反向比值恢复
         _rebaseProd(state, now, newSpC, oldSpC);
         _rebaseTech(state, now);
@@ -601,6 +605,7 @@
       return { ok: false, short: true, err: "星币不足", quote: q2 };
     const snap = clone(M);
     const creditsBefore = Number(state.res && state.res.credits) || 0;
+    const hpChange = M.nodes.combat_defense ? globalThis.window?.NSK?.Data?.Ships?.captureHpChange?.(state) : null;
     let newSpR = null;
     try {
       if (!q2.free) state.res.credits = creditsBefore - q2.cost;
@@ -614,6 +619,7 @@
       M.nodes = {};
       // 称号纯展示，重置保留已解锁与佩戴（reset 不清称号）
       rebuild(state);
+      hpChange?.apply();
       newSpR = _speedsOf(state);
       _rebaseProd(state, now, oldSpR, newSpR);
       _rebaseTech(state, now);
@@ -624,6 +630,7 @@
       }
     } catch (e) {
       state.mastery = snap;
+      hpChange?.restore();
       state.res.credits = creditsBefore;
       rebuild(state);
       if (newSpR) { _rebaseProd(state, now, newSpR, oldSpR); _rebaseTech(state, now); }

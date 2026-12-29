@@ -3,13 +3,24 @@ import assert from 'node:assert/strict';
 const T=Date.UTC(2026,11,28), D=E.Drones,C=E.Combat;
 sandbox.Date=class extends Date{static now(){return T}};
 sandbox.Math=Object.assign(Object.create(Math),{random:Core.makeRng(11)});
-for(const ship of Object.values(Data.Ships.SHIPS))assert.equal(ship.linkMbps,[0,5,10,20,35,50,75,100][Data.Ships.shipClassOf(ship.id)]);
+for(const ship of Object.values(Data.Ships.SHIPS))assert.equal(ship.linkMbps,[0,5,10,20,50,75,100,150][Data.Ships.shipClassOf(ship.id)]);
 console.log('ships',Object.keys(Data.Ships.SHIPS).length);
 const s=E.State.defaultState(T,Data);
 s.base.hullId='hull_mining_ark';s.base.modules.installed=[{slotId:'4,4',moduleId:'module_equip_01'}];s.base.bodyLevel=3;E.Base.setFuel(s,100000);
 Object.assign(s.res,{fe_alloy:1000,ni_alloy:1000,mx_alloy:1000});
 const types=Data.Equipment.bySlot('drone');
-assert.equal(types.length,3);
+assert.equal(types.length,9);
+for(const eq of types) {
+ assert.ok(!eq.inputEquipment);
+ for(const key of Object.keys(eq.cost))s.res[key]=10000;
+}
+for(const ship of Object.values(Data.Ships.SHIPS)){
+ const cls=Data.Ships.shipClassOf(ship.id);
+ for(const eq of types){
+   const spec=[5,10,25].indexOf(eq.drone.mbps);
+   assert.equal(D.limit({shipId:ship.id},eq),cls<[1,3,4][spec]?0:Math.floor(ship.linkMbps/eq.drone.mbps));
+ }
+}
 for(const eq of types){
  const build=E.Production.buildEquipment(s,eq.id,1);
  assert.ok(build.ok,build.err);E.Production.processAll(s,T+600000);
@@ -43,7 +54,7 @@ for(const focus of [true,false]){
 const base=C.prepareNode(s,node);
 for(let i=0;i<3;i++)put(i,'jammer',4);
 const jam=C.prepareNode(s,node);
-assert.equal(jam.jam,30);
+assert.equal(jam.jam,36);
 assert.ok(jam.incomingRaw<base.incomingRaw);
 assert.equal(s.equipment.drone_wasp,12);
 put(0,'wasp',4);put(1,'firefly',4);put(2,'jammer',0);
@@ -88,8 +99,39 @@ led.units[1].hp.shield-=100;
 const tick=C.squadTick(led,[]);
 assert.ok(Math.abs(tick.units[1].repBy.shield-5.6)<1e-6);
 C.squadPost(led,tick,3);
-assert.ok(Math.abs(led.repFuelUsed-4)<1e-6);
+assert.ok(Math.abs(led.repFuelUsed-1.2)<1e-6);
 put(0,'wasp',0);
 assert.equal(s.equipment.drone_wasp,12);
 assert.equal(D.wing(fleet[0]),null);
 console.log("PASS full shields, self repair, recall");
+
+const heavy=structuredClone(s);
+for(const m of heavy.members.slice(0,3)){
+ const h=heavy.ships.find(x=>x.id===m.shipUid);
+ m.shipId=h.shipId='sunlance';
+ m.hp=Data.Ships.maxHpOf(m,heavy);
+ assert.ok(D.deploy(heavy,h.id,'drone_nightmare',2).ok);
+}
+const h0=heavy.ships.find(x=>x.id===fleet[0].id);
+const none=structuredClone(heavy);
+for(const h of none.ships)if(h.droneWing)delete h.droneWing;
+const hp=C.prepareNode(heavy,node),np=C.prepareNode(none,node);
+assert.equal(hp.jam,45);
+assert.ok(Math.abs(hp.fuelPerVolley-np.fuelPerVolley-18*45/120)<1e-6);
+for(const eq of types){
+ const n=D.limit(h0,eq);
+ assert.ok(D.deploy(heavy,h0.id,eq.id,n).ok);
+ assert.equal(D.wing(h0).id,eq.id);
+ const profile=C.prepareNode(heavy,node);
+ assert.equal(profile.units[0].wing.id,eq.id);
+ if(eq.drone.damage)assert.ok(profile.dpsByType.drone>0);
+ const before=JSON.stringify(heavy.equipment);
+ assert.ok(!D.deploy(heavy,h0.id,eq.id,n+1).ok);
+ assert.equal(JSON.stringify(heavy.equipment),before);
+ assert.equal(D.wing(h0).count,n);
+}
+assert.ok(D.deploy(heavy,h0.id,'drone_nightmare',0).ok);
+assert.equal(heavy.equipment.drone_nightmare,8);
+const destroyer={ships:[{id:'x',shipId:'gale'}],equipment:{drone_hawk:1}};
+assert.ok(!D.deploy(destroyer,'x','drone_hawk',1).ok);
+console.log('PASS all 9, size restrictions, replacement, jam cap and proportional fuel');

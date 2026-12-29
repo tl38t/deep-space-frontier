@@ -30,13 +30,30 @@
   // level: 制造门禁等级（复用 1 代舰船制造等级档位：1/15/35/55/80）
   // cost: 深空星疆资源
   // bonuses: 通用加成键（考古线）
+  const JAM_CAP = 45;
+  const droneSizes = {
+    drone: {level:1,time:30,xp:12,mbps:5,minClass:1,size:"轻型"},
+    drone_medium: {level:35,time:68,xp:35,mbps:10,minClass:3,size:"中型"},
+    drone_heavy: {level:55,time:105,xp:55,mbps:25,minClass:4,size:"重型"}
+  };
+  function drone(key,name,cat,cost,stats) {
+    const {level,time,xp,mbps,minClass,size} = droneSizes[cat];
+    const description = stats.damage ? "跟随母舰攻击，每轮伤害 "+stats.damage+"，命中 "+stats.hit+"，不耗弹药"
+      : stats.repair ? "每轮为护盾比例最低的存活友舰回盾 "+stats.repair+"，自修效果 70%，按实际维修耗油"
+      : "敌方全体命中 −"+stats.jam+"，小队上限 −"+JAM_CAP+"，按生效比例耗油";
+    return {id:"drone_"+key,img:"assets/icons/combat-drones/"+key+".webp",name:name+" I",
+      slot:"drone",cat,level,time,xp,cost,drone:{mbps,minClass,size,...stats},description};
+  }
   const EQUIPMENT = {
-    drone_wasp: { id:"drone_wasp", img:"assets/icons/combat-drones/wasp.webp", name:"黄蜂 I", slot:"drone", cat:"drone", level:1, time:30, xp:12,
-      cost:{fe_alloy:30,ni_alloy:8}, drone:{mbps:5,damage:24,hit:115,fuel:1.2}, description:"跟随母舰攻击，每轮伤害 24，命中 115，不耗弹药" },
-    drone_firefly: { id:"drone_firefly", img:"assets/icons/combat-drones/firefly.webp", name:"萤火虫 I", slot:"drone", cat:"drone", level:1, time:30, xp:12,
-      cost:{fe_alloy:28,mx_alloy:8}, drone:{mbps:5,repair:6,fuel:1}, description:"每轮为护盾比例最低的存活友舰回盾 6，自修效果 70%，按实际维修耗油" },
-    drone_jammer: { id:"drone_jammer", img:"assets/icons/combat-drones/jammer.webp", name:"干扰蜂 I", slot:"drone", cat:"drone", level:1, time:30, xp:12,
-      cost:{fe_alloy:25,ni_alloy:5,mx_alloy:5}, drone:{mbps:5,jam:3,fuel:1}, description:"敌方全体命中 −3，小队累计最多 −30" },
+    drone_wasp: drone("wasp","黄蜂","drone",{fe_alloy:68,ni_alloy:18},{damage:24,hit:115,fuel:0.9}),
+    drone_firefly: drone("firefly","萤火虫","drone",{fe_alloy:68,mx_alloy:18},{repair:6,fuel:0.3}),
+    drone_jammer: drone("jammer","干扰蜂","drone",{fe_alloy:68,ni_alloy:9,mx_alloy:9},{jam:3,fuel:0.5}),
+    drone_hawk: drone("hawk","猎隼","drone_medium",{fe_alloy:225,ni_alloy:60,bo_alloy:15,planet_gas:12},{damage:56,hit:100,fuel:2}),
+    drone_watch: drone("watch","守望者","drone_medium",{fe_alloy:225,mx_alloy:60,bo_alloy:15,planet_ice:8},{repair:14,fuel:0.7}),
+    drone_owl: drone("owl","夜枭","drone_medium",{fe_alloy:225,ni_alloy:30,mx_alloy:30,bo_alloy:15,planet_ice:4,planet_gas:6},{jam:7,fuel:1.1}),
+    drone_hornet: drone("hornet","大黄蜂","drone_heavy",{fe_alloy:450,ni_alloy:150,no_alloy:23,planet_gas:18},{damage:160,hit:85,fuel:5.5}),
+    drone_aegis: drone("aegis","圣盾","drone_heavy",{fe_alloy:450,bo_alloy:75,no_alloy:23,planet_plasma:12},{repair:40,fuel:2}),
+    drone_nightmare: drone("nightmare","梦魇","drone_heavy",{fe_alloy:450,ni_alloy:75,bo_alloy:38,no_alloy:23,planet_plasma:6,planet_gas:9},{jam:20,fuel:3}),
     // —— 高槽：遗迹扫描仪（archaeologyScan，叠加进成功率扫描强度）——
     analyzer_t1: { id: "analyzer_t1", name: "遗迹扫描仪 I",   slot: "high", level: 1,  time: 20,  xp: 14,  cost: { fe_alloy: 40,  ni_alloy: 15 },                                   bonuses: { archaeologyScan: 5 },  cat: "archaeology" },
     analyzer_t2: { id: "analyzer_t2", name: "遗迹扫描仪 II",  slot: "high", level: 15, time: 40,  xp: 35,  cost: { fe_alloy: 160, ni_alloy: 60, mx_alloy: 15 },                            bonuses: { archaeologyScan: 8 },  cat: "archaeology" },
@@ -660,7 +677,7 @@
   // 因无共用口径而立，现口径统一到此处，故四处均可显示数值。新增加成键只改 ABS_BONUS_KEYS。
   const ABS_BONUS_KEYS = { archaeologyScan: 1 };
   const SLOT_CN = { drone:"无人机", high: "高槽", mid: "中槽", low: "低槽", rig: "改装件" };
-  const CAT_CN = { drone:"轻型无人机",
+  const CAT_CN = { drone:"轻型无人机", drone_medium:"中型无人机", drone_heavy:"重型无人机",
     combat: "战斗", repair: "维修", shield: "防护", archaeology: "考古",
     mining: "采矿", gas: "采气", salvage: "打捞", industry: "工业", capacitor: "电容",
   };
@@ -679,7 +696,7 @@
     if (!eq) return [];
     const out = [];
     out.push({ label: "槽位", value: SLOT_CN[eq.slot] || eq.slot || "—" });
-    if (eq.drone) out.push({label:"通信链路带宽",value:eq.drone.mbps+" Mbit/s"}, {label:"效果",value:eq.description}, {label:"燃料/轮",value:String(eq.drone.fuel)});
+    if (eq.drone) out.push({label:"最低舰级",value:({1:"护卫舰",3:"巡洋舰",4:"战列舰"})[eq.drone.minClass]}, {label:"通信链路带宽",value:eq.drone.mbps+" Mbit/s"}, {label:"效果",value:eq.description}, {label:"燃料/轮",value:String(eq.drone.fuel)});
     if (eq.level) out.push({ label: "制造门禁", value: "Lv" + eq.level });
     if (eq.cat) out.push({ label: "类别", value: CAT_CN[eq.cat] || eq.cat });
     const c = eq.combat;
@@ -704,7 +721,7 @@
 
   // RIG_SERIES 一并导出（2026-12-06）：制造车间「改装件」二级子标签要按系列分组，
   // 标签名只能取这里的 label（1 代 RIG_ENGINEERING_SERIES 同源），UI 禁再写一遍中文。
-  return { EQUIPMENT, byId, all, bySlot, byCategory, BONUS_LABELS, RIG_SERIES, ARCH_FUEL_BY_SLOT,
+  return { JAM_CAP, EQUIPMENT, byId, all, bySlot, byCategory, BONUS_LABELS, RIG_SERIES, ARCH_FUEL_BY_SLOT,
            ABS_BONUS_KEYS, bonusTextOf, bonusLineOf, statLinesOf,
            SIGNATURE_DROP_IDS, getDeathspaceXWeaponEffect,
            bpKey, hasBlueprint, BP_GRANT_ALL, grantAllBlueprints,

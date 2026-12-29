@@ -680,6 +680,13 @@
   }
 
   // 单张配方卡的「门禁 + 可负担」状态，渲染与每秒刷新共用，避免两处各算一遍漂移。
+  // 同一次绘制/刷新只扫描一次库存。加入队列时仍按所选 UID 重新核验。
+  function hasEquipmentInput(eq, st) {
+    if (inputLimit(eq, st) > 0) return true;
+    if (eq.inputEquipment.quantity !== 1) return false;
+    cur.availableGearIds ??= new Set(Prod().availableInstances(st).map(e => e.itemId));
+    return cur.availableGearIds.has(eq.inputEquipment.itemId);
+  }
   function cardState(id) {
     const st = state();
     let can = false, gateOk = true, gateText = "";
@@ -751,7 +758,7 @@
           gateOk = lvOk && bpOk && !repLocked;
           gateText = !lvOk ? "需核心 Lv" + (gate + 1) : (!bpOk ? "需蓝图" : repLocked ? "声望不足" : "");
           // 改装件吃校准基体（`art:` 前缀键）：必须用含文物的判定，否则这些装备恒显示「材料不足」
-          can = gateOk && inputLimit(eq, st) > 0 && (Prod().canAffordWithArt ? Prod().canAffordWithArt(st, eq.cost || {}) : Prod().canAfford(st.res, eq.cost || {}));
+          can = gateOk && hasEquipmentInput(eq, st) && (Prod().canAffordWithArt ? Prod().canAffordWithArt(st, eq.cost || {}) : Prod().canAfford(st.res, eq.cost || {}));
         }
       }
     } else if (cur.type === "manufacture" && cur.tab === "component") {
@@ -1068,7 +1075,8 @@
       + blueprintSourceHtml()
       + '<div class="wb-sec">制造材料</div>'
       + '<div class="wb-mats">' + mats + '</div>'
-      + '<div class="wb-detail-foot">' + dur + ' · 最多制造 <b>' + mx + '</b> 批</div>'
+      + (gear?.inputEquipment ? instanceButton(st, gear.inputEquipment.itemId) : "")
+      + '<div class="wb-detail-foot">' + dur + (gear?.inputEquipment ? ' · 普通散件最多制造 <b>' : ' · 最多制造 <b>') + mx + '</b> 批</div>'
       + batchControlsHtml();
   }
 
@@ -1131,6 +1139,8 @@
     ensureRdOverlay();
     renderRecipeDetail();
     rdOverlay.classList.add("active");
+    rdOverlay.scrollTop = 0;
+    rdPanel().scrollTop = 0;
     // 首次打开时挂载发生在 overlay 还是 display:none（容器尺寸 0），显式补一次 resize 再起 rAF 尺寸。
     if (shipFx && shipFx.resize) shipFx.resize();
   }
@@ -1159,6 +1169,8 @@
       });
     }
     renderRecipeDetail();
+    rdOverlay.scrollTop = 0;
+    rdPanel().scrollTop = 0;
   }
 
   // ---------- 科研舱 · 改装件强化（1 代 invention.js:470-899 原式）----------
@@ -1869,12 +1881,12 @@
   // 弹药 / 燃料 / 考古探针是单一品类，不出二级。
   // 同一个 cat 键在不同槽位含义不同（mid|mining = 无人机控制单元，low|mining = 采矿提升器），
   // 所以标签必须按槽位分开写，不能共用一张表。
-  const EQ_SUB_LABEL = { drone:{drone:"轻型无人机"},
+  const EQ_SUB_LABEL = { drone:{drone:"轻型",drone_medium:"中型",drone_heavy:"重型"},
     high: { combat: "武器", mining: "采矿", gas: "采气", archaeology: "考古" },
     mid:  { mining: "工业无人机", shield: "护盾", repair: "维修", industry: "冶炼", archaeology: "考古" },
     low:  { mining: "采矿", gas: "采气", salvage: "打捞", repair: "维修", archaeology: "考古" },
   };
-  const EQ_SUB_ORDER = {
+  const EQ_SUB_ORDER = { drone:["drone","drone_medium","drone_heavy"],
     high: ["combat", "mining", "gas", "archaeology"],
     mid:  ["mining", "shield", "repair", "industry", "archaeology"],
     low:  ["mining", "gas", "salvage", "repair", "archaeology"],
@@ -2103,14 +2115,71 @@
         iconOf(IM ? IM.lookup(p.name) : null) || "🔬 ", adj + "s / 批");
     }).join("");
   }
+  function instanceButton(st, itemId) {
+    const n = Prod().availableInstances(st, itemId).length;
+    if (!n) return "";
+    return '<button class="wb-step wb-instance-action" data-act="workbench:instance">'
+      + (itemId ? "选择强化或词条装备制造 1 件" : "选择强化或词条装备拆解") + "（" + n + "）</button>";
+  }
+
+  function chooseInstance() {
+    const owner = cur, st = state(), dismantle = cur.tab === "dismantle";
+    const recipe = cur.recipeId, gear = !dismantle && EData().byId(recipe);
+    if (!dismantle && !gear?.inputEquipment) return;
+    const choices = Prod().availableInstances(st, dismantle ? null : gear.inputEquipment.itemId);
+    const dialog = document.createElement("dialog");
+    dialog.className = "wb-cancel-preview wb-instance-dialog";
+    dialog.innerHTML = '<h3>' + (dismantle ? "单件拆解" : "制造「" + CTX.esc(gear.name) + "」×1") + '</h3>'
+      + '<select aria-label="选择要消耗的装备"><option value="">请选择库存中的独立装备</option></select>'
+      + '<div class="wb-instance-info"></div><p>将消耗选中的装备，强化等级和词条不会保留。</p>'
+      + '<footer><button autofocus>返回</button><button disabled>' + (dismantle ? "确认拆解" : "确认制造") + '</button></footer>';
+    const select = dialog.querySelector("select"), info = dialog.querySelector(".wb-instance-info");
+    const [back, confirm] = dialog.querySelectorAll("button");
+    for (const e of choices) {
+      const eq = EData().byId(e.itemId);
+      if (eq) select.add(new Option(eq.name + " +" + e.level + " · " + e.affixes.length + " 词条 #" + e.uid.slice(3), e.uid));
+    }
+    select.onchange = () => {
+      const e = choices.find(x => x.uid === select.value);
+      confirm.disabled = !e;
+      info.textContent = "";
+      if (!e) return;
+      const traits = e.affixes.map(a => (a.label || a.series || "词条") + " " + (a.quality || "") + " +" + Math.round(a.value * 1000) / 10 + "%");
+      info.textContent = traits.join("、") || "无词条";
+      if (dismantle) {
+        const materials = Prod().dismantlePreview(st, e.itemId, 1).back;
+        const line = document.createElement("div");
+        line.textContent = "预计回收：" + (Object.entries(materials).map(([k,n]) => CTX.resName(k) + " ×" + n).join("、") || "无回收");
+        info.appendChild(line);
+      }
+    };
+    dialog.onclose = () => dialog.remove();
+    back.onclick = () => dialog.close();
+    confirm.onclick = () => {
+      const e = choices.find(x => x.uid === select.value);
+      if (!e || confirm.disabled) return;
+      confirm.disabled = true;
+      dialog.close();
+      if (cur !== owner || state() !== st || cur.recipeId !== recipe || (cur.tab === "dismantle") !== dismantle) return;
+      const r = dismantle ? Prod().dismantleEquipment(st, e.itemId, 1, e.uid)
+        : Prod().buildEquipment(st, recipe, 1, owner.slotId, e.uid);
+      CTX.toast(r.ok ? (dismantle ? "已拆解「" + r.name + "」" : "已加入队列 · " + gear.name + " ×1") : r.err);
+      CTX.renderView();
+      if (cur === owner) { render(); if (rdIsOpen()) renderRecipeDetail(); }
+    };
+    document.body.appendChild(dialog);
+    dialog.showModal();
+  }
+
   function dismantleCards() {
     const st = state();
     const E = EData();
     if (!E) return '<div class="wb-empty">装备数据未就绪。</div>';
     const inv = st.equipment || {};
     const ids = Object.keys(inv).filter(function (id) { return (inv[id] || 0) > 0; });
-    if (!ids.length) return '<div class="wb-empty">暂无可拆解的库存装备。先到「制造」页造一些吧。</div>';
-    return ids.map(function (id) {
+    const special = instanceButton(st, null);
+    if (!ids.length) return special || '<div class="wb-empty">暂无可拆解的库存装备。先到「制造」页造一些吧。</div>';
+    return special + ids.map(function (id) {
       const eq = E.byId ? E.byId(id) : null;
       if (!eq) return "";
       const have = inv[id];
@@ -2172,7 +2241,7 @@
       const fuelSlow = slows.find(function (s) { return s.key === "fuel"; });
       const wallMult = fuelSlow ? fuelSlow.mult : 1;
       // 精炼停摆期间进度与剩余时间自动冻结：停摆秒数已剪进 it.startedAt（Production.applyStallOf）
-      const p = queued ? 0 : Math.max(0, Math.min(1, (now - it.startedAt) / 1000 / liveDur));
+      const p = queued ? 0 : Math.max(0, Math.min(1, ((it.pausedAt ?? now) - it.startedAt) / 1000 / liveDur));
       const remain = queued ? 0 : Math.max(0, (it.repeat - it.done - p) * liveDur * wallMult);
       const remainTxt = queued ? (job.qk === "smeltQueue" ? '等待精炼环空闲' : '等待前 ' + position + ' 项完成') : durFmt(remain);
       const slowHtml = slows.length ? '<div class="wb-job-slow">⚠ ' + slows.map(function (s) {
@@ -2186,6 +2255,8 @@
         : it.outType === "componentRecovery" ? '拆解中' : it.outType === "study" ? '研究中' : (QK_LABEL[job.qk] || '生产中');
       let batch = '批 ' + it.done + '/' + it.repeat;
       let progressText = status + (queued ? ' · ' + remainTxt : ' · 剩余 ≈ ' + remainTxt);
+      if (!queued && it.outType === "componentRecovery" && it.pausedAt != null)
+        progressText = "拆解暂停 · 等待符合冶炼等级的驻舱人员";
       let output = "";
       if (job.ammo) {
         const qty = it.qty || job.ammo.qty;
@@ -2284,7 +2355,7 @@
       + '<div class="rc-title"><b>预计返还 · ' + n + ' 件</b><span>需冶炼 Lv.' + p.required + '</span></div><div class="rc-mats">' + mats + '</div>'
       + '<div class="rc-stats"><div>预计用时<b>' + (n ? durFmt(n*seconds) : "—") + '</b></div><div>冶炼基础经验<b>+' + n*p.refineXp + '</b></div><div>制造基础经验<b>+' + n*p.makeXp + '</b></div></div>'
       + '<button class="wb-add" data-act="workbench:recover"' + (err ? ' disabled' : '') + '>' + (err || '加入拆解队列 ×' + n) + '</button>'
-      + '<div class="rc-note">每件 ' + seconds.toFixed(1) + ' 秒，完成时扣除。库存不足或驻舱条件失效时停止。</div>';
+      + '<div class="rc-note">每件 ' + seconds.toFixed(1) + ' 秒，完成时扣除。库存不足时停止，撤岗或冶炼等级不足时暂停，符合条件后继续。</div>';
   }
   function updateRecovery(panel) {
     const info = panel.querySelector(".wb-recovery-info");
@@ -2477,6 +2548,7 @@
   //   render("right") 只换右栏（切页签 / 换分类 / 换研究档位 / 换船线）——
   //                   头部与左栏节点身份、hover、滚动位置全部保住，不再整块闪一下。
   function render(partial) {
+    if (cur) cur.availableGearIds = null;
     if (!cur || !cur.overlay) return;
     // 结构性变化（切页签/分类/研究档位）会清空 recipeId，此时详情弹窗失去主体，一并收走避免悬空。
     if (!cur.recipeId && rdIsOpen()) closeRecipeDetail();
@@ -2656,6 +2728,7 @@
   // 绝不重建配方网格、页签、步进器——否则每秒整面板 innerHTML 重建会丢 hover/焦点、肉眼闪烁。
   // 进一步：每个动态片段只在「内容确实变了」时才写 DOM，无变化时零写入，弹窗静置期完全静止。
   function refresh() {
+    if (cur) cur.availableGearIds = null;
     if (!cur || !cur.overlay || !cur.overlay.classList.contains("active")) return;
     const panel = cur.overlay.querySelector(".wb-panel");
     if (!panel) return;
@@ -2849,7 +2922,7 @@
     if (!job || !quote || owner.cancelDialog) return;
     const entries=Object.entries(quote.refund).map(([k,n])=>
       (k.startsWith("art:") ? calibNameOf(k.slice(4)) : CTX.resName(k))+" × "+n.toLocaleString("zh-CN"));
-    if (quote.input) entries.push(eqName(quote.input.itemId)+" × "+quote.input.quantity);
+    if (quote.input) entries.push(eqName(quote.input.itemId)+(quote.input.instance ? " +"+quote.input.instance.level+"（原件）" : " × "+quote.input.quantity));
     const text=quote.missing ? "旧订单缺少扣款记录，取消后无法返还。可保留订单继续生产。" :
       job.it.outType==="componentRecovery" ? "组件在拆解完成时扣除，未完成的组件不会扣除。" :
       quote.started ? "当前批次已经开工，取消后不返还本批投入。已完成的产物保留。" :
@@ -3102,6 +3175,7 @@
       cur.dcnt[id] = Math.max(1, Math.min(max, (cur.dcnt[id] || 1) + (parseInt(p[3], 10) || 0)));
       render("right"); return;
     }
+    else if (sub === "instance") { chooseInstance(); return; }
     else if (sub === "dismantle") {
       const id = p[2];
       const cnt = (cur.dcnt && cur.dcnt[id]) || 1;

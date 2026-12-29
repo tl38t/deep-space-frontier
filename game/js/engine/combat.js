@@ -86,14 +86,9 @@
   const SEG_GUARD = 14;
   // ★ 2026-11-27 P0 波次系统：一轮波数（1 代 maxWave=20，全据点统一；19 普通 + 第 20 波 boss）。
   //   打穿第 20 波 ≠ 结束：发肃清功勋、combatClears++、wave 回 1，然后立刻继续（1 代 combat.js:1395-1407）。
+  const MIN_WAVE_SEC = 2; // 普通据点两波开战的最短间隔，含首领波
   const MAX_WAVE = 20;
-  // 单次 advance 的波循环下限（真正的上限见 advance 内的 waveCap）。
-  // ⚠️ 2026-11-28 修正：旧注释假设「余数 ≤20 波」是错的 —— 一波可以远短于一整轮
-  //   （实测三弹混装 3159 波/时 ≈ 1.14s/波），于是一个 60s 的 tick 需要 52 波、
-  //   300s 要 54 波，都会撞到固定的 48 上限并**静默丢弃剩余时间**：
-  //   · offline_consistency 三弹混装 dt=60  → 波数少 5.98%（fire 不变但波没了）
-  //   · 单武器 dt=300 → fireSec 3401.5/3600，整整丢了 198.5s 战斗时间
-  //   守卫只应防死循环，不该截断时间，故改为按剩余时间推导的 waveCap（见 advance 内）。
+  // 仅对连续不推进时间的异常波次设限，不能用波数估计实际耗时。
   const WAVE_GUARD = 48;
   // 燃料唯一写入口（2026-11-26）：与 settle / 剧情 / 燃料制造共用 Base.setFuel，保证 res.fuel 镜像同步。
   function setCombatFuel(state, v) {
@@ -549,7 +544,7 @@
     const wing = globalThis.window?.NSK?.Engine?.Drones?.active(state,m);
     if (wing) {
       out.wing = wing;
-      if (!wing.repair) out.fuelPerVolley += wing.fuel * wing.count;
+      if (!wing.repair) out.fuelPerVolley += wingFuel(wing, combatTechProfile?.jamShare);
       if (wing.damage) {
         const dmg = wing.damage * wing.count, chance = hitCoeff(wing.hit,evasion);
         out.weapons.push({type:"drone",mid:m.id,dmg,hitChance:chance,ammoCost:0});
@@ -599,6 +594,14 @@
 
   // 成员战斗装配的「每齐射燃料」（对回 1 代 getVolleyFuelCostState / 考古 getArchaeologyFuelCostState 的 baseFuel）。
   // 船绑定成员：m.fitted 即该成员舰的装配，与 1 代「考古舰装载装备」完全等价，无需区分舰/成员。
+  function wingFuel(wing, jamShare) {
+    if (!wing) return 0;
+    const fuel = wing.count * wing.fuel;
+    if (!wing.jam) return fuel;
+    const share = jamShare ?? Math.min(1, _Data().Equipment.JAM_CAP / (wing.jam * wing.count));
+    return fuel * share;
+  }
+
   function fittedFuelCost(m, s) {
     const Eq = _Eq();
     let sum = 0;
@@ -615,7 +618,7 @@
       }
     }
     const wing = globalThis.window?.NSK?.Engine?.Drones?.active(s,m);
-    return sum + (wing ? wing.fuel * wing.count : 0);
+    return sum + wingFuel(wing);
   }
 
   // ★ 2026-12-07：考古舰油耗求和。与 fittedFuelCost 的区别——
@@ -724,6 +727,16 @@
       //   不再计入输出 / 血池 / 维修。原先靠 settle 撤离后才生效，多段推进里会白算火力。
       if (m.hp && (Number(m.hp.structure) || 0) <= 1e-9) continue;
       members.push(m);
+    }
+    // 按小队实际生效比例分摊干扰耗油，不影响武器或其他无人机。
+    const drones = globalThis.window?.NSK?.Engine?.Drones;
+    const rawJam = members.reduce((sum,m)=>{
+      const w = drones?.active(state,m);
+      return sum + (w?.jam ? w.jam*w.count : 0);
+    },0);
+    const jam = Math.min(Data.Equipment.JAM_CAP,rawJam);
+    combatTechProfile.jamShare = rawJam ? jam/rawJam : 1;
+    for (const m of members) {
       cnt++;
       modCreditSum += (m.mods && m.mods.creditMult && m.mods.creditMult.combat) || 1;
 
@@ -860,7 +873,6 @@
     //   真正结算的承伤走 squadLedger（逐段只统计存活者，且逐单位各自结算）。
     //   两者不等是正常的：敌舰陆续阵亡后实际火力低于此值。
     const auraMult = fleetAuraMult(fleet);
-    const jam = Math.min(30,units.reduce((sum,u)=>sum+(u.wing?.jam ? u.wing.jam*u.wing.count : 0),0));
     let incomingRaw = 0;
     // 每轮期望命中次数 K = Σ 存活敌舰 hitCoeff —— 偏导护盾按它分摊「前 N 发减伤」。
     let hitsPerRound = 0;
@@ -1843,7 +1855,7 @@
       src.droneRep = src.droneFuel = 0;
       if (src.alive && src.wing?.jam) jam += src.wing.jam * src.wing.count;
     }
-    jam = Math.min(30,jam);
+    jam = Math.min(_Data().Equipment.JAM_CAP,jam);
     for (const src of led.units) {
       if (!src.alive || !src.wing?.repair) continue;
       let target = null, ratio = Infinity;
@@ -2925,6 +2937,9 @@
     const rr = drainEnemies(Pc, list, Infinity, INF_AMMO_RES, dryMask, normalizeTargetMode(mode), { hpPool: Infinity });
     if (enemiesAliveCount(rr.next) > 0) return null;    // 打不穿（无火力 / 某层打不动 / 回血抵过输出）
     if (!isFinite(rr.fireSec)) return null;
+    // 维修无人机会按护盾比例换目标。仅当每种编队战后每艘船的三层耐久均不变，才可复用整轮。
+    if (Pc.units.some(u => u.wing?.repair) && (!rr.ledger?.units?.length ||
+        rr.ledger.units.some(u => u.withdrew || LAYER_ORDER.some(k => u.hp0[k] !== u.hp[k])))) return null;
     const after = (rr.ledger && rr.ledger.hp) || before;
     const loss = {
       shield: Math.max(0, before.shield - (after.shield || 0)),
@@ -3044,7 +3059,7 @@
     const sf = function (f) { return (dm && Pirates.scaleFleet) ? Pirates.scaleFleet(f, dm) : f; };
     const np = MAX_WAVE - 1;                       // 普通波数量（第 20 波是 boss）
     const tMode = normalizeTargetMode(mode);
-    let wSec = 0, wHp = 0, wDmg = 0, wRepFuel = 0;
+    let wPeriod = 0, wSec = 0, wHp = 0, wDmg = 0, wRepFuel = 0;
     const wLoss = { shield: 0, armor: 0, structure: 0 };
     // ★ 12-06 逐成员每轮期望失血（id → 三层）。折叠 k 轮要逐成员扣，不能只用聚合均值。
     const wLossUnit = {};
@@ -3065,6 +3080,8 @@
       const Pi = (state && nodeId) ? (prepareNode(state, nodeId, c.id) || P) : P;
       const o = waveOutcomeOfFleet(Pi, f, dryMask, tMode);
       if (!o) return null;                           // 打不动某组合 → 不能折叠
+      // 先对每种编队分别加等待，再按出现概率加权。弹药、燃料和经验只算交火。
+      wPeriod += c.chance * Math.max(MIN_WAVE_SEC, o.sec);
       wSec += c.chance * o.sec;
       wHp += c.chance * f.totalHp;
       wDmg += c.chance * o.net;
@@ -3082,6 +3099,7 @@
     }
     if (!(wSec > 0)) return null;
 
+    let period = wPeriod * np;
     let sec = wSec * np, hp = wHp * np, dmgTaken = wDmg * np, repFuel = wRepFuel * np;
     // ★ 12-06：每轮三层失血量（折叠 k 轮就按它线性扣三层，不再用单池标量）
     const dmgLoss = {
@@ -3111,6 +3129,7 @@
       const Pb = (state && nodeId) ? (prepareNode(state, nodeId, "boss") || P) : P;
       const ob = waveOutcomeOfFleet(Pb, bf, dryMask, tMode);
       if (!ob) return null;
+      period += Math.max(MIN_WAVE_SEC, ob.sec);
       sec += ob.sec;
       hp += bf.totalHp;
       dmgTaken += ob.net;
@@ -3136,7 +3155,7 @@
       lossByUnit[id] = { shield: l.shield, armor: l.armor, structure: l.structure };
     }
     return {
-      sec: sec, hp: hp, dmgTaken: dmgTaken, dmgLoss: dmgLoss, ammo: ammo,
+      period: Math.max(MAX_WAVE * MIN_WAVE_SEC, period), sec: sec, hp: hp, dmgTaken: dmgTaken, dmgLoss: dmgLoss, ammo: ammo,
       waves: MAX_WAVE, kills: kills, repFuel: repFuel, lossByUnit: lossByUnit,
     };
   }
@@ -3216,7 +3235,7 @@
   // ★ 2026-12-12 暗质晶核（1 代 mineral:莫尔石）战斗掉落回填
   //   1 代只有外环三区带这段 specialDrops（js/data/combat.js:166-168）：精英 5% ×1 / 首领 100% ×1。
   //   本作此前改成「极星矿精炼副产物」（recipes.smelt_morph_alloy），等于开了一条不用打的获取路，
-  //   12-12 按 1 代**删掉精炼产出**、加回本掉落（掉落是唯一主路径，货柜仍可开出，1 代同款）。
+  //   12-12 按 1 代**删掉精炼产出**、加回本掉落（货柜奖池不含暗质晶核）。
   //   ⚠️ 只 band5（外环）：1 代深域三区（band6）走的是「深层舰船数据」，不出莫尔石。
   function morphAlloyDropOf(st, nid, band, kills, dropMult) {
     if (!kills || (Number(band) || 0) !== 5) return null;
@@ -3694,6 +3713,9 @@
 
   function advance(state, nodeId, dtSec, waveHp, focus) {
     const dt = Math.max(0, dtSec || 0);
+    // 存档可能仍指向退出前的星系。必须在拆成单波之前按总时长判断，
+    // 否则每个短波都走焦点仿真，整轮折叠失效，达到波数保护后会丢失剩余时间。
+    focus = !!focus && dt <= SIM_MAX_SEC;
     const band = _waveBand(state, nodeId);
     let compId = ensureWavePlan(state, nodeId, band);
 
@@ -3843,10 +3865,9 @@
     }
 
     if (dt > 0) {
-      // 燃料能撑多久（1 代「燃料耗尽即停火」）：唯一燃料池 base.fuel，与编队无关，一次算
+      // 等待刷新不耗油。逐波燃料限制由 advanceCore 按实际开火时间处理。
       let remaining = dt;
-      const fuelPool = (state.base && typeof state.base.fuel === "number") ? state.base.fuel : 0;
-      let fuelStarvedAhead = false;
+      let waitSec = 0;
       const fuelPerVolley = P0.fuelPerVolley || 0;
       // ★ 12-06：武器燃料「每秒」提成块内变量 —— 折叠段也要按它扣燃料（见下方 fold 分支）。
       const capLv0 = maxCapacitorLevel(state);
@@ -3855,29 +3876,32 @@
       const R0 = E0 && E0.Repair;
       const save0 = (R0 && R0.fuelSaveOf) ? R0.fuelSaveOf(state) : 0;
       const perSecFuel = fuelPerVolley * (1 / (1 + capLv0 * 0.02)) * (1 - save0) / ROUND_SEC;
-      if (perSecFuel > 0) {
-        const maxByFuel = fuelPool / perSecFuel;
-        if (maxByFuel < remaining) { remaining = Math.max(0, maxByFuel); fuelStarvedAhead = true; }
-      }
-
-      // ★ 12-06：三层血量状态已在 `if (dt > 0)` 之前初始化（见上），这里不再重复声明。
-
-      let guard = 0;
-      let dryMask = null;   // 逐段由 fireSegments 自行处理；折叠时按全弹种有弹算
-      // 守卫上限按剩余时间推导：一次迭代最少推进「半轮」（ROUND_SEC/SIM_MAX_ROUNDS = 1.5s）
-      // 的真实战斗，故 remaining/1.5 + 余量足以覆盖任何波速；只有真·死循环才会撞到。
-      const waveCap = Math.max(WAVE_GUARD, Math.ceil(remaining / (ROUND_SEC / SIM_MAX_ROUNDS)) + 16);
-      while (remaining > 1e-9 && guard++ < waveCap) {
-        const curComp = state.combatWavePlan[nodeId] ? state.combatWavePlan[nodeId].compId : compId;
+      let stalled = 0, priorRemaining = Infinity;
+      const dryMask = null;   // 逐段由 fireSegments 自行处理；折叠时按全弹种有弹算
+      while (remaining > 1e-9) {
+        // 高火力编队单波可远短于一秒。正常推进的波次不消耗防空转额度。
+        if (priorRemaining - remaining > 1e-9) stalled = 0;
+        else if (++stalled >= WAVE_GUARD) break;
+        priorRemaining = remaining;
+        const plan = state.combatWavePlan[nodeId];
+        // 计时随该据点编队存档，跨 tick、离线重进都不重新起算。
+        if (plan.waitSec > 0) {
+          const wait = Math.min(remaining, MIN_WAVE_SEC, plan.waitSec);
+          remaining -= wait;
+          waitSec += wait;
+          plan.waitSec = Math.max(0, Math.min(MIN_WAVE_SEC, plan.waitSec) - wait);
+          if (remaining <= 1e-9) break;
+        }
+        const curComp = plan.compId;
         const P = prepareNode(state, nodeId, curComp);
         if (!P) break;
 
         // ---- 整轮折叠：只允许在「轮首 + 满血 + 大 dt」发生 ----
-        if (!focus && !P.units.some(u=>u.wing?.repair) && !acc.allDry && wHp <= 1e-9 && (state.combatWave[nodeId] || 1) === 1 && remaining > SIM_MAX_SEC) {
+        if (!focus && !plan.elapsedSec && !acc.allDry && wHp <= 1e-9 && (state.combatWave[nodeId] || 1) === 1 && remaining > SIM_MAX_SEC) {
           const e = expectedRound(P, band, P.faction, dryMask, state, nodeId, targetModeOf(state, nodeId, P.targetUnlocked));
           if (e && isFinite(e.sec) && e.sec > 1e-9) {
             // 弹药约束：折叠不能跨过最早打空时刻
-            let foldSec = remaining;
+            let foldSec = Infinity;
             for (const ty of AMMO_TYPES) {
               const rate = P.ammoRate[ty] || 0;
               if (!(rate > 0)) continue;
@@ -3885,7 +3909,7 @@
               const limit = stock / rate;
               if (limit < foldSec) foldSec = limit;
             }
-            let k = Math.floor(foldSec / e.sec);
+            let k = Math.min(Math.floor(remaining / e.period), Math.floor(foldSec / e.sec));
             // ★ 12-06 逐成员血约束：每艘船各自「哪一层最先见底」，取全体最小值。
             //   用聚合三层是不够的 —— 一艘快死的船会被队均掩盖，折叠会把它当活着。
             const dl = e.dmgLoss || { shield: 0, armor: 0, structure: 0 };
@@ -3965,7 +3989,8 @@
               state.combatWavePlan[nodeId] = { compId: np.compId };
               // ★ P1a：整轮折叠跨过 k 轮 → 逐敌状态必须作废（下轮按新编队满血重建）
               if (state.combatEnemies) delete state.combatEnemies[nodeId];
-              remaining -= k * e.sec;
+              remaining -= k * e.period;
+              waitSec += k * (e.period - e.sec);
               if (hpSum() <= 1e-9) { acc.wiped = true; break; }   // 血打空 → 当场撤离
               if (acc.fuelStarved) break;                        // 燃料烧光 → 本场停火（1 代同）
               continue;
@@ -3999,6 +4024,7 @@
         globalThis.window?.NSK?.Engine?.Achievements?.raid(state,nodeId,P,wHp,(r.waves ? P.fleetHp : r.waveHp)-wHp,r.damage,r.ammoUsed,false);
         wHp = r.waveHp || 0;
         remaining -= (r.fightSec || 0);
+        plan.elapsedSec = Math.min(MIN_WAVE_SEC, (Number(plan.elapsedSec) || 0) + (r.fightSec || 0));
         // ★ 12-06 逐单位血量由账本演化后回传（每艘船各自三层，不再是一个合并池）
         if (r.unitsAfter) {
           const byId = {};
@@ -4077,6 +4103,7 @@
           //   下一段 enemiesRemainSec 返回 0 → 永远卡在「打不动」，实测在线 8h 只推进 1 波。
           if (state.combatEnemies) delete state.combatEnemies[nodeId];
           const roundDone = advanceWavePointer(state, nodeId, band, 1);
+          state.combatWavePlan[nodeId].waitSec = MIN_WAVE_SEC - plan.elapsedSec;
           // ★ P2 肃清功勋：打穿第 20 波（= 完成一轮）额外发 clearLp（1 代 :1374-1380）
           if (roundDone > 0) {
             const Pirates0 = _Pirates();
@@ -4097,7 +4124,7 @@
         continue;                                         // 时间还没用完：按新余量重算本波
       }
 
-      if (fuelStarvedAhead && remaining <= 1e-9) acc.fuelStarved = true;
+      acc.waitSec = waitSec;
     }
 
     // 收尾用「当前波」的编队做展示（fleet/fleetHp/progress 等 UI 字段）
@@ -4180,7 +4207,7 @@
       }),
       // ★ 12-06：本 tick 起手血量（settle 用它当 before 判「掉哪层」，因为多段推进已同步过成员血量）
       hpAtStart: hpAtStart,
-      fightSec: acc.fightSec,
+      fightSec: acc.fightSec, waitSec: acc.waitSec || 0,
       wiped: acc.wiped,
       fuelStarved: acc.fuelStarved,
       allDry: acc.allDry,
@@ -4317,7 +4344,7 @@
     mergeKill, mergeKills,
     combatDropPreview,   // ★ 2026-12-04 掉落预览（只读纯函数，照 1 代 getCombatDropPreview）
     // ★ 2026-11-27 P0 波次系统
-    MAX_WAVE, WAVE_GUARD, ensureWavePlan, advanceWavePointer, planForWave, waveSecFrom, remainingWaveSec, expectedRound, effIncomingOf,
+    MIN_WAVE_SEC, MAX_WAVE, WAVE_GUARD, ensureWavePlan, advanceWavePointer, planForWave, waveSecFrom, remainingWaveSec, expectedRound, effIncomingOf,
     // ★ 2026-11-27 P1a 逐敌实例（D1 = 路线 B）
     KIND_CODE, enemiesFromFleet, ensureEnemies, enemyAlive, enemiesAliveCount, enemiesRemainTotal,
     drainEnemies, volleyEnemies, applyDamage, enemiesRemainSec,

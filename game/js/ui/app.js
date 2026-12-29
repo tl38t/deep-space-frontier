@@ -3581,11 +3581,13 @@
         // 库存舰保留装配，配属驾驶员后可编辑。
         html += '<button class="sm fit' + (r.fittedCount < r.slotTotal ? " warn" : "") + '" data-act="fleetFit:' + r.id + '">'
           + '装配 ' + r.fittedCount + "/" + r.slotTotal + '</button>';
+        html += '<button class="sm fit" data-act="droneBay:' + r.id + '">无人机舱</button>';
         html += '<button class="sm ghost" data-act="fleetRename:' + r.id + '" title="给这艘船改名">改名</button>';
       } else {
         html += '<button class="sm" data-act="fleetPick:' + r.id + '">配属给成员</button>';
         html += '<button class="sm fit' + (r.fittedCount < r.slotTotal ? " warn" : "") + '" data-act="fleetFit:' + r.id + '">'
           + '装配 ' + r.fittedCount + "/" + r.slotTotal + '</button>';
+        html += '<button class="sm fit" data-act="droneBay:' + r.id + '">无人机舱</button>';
         html += '<button class="sm ghost" data-act="fleetRename:' + r.id + '" title="给这艘船改名">改名</button>';
         html += '<button class="sm ghost" data-act="fleetScrap:' + r.id + '">拆船</button>';
         html += '<span class="fc-hint">装备保存在船上</span>';
@@ -3726,7 +3728,70 @@
     return Engine.Fleet.rows(state).find(r => r.id === shipUid) || null;
   }
 
+  function openDroneBay(uid) {
+    closeFleetPicker();
+    closeFleetFx();
+    closeFleetFit();
+    const dialog = document.getElementById("droneBay");
+    const api = Engine.Drones;
+    const getShip = () => state.ships.find(s=>s.id===uid && s.status!=="lost");
+    const ship = getShip();
+    if (!ship) return;
+    const find = sel => dialog.querySelector(sel);
+    const list = find(".bay-list");
+    const hint = "每舰限一种型号，换装自动回收原编队。仅显示本舰可用的规格。";
+    find("#bayShip").textContent = Engine.Fleet.displayNameOf(ship);
+    find("p").textContent = hint;
+    function draw() {
+      const current = getShip();
+      if (!current) { dialog.close(); return; }
+      const wing = api.wing(current), cap = api.capacity(current), used = wing?.used || 0;
+      find("#bayWing").textContent = wing ? wing.name+" × "+wing.count : "未部署";
+      find("[data-recall]").disabled = !wing;
+      find("#bayUsage").textContent = used+" / "+cap+" Mbit/s";
+      find("progress").max = cap;
+      find("progress").value = used;
+      const scroll = list.scrollTop;
+      list.innerHTML = Data.Equipment.bySlot("drone").filter(eq=>api.limit(current,eq)>0).map(eq=>{
+        const count = wing?.id===eq.id ? wing.count : 0;
+        const stock = state.equipment?.[eq.id] || 0;
+        const max = Math.min(api.limit(current,eq),stock+count);
+        const btn = (text,action,off)=>'<button class="sm ghost" data-bay-action="'+action+'" aria-label="'+esc(eq.name+" "+text)+'"'+(off?' disabled':'')+'>'+text+'</button>';
+        return '<article data-bay-id="'+eq.id+'" class="'+(count?'deployed':'')+'">'+
+          '<img width="54" height="54" alt="" src="'+eq.img+'"><div><b>'+esc(eq.name)+'</b> · '+eq.drone.size+' · 库存 '+stock+
+          '<div>'+esc(eq.description)+'</div></div><div class="bay-controls"><span>'+eq.drone.mbps+' Mbit/s · 燃料 '+eq.drone.fuel+'/轮</span>'+
+          btn("−","minus",!count)+'<b>'+count+'</b>'+btn(wing&&!count?"换装":"＋","plus",count>=max)+btn("装满","fill",count>=max)+'</div></article>';
+      }).join("");
+      list.scrollTop = scroll;
+    }
+    dialog.onclick = ev=>{
+      const b=ev.target.closest("button");
+      if (!b || b.disabled) return;
+      ev.stopPropagation();
+      if (b.hasAttribute("data-bay-close")) { dialog.close(); return; }
+      const current=getShip();
+      if (!current) { dialog.close(); return; }
+      const wing=api.wing(current);
+      const id=b.closest("article")?.dataset.bayId || wing?.id;
+      const eq=Data.Equipment.byId(id);
+      if (!eq?.drone) return;
+      const n=wing?.id===id ? wing.count : 0;
+      const action=b.dataset.bayAction;
+      const qty=action==="fill" ? Math.min(api.limit(current,eq),n+(state.equipment?.[id]||0))
+        : action==="plus" ? n+1 : action==="minus" ? n-1 : 0;
+      const result=api.deploy(state,uid,id,qty);
+      find("p").textContent=result.ok ? hint : result.err;
+      if (result.ok) { state._dirty=true; renderView(); }
+      draw();
+      if (action) find('[data-bay-id="'+id+'"] [data-bay-action="'+action+'"]')?.focus({preventScroll:true});
+    };
+    draw();
+    dialog.showModal();
+    list.scrollTop=0;
+  }
+
   function closeFleetFit() {
+    document.getElementById("droneBay")?.close();
     const FO = NSK.UI && NSK.UI.FitOrbit;
     if (FO && FO.isOpen()) FO.close();
   }
@@ -6981,7 +7046,7 @@
   //   暗质晶核 cat=mineral，但 2026-12-12 已按 1 代删掉「极星矿精炼」，唯一来源是外环侵袭区战斗
   //   —— 不覆盖的话物品卡会写「点舰基页的精炼环」，玩家照做也炼不出来。
   const WI_SOURCE_OVERRIDE = {
-    morph_alloy: { tab: "starmap", label: "星图 · 外环侵袭区", hint: "清剿 -0.2～-0.1 高档节点据点：精英 5%、首领 100% 掉落；货柜也可开出" },
+    morph_alloy: { tab: "starmap", label: "星图 · 外环侵袭区", hint: "清剿 -0.2～-0.1 高档节点据点：精英 5%、首领 100% 掉落" },
   };
 
   // 该资源能造什么：扫四张真值表反查（本作版 getMaterialCraftables）
@@ -7110,7 +7175,7 @@
       d.catName = "装备 / 组件";
       d.cat = "equip";
       d.equipId = ref.equipId;
-      d.desc = eq.drone ? "在制造车间制造，前往舰船装配的无人机栏部署。每艘舰船同时部署一种。" : "舰基总装船坞制造的成品，可装配到舰船；不再需要时可按冶炼回收率拆解返还材料。";
+      d.desc = eq.drone ? "在制造车间制造，前往舰队 → 无人机舱部署。每艘舰船同时部署一种。" : "舰基总装船坞制造的成品，可装配到舰船；不再需要时可按冶炼回收率拆解返还材料。";
       d.src = WI_SOURCE.component;
       d.qty = "×" + fmt(Math.floor(n));
       d.quantity = n;
@@ -9442,6 +9507,7 @@
       if (r.ok) { baseFocus = "core"; toast("已恢复初始摆位"); }
     }
     // ---- 舰船装配（环带面板在 js/ui/fit-orbit.js，数据回写走引擎，不经命令分发）----
+    else if (cmd === "droneBay") { openDroneBay(a); }
     else if (cmd === "fleetFit") { openFleetFit(a); }
     else if (cmd === "dispatch") {
       // 剿匪只能从具名据点发起（2026-11-01）：本星系有据点就开派遣面板，否则引导去星图

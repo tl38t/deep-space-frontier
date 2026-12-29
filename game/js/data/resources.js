@@ -75,7 +75,7 @@
     mx_ore: { id: "mx_ore", name: "同位晶簇", icon: "⬡", img: "assets/icons/ores/mx_ore.webp", cat: "ore", tier: 2, desc: "二阶矿石，精炼产出晶格聚合物。" },
     no_ore: { id: "no_ore", name: "诺瓦矿",   icon: "🟠", img: "assets/icons/ores/no_ore.webp", cat: "ore", tier: 3, desc: "三阶矿石，精炼产出诺瓦陶金。" },
     zr_ore: { id: "zr_ore", name: "重锆岩",   icon: "🟤", img: "assets/icons/ores/zr_ore.webp", cat: "ore", tier: 3, desc: "三阶矿石，精炼产出重锆晶材。" },
-    px_ore: { id: "px_ore", name: "极星矿",   icon: "⭐", img: "assets/icons/ores/px_ore.webp", cat: "ore", tier: 4, desc: "四阶稀有矿石，精炼产出奇点合金与暗质晶核。" },
+    px_ore: { id: "px_ore", name: "极星矿",   icon: "⭐", img: "assets/icons/ores/px_ore.webp", cat: "ore", tier: 4, desc: "四阶稀有矿石，精炼产出奇点合金。" },
   };
 
   // 气体（气云产出，受 tier；复用 EVE-IDLE 7 气体系：粗制富勒烯→氦同位素→稳定富勒烯→氢同位素→高纯富勒烯→聚合气体→超纯聚合气体，按解锁层级分带）
@@ -89,7 +89,7 @@
     ultra_pure_poly_gas: { id: "ultra_pure_poly_gas", name: "超纯聚合气体", icon: "❄", img: "assets/icons/gases/ultra_pure_poly_gas.webp", cat: "gas", tier: 4, desc: "四阶超纯聚合气体，气云顶端产物。" },
   };
 
-  // 矿材（矿石精炼产出，与 ore 1:1 对应；px_ore 额外产暗质晶核）
+  // 矿材（暗质晶核由战斗掉落，其余由矿石精炼产出）
   const MINERAL = {
     fe_alloy:    { id: "fe_alloy",    name: "标准钛材",   icon: "🟦", img: "assets/icons/minerals/fe_alloy.webp", cat: "mineral", from: "fe_ore",  desc: "标准钛材，由铁硅原矿精炼，制造部件的基础材料。" },
     ni_alloy:    { id: "ni_alloy",    name: "银镍合金",   icon: "🟧", img: "assets/icons/minerals/ni_alloy.webp", cat: "mineral", from: "ni_ore",  desc: "银镍合金，由赤镍矿精炼。" },
@@ -98,7 +98,7 @@
     no_alloy:    { id: "no_alloy",    name: "诺瓦陶金",   icon: "🟧", img: "assets/icons/minerals/no_alloy.webp", cat: "mineral", from: "no_ore",  desc: "诺瓦陶金，由诺瓦矿精炼。" },
     zr_alloy:    { id: "zr_alloy",    name: "重锆晶材",   icon: "🟫", img: "assets/icons/minerals/zr_alloy.webp", cat: "mineral", from: "zr_ore",  desc: "重锆晶材，由重锆岩精炼。" },
     px_alloy:    { id: "px_alloy",    name: "奇点合金",   icon: "🟥", img: "assets/icons/minerals/px_alloy.webp", cat: "mineral", from: "px_ore",  desc: "奇点合金，由极星矿精炼。" },
-    morph_alloy: { id: "morph_alloy", name: "暗质晶核",   icon: "🟣", img: "assets/icons/minerals/morph_alloy.webp", cat: "mineral", from: "px_ore", desc: "0.0 高档节点（-0.2～-0.1）精英 5% / 首领 100% 掉落，货柜亦可开出。超旗组件与终焉型装备的必需材料，不可精炼。" },
+    morph_alloy: { id: "morph_alloy", name: "暗质晶核",   icon: "🟣", img: "assets/icons/minerals/morph_alloy.webp", cat: "mineral", desc: "外环侵袭区高档节点（-0.2～-0.1）精英 5% / 首领 100% 掉落。超旗组件与终焉型装备的必需材料，不可精炼。" },
   };
 
   // 行星产物（MVP 瘦移植 EVE-IDLE PLANET_TYPES 数据模型，2026-10-26 B 决策）：

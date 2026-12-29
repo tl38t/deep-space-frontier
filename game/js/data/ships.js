@@ -70,7 +70,7 @@
       illuminator: { id:"illuminator", name:"启明级", type:"archaeology_capital", bodyLevelReq:2, cost:{"capital_integrated_hull":10,"capital_power_core":8,"capital_functional_system":10}, buildTime:320, xp:500, slots:16, dodge:6, hp:{shield:2900,armor:1100,structure:800}, archaeologyScanStrength:120, archaeologyFailureDamageReduction:0.20, fuelEfficiency:0.8 },
 
       // ===== 工业舰（1 代 INDUSTRIAL_SHIPS × 11，忠实移植）=====
-      // industrialClass 是工业定位标签，不改变建造料推导的物理舰级；用于展示工业舰级与对应专精科技。
+      // industrialClass 保留旧科技分组键，普通工业舰按实际船体显示舰级。
       // bonuses 仅搬运引擎真读的键：miningLaserEfficiency（采矿）/ gasLaserEfficiency（采气）/ fleetMiningSpeed（星系采矿光环）。
       // 接轨点：settle.js 采矿产出 ×(1+舰船.miningLaserEfficiency|gasLaserEfficiency) ×(1+星系光环)。
       // ★ 2026-12-04：smeltingSpeed（冶炼提速）已删。本作无船载冶炼（冶炼 = 基地精炼环舱位 + 驻舱成员），
@@ -112,7 +112,6 @@
   // ================================================================
   const SHIP_CLASS_CN = { 1: "护卫舰", 2: "驱逐舰", 3: "巡洋舰", 4: "战列舰", 5: "旗舰", 6: "超级旗舰", 7: "泰坦" };
   const INDUSTRIAL_CLASS_CN = {
-    cruiser: "工业巡洋舰", battleship: "工业战列舰", flagship: "工业旗舰",
     command_cruiser: "工业指挥巡洋舰", command_battleship: "工业指挥战列舰", command_flagship: "工业指挥旗舰",
   };
   function shipClassOf(shipId) {
@@ -131,7 +130,7 @@
   // 舰船制造所需技能等级：沿用旧版舰船工程技能档位 1/15/35/55/80/90，
   // 按造船材料所代表的物理舰级写入每艘船。泰坦与超级旗舰同属最高技能档 Lv90；
   // bodyLevelReq 仍是独立的舰基核心门槛，不作为成员技能等级使用。
-  const LINK_MBPS = [0, 5, 10, 20, 35, 50, 75, 100];
+  const LINK_MBPS = [0, 5, 10, 20, 50, 75, 100, 150];
   const SHIP_MANUFACTURE_LEVEL_BY_CLASS = { 1: 1, 2: 15, 3: 35, 4: 55, 5: 80, 6: 90, 7: 90 };
   function shipManufactureLevelOf(shipId) {
     const ship = SHIPS[shipId];
@@ -147,7 +146,9 @@
   }
   function shipClassName(shipId) {
     const ship = SHIPS[shipId];
-    return (ship && INDUSTRIAL_CLASS_CN[ship.industrialClass]) || SHIP_CLASS_CN[shipClassOf(shipId)] || "舰船";
+    const hull = SHIP_CLASS_CN[shipClassOf(shipId)] || "舰船";
+    if (!ship || !ship.industrialClass) return hull;
+    return INDUSTRIAL_CLASS_CN[ship.industrialClass] || "工业" + hull;
   }
 
   // 舰船装配槽位布局（2026-10-31 舰船装配系统）：把原有扁平 slots 拆成 high/mid/low/rig 四槽，总数与 slots 对齐。
@@ -875,6 +876,32 @@
     }
     return result;
   }
+  function recordHpCap(state, m, cap) {
+    const eng = globalThis.window?.NSK?.Engine;
+    const full = eng?.Npc?.noFillCap?.(m, state, cap) || cap;
+    m.capSnap = { ...cap, cm: eng?.Mastery?.combatDefenseMult?.(state) ?? 1, full: {...full} };
+  }
+
+  // 精通和科技变更前取实际上限，只有原本满的层跟随扩容。保存失败可回滚。
+  function captureHpChange(state) {
+    const rows = (state.members || []).filter(m => m?.hp && !m.destroyed && m.shipId)
+      .map(m => ({m, hp:{...m.hp}, cap:maxHpOf(m, state), snap:m.capSnap}));
+    return {
+      apply() {
+        for (const {m, hp, cap} of rows) {
+          const next = maxHpOf(m, state);
+          for (const k of ["shield","armor","structure"]) {
+            if (next[k] === cap[k]) continue;
+            m.hp[k] = hp[k] >= cap[k] - 1e-6 ? next[k] : Math.min(hp[k], next[k]);
+          }
+          recordHpCap(state, m, next);
+        }
+      },
+      restore() {
+        for (const {m, hp, snap} of rows) { Object.assign(m.hp, hp); m.capSnap = snap; }
+      }
+    };
+  }
   function upgradeCost(lv) {
     // lv = 当前等级，返回升到下一级的代价
     // 使用已注册的矿材、组件、行星产物和燃料；高级核心使用可在升级前取得的材料。
@@ -996,7 +1023,7 @@
     return out;
   }
 
-  return { SHIPS, SHIP_CLASS_CN, shipClassOf, shipManufactureLevelOf, SHIP_MANUFACTURE_LEVEL_BY_CLASS, shipClassName, BODY_LEVELS, bodyLevelPlan, canBuildAt, shipsAtLevel, shipById, shipDisplayStatsOf, maxHp, maxHpOf,
+  return { SHIPS, recordHpCap, captureHpChange, SHIP_CLASS_CN, shipClassOf, shipManufactureLevelOf, SHIP_MANUFACTURE_LEVEL_BY_CLASS, shipClassName, BODY_LEVELS, bodyLevelPlan, canBuildAt, shipsAtLevel, shipById, shipDisplayStatsOf, maxHp, maxHpOf,
     SHIP_LINES, shipLineOf, shipLineName, shipRoleOf, SHIP_BONUS_LABELS, shipBonusLinesOf,
     shipInstanceOf, enhLevelOf, starMiningAuraOf, upgradeCost, ENERGY_OUTPUT,
     SHIP_MATERIAL_COST, shipMaterialCost, shipBuildCost,
