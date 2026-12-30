@@ -50,6 +50,51 @@
     return (d && d.Factions && d.Factions.factionById) ? d.Factions.factionById(fid) : null;
   }
 
+  function dailyCards(st) {
+    const api=E().DailyContracts;
+    if(!api) return "";
+    const labels={paired:"遗址各3次",scan:"解析",same:"单处最高",batch:"同种最多",types:"品类",dispatch:"派遣",smelt:"精炼",ore:"原矿",kill:"击毁",frigate:"护卫舰",cash:"悬赏",clear:"通关",make:"制造"};
+    const list=api.cards(st);
+    const rows=list.map(v=>{
+      const meta=D().Factions.factionById(v.id), a=v.active, x=v.story;
+      const log=v.history.map(y=>`<details><summary>通讯回看 · ${esc(y.title)}</summary><p>${esc(y.before)}</p><p>${esc(y.done)}</p></details>`).join("");
+      const done=a && api.ready(a);
+      const action=done?"claim":a?"abandon":"accept";
+      const button=a||v.available ? `<button type="button" class="sm" data-act="mgcDaily:${action}:${v.key}">${done?"领取奖励":a?"放弃委托":"接取专项"}</button>` :
+        `<small>${v.rep<600?"友善还差 "+(600-v.rep)+" 声望":"今日额度已占用"}</small>`;
+      let bar=a?api.progress(a).map(([k,n,m])=>`${labels[k]} ${n}/${m}`).join(" · "):"";
+      if(a?.story==="twins"){
+        const top=Object.values(a.parts).sort((x,y)=>y-x);
+        bar=[0,1].map(i=>"遗址 "+(i+1)+" · "+Math.min(3,top[i]||0)+"/3").join("　");
+      }
+      const portrait=meta.contact.img?`<img src="${esc(meta.contact.img)}" alt="" loading="lazy">`:"<span>◈</span>";
+      const status=done?"待领取":a?"进行中":v.available?"可接取":"可预览";
+      const gift=D().DailyContracts[v.id];
+      const giftHint=x?.id===api.giftStory[v.id] && !st.dailyContracts?.tokens?.[v.id]
+        ? `<p>首次完成 · ${esc(gift.name)} · 本势力委托声望 +5%</p>`:"";
+      return `<article class="mgc-card" style="--fac-color:${esc(meta.color)};margin:10px 0;border-color:var(--fac-color)">
+        <header class="mgc-head"><div class="mgc-portrait">${portrait}</div>
+        <div><h4>${esc(meta.name)}</h4><span>${esc(meta.contact.name)} · ${esc(meta.contact.title)}</span></div>
+        <span class="mgc-status">${status}</span></header>
+        ${x?`<div class="mgc-story"><b>${esc(x.title)}</b><p>${esc(done?x.done:x.before)}</p>
+        <b>${esc(x.target)}</b>${bar?`<span class="mgc-rep-ok">${esc(bar)}</span>`:""}${giftHint}</div>
+        <div class="mgc-rewards"><span>奖励</span><b>◆ ${fmt(v.reward.credits)} 星币</b><b>声望 +${v.reward.rep}</b><b>LP +${v.reward.lp}</b>${button}</div>`:"<p>暂无可执行目标，请先探索星系或查看常规委托。</p>"}
+        ${log}</article>`;
+    });
+    return '<p class="dim">全势力每日共接一单 · 北京时间零点刷新 · 在途委托跨日保留</p>'+rows.join("");
+  }
+  function dailyAction(st,act){
+    const [,action,key]=act.split(":");
+    function run(){
+      if(st!==S() || !settleToClick()){toast("结算未完成，请重试");return;}
+      toast(E().DailyContracts.transact(st,action,key,Date.now(),saveNow));
+      refresh();
+    }
+    if(action==="abandon") ctx.confirmBox({titleHtml:"放弃专项委托？",lines:["本单进度清零，接取日额度不返还。"],okText:"确认放弃",danger:true,onOk:run});
+    else run();
+    return true;
+  }
+
   function renderSection() {
     var st = S(), m = M();
     if (!st || !m) return '<div class="mgc-card">专项委托模块未加载。</div>';
@@ -89,9 +134,9 @@
       }).join("") + '</div></div>'
       : "";
     var mem = v.mementos.length
-      ? '<div class="mgc-memento"><b>独立收藏</b><span title="' + esc((D().MiningGuildContract.CONFIG.mementoDesc) || "") + '">' + esc(D().MiningGuildContract.CONFIG.mementoName) + '</span><small>无属性 · 不占仓储 · 不可交易</small></div>'
+      ? '<div class="mgc-memento"><b>势力信物</b><span title="' + esc((D().MiningGuildContract.CONFIG.mementoDesc) || "") + '">' + esc(D().MiningGuildContract.CONFIG.mementoName) + '</span><small>边陲矿业公会委托声望 +5% · 不占仓储 · 不可交易</small></div>'
       : "";
-    return '<article class="mgc-card" style="--fac-color:' + esc(meta.color || "#b5793f") + '">'
+    const mine = '<article class="mgc-card" style="--fac-color:' + esc(meta.color || "#b5793f") + '">'
       + '<header class="mgc-head"><div class="mgc-portrait">' + portrait + '</div>'
       + '<div><small>SPECIAL CONTRACT / ' + esc(v.config.sourceCode) + '</small>'
       + '<h4>' + esc(v.config.sourceTitle) + '</h4>'
@@ -105,6 +150,8 @@
       + '<div class="mgc-ops">' + ops + '</div>'
       + hist + mem
       + '</article>';
+    const others=dailyCards(st);
+    return st.dailyContracts?.active ? others+mine : mine+others;
   }
 
   function closeModal() {
@@ -164,6 +211,7 @@
     if (!act || act.indexOf("mgc") !== 0) return false;
     var st = S(), m = M();
     if (!st || !m) return true;
+    if(act.startsWith("mgcDaily:")) return dailyAction(st,act);
     var parts = String(act).split(":");
     var cmd = parts[0], a = parts[1] || "";
     if (cmd === "mgcSection") { setSection(a); refresh(); return true; }

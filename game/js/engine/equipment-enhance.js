@@ -94,10 +94,10 @@
     return 1 + Math.floor(Math.log(xp / 1000 + 1) / Math.log(1.1));
   }
 
-  function enhancementSkillInfo(state, fallbackMember) {
+  function enhancementSkillInfo(state, fallbackMember, slotId) {
     const N = NSK(), Base = N && N.Engine ? N.Engine.Base : null;
     if (state && Base && Base.stationWorker) {
-      const w = Base.stationWorker(state, "build");
+      const w = Base.stationWorker(state, "build", slotId);
       const member = w ? w.member : null;
       return { member: member, name: member ? member.name : null, level: memberSkillLevel(member, "manufacture") };
     }
@@ -105,13 +105,13 @@
       level: memberSkillLevel(fallbackMember, "manufacture") };
   }
 
-  function successChance(state, member, itemId, L) {
+  function successChance(state, member, itemId, L, slotId) {
     const def = defOf(itemId);
     if (!def) return 0;
     const N = NSK();
     const Ch = (N && N.Engine) ? N.Engine.EnhancementChance : null;
     if (!Ch || !Ch.chance) return 0;
-    const info = enhancementSkillInfo(state, member);
+    const info = enhancementSkillInfo(state, member, slotId);
     return Ch.chance(info.level, Math.max(1, Number(def.manufactureLevelReq || def.level) || 1), normalizeLevel(L));
   }
 
@@ -121,15 +121,15 @@
     return Math.round(((def && Number(def.xp)) || 0) * (1 + 0.2 * normalizeLevel(L)) * 2);
   }
 
-  function preview(state, member, itemId, L) {
+  function preview(state, member, itemId, L, slotId) {
     const def = defOf(itemId);
     if (!def) return null;
     L = normalizeLevel(L);
     const cost = costOf(itemId, L + 1);
-    const info = enhancementSkillInfo(state, member);
+    const info = enhancementSkillInfo(state, member, slotId);
     return {
       itemId: String(itemId), name: def.name || "未知装备", fromLevel: L, toLevel: L + 1,
-      cost: cost, chance: successChance(state, member, itemId, L),
+      cost: cost, chance: successChance(state, member, itemId, L, slotId),
       req: Math.max(1, Number(def.manufactureLevelReq || def.level) || 1),
       eng: info.level, workerName: info.name,
       multiplier: effectMultiplier(L), previewMultiplier: effectMultiplier(L + 1),

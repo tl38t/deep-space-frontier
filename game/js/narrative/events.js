@@ -782,7 +782,7 @@
     // 「随机矿材 ×N」：**矿材第 2~4 档**等概率抽一种，给 N 个（12-03 用户拍板「矿材 2-4 档，别太高了」）。
     // 档位口径 = 本作 8 种矿材按稀有度排序取第 2~4 档：
     //   ① fe_alloy 标准钛材（1 档，太基础，不进池）
-    //   ② ni_alloy 银镍合金  ③ bo_alloy 同位复材  ④ mx_alloy 晶格聚合物   ← 本池
+    //   ② ni_alloy 银镍合金  ③ bo_alloy 晶格聚合物  ④ mx_alloy 同位复材   ← 本池
     //   ⑤ no_alloy 诺瓦陶金  ⑥ zr_alloy 重锆晶材  ⑦ px_alloy 奇点合金（5~7 档，太贵，禁入池）
     //   ⑧ morph_alloy 暗质晶核是外环战斗掉落物，不属常规档位，禁入池。
     // ⚠️ 矿材在 resources.js 里**没有 tier 字段**（有 tier 的是 ore/gas/planet），

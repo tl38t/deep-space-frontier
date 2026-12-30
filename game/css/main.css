@@ -50,6 +50,9 @@ body { background: radial-gradient(ellipse at 50% -12%,rgba(35,105,121,.13),tran
   background: linear-gradient(135deg, #101e2a, #0b1721); border-bottom: 1px solid var(--line);
   box-shadow: 0 5px 18px rgba(0,0,0,.18);
 }
+#nsk-hud { flex-wrap: wrap; }
+.nav-progress:not([hidden]) { display:flex; align-items:center; justify-content:space-between; gap:6px; flex:1 0 100%; color:#ffda78; font-size:13px; }
+.nav-progress button { flex:none; }
 .hud-scroll { flex: 1; min-width: 0; display: flex; gap: 6px; overflow-x: auto; white-space: nowrap; padding-bottom: 1px; }
 .hud-scroll::-webkit-scrollbar { height: 4px; }
 .hud-scroll::-webkit-scrollbar-thumb { background: #2c5663; border-radius: 2px; }
@@ -4868,3 +4871,14 @@ input.wb-count:focus { outline: 2px solid var(--acc); outline-offset: 1px; }
   #droneBay .bay-controls span { flex:1; min-width:90px }
   #droneBay button { min-height:40px }
 }
+
+.bo-formation,.bo-formation-effect { display:flex; align-items:center; flex-wrap:wrap; gap:6px; flex-basis:100%; min-width:0; }
+.bo-formation .bo-formation-info { border-radius:50%; width:32px; height:32px; font-size:16px; }
+.bo-formation-effect { color:#c9e1e8; font-size:13px; line-height:1.5; padding:5px 0; }
+.bo-formation-effect b,.bo-formation-help b { color:var(--acc); }
+.bo-formation-help { margin:auto; box-sizing:border-box; width:min(430px,94vw); max-height:85vh; overflow:auto; padding:14px 18px; color:#dcebf3; background:#0e1d28; border:1px solid #426478; border-radius:12px; font-size:14px; line-height:1.65; }
+.bo-formation-help::backdrop { background:rgba(1,7,12,.8); }
+.bo-formation-help header { display:flex; align-items:center; justify-content:space-between; font-size:18px; }
+.bo-formation-help button { width:40px; height:40px; font-size:20px; }
+.bo-formation-help p,.bo-formation-help small { color:#aac1ce; font-size:13px; }
+.bo-formation-help section { padding:9px 0; border-top:1px solid #284253; }

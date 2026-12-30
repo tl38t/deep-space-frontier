@@ -90,7 +90,7 @@
           + esc(stageDemandSummary(s)) + '</i></li>';
       }).join("")
       + '</ul><small>奖励：◆ ' + fmt(v.reward.credits) + ' 星币 · 联邦海军声望 +' + fmt(v.reward.rep) + ' · LP +' + fmt(v.reward.lp)
-      + ' · 首次完成纪念物（无属性、不占仓储）</small></div>';
+      + ' · 首次完成纪念物（联邦海军委托星币 +5%）</small></div>';
 
     var progressHtml = "";
     var ops = "";
@@ -153,7 +153,7 @@
       }).join("") + '</ul></div>'
       : "";
     var mem = v.mementos.length
-      ? '<div class="sgc-memento"><b>独立收藏</b><span title="' + esc(v.config.mementoDesc) + '">' + esc(v.config.mementoName) + '</span><small>' + esc(v.config.mementoDesc) + ' · 无属性 / 不占仓储 / 不可交易</small></div>'
+      ? '<div class="sgc-memento"><b>势力信物</b><span title="' + esc(v.config.mementoDesc) + '">' + esc(v.config.mementoName) + '</span><small>' + esc(v.config.mementoDesc) + ' · 联邦海军委托星币 +5% / 不占仓储 / 不可交易</small></div>'
       : "";
 
     return '<article class="sgc-card" style="--fac-color:' + esc(meta.color || "#3f7fd0") + '">'

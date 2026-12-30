@@ -84,7 +84,7 @@
       const add = action("add");
       if (add && !add.disabled) mark(add);
       else {
-        const cmd = mode === "ship" ? "enhship" : cur.enhMember ? "enhref" : "enhsel";
+        const cmd = mode === "ship" ? "enhship" : root.querySelector('[data-act^="workbench:enhref:"]') ? "enhref" : "enhsel";
         mark(root.querySelector('[data-act^="workbench:'+cmd+':"]:not(.dis):not(:disabled)'));
       }
       return;
@@ -367,7 +367,7 @@
     const st = state();
     const B = Base();
     const plan = Data().Ships.bodyLevelPlan(st.base.bodyLevel);
-    const durMult = B.queueDurationMultiplier(st, cur.type, cur.slotId);
+    const durMult = isShipTab() ? Prod().shipBuildMultiplier(st, cur.slotId) : B.queueDurationMultiplier(st, cur.type, cur.slotId);
     const {used,total} = Prod().unitStats(st,cur.type,cur.slotId);
     // 床位数标题取「该格已装舱段的显示名」：装了 2 级精炼环就写「研习精炼环」，
     // 不能退回 1 级族名（moduleSpec(cur.type)），否则玩家看不出这格已经升级过。
@@ -422,7 +422,7 @@
       const m = (state() && state().members) ? state().members.find(x => x.id === j.memberId) : null;
       const EI = (window.NSK && window.NSK.Core) ? window.NSK.Core.EquipInstances : null;
       const def = EI ? EI.defOf(j.itemId) : null;
-      list.push({ qk: "equipEnhanceQueue", i: i, it: j, out: (m ? m.name : "?") + " 的" + (def ? def.name : Data().Resources.displayName(j.itemId, "待强化装备")) + " 强化 Lv" + j.fromLevel + "→" + j.toLevel });
+      list.push({ qk: "equipEnhanceQueue", i: i, it: j, out: (m ? m.name + " 的" : "仓库 · ") + (def ? def.name : Data().Resources.displayName(j.itemId, "待强化装备")) + " 强化 Lv" + j.fromLevel + "→" + j.toLevel });
     });
     return list;
   }
@@ -833,42 +833,58 @@
       + '</button>';
   }
 
-  // 选中配方的「耗时」文案（与卡片 / 明细脚注共用）。
+  // 每次绘制/刷新共用同一批耗时倍率。部件、增强剂和泰坦有配方专属乘区。
+  function previewSeconds(id, seconds) {
+    const st = state(), P = Prod(), B = Base();
+    const type = isShipTab() ? "build" : isModule() ? "module" : cur.type;
+    const variant = type === "manufacture" || type === "booster" ? id
+      : type === "build" && id === "titan" ? "titan" : isStudy() ? "study" : "";
+    const key = type + ":" + variant;
+    const cache = cur.durationCache ||= new Map();
+    if (!cache.has(key)) {
+      const dur = type === "build" ? P.shipBuildMultiplier(st, cur.slotId)
+        : B.queueDurationMultiplier(st, cur.type, cur.slotId);
+      const item = { dur, recipeId:id, shipId:type === "build" ? id : undefined,
+        outType:isStudy() ? "study" : "res" };
+      // 断油通过推迟队首起点结算，liveDurOf 本身不含这层减速。
+      const speed = B.maintenance(st).speed || 1;
+      cache.set(key, P.liveDurOf(st, type, item, undefined, cur.slotId) / speed);
+    }
+    return seconds * cache.get(key);
+  }
+  function timeText(id, seconds) {
+    const value = previewSeconds(id, seconds);
+    if (isModule()) return durFmt(value);
+    if (isStudy()) return value.toFixed(1);
+    return (Math.round(value * 10) / 10) + "s";
+  }
+  function timeLabel(id, seconds) {
+    return '<span data-wb-time="' + Number(seconds) + '" data-time-id="' + attrEsc(id) + '">'
+      + timeText(id, seconds) + '</span>';
+  }
+  function syncTimes(panel) {
+    for (const el of panel.querySelectorAll("[data-wb-time]")) {
+      const id = el.dataset.timeId;
+      const text = timeText(id, Number(el.dataset.wbTime));
+      if (text === el.textContent) continue;
+      el.textContent = text;
+      const card = el.closest(".iv-bp");
+      if (card) {
+        const info = studyInfo(I().blueprintByKey(id));
+        card.title = info;
+        card.querySelector(".hover-info-btn").dataset.info = info;
+      }
+    }
+  }
   function recipeDurText(id) {
-    const st = state();
-    const durMult = Base().queueDurationMultiplier(st, cur.type, cur.slotId);
-    if (cur.type === "manufacture" && cur.tab === "ship") {
-      const s = Data().Ships.shipById(id);
-      return (s ? Math.round(s.buildTime * durMult) : 0) + "s / 艘";
-    }
-    if (isModule()) {
-      const t = Data().Ships.moduleBuildTime(id);
-      return durFmt(t * durMult) + " / 个";
-    }
+    if (isShipTab()) return timeLabel(id, Data().Ships.shipById(id).buildTime) + " / 艘";
+    if (isModule()) return timeLabel(id, Data().Ships.moduleBuildTime(id)) + " / 个";
+    let seconds;
     if (cur.type === "equip") {
-      const am = ammoRecipe(id);             // 2026-12-06：弹药迁入制造车间
-      if (am) {
-        const d = Math.round(am.dur * durMult * 10) / 10;
-        return (durMult < 0.995 ? am.dur + "s → " : "") + d + "s / 批";
-      }
-      const fr = fuelRecipe(id);
-      if (fr) {
-        const d = Math.round(fr.dur * durMult * 10) / 10;
-        return (durMult < 0.995 ? fr.dur + "s → " : "") + d + "s / 批";
-      }
-      const pr = probeDef(id);
-      if (pr && pr.craft) return Math.round(pr.craft.time * durMult) + "s / 批";
-      const E = EData(); const eq = E && E.byId ? E.byId(id) : null;
-      return (eq ? Math.round(eq.time * durMult) : 0) + "s / 批";
-    }
-    if (cur.type === "booster") {
-      const B = BEngine(); const r = B && B.getRecipe(id);
-      const t = r ? r.time : 0; const d = Math.round(t * durMult * 10) / 10;
-      return (durMult < 0.995 ? t + "s → " : "") + d + "s / 批";
-    }
-    const r = recipeTable().find(function (x) { return x.id === id; });
-    const t = r ? r.dur : 0; const d = Math.round(t * durMult * 10) / 10;
-    return (durMult < 0.995 ? t + "s → " : "") + d + "s / 批";
+      seconds = ammoRecipe(id)?.dur ?? fuelRecipe(id)?.dur ?? probeDef(id)?.craft?.time ?? EData().byId(id)?.time;
+    } else if (cur.type === "booster") seconds = BEngine().getRecipe(id)?.time;
+    else seconds = recipeTable().find(r => r.id === id)?.dur;
+    return seconds == null ? "—" : timeLabel(id, seconds) + " / 批";
   }
 
   // 「连续生产数量」步进器 + 可产批数提示 + 加入队列按钮。
@@ -1067,7 +1083,9 @@
             }).join("") + '</div>';
       }
     }
+    const probe = cur.type === "equip" && probeDef(cur.recipeId);
     return '<div class="wb-detail-title">' + CTX.esc(outName) + '</div>'
+      + (probe ? '<div class="wb-booster-stock">' + CTX.esc(probeEffect(probe)) + '</div>' : '')
       + (cur.type === "booster" ? '<div class="wb-booster-stock" data-own-id="' + CTX.esc(cur.recipeId) + '">成品库存 <b class="wb-own">' + CTX.fmt(Math.floor(ownedOf(cur.recipeId))) + '</b> 瓶</div>' : '')
       + shipPreviewHtml
       + traitHtml
@@ -1112,6 +1130,7 @@
   }
 
   function renderRecipeDetail() {
+    if (cur) cur.durationCache = null;
     // ⚠️ 首次打开时 active 类尚未加上，不能用 rdPanel()（它检查 active），
     //    直接取 overlay 内 panel；否则首次渲染被跳过，弹窗空白。
     const rp = rdOverlay ? rdOverlay.querySelector(".wb-rd-panel") : null;
@@ -1438,9 +1457,9 @@
     return (M && M.cycleCostFor) ? M.cycleCostFor(st, b, false) : b.costCycle;
   }
   function studySecOf(b) {
-    const M = I(), st = state();
+    const M = I();
     if (!b) return 0;
-    return (M && M.cycleSecondsFor) ? M.cycleSecondsFor(st, b) : b.cycle;
+    return previewSeconds(b.key, M.cycleSecondsOf(b));
   }
   function studyXpOf(b) {
     const M = I(), st = state();
@@ -1483,7 +1502,7 @@
         + '<span class="hover-info-btn" data-info="' + info + '">ⓘ</span>'
         + '<div class="iv-bp-top"><span class="iv-bp-name">' + CTX.esc(b.name) + '</span>'
         + '<span class="iv-tier t' + b.tier + '">T' + b.tier + '</span></div>'
-        + '<div class="iv-bp-sub">E ' + b.E + ' · ' + studySecOf(b).toFixed(1) + 's / 循环</div>'
+        + '<div class="iv-bp-sub">E ' + b.E + ' · ' + timeLabel(b.key, M.cycleSecondsOf(b)) + 's / 循环</div>'
         + '<div class="iv-bars">'
         + '<div class="iv-bar-row"><span>ME ' + me + (meN ? "/" + meN : " 满档") + '</span>'
         + '<div class="iv-bar"><i style="width:' + pct(me, meN) + '%"></i></div></div>'
@@ -1512,7 +1531,7 @@
       + '<div class="iv-sub">T' + b.tier + ' · E ' + b.E + ' · 科研 Lv' + M.researchLevel(st)
       + ' / 需 Lv' + b.gate + '</div>'
       + '<div class="iv-grid">'
-      + '<div class="iv-cell"><em>研究周期</em><b>' + studySecOf(b).toFixed(1) + ' s</b>'
+      + '<div class="iv-cell"><em>研究周期</em><b>' + timeLabel(b.key, M.cycleSecondsOf(b)) + ' s</b>'
       + (labLv > 1 ? '<em>研究加速 ×' + labLv.toFixed(2) + '</em>' : '') + '</div>'
       + '<div class="iv-cell"><em>研究经验</em><b>' + studyXpOf(b) + ' xp</b></div>'
       + '<div class="iv-cell"><em>星币 / 循环</em><b>' + CTX.fmt(cost.credits) + '</b>'
@@ -1538,8 +1557,6 @@
     if (cur.type === "equip") return equipCards();
     if (cur.type === "manufacture" && cur.tab === "ship") return shipCards();
     if (isModule()) return moduleCards();
-    const st = state();
-    const durMult = Base().queueDurationMultiplier(st, cur.type, cur.slotId);
     const all = recipeTable();
     if (!all.length) return '<div class="wb-empty">该舱段暂无可生产配方。</div>';
     // 部件页按舰级筛选（1 代 componentClassTabs）；其余页签保持全量。
@@ -1547,8 +1564,7 @@
     const R = cls === "all" ? all : all.filter(function (r) { return Data().Recipes.componentClassOf(r) === cls; });
     if (!R.length) return '<div class="wsc-empty">该舰级暂无部件配方。</div>';
     return R.map(function (r) {
-      const adjDur = Math.round(r.dur * durMult * 10) / 10;
-      const durTxt = (durMult < 0.995 ? r.dur + "s → " : "") + adjDur + "s / 批";
+      const durTxt = timeLabel(r.id, r.dur) + " / 批";
       return recipeCardHTML(r.id, r.name || CTX.resName(r.out), r.qty, '<span class="wb-ic">' + CTX.resIcon(r.out) + '</span> ', durTxt);
     }).join("");
   }
@@ -1558,36 +1574,30 @@
     const EI = (window.NSK && window.NSK.Core) ? window.NSK.Core.EquipInstances : null;
     const EE = (window.NSK && window.NSK.Engine) ? window.NSK.Engine.EquipmentEnhance : null;
     if (!EI || !EE) return '<div class="wb-note">装备强化模块未加载。</div>';
-    const refs = [], seen = Object.create(null);
-    for (const slot of EI.SLOTS) {
-      for (const ref of ((m.fitted && m.fitted[slot]) || [])) {
-        if (!EI.looksLikeUid(ref) || seen[ref]) continue;
-        seen[ref] = 1; refs.push(ref);
-      }
-    }
-    for (const e of EI.looseInstances(st)) {
-      if (seen[e.uid]) continue;
-      seen[e.uid] = 1; refs.push(e.uid);
-    }
-    let h = '<div class="wb-sec">选择装备（已装 + 游离实例）</div><div class="wb-enh-members">';
-    if (!refs.length) h += '<div class="wb-empty">没有可强化的装备实例。先在「舰队 · 装配」装一件装备。</div>';
+    const refs = m
+      ? [...new Set(EI.SLOTS.flatMap(slot => m.fitted?.[slot] || []).filter(ref => EI.looksLikeUid(ref)))]
+      : [...Object.keys(st.equipment || {}).filter(id => st.equipment[id] > 0),
+         ...Prod().availableInstances(st).map(e => e.uid)];
+    let h = '<div class="wb-sec">' + (m ? '已装配装备' : '仓库装备') + '</div><div class="wb-enh-members">';
+    let chosen = null, hasGear = false;
     for (const ref of refs) {
-      const inst = st.equipInstances[ref];
-      if (!inst) continue;
-      const def = EI.defOf(inst.itemId);
-      const lv = EI.levelOf(st, ref);
-      h += '<button class="wb-recipe' + (cur.enhRef === ref ? ' sel' : '') + '" data-act="workbench:enhref:' + ref + '">'
-        + '<div class="wb-r1">' + CTX.esc(def ? def.name : inst.itemId)
-        + ' <span class="dim">Lv' + lv + ' · ×' + EE.effectMultiplier(lv).toFixed(3) + '</span></div>'
-        + '<div class="wb-r2">' + CTX.esc(def && def.slot ? def.slot : '') + ' · 点击选择</div></button>';
+      const stock = !EI.looksLikeUid(ref);
+      const id = stock ? ref : st.equipInstances?.[ref]?.itemId;
+      const def = id && EI.defOf(id);
+      if (!def || def.drone) continue;
+      hasGear = true;
+      const lv = stock ? 0 : EI.levelOf(st, ref);
+      if (ref === cur.enhRef) chosen = { id, lv, stock };
+      h += '<button class="wb-recipe' + (cur.enhRef === ref ? ' sel' : '') + '" data-act="workbench:enhref:' + CTX.esc(ref) + '">'
+        + '<div class="wb-r1">' + CTX.esc(def.name) + ' <span class="dim">Lv' + lv + ' · ×' + EE.effectMultiplier(lv).toFixed(3) + '</span></div>'
+        + '<div class="wb-r2">' + (stock ? '库存 ' + st.equipment[id] + ' 件 · 取 1 件强化' : m ? '已装配' : '仓库单件') + '</div></button>';
     }
     h += '</div>';
-    const chosen = (cur.enhRef && st.equipInstances[cur.enhRef]) ? cur.enhRef : null;
-    if (!chosen) return h + '<div class="wb-note">选择一件装备查看强化成本与成功率。</div>';
-    const curL = EI.levelOf(st, chosen);
+    if (!chosen) return h + '<div class="wb-note">' + (hasGear ? '选择一件装备查看强化成本与成功率。' : '暂无可强化装备。') + '</div>';
+    const curL = chosen.lv;
     const Base = (window.NSK && window.NSK.Engine) ? window.NSK.Engine.Base : null;
     const station = Base && Base.stationWorker ? Base.stationWorker(st, "build", cur.slotId) : null;
-    const prev = EE.preview(st, station ? station.member : null, st.equipInstances[chosen].itemId, curL);
+    const prev = EE.preview(st, station ? station.member : null, chosen.id, curL, cur.slotId);
     if (!prev) return h + '<div class="wb-note">该装备不存在定义。</div>';
     const cost = prev.cost || {};
     h += '<div class="wb-enh-detail">';
@@ -1610,7 +1620,7 @@
       + '<span class="wb-chip" data-act="workbench:chip:5">×5</span>'
       + '<span class="wb-chip" data-act="workbench:chip:20">×20</span>'
       + '</span></div>';
-    const donorOk = !cost.donor || ((st.equipment[cost.donor] || 0) >= 1);
+    const donorOk = !cost.donor || ((st.equipment[cost.donor] || 0) >= (chosen.stock && cost.donor === chosen.id ? 2 : 1));
     const canAdd = Prod().canAfford(st.res, cost.res || {}) && donorOk;
     h += '<button class="wb-add' + (canAdd ? '' : ' off') + '" data-act="workbench:add"' + (canAdd ? '' : ' disabled') + '>'
       + '强化 ' + CTX.fmt(cur.count) + ' 次 · ' + CTX.esc(prev.name) + '</button>';
@@ -1618,10 +1628,13 @@
     return h;
   }
 
-  // ---- 强化子页签：强化舰船（目标=舰船实例）/ 强化装备（目标=成员身上的装备实例） ----
+  // ---- 强化子页签：强化舰船（目标=舰船实例）/ 强化装备（仓库或成员已装配装备） ----
   // 2026-12-16：强化等级挂在船实例上（state.ships[i].enhancementLevel），所以「强化舰船」段的
   //   列表直接列**舰船**（含库存舰，带 S-XXXX 编号与驾驶员），不再列成员；按钮文案也写舰名。
   //   驻舱成员只是「执行强化的技师」（成功率按总装船坞驻舱者的制造等级算），不是强化对象。
+  function equipQueueKey(st) {
+    return (st.base.industry.equipEnhanceQueue || []).map(it => it.uid + ":" + it.level).join("|");
+  }
   function enhanceCards() {
     const st = state();
     const members = st.members || [];
@@ -1632,9 +1645,10 @@
       + '</div>';
 
     if (eqMode) {
-      if (!members.length) return h + '<div class="wb-empty">名册为空，先到「招募」征募成员。</div>';
-      h += '<div class="wb-sec">选择目标成员（成功率按总装船坞驻舱成员的制造等级计算）</div>';
+      cur.enhQueueKey = equipQueueKey(st);
+      h += '<div class="wb-sec">选择装备来源</div>';
       h += '<div class="wb-enh-members">';
+      h += '<button class="wb-recipe' + (!cur.enhMember ? ' sel' : '') + '" data-act="workbench:enhsel:"><div class="wb-r1">仓库</div><div class="wb-r2">无需装船，直接强化</div></button>';
       for (const m of members) {
         const ship = Data().Ships.shipById(m.shipId);
         const sel = cur.enhMember === m.id ? ' sel' : '';
@@ -1647,7 +1661,7 @@
       }
       h += '</div>';
       const m = members.find(x => x.id === cur.enhMember);
-      if (m) h += equipEnhanceDetail(st, m);
+      if (m || !cur.enhMember) h += equipEnhanceDetail(st, m);
       else h += '<div class="wb-note">选择一个成员查看装备强化成本与成功率。</div>';
       return h;
     }
@@ -1680,7 +1694,7 @@
     const ship = Data().Ships.shipById(shipId);
     const curL = Math.max(0, Math.floor(Number(shipInst.enhancementLevel) || 0));
     const ES = (window.NSK && window.NSK.Engine) ? window.NSK.Engine.ShipEnhancement : null;
-    const prev = ES ? ES.getPreview(st, owner, shipId, curL) : null;
+    const prev = ES ? ES.getPreview(st, owner, shipId, curL, cur.slotId) : null;
     h += '<div class="wb-enh-detail">';
     h += '<div class="wb-sec">强化「' + CTX.esc(shipInst.customName || (ship ? ship.name : '')) + '」'
       + (shipInst.customName && ship ? '（' + CTX.esc(ship.name) + '）' : '')
@@ -1740,7 +1754,6 @@
   function shipCards() {
     const st = state();
     const S = Data().Ships;
-    const durMult = Base().queueDurationMultiplier(st, "manufacture", cur.slotId);
     const line = shipLineId();
     const ships = Object.values(S.SHIPS).filter(function (s) {
       return line === "all" || S.shipLineOf(s.id) === line;
@@ -1759,14 +1772,14 @@
       const roleCls = line === "archaeology" ? "arch" : line === "industrial" ? "ind" : line === "special" ? "sp" : "";
       const IM = (Data() && Data().IconMap) ? Data().IconMap : null;
       const ico = iconOf(IM ? IM.forShip(s.name, S.shipClassOf(s.id)) : null);
-      const adjDur = Math.round(s.buildTime * durMult);
+      const adjDur = timeLabel(s.id, s.buildTime);
       return '<button class="wsc-card' + (cur.recipeId === s.id ? " on" : "") + (locked ? " locked" : "") + '"'
         + ' data-act="workbench:sel:' + s.id + '" data-own-id="' + s.id + '" data-status="' + statusCls + '" data-locked="' + (locked ? 1 : 0) + '">'
         + (locked ? '<span class="wsc-icon-lock">🔒</span>' : "")
         + '<div class="wsc-top"><span>' + CTX.esc(S.shipClassName(s.id)) + '</span>'
         + '<span class="wsc-role ' + roleCls + '">' + CTX.esc(S.shipRoleOf(s.id)) + '</span></div>'
         + '<div class="wsc-name">' + ico + '<strong>' + CTX.esc(s.name) + '</strong></div>'
-        + '<div class="wsc-bottom"><span>' + adjDur + 's / 艘</span>'
+        + '<div class="wsc-bottom"><span>' + adjDur + ' / 艘</span>'
         + '<span class="wsc-status ' + statusCls + '">' + CTX.esc(status) + '</span></div>'
         + '</button>';
     }).join("");
@@ -1800,7 +1813,6 @@
   //   未买蓝图的 2 级不显示（不再出现「缺 2 级蓝图」字样）；1 级照旧全列。
   function moduleCard(key) {
     const st = state();
-    const durMult = Base().queueDurationMultiplier(st, "manufacture", cur.slotId);
     const S = Data().Ships;
     const def = S.moduleSpec(key);
     if (!def) return "";
@@ -1809,7 +1821,7 @@
     const have = (st.base.modules.owned || []).filter(m => S.moduleKeyOf(m) === key).length;
     const queued = ((st.base.industry && st.base.industry.moduleQueue) || [])
       .reduce((n, it) => n + (it.moduleType === key ? Math.max(0, (it.repeat || 1) - (it.done || 0)) : 0), 0);
-    const dur = Math.round(S.moduleBuildTime(key) * durMult);
+    const dur = timeLabel(key, S.moduleBuildTime(key));
     // ★ 2026-12-22：门禁 + 材料可负担统一走 cardState()（与实时刷新、其它配方卡同口径）。
     //   旧实现只判 lvLocked / full，漏了 Prod().canAfford → 没材料也一律挂「可制造」。
     const cs = cardState(key);
@@ -1821,7 +1833,7 @@
       + CTX.esc(def.name) + ' <span class="wb-qty">已有 ' + have + (queued ? ' · 排队 ' + queued : '') + '</span></div>'
       + '<span class="wb-badge ' + badgeCls + '">' + badge + '</span>'
       + (def.effect ? '<div class="wb-r2 wb-r2-eff">' + CTX.esc(def.effect) + '</div>' : '')
-      + '<div class="wb-r2">' + durFmt(dur) + ' / 个 · ' + CTX.esc(costTxt) + '</div>'
+      + '<div class="wb-r2">' + dur + ' / 个 · ' + CTX.esc(costTxt) + '</div>'
       + '</button>';
   }
   function moduleCards() {
@@ -1845,14 +1857,12 @@
   function boosterCards() {
     const st = state();
     const B = BEngine();
-    const durMult = Base().queueDurationMultiplier(st, "booster", cur.slotId);
     const cat = boosterCat();
     const R = (window.BOOSTER_RECIPES || []).filter(r => bInCat(r, cat));
     if (!R.length) return '<div class="wb-empty">该分类暂无可生产配方。</div>';
     const hasBp = (id) => (st.ownedBlueprints || []).includes("booster:" + id);
     return R.map(function (r) {
-      const adjDur = Math.round(r.time * durMult * 10) / 10;
-      const durTxt = (durMult < 0.995 ? r.time + "s → " : "") + adjDur + "s / 批";
+      const durTxt = timeLabel(r.id, r.time) + " / 批";
       const item = (B && B.getItem(r.itemId)) || { name: r.name };
       const IM = (Data() && Data().IconMap) ? Data().IconMap : null;
       return recipeCardHTML(r.id, item.name, (r.output && r.output.qty) || 1,
@@ -2043,7 +2053,6 @@
     const st = state();
     const E = EData();
     if (!E) return '<div class="wb-empty">装备数据未就绪。</div>';
-    const durMult = Base().queueDurationMultiplier(st, "equip", cur.slotId);
     // 二级子标签过滤（2026-12-06）：与标签数字同池同口径，切换槽位时 handle 会把 equipSub 清空。
     const cat = equipCat();
     const sub = equipSub();
@@ -2063,14 +2072,14 @@
     if (!R2.length) return '<div class="wb-empty">该分类暂无可制造装备。</div>';
     return window.NSK.UI.GearSections.sections(R2, eq=>eq, function (eq) {
       const tier = Math.min(5, Math.floor((eq.level - 1) / 20) + 1);
-      const adjDur = Math.round(eq.time * durMult);
+      const adjDur = timeLabel(eq.id, eq.time);
       const IM = (Data() && Data().IconMap) ? Data().IconMap : null;
       const improved=eq.deathspaceVariant==="supervisor";
       const name=eq.name.replace(/·(监督者改良型|Θ)$/, "");
       const badge=improved ? '<span class="gs-theta" title="监督者改良型" aria-label="监督者改良型">Θ</span>' : "";
-      if (eq.droneGear) return recipeCardHTML(eq.id,name,1,iconOf(eq.img),adjDur+"s",eq.description);
-      if (eq.drone) return recipeCardHTML(eq.id,name,1,iconOf(eq.img),adjDur+"s · "+eq.drone.mbps+" Mbit/s",eq.description);
-      return recipeCardHTML(eq.id, name + (eq.deathspaceTier || eq.signature ? "" : " T"+tier), 1, badge+iconOf(IM ? IM.forEquipment(eq) : null), adjDur+"s / 批");
+      if (eq.droneGear) return recipeCardHTML(eq.id,name,1,iconOf(eq.img),adjDur,eq.description);
+      if (eq.drone) return recipeCardHTML(eq.id,name,1,iconOf(eq.img),adjDur+" · "+eq.drone.mbps+" Mbit/s",eq.description);
+      return recipeCardHTML(eq.id, name + (eq.deathspaceTier || eq.signature ? "" : " T"+tier), 1, badge+iconOf(IM ? IM.forEquipment(eq) : null), adjDur+" / 批");
     }, "make") + '<div class="gs-empty" hidden>当前分类没有符合条件的装备</div>';
   }
   // 弹药卡（制造车间 · 弹药，对齐 1 代装备工程 ammunition 分类）：一次入队产出 qty 发。
@@ -2078,44 +2087,43 @@
   //   T2 入实例栈 state.ammo（与战斗侧 AmmoStacks 同真值源）。
   //   库存由 ownedOf(id) 按档位分别取，与卡片右下「库存 N」一致。
   function ammoCards() {
-    const st = state();
     const AM = (Data().Recipes && Data().Recipes.AMMO) || [];
     if (!AM.length) return '<div class="wb-empty">弹药配方未就绪。</div>';
-    const durMult = Base().queueDurationMultiplier(st, "equip", cur.slotId);
     return AM.map(function (r) {
-      const adj = Math.round(r.dur * durMult * 10) / 10;
+      const adj = timeLabel(r.id, r.dur);
       const t2 = r.tier === "T2";
       const IM = (Data() && Data().IconMap) ? Data().IconMap : null;
       return recipeCardHTML(r.id, (r.name || "弹药") + " · " + (t2 ? "T2" : "T1"), r.qty,
-        iconOf(IM ? IM.forAmmo(r.id) : null) || (t2 ? "🔸 " : "🔫 "), adj + "s / 批");
+        iconOf(IM ? IM.forAmmo(r.id) : null) || (t2 ? "🔸 " : "🔫 "), adj + " / 批");
     }).join("");
   }
   // 燃料卡（制造车间 · 燃料，对齐 1 代装备工程 fuel 分类）：一次入队产出 qty，
   // 成品进唯一燃料池（Base.setFuel），不入 state.res。与装备 / 探针共用制造车间槽位。
   function fuelCards() {
-    const st = state();
     const FR = (Data().Recipes && Data().Recipes.FUEL) || [];
     if (!FR.length) return '<div class="wb-empty">燃料配方未就绪。</div>';
-    const durMult = Base().queueDurationMultiplier(st, "equip", cur.slotId);
     return FR.map(function (r) {
-      const adj = Math.round(r.dur * durMult * 10) / 10;
+      const adj = timeLabel(r.id, r.dur);
       // 2026-12-06：燃料图在 1 代 consumables（标准/强化/超纯燃料单元），按显示名查
       const IM = (Data() && Data().IconMap) ? Data().IconMap : null;
       return recipeCardHTML(r.id, r.name || "燃料单元", r.qty,
-        iconOf(IM ? IM.lookup(r.name) : null) || "⛽ ", adj + "s / 批");
+        iconOf(IM ? IM.lookup(r.name) : null) || "⛽ ", adj + " / 批");
     }).join("");
   }
   // 探针卡：一次入队产出 craft.batch 支，卡片显示「×N 支」与考古池库存。
+  function probeEffect(p) {
+    const scan = p.scanBonus ? "扫描强度 +" + p.scanBonus : "基础扫描强度";
+    const cycle = p.cycleReduction ? "考古周期 −" + Math.round(p.cycleReduction * 100) + "%" : "标准周期";
+    return scan + " · " + cycle;
+  }
   function probeCards() {
-    const st = state();
     const P = probeCraftable();
     if (!P.length) return '<div class="wb-empty">探针数据未就绪。</div>';
-    const durMult = Base().queueDurationMultiplier(st, "equip", cur.slotId);
     return P.map(p => {
-      const adj = Math.round(p.craft.time * durMult);
+      const adj = timeLabel(p.id, p.craft.time);
       const IM = (Data() && Data().IconMap) ? Data().IconMap : null;
       return recipeCardHTML(p.id, p.name + " ×" + (p.craft.batch || 1) + " 支", 1,
-        iconOf(IM ? IM.lookup(p.name) : null) || "🔬 ", adj + "s / 批");
+        iconOf(IM ? IM.lookup(p.name) : null) || "🔬 ", adj + " / 批", probeEffect(p));
     }).join("");
   }
   function instanceButton(st, itemId) {
@@ -2213,13 +2221,21 @@
     return String(n);
   }
 
+  function researchUnlockHint(stats) {
+    return cur.type === "invent" && stats.total === 0 && !state().base.bodyLevel
+      ? "母舰核心达到 Lv.2 解锁研究队列" : "";
+  }
+  function queueHeading(hs) {
+    if (researchUnlockHint(hs)) return "研究队列 · 未解锁";
+    return "队列 · " + hs.used + " / " + hs.total + (hs.used >= hs.total ? ' <span class="wb-full">已满</span>' : "");
+  }
   function queueRows() {
     const now = Engine().GameTime?.now ? Engine().GameTime.now(state()) : Date.now();
     const st = state();
     const unit = Prod().unitStats(st, cur.type, cur.slotId);
     const list = jobs().filter(job=>job.it.unitId===unit.id);
     const counts = {};
-    if (!list.length) return '<div class="wb-empty">队列为空。选择配方后点「加入队列」。</div>';
+    if (!list.length) return '<div class="wb-empty">' + (researchUnlockHint(unit) || "队列为空。选择配方后点「加入队列」。") + '</div>';
     return list.map((job, li) => {
       const it = job.it;
       const position = counts[job.qk] || 0;
@@ -2294,7 +2310,9 @@
   // 三段各自调 headStats()：纯读、无副作用，重复算一次远比重建 DOM 便宜。
   function workbenchSummary(hs) {
     const pct = hs.speedPct;
-    return "槽位 " + hs.used + "/" + hs.total + (pct ? " · 耗时 " + (pct > 0 ? "−" : "+") + Math.abs(pct) + "%" : "");
+    const gear = cur.type === "smelt" ? Prod().smeltEquipmentSpeed(state()) : 0;
+    return "槽位 " + hs.used + "/" + hs.total + (pct ? " · 耗时 " + (pct > 0 ? "−" : "+") + Math.abs(pct) + "%" : "")
+      + (gear > 0 ? " · 装备冶炼速度 +" + Number((gear * 100).toFixed(2)) + "%" + (gear >= 0.5 ? "（已达上限）" : "") : "");
   }
   function headHtml() {
     const hs = headStats();
@@ -2308,7 +2326,6 @@
   // 左栏（PC 宽屏）：舱段明细 + 队列。与页签 / 分类无关，切页签不重建。
   function leftHtml() {
     const hs = headStats();
-    const full = hs.used >= hs.total;
     let detail = "";
     if (cur.detailBuilder) {
       let dh = "";
@@ -2316,7 +2333,7 @@
       if (dh) detail = '<div class="wb-detail base-focus-panel">' + dh + '</div>';
     }
     return detail
-      + '<div class="wb-queue-dock"><div class="wb-sec wb-queue-sec">队列 · ' + hs.used + ' / ' + hs.total + (full ? ' <span class="wb-full">已满</span>' : '') + '</div>'
+      + '<div class="wb-queue-dock"><div class="wb-sec wb-queue-sec">' + queueHeading(hs) + '</div>'
       + '<div class="wb-queue">' + queueRows() + '</div></div>';
   }
 
@@ -2514,7 +2531,7 @@
       + '</span></div>'
       + '<div class="wb-cap">' + capText() + '</div>'
       + '<button class="wb-add' + (canAdd ? "" : " off") + '" data-act="workbench:add"' + (canAdd ? "" : " disabled") + '>'
-      + (isStudy() ? "加入研究队列" : "加入队列") + ' · ' + CTX.esc(selName) + '</button>')
+      + (researchUnlockHint(hs) || "加入研究队列 · " + CTX.esc(selName)) + '</button>')
         : "")
       + (isDismantle ? '<div class="wb-note">按精炼工艺科技的回收率无损返还装备制造成本材料（合金 / 气体 / 行星料）。回收率 = 科技树·精炼工艺，默认 100%，点了相关科技按倍率返还。</div>' : hint)));
   }
@@ -2551,7 +2568,7 @@
   //   render("right") 只换右栏（切页签 / 换分类 / 换研究档位 / 换船线）——
   //                   头部与左栏节点身份、hover、滚动位置全部保住，不再整块闪一下。
   function render(partial) {
-    if (cur) cur.availableGearIds = null;
+    if (cur) { cur.availableGearIds = null; cur.durationCache = null; }
     if (!cur || !cur.overlay) return;
     // 结构性变化（切页签/分类/研究档位）会清空 recipeId，此时详情弹窗失去主体，一并收走避免悬空。
     if (!cur.recipeId && rdIsOpen()) closeRecipeDetail();
@@ -2634,7 +2651,8 @@
     if (cur.type === "smelt" && cur.tab === "recovery") return;
     if (cur.type === "equip" && cur.tab === "dismantle") return;
     if (cur.type === "manufacture" && cur.tab === "enhance") return;
-    const add = panel.querySelector(".wb-add");
+    // 改装件强化等操作也使用 .wb-add 样式，队列刷新只处理入队动作。
+    const add = panel.querySelector('[data-act="workbench:add"]');
     if (!add) return;
     const hs = headStats();
     const hint = reputationHint(), box = panel.querySelector(".wb-rep");
@@ -2647,7 +2665,7 @@
     if (add.classList.contains("off") !== !canAdd) add.classList.toggle("off", !canAdd);
     if (canAdd) { if (add.hasAttribute("disabled")) add.removeAttribute("disabled"); }
     else { if (!add.hasAttribute("disabled")) add.setAttribute("disabled", ""); }
-    const addTxt = (isStudy() ? "加入研究队列 · " : "加入队列 · ")
+    const addTxt = (isStudy() && researchUnlockHint(hs)) || (isStudy() ? "加入研究队列 · " : "加入队列 · ")
       + (cur.recipeId ? recipeOutName(cur.recipeId) : "未选择");
     if (add.textContent !== addTxt) add.textContent = addTxt;
   }
@@ -2660,8 +2678,7 @@
     const st = state();
     let tail = "";
     if (cur.enhMode === "equip") {
-      const m = (st.members || []).find(x => x.id === cur.enhMember);
-      tail = m ? m.name : "";
+      tail = eqName(st.equipInstances?.[cur.enhRef]?.itemId || cur.enhRef);
     } else {
       const si = (st.ships || []).find(x => x && x.id === cur.enhShip);
       const sh = si ? Data().Ships.shipById(si.shipId) : null;
@@ -2731,20 +2748,19 @@
   // 绝不重建配方网格、页签、步进器——否则每秒整面板 innerHTML 重建会丢 hover/焦点、肉眼闪烁。
   // 进一步：每个动态片段只在「内容确实变了」时才写 DOM，无变化时零写入，弹窗静置期完全静止。
   function refresh() {
-    if (cur) cur.availableGearIds = null;
+    if (cur) { cur.availableGearIds = null; cur.durationCache = null; }
     if (!cur || !cur.overlay || !cur.overlay.classList.contains("active")) return;
     const panel = cur.overlay.querySelector(".wb-panel");
     if (!panel) return;
+    if (cur.tab === "enhance" && cur.enhMode === "equip" && cur.enhQueueKey !== equipQueueKey(state())) render("right");
     const snap = captureScroll(panel);   // 1Hz 刷新里队列块会改高度，宽屏左栏滚动位置也要保住
     const hs = headStats();
-    const full = hs.used >= hs.total;
-
     const sub = panel.querySelector(".wb-sub");
     const subTxt = workbenchSummary(hs);
     if (sub && sub.textContent !== subTxt) sub.textContent = subTxt;
 
     const qsec = panel.querySelector(".wb-queue-sec");
-    const qsecHtml = "队列 · " + hs.used + " / " + hs.total + (full ? ' <span class="wb-full">已满</span>' : "");
+    const qsecHtml = queueHeading(hs);
     if (qsec && qsec.innerHTML !== qsecHtml) qsec.innerHTML = qsecHtml;
 
     const q = panel.querySelector(".wb-queue");
@@ -2762,6 +2778,8 @@
     const rp = rdPanel();
     if (rp) { syncCap(rp); syncAdd(rp); syncStock(rp); }
 
+    syncTimes(panel);
+    if (rp) syncTimes(rp);
     restoreScroll(panel, snap);
     syncTutorialHighlight();
     updateRecovery(panel);
@@ -2902,7 +2920,7 @@
     else if (isModule()) r = Prod().enqueueModule(st, cur.recipeId, cur.count, cur.slotId);
     else if (cur.type === "manufacture" && cur.tab === "enhance") {
       if (cur.enhMode === "equip") {
-        if (!cur.enhMember) { CTX.toast("请先选择成员"); return; }
+
         if (!cur.enhRef) { CTX.toast("请先选择装备"); return; }
         r = Prod().enhanceEquipment(st, cur.enhMember, cur.enhRef, cur.count, cur.slotId);
       } else {
@@ -2911,6 +2929,7 @@
         r = Prod().enhanceShip(st, si.memberId || null, cur.count, cur.slotId, si.id);
       }
     }
+    if (r?.ok && isEnh && cur.enhMode === "equip") { cur.enhRef = null; render("right"); }
     if (r && r.ok) CTX.toast(isEnh
       ? ("已加入强化队列 · " + CTX.fmt(cur.count) + " 次")
       : ("已加入队列 · " + recipeOutName(cur.recipeId) + " ×" + cur.count));
@@ -3119,7 +3138,7 @@
       }
       return;
     }
-    else if (sub === "enhsel") { cur.enhMember = p.slice(2).join(":"); cur.enhRef = null; render("right"); return; }
+    else if (sub === "enhsel") { cur.enhMember = p.slice(2).join(":") || null; cur.enhRef = null; render("right"); return; }
     else if (sub === "enhship") {
       cur.enhShip = p.slice(2).join(":");
       const si = (state().ships || []).find(x => x && x.id === cur.enhShip);

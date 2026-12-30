@@ -303,7 +303,7 @@ function hookErrors(){ ERRS=[]; try{ W().addEventListener("error",e=>ERRS.push(S
      JSON.stringify(gbp&&{ok:gbp.ok,paid:gbp.paid}));
   ok("E39 II 蓝图重复购买被拒（已拥有）", !FS().buy(stII,"modulebp","smelt2_ii").ok);
   const gII=P().enqueueModule(stII,"smelt2_ii",1);
-  ok("E40 有蓝图后 II 型可入队：扣 28,000 星币 + 1,050 钛材 / 395 同位复材、耗时 1260s", !!gII.ok
+  ok("E40 有蓝图后 II 型可入队：扣 28,000 星币 + 1,050 钛材 / 395 晶格聚合物、耗时 1260s", !!gII.ok
      && stII.res.credits===9e9-10000-28000 && stII.res.fe_alloy===9e5-1050 && stII.res.bo_alloy===9e5-395
      && (stII.base.industry.moduleQueue||[]).length===1 && Math.abs(stII.base.industry.moduleQueue[0].dur-1260)<1e-6,
      JSON.stringify(gII));

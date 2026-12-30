@@ -313,11 +313,11 @@
 
           const offline=()=>{
             self.uploadBlocked=true;
-            if(!local) return blocked("云存档暂时无法确认，请联网重试");
+            if(!local) return {...blocked("云存档暂时无法确认，请检查 TapTap 登录和网络后重新读取"),cloudUnconfirmed:true};
             result.localOnly=true;
             return finalize(result);
           };
-          if(!cloudAvail && (typeof window.tap?.getCloudSaveManager==="function" || self.cloud?.getSyncMeta()?.lastCloudChecksum)) return offline();
+          if(!cloudAvail && (opts.requireCloud || typeof window.tap?.getCloudSaveManager==="function" || self.cloud?.getSyncMeta()?.lastCloudChecksum)) return offline();
           if (cloudAvail && self.cloud) {
             return Promise.resolve(self.cloud.fetchCloudEnvelope({ timeoutMs: 15000 })).then(function (c) {
               if(c.status!=="ok" && c.status!=="none") return offline();

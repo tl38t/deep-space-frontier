@@ -405,9 +405,9 @@
     const s = statSummary(item.eq);
     if (s) parts.push(esc(s));
     // ★ 2026-12-25：改装件谐振预览（与 Engine.RigResonance.previewOf 同口径）
-    if (slot.type === "rig" && display && display.member) {
+    if (slot.type === "rig" && display) {
       const RR = ns().Engine && ns().Engine.RigResonance;
-      const pv = RR && RR.previewOf ? RR.previewOf(state(), display.member, item.itemId, item.affixes) : null;
+      const pv = RR && RR.previewOf ? RR.previewOf(state(), display.member || display.ship, item.itemId, item.affixes) : null;
       if (pv && pv.newPosition > 1) {
         parts.push('<span class="fo-reso">谐振 第' + pv.newPosition + '件 ×'
           + Math.round(pv.newPenalty * 100) + "%</span>");
@@ -509,8 +509,8 @@
   }
 
   function renderStats(display) {
-    const hp = display.member.hp || {};
     const mx = display.maxHp || {};
+    const hp = display.member?.hp || display.ship?.hp || mx;
     const set = (id, v, max) => {
       const node = el(id);
       if (!node) return;

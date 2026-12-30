@@ -71,8 +71,8 @@
   const ORE = {
     fe_ore: { id: "fe_ore", name: "铁硅原矿", icon: "🔹", img: "assets/icons/ores/fe_ore.webp", cat: "ore", tier: 1, desc: "一阶基础矿石，恒星系常见，精炼产出标准钛材。" },
     ni_ore: { id: "ni_ore", name: "赤镍矿",   icon: "🔸", img: "assets/icons/ores/ni_ore.webp", cat: "ore", tier: 1, desc: "一阶基础矿石，精炼产出银镍合金。" },
-    bo_ore: { id: "bo_ore", name: "蓝硼晶",   icon: "🔷", img: "assets/icons/ores/bo_ore.webp", cat: "ore", tier: 2, desc: "二阶矿石，精炼产出同位复材。" },
-    mx_ore: { id: "mx_ore", name: "同位晶簇", icon: "⬡", img: "assets/icons/ores/mx_ore.webp", cat: "ore", tier: 2, desc: "二阶矿石，精炼产出晶格聚合物。" },
+    bo_ore: { id: "bo_ore", name: "蓝硼晶",   icon: "🔷", img: "assets/icons/ores/bo_ore.webp", cat: "ore", tier: 2, desc: "二阶矿石，精炼产出晶格聚合物。" },
+    mx_ore: { id: "mx_ore", name: "同位晶簇", icon: "⬡", img: "assets/icons/ores/mx_ore.webp", cat: "ore", tier: 2, desc: "二阶矿石，精炼产出同位复材。" },
     no_ore: { id: "no_ore", name: "诺瓦矿",   icon: "🟠", img: "assets/icons/ores/no_ore.webp", cat: "ore", tier: 3, desc: "三阶矿石，精炼产出诺瓦陶金。" },
     zr_ore: { id: "zr_ore", name: "重锆岩",   icon: "🟤", img: "assets/icons/ores/zr_ore.webp", cat: "ore", tier: 3, desc: "三阶矿石，精炼产出重锆晶材。" },
     px_ore: { id: "px_ore", name: "极星矿",   icon: "⭐", img: "assets/icons/ores/px_ore.webp", cat: "ore", tier: 4, desc: "四阶稀有矿石，精炼产出奇点合金。" },
@@ -93,8 +93,8 @@
   const MINERAL = {
     fe_alloy:    { id: "fe_alloy",    name: "标准钛材",   icon: "🟦", img: "assets/icons/minerals/fe_alloy.webp", cat: "mineral", from: "fe_ore",  desc: "标准钛材，由铁硅原矿精炼，制造部件的基础材料。" },
     ni_alloy:    { id: "ni_alloy",    name: "银镍合金",   icon: "🟧", img: "assets/icons/minerals/ni_alloy.webp", cat: "mineral", from: "ni_ore",  desc: "银镍合金，由赤镍矿精炼。" },
-    bo_alloy:    { id: "bo_alloy",    name: "同位复材",   icon: "🟩", img: "assets/icons/minerals/bo_alloy.webp", cat: "mineral", from: "bo_ore",  desc: "同位复材，由蓝硼晶精炼。" },
-    mx_alloy:    { id: "mx_alloy",    name: "晶格聚合物", icon: "🟪", img: "assets/icons/minerals/mx_alloy.webp", cat: "mineral", from: "mx_ore",  desc: "晶格聚合物，由同位晶簇精炼。" },
+    bo_alloy:    { id: "bo_alloy",    name: "晶格聚合物",   icon: "🟩", img: "assets/icons/minerals/bo_alloy.webp", cat: "mineral", from: "bo_ore",  desc: "晶格聚合物，由蓝硼晶精炼。" },
+    mx_alloy:    { id: "mx_alloy",    name: "同位复材", icon: "🟪", img: "assets/icons/minerals/mx_alloy.webp", cat: "mineral", from: "mx_ore",  desc: "同位复材，由同位晶簇精炼。" },
     no_alloy:    { id: "no_alloy",    name: "诺瓦陶金",   icon: "🟧", img: "assets/icons/minerals/no_alloy.webp", cat: "mineral", from: "no_ore",  desc: "诺瓦陶金，由诺瓦矿精炼。" },
     zr_alloy:    { id: "zr_alloy",    name: "重锆晶材",   icon: "🟫", img: "assets/icons/minerals/zr_alloy.webp", cat: "mineral", from: "zr_ore",  desc: "重锆晶材，由重锆岩精炼。" },
     px_alloy:    { id: "px_alloy",    name: "奇点合金",   icon: "🟥", img: "assets/icons/minerals/px_alloy.webp", cat: "mineral", from: "px_ore",  desc: "奇点合金，由极星矿精炼。" },
@@ -172,7 +172,7 @@
   // 弹药（2026-10-31 新增，分 3 弹种照搬 1 代）：武器每轮开火各吃自己弹种的弹药。
   // 某弹种打空 → 该弹种武器哑火；全部弹种打空 → 整队撤退（断弹即撤，保留已得战利品）。
   const AMMO = {
-    ammo_laser:   { id: "ammo_laser",   name: "聚能弹药", icon: "🔆", img: "assets/icons/ammunition/laser_crystal.webp", cat: "ammo", desc: "激光武器专用弹药，由晶格聚合物压制。" },
+    ammo_laser:   { id: "ammo_laser",   name: "聚能弹药", icon: "🔆", img: "assets/icons/ammunition/laser_crystal.webp", cat: "ammo", desc: "激光武器专用弹药，由标准钛材和稀有气体制成。" },
     ammo_missile: { id: "ammo_missile", name: "导弹弹药", icon: "🚀", img: "assets/icons/ammunition/missile.webp", cat: "ammo", desc: "导弹发射器专用弹药，由银镍合金加工。" },
     ammo_cannon:  { id: "ammo_cannon",  name: "射弹装药", icon: "💥", img: "assets/icons/ammunition/turret_ammo.webp", cat: "ammo", desc: "射弹炮专用装药，由标准钛材浇铸。" },
   };

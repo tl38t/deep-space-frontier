@@ -330,13 +330,17 @@
     }
   }
 
+  function shipBuildMultiplier(state, slotId) {
+    const mult = Base?.queueDurationMultiplier?.(state, "manufacture", slotId) ?? 1;
+    return mult / (1 + Data.Ships.hullBonus(state, "build"));
+  }
+
   function repriceLayout(state, now, previous) {
     eachProductionLine(state, (key,type,slot,jobs) => {
       const head = jobs[0];
       const prior = previous?.get(head);
       const oldSeconds = prior?.seconds ?? head.pausedBatchSeconds ?? liveDurOf(state,key,head,now,slot);
-      const mult = Base.queueDurationMultiplier(state,type,slot)
-        / (key === "build" ? 1 + Data.Ships.hullBonus(state,"build") : 1);
+      const mult = key === "build" ? shipBuildMultiplier(state, slot) : Base.queueDurationMultiplier(state,type,slot);
       for (const it of jobs) {
         const raw = layoutRecipeSeconds(key,it);
         if (raw > 0 && Number.isFinite(raw)) it.dur = raw * mult;
@@ -812,6 +816,20 @@
   //   看起来像卡死。这里把 processQueue 的 effDur 原式整体提出，processQueue 与 liveDurOf 同调。
   // ⚠️ 断油不在这里：断油减速由 processWithFuel 后移 startedAt 实现（速度 = maintenance.speed），
   //   若这里再乘 1/drySpeed 会双重扣减；UI 同样读 startedAt，天然吃到断油的拖慢。
+  // 只统计已配属舰船，出勤不影响基地加成。旧档兼容成员装配。
+  function smeltEquipmentSpeed(state) {
+    const engine = globalThis.window?.NSK?.Engine;
+    if (!engine?.Archaeology?.fittedBonuses) return 0;
+    let sum = 0;
+    for (const m of state.members || []) {
+      const ship = engine.Fleet?.fittedShip?.(state, m);
+      const owner = ship?.fitted ? ship : m;
+      if (owner.fitted) sum += engine.Archaeology.fittedBonuses(owner, state).smeltingSpeed || 0;
+      if (sum >= 0.5) return 0.5;
+    }
+    return sum;
+  }
+
   function durContext(state, queueType, now, powerMult, slotId) {
     const pm = (powerMult && powerMult > 0) ? powerMult : 1;
     const M = _Mastery();
@@ -833,24 +851,9 @@
     // 植入体（2026-11-29）：账号级一次性聚合，循环外取一次（22 条遍历，别放进逐批路径）。
     const ImpM = (typeof window !== "undefined" && window.NSK && window.NSK.Engine && window.NSK.Engine.Implants) ? window.NSK.Engine.Implants : null;
     const impB = ImpM ? ImpM.bonuses(state) : null;
-    // 冶炼速度（Phase 2）：外接精炼泵是「any」槽外接设备，作用于舰基冶炼队列。
-    // 取全军团装配之和（封顶 50%）——泵是基地设施，不随成员出勤失效，故不走单成员判定。
     let smeltFit = 0;
     if (queueType === "smelt") {
-      const ArchP = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Archaeology : null;
-      if (ArchP && ArchP.fittedBonuses) {
-        for (const mbr of (state.members || [])) {
-          // 装备精炼泵提速：仅统计已装配成员（与既有规则一致）。
-          if (mbr.fitted && ArchP.fittedBonuses) {
-            smeltFit += ArchP.fittedBonuses(mbr, state).smeltingSpeed || 0;
-          }
-          // ★ 2026-12-04：舰船 smeltingSpeed 分支已删。本作无船载冶炼，原实现「成员名下有工业舰
-          //   即给全基地加冶炼速度」中驮星 0.25 + 云津 0.28 = 0.53，两艘就撞 50% 封顶，
-          //   把精炼泵（0.10 / 暗流体 0.15）挤成废件。工业舰定位改为星系采矿光环
-          //   （Ships.starMiningAuraOf），其 bonuses 已无 smeltingSpeed 键，此处保留只会读到 undefined。
-        }
-        smeltFit = Math.min(0.50, smeltFit);
-      }
+      smeltFit = smeltEquipmentSpeed(state);
       // 宇宙奇珍·金属枝晶母核（2026-12-03）：全游戏唯一，持有即精炼环效率 +5%。
       //   放在 50% 封顶**之后**叠加——它是独立奇珍加成，不该被精炼泵/舰船加成封顶吃掉。
       //   读 state.res 真值（store.js 会按 Resources.ALL 补 0/清洗），无键时为 0、无任何回归。
@@ -1164,6 +1167,8 @@
             }
           }
         }
+        if (!isStudy && queueType==="smelt") globalThis.window?.NSK?.Engine?.DailyContracts?.record(state,"smelt",1);
+        if (!isStudy && ["manufacture","equip","booster"].includes(queueType) && it.outType!=="fuel") globalThis.window?.NSK?.Engine?.DailyContracts?.record(state,"make",Math.floor(outQty),it.out);
         if (!isStudy) globalThis.window?.NSK?.Engine?.Achievements?.make(state,queueType,it.out,log[log.length-1]?.qty,it.outType);
         // 军团精通·零损耗工艺 / 超额生产：按付款时快照判定；不发经验/成就/志向/教程
         {
@@ -1171,6 +1176,7 @@
           if (it.paidExtra && MgB && MgB.rollExtra && MgB.rollExtra(state, true, queueType + ":" + it.unitId)) {
             const extraQty = it.qty || 0;
             if (extraQty > 0) {
+              if (!isStudy && ["manufacture","equip","booster"].includes(queueType) && it.outType!=="fuel") globalThis.window?.NSK?.Engine?.DailyContracts?.record(state,"make",Math.floor(extraQty),it.out);
               if (it.outType === "fuel") {
                 const curF = Number(state.base && state.base.fuel) || 0;
                 if (Base && Base.setFuel) Base.setFuel(state, curF + extraQty);
@@ -1306,9 +1312,9 @@
     const shipCost = shipBuildQuote(state, shipId, ship,unit.slotId);
     if (!canAfford(state.res, shipCost)) return { ok: false, err: "材料不足" };
     spend(state.res, shipCost);
-    const durationMult = Base && Base.queueDurationMultiplier ? Base.queueDurationMultiplier(state, "manufacture", unit.slotId) : 1;
+    const durationMult = shipBuildMultiplier(state, unit.slotId);
     const q = state.base.industry.buildQueue || (state.base.industry.buildQueue = []);
-    q.push({ unitId: unit.id, shipId: shipId, in: shipCost, dur: ship.buildTime * durationMult / (1+Ship.hullBonus(state,"build")), startedAt: gameNow(state), repeat: repeat || 1, done: 0 });
+    q.push({ unitId: unit.id, shipId: shipId, in: shipCost, dur: ship.buildTime * durationMult, startedAt: gameNow(state), repeat: repeat || 1, done: 0 });
     return { ok: true, ship: ship };
   }
 
@@ -1769,6 +1775,7 @@
         // 不直接给 m.shipId，否则会绕过「换船 = 按损伤比例迁移三防」的规则。
         state.ships.push({ id: "s_" + gameNow(state).toString(36) + "_" + Math.floor(Math.random() * 1e6).toString(36), shipId: ship.id, name: ship.name, status: "idle", nodeId: state.base.nodeId, memberId: null });
         if (ship.id === "titan" && TechB && TechB.recordTitanAssembly) TechB.recordTitanAssembly(state);
+        globalThis.window?.NSK?.Engine?.DailyContracts?.record(state,"make",1,ship.id);
         log.push({ shipId: ship.id, name: ship.name });
         globalThis.window?.NSK?.Engine?.Achievements?.build(state,ship.id);
         state.counters = state.counters || {};
@@ -1905,7 +1912,7 @@
         const ES = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.ShipEnhancement : null;
         if (!ES || !ES.successChance) { keep = false; break; }
         const curL = Math.max(0, Math.floor(Number(shipInst.enhancementLevel) || 0));
-        const pc = ES.successChance(state, shipId, curL, m);
+        const pc = ES.successChance(state, shipId, curL, m, slotId);
         // 确定性掷骰：seed 由 rngSeed + startedAt + 已完成次数 派生（与 processQueue 双击骰同口径，在线离线一致）
         const seed = ((state.rngSeed || 0) ^ Math.imul(it.startedAt >>> 0, 0x85EBCA77) ^ Math.imul(it.done + 1, 2654435761)) >>> 0;
         const rng = Core.makeRng(seed);
@@ -1989,8 +1996,8 @@
   function enhanceEquipment(state, memberId, ref, repeat, slotId) {
     const unit = unitStats(state, "manufacture", slotId);
     const m = (state.members || []).find(x => x.id === memberId);
-    if (!m) return { ok: false, err: "成员不存在" };
-    if (m.status === "dispatched" || m.status === "traveling" || m.status === "repairing" || m.shipRepairing)
+    if (memberId != null && !m) return { ok: false, err: "成员不存在" };
+    if (m && (m.status === "dispatched" || m.status === "traveling" || m.status === "repairing" || m.shipRepairing))
       return { ok: false, err: "成员正在出勤/维修，回港后才能强化" };
     const EI = _EI(), EE = _EE();
     if (!EI || !EE) return { ok: false, err: "装备强化系统未就绪" };
@@ -1998,6 +2005,8 @@
     if (EI.looksLikeUid(ref)) {
       inst = (state.equipInstances || {})[ref];
       if (!inst) return { ok: false, err: "装备实例不存在" };
+      if (!m && !availableInstances(state, inst.itemId).some(e => e.uid === uid))
+        return { ok: false, err: "该装备已装配、锁定或正在强化" };
     } else {
       // 裸 itemId（探针/旧调用）：从计数池取一件生成 +0 实例，再按实例强化。
       if (!EqOf(state, ref)) return { ok: false, err: "装备不存在" };
@@ -2012,7 +2021,8 @@
       return { ok: false, err: "总装船坞槽位已满（需加装总装船坞舱段）" };
     const curL = fromStock ? 0 : EI.levelOf(state, uid);
     const cost = EE.costOf(inst.itemId, curL + 1);
-    if (!cost || !canAfford(state.res, cost.res) || !equipDonorOk(state, cost))
+    if (!cost || !canAfford(state.res, cost.res) || !equipDonorOk(state, cost) ||
+        (fromStock && cost.donor === ref && state.equipment[ref] < 2))
       return { ok: false, err: "精炼矿/同型号 +0 装备不足" };
     if (fromStock) {
       state.equipment[ref] -= 1;
@@ -2062,7 +2072,7 @@
         if (!inst || !EE) { keep = false; break; }
         const m = (state.members || []).find(x => x.id === it.memberId);
         const curL = EI.levelOf(state, it.uid);
-        const pc = EE.successChance(state, m, it.itemId, curL);
+        const pc = EE.successChance(state, m, it.itemId, curL, slotId);
         const seed = ((state.rngSeed || 0) ^ Math.imul(it.startedAt >>> 0, 0x85EBCA77) ^ Math.imul(it.done + 1, 2654435761)) >>> 0;
         const ok = Core.makeRng(seed)() < pc;
         if (ok) {
@@ -2363,5 +2373,5 @@
     });
   }
 
-  return { availableInstances, changeProductionLayout, repriceLayout, equipmentReputation, componentRecovery, enqueueRecovery, salvageDock, scrapQuote, scrapShip, unitStats, cancelQuote, cancelJob, moveJob, operatorPlan, equipmentPlan, shipBuildQuote, enqueue, cancelSmelt, enqueueFuel, enqueueAmmo, enqueueStudy, boosterSpeedFor, liveDurOf, slowdownsOf, penaltySecOf, boostSecOf, applyStallOf, processWithFuel, processAll, processQueue, processBuildQueue, processModuleQueue, processEnhanceQueue, enhanceEquipment, processEquipEnhanceQueue, buildShip, enqueueModule, enhanceShip, buildEquipment, probeCostOf, fuelCostPlan, ammoCostPlan, componentCostPlan, boosterCostPlan, probeCostPlan, maxBatchesForCost, rebaseMasteryProgress, buildProbe, equipGateLevel, fitEquipment, fitInstance, unfitEquipment, buildStatus, manufactureUsed, queueStatus, canAfford, canAffordWithArt, spend, spendWithArt, gain, dismantleEquipment, dismantlePreview, recoverRate };
+  return { shipBuildMultiplier, smeltEquipmentSpeed, availableInstances, changeProductionLayout, repriceLayout, equipmentReputation, componentRecovery, enqueueRecovery, salvageDock, scrapQuote, scrapShip, unitStats, cancelQuote, cancelJob, moveJob, operatorPlan, equipmentPlan, shipBuildQuote, enqueue, cancelSmelt, enqueueFuel, enqueueAmmo, enqueueStudy, boosterSpeedFor, liveDurOf, slowdownsOf, penaltySecOf, boostSecOf, applyStallOf, processWithFuel, processAll, processQueue, processBuildQueue, processModuleQueue, processEnhanceQueue, enhanceEquipment, processEquipEnhanceQueue, buildShip, enqueueModule, enhanceShip, buildEquipment, probeCostOf, fuelCostPlan, ammoCostPlan, componentCostPlan, boosterCostPlan, probeCostPlan, maxBatchesForCost, rebaseMasteryProgress, buildProbe, equipGateLevel, fitEquipment, fitInstance, unfitEquipment, buildStatus, manufactureUsed, queueStatus, canAfford, canAffordWithArt, spend, spendWithArt, gain, dismantleEquipment, dismantlePreview, recoverRate };
 });

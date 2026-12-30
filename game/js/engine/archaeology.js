@@ -85,7 +85,7 @@
 
   // 扫描强度（成功率分子）：技能 + 舰船扫描×强化倍率 + 装配扫描
   // s = state（装备实例化后 fitted 解析需要）；preFit 传入时跳过装配聚合。
-  function scanStrength(m, preFit, s) {
+  function scanStrength(m, preFit, s, probe = s ? selectedProbeOf(s) : null) {
     const score = skillScore(m, s);
     let shipScan = 0, shipMul = 1;
     if (m && m.shipId) {
@@ -104,7 +104,7 @@
     // 植入体扫描强度乘区（1 代 archaeology.js:79 `implantScan`，账号级）
     const IMP = _Imp();
     const impScan = (IMP && s) ? (IMP.bonuses(s).archaeology.scan || 1) : 1;
-    return base * (1 + Math.max(0, fit.archaeologyScanPercent || 0)) * impScan;
+    return base * (1 + Math.max(0, fit.archaeologyScanPercent || 0)) * impScan + (probe?.scanBonus || 0);
   }
 
   // 周期缩短总减免（1 代 archaeology.js:110-134）：
@@ -129,11 +129,11 @@
   function archExpMult(state) { return 1 + _techSum(state, "archExp"); }
 
   // 单次遗址周期成功率（0–1）。difficulty = 遗址难度(band) + 焦点修正
-  function successChance(m, body, focusId, preFit, state) {
+  function successChance(m, body, focusId, preFit, state, probe) {
     const profile = Data.Archaeology.profileById(focusId);
     const band = body.band || 1;
     const difficulty = Data.Archaeology.difficultyFor(band) + (profile.difficultyMod || 0);
-    const ss = scanStrength(m, preFit, state);
+    const ss = scanStrength(m, preFit, state, probe);
     const percentBonus = state ? successBonus(state) : 0;
     const MgS = _Mastery();
     const mgChance = (MgS && MgS.exploreSuccessAdd) ? MgS.exploreSuccessAdd(state) : 0;   // 军团精通·信号增强 +1pp/级
@@ -245,8 +245,9 @@
     const A = ensureArch(state);
     const cost = probeCostState(state);
     A.probeSavingRemainder = cost.remainder;
-    if (cost.charged < 0.5) return { ok: true, probeId: null, consumed: false, probe: null };
+    // 节省只免扣库存，仍用本轮选中的探针。最后一支扣完后也保留本轮属性。
     const p = selectedProbeOf(state);
+    if (cost.charged < 0.5) return { ok: true, probeId: p?.id || null, consumed: false, probe: p };
     if (!p) return { ok: false, probeId: null, consumed: false, probe: null };
     const reuse = probeReuseChance(state);
     if (reuse > 0) {
@@ -567,7 +568,7 @@
 
     state.archCounter = (state.archCounter || 0) + 1;
     const rng = Core.makeRng((state.rngSeed ^ Math.imul(0xA21C, state.archCounter)) >>> 0);
-    const p = successChance(m, body, focusId, fit, state);
+    const p = successChance(m, body, focusId, fit, state, charge.probe);
     const success = m.destroyed ? false : rng() < p;
     const hullDamage = { frac: 0, avoided: false };
     let destroyed = false;

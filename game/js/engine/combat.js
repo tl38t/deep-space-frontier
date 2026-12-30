@@ -295,7 +295,8 @@
     // 2026-12-14 v6：指挥塔海军型 —— 全队武器伤害 +10%（独立乘区，与指挥塔/脑突触同层相乘）
     const _MEw = (state && typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.ModuleEvolution : null;
     const _meWpnDmg = (_MEw && _MEw.weaponDamageMult) ? _MEw.weaponDamageMult(state) : 1;
-    const dmgMult = (1+(m.mods?.damage||0)) * ((cmd && cmd.dmgMult) || 1) * (_adDmg > 1 ? _adDmg : 1) * _meWpnDmg * (1+(globalThis.window?.NSK?.Data?.Ships?.hullBonus?.(state,"damage") || 0)) * mgFire;
+    const hullDamage = 1 + (globalThis.window?.NSK?.Data?.Ships?.hullBonus?.(state,"damage") || 0);
+    const dmgMult = (1+(m.mods?.damage||0)) * ((cmd && cmd.dmgMult) || 1) * (_adDmg > 1 ? _adDmg : 1) * _meWpnDmg * hullDamage * mgFire;
     // ⚡ 性能（2026-11-30 全量回归抓到）：researchWeaponMult 内部 4 次 bonusSum，
     //   每次 O(全树 49 节点)。若在每门武器循环里直接调用，单段 scanFit 会从 1 次涨到
     //   「武器数×4」次 → 闭式 advance 实测 0.166ms→0.859ms（arch_probe 阈值 0.5ms）。
@@ -545,11 +546,11 @@
     if (wing) {
       out.wing = wing;
       wing.evasion=evasion;
-      wing.enh=enhDmg;
+      wing.enh=enhDmg * hullDamage;
       wing.fuelFactor=1;
       out.fuelPerVolley += wingFuel(wing,combatTechProfile?.droneFleet);
       for(const part of wing.parts) if(part.damage){
-        const dmg=part.damage*part.count*enhDmg, chance=hitCoeff(part.hit,evasion);
+        const dmg=part.damage*part.count*wing.enh, chance=hitCoeff(part.hit,evasion);
         out.weapons.push({type:"drone",partId:part.id,mid:m.id,dmg,hitChance:chance,ammoCost:0});
         out.dpsByType.drone=(out.dpsByType.drone||0)+dmg*chance/ROUND_SEC;
       }
@@ -1427,7 +1428,10 @@
 
   function formationStatsOf(state, nodeId) {
     const mode = formationModeOf(state, nodeId);
-    const level = formationLevelOf(state, mode);
+    return formationStatsAt(mode, formationLevelOf(state, mode));
+  }
+
+  function formationStatsAt(mode, level) {
     return {
       mode: mode, level: level,
       damageMult: mode === "assault" ? 1 + level * 0.015 : 1,
@@ -4405,7 +4409,7 @@
     // ★ 2026-11-27 P1b 索敌模式 + boss 特殊机制
     TARGET_MODES, normalizeTargetMode, targetModeName, targetModeOf,
     targetModeUnlockedFor, targetUnlockedFor, setTargetMode,
-    FORMATION_MODES, formationModeOf, formationStatsOf, formationUnlockedModes, setFormationMode, pickTarget,
+    FORMATION_MODES, formationModeOf, formationStatsOf, formationStatsAt, formationUnlockedModes, setFormationMode, pickTarget,
     // ★ 2026-11-27 P1c 敌方火力变量化
     enemyShotProfile, aliveFire, waveOutcomeOfFleet,
     fleetAuraMult, fleetRepairSuppr, fleetHasHealer,

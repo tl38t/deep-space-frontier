@@ -28,7 +28,7 @@
     { id: "leaderboard", name: "排行" },
   ];
   const PAGE_HELP = {
-    starmap: "点选星系，查看资源、安全等级和航线。选好目的地后，消耗燃料让母舰跃迁。要派团员作业，请打开「星系」。",
+    starmap: "点选星系，查看资源、安全等级和航线。相邻星系可立即跃迁。点选已探索的远方星系可自动导航，每 5 秒一跳，离线继续，顶栏可取消。要派团员作业，请打开「星系」。",
     system: "点选小行星带、气云或残骸场，派团员采矿、采气或考古。点据点可派舰队作战，点行星可部署采集基地。",
     base: "点舱段安排精炼、制造或造船，也可以派团员驻舱。升级母舰核心后，才能继续提升舱段阶级。",
     tower: "选择 1～3 艘同级舰逐层挑战，按出战数量分榜。点层数查看敌情，演练不写入战域榜。",
@@ -185,6 +185,7 @@
   const SYS_SCALE_MAX = 5;
   let _starSig = "";        // 星图视图指纹（避免 207 节点每 1Hz 全量重建 SVG）
   let _starCache = "";
+  let starFuelMin = 0, starFuelMax = Infinity;
   let _nodeTips = {};       // 节点悬停信息（nodeId -> HTML），随星图重建一起刷新
   let _tipNodeId = null;
   let _lastViewHtml = "";   // 上一帧视图 HTML，内容未变则跳过 innerHTML 重设
@@ -339,7 +340,7 @@
         + '<button class="hud-act-btn" data-act="openSettings" title="设置 · 存档" aria-label="设置">⚙</button>'
         + '<button class="hud-act-btn" data-act="toggleActivity" title="军团动态 · 成员、行星基地与实时产出" aria-label="军团动态">👥'
         + '<span class="hud-badge" style="display:none"></span></button>';
-      $hud.innerHTML = hudHtml;
+      $hud.innerHTML = hudHtml + '<div class="nav-progress" hidden><span></span><button class="sm" data-act="navStop">取消导航</button></div>';
       $hudParts = { res: {}, ad: $hud.querySelector(".ad-chip"), adTxt: $hud.querySelector(".ad-chip span"),
         badge: $hud.querySelector('[data-act="toggleActivity"] .hud-badge') };
       $hud.querySelectorAll(".hud-scroll .res").forEach(el => { $hudParts.res[el.getAttribute("data-res")] = el.querySelector("b"); });
@@ -352,6 +353,19 @@
         $hudParts.res[k].title = "母舰维护 " + m.hourly + " 燃料/小时 · " + (m.speed < 1 ? "燃料耗尽，工业速度 30%" : "仅计维护可用 " + fmtSpan(Math.ceil(m.hours * 3600)));
         $hudParts.res[k].classList.toggle("warn", m.speed < 1);
       }
+    }
+    const progress = $hud.querySelector(".nav-progress");
+    const trip = state.base.navigation;
+    progress.hidden = !trip;
+    if (trip?.steps?.length) {
+      const dest = Data.StarMap.nodeById(state.starMap, trip.steps[trip.steps.length - 1].to);
+      const seconds = Math.max(0, Math.ceil((trip.nextAt - Date.now()) / 1000));
+      const label = "前往 " + (dest?.name || "") + " · " + trip.index + "/" + trip.steps.length + " 跳 · " + seconds + " 秒后跃迁";
+      if (progress.firstChild.textContent !== label) progress.firstChild.textContent = label;
+    }
+    if (state.base.navNotice) {
+      toast(state.base.navNotice);
+      delete state.base.navNotice;
     }
     $hudParts.ad.style.display = adTxt === null ? "none" : "";
     $hudParts.ad.classList.toggle("on", adOn);
@@ -671,8 +685,8 @@
     }).join("|");
     const permitSig = (state.frontierPermit && state.frontierPermit.unlocked ? "permit" : "sealed")
       + (state.deepSpacePermit && state.deepSpacePermit.unlocked ? "/deep" : "");
-    const sig = state.base.nodeId + "#" + map.discovered.length + "#" + workSig + "#" + siteSig + "#" + dockSig + "#" + permitSig + "#" + tutorialSig + (tutorialObjective?.step.target.kind === "starNode" ? "#" + Math.floor(state.base.fuel) : "");
-    if (sig === _starSig) return _starCache;
+    const sig = state.base.nodeId + "#" + (state.base.navigation?.nextAt || 0) + "#" + map.discovered.length + "#" + workSig + "#" + siteSig + "#" + dockSig + "#" + permitSig + "#" + tutorialSig;
+    if (sig === _starSig && state.base.fuel >= starFuelMin && state.base.fuel < starFuelMax) return _starCache;
     _starSig = sig;
     _nodeTips = {};   // 悬停内容与 SVG 同批重建，派遣/部署后立即生效
     const cur = state.base.nodeId;
@@ -684,6 +698,12 @@
     const warpMult = (Engine.Settle && Engine.Settle.WARP_FUEL_MULT) ? Engine.Settle.WARP_FUEL_MULT : 200;
     const warpTech = (Engine.Tech && Engine.Tech.fuelMult) ? Engine.Tech.fuelMult(state) : 1;
     const neighbours = (adj[cur] || []).map(e => ({ node: Data.StarMap.nodeById(map, e.to), fuelCost: e.fuelCost * warpMult * warpTech * (1 - fuelSave) * (1-Data.Ships.hullBonus(state,"warp")), rawFuel: e.fuelCost * warpMult }));
+    // 只在燃料跨过相邻航线的门槛时刷新按钮和高亮。
+    starFuelMin = 0; starFuelMax = Infinity;
+    for (const {fuelCost} of neighbours) {
+      if (state.base.fuel >= fuelCost) starFuelMin = Math.max(starFuelMin, fuelCost);
+      else starFuelMax = Math.min(starFuelMax, fuelCost);
+    }
     const reachIds = new Set(neighbours.filter(nb => nb.node && state.base.fuel >= nb.fuelCost).map(nb => nb.node.id));
     const adjacentIds = new Set(neighbours.filter(nb => nb.node).map(nb => nb.node.id));
     // 星图展示坐标：**直接用数据层坐标**。
@@ -754,6 +774,12 @@
       const kc = e.kind === "choke" ? " choke" : (e.kind === "bridge" ? " bridge" : "");
       const stroke = e.kind === "choke" ? "#dfe8f5" : regColor(a.region);
       html += '<line class="edge' + act + kc + '" x1="' + a.x + '" y1="' + a.y + '" x2="' + b.x + '" y2="' + b.y + '" stroke="' + stroke + '" />';
+    }
+    const trip = state.base.navigation;
+    if (trip) for (const step of trip.steps.slice(trip.index)) {
+      const a = displayNodeById[step.from], b = displayNodeById[step.to];
+      if (a && b) html += '<line x1="' + a.x + '" y1="' + a.y + '" x2="' + b.x + '" y2="' + b.y
+        + '" stroke="#ffda78" stroke-width="5" pointer-events="none"' + (step.gate ? ' stroke-dasharray="14 8"' : '') + '/>';
     }
     // 区域漂浮文字标签（EVE 式：以文字标识区域，无边界圈）
     for (const r of displayRegions) {
@@ -1875,6 +1901,39 @@
     boArt = NSK.UI.BattleStage.mount(bd.querySelector("[data-bo-art]"), d);
   }
 
+  function formationEffect(stats) {
+    const pct = n => Math.round(n * 1000) / 10 + "%";
+    if (stats.mode === "assault") return "全队武器伤害 +" + pct(stats.damageMult - 1);
+    if (stats.mode === "bastion") return "全队受到伤害 −" + pct(stats.dmgRed);
+    if (stats.mode === "volley") return "全队命中 +" + pct(stats.hitMult - 1) + " · 主动维修 +" + pct(stats.repairMult - 1);
+    return "无额外加成";
+  }
+
+  function showFormationHelp(nodeId) {
+    const C = Engine.Combat, active = C.formationModeOf(state, nodeId);
+    const dlg = document.createElement("dialog");
+    dlg.className = "bo-formation-help";
+    dlg.setAttribute("aria-label", "阵型说明");
+    dlg.innerHTML = '<header><b>阵型说明</b><button autofocus aria-label="关闭阵型说明">×</button></header>'
+      + '<p>在科技页研究「战斗编制 II」和「阵型基础」，再研究对应阵型。每个据点只能启用一种，效果不叠加。</p>'
+      + C.FORMATION_MODES.map(f => {
+        const tech = f.tech && Data.Tech.byId(f.tech);
+        const lv = tech ? Engine.Tech.levelOf(state, f.tech) : 0;
+        const label = tech ? (lv ? " Lv." + lv : " · 未研究") : "";
+        const title = '<b>' + esc(f.name + label) + (active === f.id ? " · 当前" : "") + '</b>';
+        if (!tech) return '<section>' + title + '<div>默认可用，无额外加成</div></section>';
+        const need = tech.requires.filter(t => t.id !== "combat_formation")
+          .map(t => Data.Tech.byId(t.id).name + " Lv." + t.level).join("、");
+        return '<section>' + title + '<div>每级：' + formationEffect(C.formationStatsAt(f.id, 1))
+          + '</div><div>满级 Lv.' + tech.maxLevel + '：' + formationEffect(C.formationStatsAt(f.id, tech.maxLevel))
+          + '</div><small>额外前置：' + esc(need) + '</small></section>';
+      }).join("");
+    dlg.querySelector("button").onclick = () => dlg.close();
+    dlg.onclose = () => dlg.remove();
+    document.body.appendChild(dlg);
+    dlg.showModal();
+  }
+
   function battleObserveParts(nodeId) {
     const d = boData(nodeId);
     const bt = d.bt, snap = d.snap, fighters = d.fighters;
@@ -1910,14 +1969,18 @@
         + (tm.id === d.curMode ? '● ' : '') + esc(tm.name) + (canTarget ? '' : ' · 锁定') + '</button>';
     }
     const formationBase = Engine.Tech && Engine.Tech.levelOf ? Engine.Tech.levelOf(state, 'combat_formation') >= 1 : false;
-    ctrl += '<span>阵型</span>';
-    if (!formationBase) ctrl += '<span class="bo-tag">标准阵型 · 三人编制后解锁</span>';
+    ctrl += '<div class="bo-formation"><b>阵型</b><button class="bo-tag btn bo-formation-info" aria-label="阵型说明" data-act="formationHelp:' + esc(nodeId) + '">?</button>';
+    if (!formationBase) ctrl += '<span class="bo-tag">标准阵型 · 研究「阵型基础」后可切换</span>';
     else for (const fm of FMODES) {
       const canUse = fm.id === 'standard' || (Engine.Tech && Engine.Tech.levelOf && Engine.Tech.levelOf(state, fm.tech) > 0);
       const tip = canUse ? (fm.desc || '') : ('研究「' + fm.name + '」后解锁');
       ctrl += '<button class="bo-tag btn"' + (canUse ? '' : ' disabled') + ' data-act="formation:' + esc(nodeId) + ':' + fm.id + '" title="' + esc(tip) + '">'
         + (fm.id === d.curFormation ? '● ' : '') + esc(fm.name) + (canUse ? '' : ' · 锁定') + '</button>';
     }
+    const stats = Engine.Combat.formationStatsOf(state, nodeId);
+    const selected = FMODES.find(f => f.id === stats.mode);
+    ctrl += '<div class="bo-formation-effect"><b>' + esc(selected.name) + (stats.level ? ' Lv.' + stats.level : '')
+      + '</b><span>' + formationEffect(stats) + '</span></div></div>';
     const SV = (Engine.Salvage && Engine.Salvage.infoOf) ? Engine.Salvage.infoOf(state, nodeId) : null;
     if (SV && SV.arm) {
       ctrl += '<span class="bo-tag">打捞臂 +' + Math.round(SV.efficiency * 100) + '%</span>'
@@ -2390,7 +2453,7 @@
             // ⚠️ 引擎导出的是 successChance(member, body, focusId)；旧代码写成 successRate(pf, member)，
             // 名字和参数顺序都不对 → 抛 TypeError → 整个 popover 组装中断、$pop 不 show，
             // 表现就是「点残骸没反应」（2026-11-01 修）。
-            const rate = (Arch && firstM) ? Math.round(100 * Arch.successChance(firstM, body, pid)) : 0;
+            const rate = (Arch && firstM) ? Math.round(100 * Arch.successChance(firstM, body, pid, null, state)) : 0;
             const riskTag = pf.risk === 1 ? "低风险" : pf.risk === 2 ? "中风险" : "高风险";
             // 百分比单独包一层 .focus-rate：换成员时由 refreshBodyRates() 只改这一段文本，
             // 不重渲染整个浮层（重渲染会关掉下拉、丢失滚动位置）。
@@ -4331,30 +4394,35 @@
     return '<details class="raid-drop-preview">' + head + body + '</details>';
   }
 
-  // 原海盗星带派遣体（逻辑从 raidDispatchBody 原样拆出）
-  // 海盗星带 / 死亡空间共用的成员勾选名单（与战斗一样单独选人；一人同一时刻只干一份工）
+  // 与战斗结算一致，纯攻击无人机编队也能独立输出。
+  function raidArmament(m) {
+    if (!m || m.destroyed || m.pendingHull) return null;
+    const ws = Engine.Combat.weaponSkillOf(m, state);
+    if (ws) return (SKILL_CN[ws.key] || ws.key) + " L" + ws.level;
+    const wing = Engine.Drones?.active?.(state, m);
+    return wing?.parts?.some(p => p.damage > 0 && p.count > 0) ? "战斗无人机" : null;
+  }
+  function armedRaidMember(id) {
+    return !!raidArmament(state.members.find(m => m.id === id));
+  }
   function raidRosterHtml(sel, here, hereLabel) {
     let html = '<div class="squad-roster">';
+    let count = 0;
     for (const m of state.members) {
-      if (m.destroyed) continue;
-      if (m.pendingHull) {
-        html += '<div class="row raid-pick" aria-disabled="true" style="cursor:not-allowed"><span>'
-          + esc(m.name) + ' <span class="tag bad">未绑船</span></span><span class="dim">请先到「舰队」绑定舰船</span></div>';
-        continue;
-      }
-      const ws = Engine.Combat.weaponSkillOf(m, state);
-      const cl = ws ? (SKILL_CN[ws.key] || ws.key) + " L" + ws.level : "";
+      const cl = raidArmament(m);
+      if (!cl) continue;
+      count++;
       const picked = sel.indexOf(m.id) >= 0;
       // 当前状态标签：本据点/本副本 / 别处任务 / 待命
       let stTag = "";
       if (here.indexOf(m.id) >= 0) stTag = '<span class="tag good">' + (hereLabel || "本据点") + "</span>";
       else if (m.assignment) stTag = '<span class="tag warn">' + jobName(m.assignment.type, m.assignment) + "·" +
         esc((Data.StarMap.nodeById(state.starMap, m.assignment.nodeId) || {}).name || "") + "</span>";
-      const noWeapon = ws ? "" : ' <span class="tag bad">无武器</span>';
       html += '<div class="row raid-pick' + (picked ? " on" : "") + '" data-act="raidPick:' + m.id + '">' +
-        '<span>' + (picked ? "◉ " : "○ ") + esc(m.name) + " · " + esc(memberShipDispName(m) || "未知舰船") + ' <span class="dim">' + cl + "</span>" + noWeapon + "</span>" +
+        '<span>' + (picked ? "◉ " : "○ ") + esc(m.name) + " · " + esc(memberShipDispName(m) || "未知舰船") + ' <span class="dim">' + cl + "</span>" + "</span>" +
         "<span>" + stTag + "</span></div>";
     }
+    if (!count) html += '<div class="dim">暂无可参战舰船。请到「舰队」装配武器或配置战斗无人机。</div>';
     return html + "</div>";
   }
 
@@ -4372,7 +4440,7 @@
     html += '<div class="raid-actions">' +
       '<button class="sm primary" data-act="raidCommit:' + nodeId + '"' + (sel.length ? "" : " disabled") + ">确认派遣</button>" +
       '<button class="sm ghost" data-raidclose="1">取消</button></div>';
-    html += '<div class="raid-dispatch-note">派往别处的人会先撤离原岗位；未装武器的成员不会造成伤害。</div>';
+    html += '<div class="raid-dispatch-note">确认派遣后，所选成员会先撤离原岗位。</div>';
     return html;
   }
 
@@ -4446,11 +4514,12 @@
     const raid = (Data.Raids && Data.Raids.raidAt) ? Data.Raids.raidAt(state.starMap, nodeId) : null;
     if (!raid) { toast("目标星系不存在"); return; }
     // 默认选中本据点现有参战者；若从成员卡点进来，把那个人也预选上
-    const ids = raidFighting(nodeId).filter(m => !m.pendingHull).map(m => m.id);
+    const ids = raidFighting(nodeId).filter(raidArmament).map(m => m.id);
     if (preId && state.members.find(m => m.id === preId)?.pendingHull) {
       toast("未绑定舰船，无法参战。请先到「舰队」绑定舰船。");
       preId = null;
     }
+    if (preId && !armedRaidMember(preId)) { toast("该舰未配置战斗武器或攻击无人机"); preId = null; }
     if (preId && ids.indexOf(preId) < 0) {
       const cap = Engine.Combat.squadCapacity(state);
       if (ids.length < cap) ids.push(preId);
@@ -4497,6 +4566,12 @@
       const enterBtn = ev.target.closest("[data-dsenter]");
       if (enterBtn) {
         const dsNodeId = enterBtn.getAttribute("data-dsenter");
+        if (raidSel && !raidSel.ids.every(armedRaidMember)) {
+          raidSel.ids = raidSel.ids.filter(armedRaidMember);
+          refreshRaidDlg();
+          toast("舰船装配已变化，请重新确认编队");
+          return;
+        }
         if (!checkRaidAmmo(raidSel?.ids || [])) return;
         const r = Engine.DeathSpace.enter(state, dsNodeId, raidSel ? raidSel.ids : []);
         toast(r.ok ? "已进入 " + r.site.name : (r.reason || "无法进入"));
@@ -5297,7 +5372,9 @@
     const energy = Object.values(Data.Resources.COSMIC).filter(x=>x.medals);
     for(const x of energy) owned[x.id]=state.res[x.id]>0;
     const list = ID.all();
-    const available = list.filter(i => i.source !== "wormholeShop").concat(energy);
+    const tokens = Engine.DailyContracts?.tokens(state) || [];
+    for(const i of tokens) owned[i.id]=i.owned;
+    const available = list.filter(i => i.source !== "wormholeShop").concat(energy,tokens);
     const have = available.filter(i => owned[i.id]);
     const bySkill = ID.skillKeys().map(k => ID.bySkill(k)).filter(Boolean);
     // 「如何获得」：技能共鸣 → 哪门技能 L100；其余显示来源名
@@ -5330,7 +5407,8 @@
     h += '<div class="imp-sec">技能共鸣（' + bySkill.length + ' 件 · 任一成员技能达 Lv.100 自动收集）</div>';
     h += '<div class="imp-grid">' + bySkill.map(card).join("") + "</div>";
     h += '<div class="imp-sec">战域奇珍</div><div class="imp-grid">'+energy.map(card).join("")+'</div>';
-    const rest = available.filter(i => !i.sourceSkill&&!i.medals);
+    h += '<div class="imp-sec">势力信物</div><div class="imp-grid">'+tokens.map(card).join("")+'</div>';
+    const rest = available.filter(i => !i.sourceSkill&&!i.medals&&!i.token);
     h += '<div class="imp-sec">探索与制造发现（' + rest.length + ' 件）</div>';
     h += '<div class="imp-grid">' + rest.map(card).join("") + "</div>";
     const dormant = list.filter(i => i.source === "wormholeShop").length;
@@ -7048,6 +7126,24 @@
   // 按资源键的出处覆盖（类别默认值会骗人时用）：
   //   暗质晶核 cat=mineral，但 2026-12-12 已按 1 代删掉「极星矿精炼」，唯一来源是外环侵袭区战斗
   //   —— 不覆盖的话物品卡会写「点舰基页的精炼环」，玩家照做也炼不出来。
+  // 与死亡空间结算共用材料键。副本表里的旧材料名与仓库名称不同。
+  function deathSpaceMaterialSource(key) {
+    const R = Data.Resources;
+    if (!R.DS_MAT?.[key]) return null;
+    const site = Data.DeathSpace?.SITES.find(s =>
+      R.dsMatKey(s.faction, s.dedTier, "core") === key ||
+      R.dsMatKey(s.faction, s.dedTier, "proto") === key);
+    if (!site) return null;
+    const names = [];
+    for (const n of state.starMap.nodes) {
+      if (!n.discovered || n.trialOpen === false) continue;
+      if (Engine.DeathSpace.siteForNode(state, n.id)?.id === site.id) names.push(n.name);
+      if (names.length === 3) break;
+    }
+    return { tab: "starmap", label: "死亡空间 · " + site.name,
+      hint: names.length ? "已探明星系 · " + names.join("、") : "尚未探明对应的可通行星系" };
+  }
+
   const WI_SOURCE_OVERRIDE = {
     morph_alloy: { tab: "starmap", label: "星图 · 外环侵袭区", hint: "清剿 -0.2～-0.1 高档节点据点：精英 5%、首领 100% 掉落" },
   };
@@ -7232,7 +7328,7 @@
       d.catName = WH_RAW_NAME[meta.cat] || WH_CAT_NAME[meta.cat] || "物资";
       d.cat = meta.cat;
       d.desc = meta.desc || "";
-      d.src = WI_SOURCE_OVERRIDE[key] || WI_SOURCE[meta.cat] || WI_SOURCE.special;
+      d.src = WI_SOURCE_OVERRIDE[key] || deathSpaceMaterialSource(key) || WI_SOURCE[meta.cat] || WI_SOURCE.special;
       d.usage = craftUsageOf(key);
       d.qty = (!isStr && ref.qtyText) ? ref.qtyText : ("×" + fmt(Math.floor(qtyOf(key))));
       d.quantity = qtyOf(key);
@@ -9245,7 +9341,23 @@
         }
       });
     }
-    else if (cmd === "move") Engine.Settle.moveBase(state, a);
+    else if (cmd === "navStart") {
+      if (state.base.nodeId !== b) return toast("母舰位置已变化，请重新选择目的地");
+      const result = Engine.Settle.startRoute(state, a);
+      if (!result.ok) return toast(result.err);
+      toast("自动导航已启动");
+    }
+    else if (cmd === "navStop") {
+      Engine.Settle.stopRoute(state);
+      toast("已取消导航");
+    }
+    else if (cmd === "move") {
+      const origin = state.base.nodeId;
+      const result = Engine.Settle.moveBase(state, a);
+      if (!result.ok) return toast(result.err);
+      if (curSystem === origin) curSystem = state.base.nodeId;
+      mapView._key = null;
+    }
     // —— 据点派遣（取代旧的 squad* 命令）——
     else if (cmd === "raidOpen") openRaidDispatch(a);
     else if (cmd === "raidOut") { Engine.Dispatch.recall(state, a); renderView(); }
@@ -9261,8 +9373,10 @@
       else state._dirty = true;
       renderView();
     }
+    else if (cmd === "formationHelp") { showFormationHelp(a); return; }
     else if (cmd === "formation") {
       const r = Engine.Combat.setFormationMode(state, a, b);
+      if (r.ok) refreshBattleObserve();
       if (!r.ok) toast(r.reason === "locked" ? "先研究该阵型科技" : "无效的阵型");
       else state._dirty = true;
       renderView();
@@ -9296,7 +9410,7 @@
     else if (cmd === "raidPick") {
       if (!raidSel) return;
       const candidate = state.members.find(m => m.id === a);
-      if (!candidate || candidate.destroyed || candidate.pendingHull
+      if (!raidArmament(candidate)
         || (candidate.assignment && candidate.assignment.mode)) {
         raidSel.ids = raidSel.ids.filter(id => id !== a);
         refreshRaidDlg();
@@ -9316,7 +9430,7 @@
         toast("据点已失效，原编队已保留");
         return;
       }
-      const available = ids.filter(id => state.members.some(m => m.id === id && !m.destroyed && !m.pendingHull));
+      const available = ids.filter(armedRaidMember);
       const cap = Engine.Dispatch.squadCapOf(state);
       if (!ids.length || available.length !== ids.length || new Set(ids).size !== ids.length || ids.length > cap) {
         raidSel.ids = [...new Set(available)].slice(0, cap);
@@ -10500,7 +10614,15 @@
     } else if (isCur) {
       html += '<button class="sm" disabled>跃迁（当前所在）</button>';
     } else if (!edge) {
-      html += '<button class="sm" disabled>非直达 · 不可跃迁</button>';
+      const route = Engine.Settle.planRoute(state, nodeId);
+      if (!route) html += '<div class="dim">暂无可通行航线，请先探索沿途星系或解锁星域。</div>';
+      else {
+        const names = route.steps.map(step => (step.gate ? " ⇢ 星门 ⇢ " : " → ") + esc(Data.StarMap.nodeById(map, step.to).name));
+        html += '<div class="np-sub">' + esc(Data.StarMap.nodeById(map, cur).name) + names.join("") + '</div>'
+          + '<div>' + route.steps.length + ' 跳 · ' + route.steps.length * Engine.Settle.HOP_MS / 1000 + ' 秒 · 预计燃料 ' + route.fuel.toFixed(1) + '</div>'
+          + (state.base.fuel < route.fuel ? '<div class="warn">燃料不足，途中可能停航</div>' : '')
+          + '<button class="sm primary" data-act="navStart:' + nodeId + ':' + cur + '">' + (state.base.navigation ? "改为导航至" : "自动导航至") + esc(node.name) + '</button>';
+      }
     } else if (!canWarp) {
       html += '<button class="sm" disabled>跃迁 ⛽' + fuelCost.toFixed(1) + '（燃料不足）</button>';
     } else {
@@ -10952,7 +11074,20 @@
         if(!raw)continue;
         try {add(label,Core.decodeLocalSave(raw),()=>Persistence.recover(raw));}catch(_){}
       }
-      button(menu,"重新读取",()=>location.reload(),"primary");
+      button(menu,"重新读取",async()=>{
+        if (!result.cloudUnconfirmed) return location.reload();
+        busy=true;
+        panel.querySelector("section").inert=true;
+        status.textContent="正在重新检查本机和云端存档…";
+        try {
+          await Core.Storage.flush();
+          Core.Storage.reset();
+          const next=await Persistence.bootstrap({now:Date.now(),requireCloud:true});
+          panel.close?.();panel.remove();
+          if(next.localOnly) toast("云端暂不可用，仅保存至本机。重新启动后再同步。");
+          resolve(next.blocked || next.needsChoice || !next.state ? selectSave(next) : next.state);
+        } finally {busy=false;panel.querySelector("section").inert=false;}
+      },"primary");
       // ★ 2026-12-23 兜底：本地所有后端都写不进时，允许用完好云档临时进入游戏，
       //   只读不保存、也不覆盖云档，并提示先备份存档码。
       if(result.cloudRaw && result.cloudWriteFailed) button(menu,"云档临时进入（不保存）",()=>{
@@ -11024,9 +11159,8 @@
     } else if (Persistence) {
       try { res = await Persistence.bootstrap({ now: Date.now() }); }
       catch (_) { res={blocked:true,reason:"无法完成存档检查"}; }
-      if(res.blocked || !res.state) { selectSave(res); return; }
       if(res.localOnly) toast("云端暂不可用，仅保存至本机。重新启动后再同步。");
-      state = res.needsChoice ? await selectSave(res) : res.state;
+      state = res.blocked || !res.state || res.needsChoice ? await selectSave(res) : res.state;
       if (Persistence.tempReadOnly) toast("⚠ 临时只读模式：本地存储写入失败，本次进度不会保存，请先到「设置 · 导出存档」留底");
     } else {
       state = Core.load();
@@ -11207,7 +11341,13 @@
           (settleHealth.fails >= 3 ? 30000 : 1000)) return;
       let sres;
       try {
+        const origin = state.base.nodeId;
         sres = activityOutput.settle(state, Date.now());
+        if (origin !== state.base.nodeId) {
+          hideNodeMenu();
+          if (curSystem === origin) curSystem = state.base.nodeId;
+          if (tab === "starmap" || tab === "system") renderView();
+        }
         if (settleHealth.fails) settleHealth.fails = 0;
       } catch (err) {
         settleHealth.fails++;

@@ -3,8 +3,8 @@
 // 中文解耦（IP 铁律）：名/机制复刻 1 代（EVE-IDLE），但去除所有 EVE 裸名/商标。
 // 1 代考古装备加成键（archaeologyScan / Stabilizer / Decoder / NonFatalAvoid / CycleReduction / CopyChance）
 // 为通用语义键，本文件沿用，运行时只认键不认名。
-// 资源键映射到深空星疆合金/气体/组件体系（fe_alloy=标准钛材, ni_alloy=银镍, bo_alloy=同位复材,
-//   mx_alloy=类晶, no_alloy=重, px_alloy=奇点, morph_alloy=磁场聚合物, he/hy/poly_gas=气体）。
+// 资源键映射到深空星疆合金/气体/组件体系（fe_alloy=标准钛材, ni_alloy=银镍, bo_alloy=晶格聚合物,
+//   mx_alloy=同位复材, no_alloy=重, px_alloy=奇点, morph_alloy=磁场聚合物, he/hy/poly_gas=气体）。
 // 装备装配不限制舰种（深空星疆成员以单舰执行全部活动），故去掉 1 代 ARCHAEOLOGY_SHIP_TYPES 限制。
 // Phase 1 仅含考古线装备；Phase 2（2026-10-31）接入 1 代 98 条非考古装备：
 //   采矿/气采/打捞/冶炼/战斗/维修/损伤控制，共 113 条。

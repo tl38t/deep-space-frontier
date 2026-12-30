@@ -132,7 +132,7 @@
 
   // 遗址解析周期（秒）：结算主循环与 UI 浮层共用同一公式，禁止在 UI 复制第二份（避免数值漂移）。
   // 乘区顺序与 1 代一致：基础周期(按 band 15/30/60/90/150s) × 装配缩短 × 科技 ÷ 增强剂 × 异地物流衰减。
-  function archaeologyPeriod(state, m, nodeId, band) {
+  function archaeologyPeriod(state, m, nodeId, band, probe) {
     const Arch = (typeof window !== "undefined" && window.NSK && window.NSK.Engine && window.NSK.Engine.Archaeology) || null;
     const cycRed = Arch ? Arch.cycleReduction(m, state) : 0;
     // 1 代原式：分析仪 0.50 + rig 无封顶，总封顶 0.95（cycleReduction 已封顶，此处不再压 0.50）
@@ -150,7 +150,8 @@
     // 军团精通·快速解析：考古速度 +3%/级 ⇒ 周期 ÷(1+3%×级)
     const Mg = _Mastery();
     if (Mg && Mg.exploreSpeedMult) period /= Mg.exploreSpeedMult(state);
-    return period;
+    const active = probe === undefined ? Arch?.selectedProbeOf?.(state) : probe;
+    return period * (1 - (active?.cycleReduction || 0));
   }
 
   // 战斗经验对回 1 代：按「齐射」发（1 代每齐射普通武器 +2 / defense +1，combat.js 真值）。
@@ -651,7 +652,80 @@
     const i = n ? GATE_IDS.indexOf(n.id) : -1;
     return i >= 0 && n.region === "region_" + i && n.trialOpen !== false;
   }
-  function moveBase(state, toNodeId, viaGate = false) {
+  function warpCost(state, edge, viaGate) {
+    const E = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine : null;
+    const T = E ? E.Tech : null;
+    const fuelMult = (T && T.fuelMult) ? T.fuelMult(state) : 1;
+    // 维修整备岗的制造等级降跃迁油耗（2026-12-07）；校验与扣减共用 need 一个值。
+    // 战斗 / 考古 / 死亡空间燃油不接这里：已归电容管理，避免双源。
+    const R = E ? E.Repair : null;
+    const save = (R && R.fuelSaveOf) ? R.fuelSaveOf(state) : 0;
+    return  viaGate ? GATE_FUEL : edge.fuelCost * (1-Data.Ships.hullBonus(state,"warp")) * WARP_FUEL_MULT * fuelMult * (1 - save);
+  }
+
+  const HOP_MS = 5000;
+  // 按跳数分层，同层到达同一节点只保留油耗最低的路径。
+  function planRoute(state, target) {
+    const map = state.starMap, origin = state.base.nodeId;
+    const open = new Set(map.nodes.filter(n => n.discovered && n.trialOpen !== false).map(n => n.id));
+    if (origin === target || !open.has(target)) return null;
+    const adj = Data.StarMap.adjacency(map);
+    const gates = map.nodes.filter(isGate).map(n => n.id);
+    const unit = warpCost(state, {fuelCost:1}, false);
+    let layer = new Map([[origin, {steps:[], fuel:0}]]);
+    const seen = new Set([origin]);
+    while (layer.size) {
+      const next = new Map();
+      for (const [from, route] of layer) {
+        function visit(to, gate, cost) {
+          if (seen.has(to) || !open.has(to)) return;
+          const fuel = route.fuel + cost;
+          if (next.has(to) && next.get(to).fuel <= fuel) return;
+          next.set(to, {steps:route.steps.concat({from, to, gate}), fuel});
+        }
+        for (const e of adj[from] || []) visit(e.to, false, e.fuelCost * unit);
+        if (gates.includes(from)) for (const to of gates) visit(to, true, GATE_FUEL);
+      }
+      if (next.has(target)) return next.get(target);
+      for (const id of next.keys()) seen.add(id);
+      layer = next;
+    }
+    return null;
+  }
+
+  function startRoute(state, target, now = Date.now()) {
+    const route = planRoute(state, target);
+    if (!route) return {ok:false, err:"没有已探索且可通行的航线"};
+    state.base.navigation = {steps:route.steps, index:0, nextAt:now + HOP_MS};
+    state._dirty = true;
+    return {ok:true};
+  }
+
+  function stopRoute(state, notice) {
+    delete state.base.navigation;
+    if (notice) state.base.navNotice = notice;
+    state._dirty = true;
+  }
+
+  function advanceRoute(state, now) {
+    const nav = state.base.navigation;
+    if (!nav) return;
+    if (!Array.isArray(nav.steps) || !Number.isFinite(nav.nextAt) || nav.steps.length > state.starMap.nodes.length)
+      return stopRoute(state, "航线失效，请重新导航");
+    while (nav.nextAt <= now) {
+      const step = nav.steps[nav.index];
+      const node = step && Data.StarMap.nodeById(state.starMap, step.to);
+      if (!node?.discovered || step.from !== state.base.nodeId)
+        return stopRoute(state, "航线已变化，导航停止");
+      const result = moveBase(state, step.to, step.gate, true);
+      if (!result.ok) return stopRoute(state, "导航停止 · " + result.err);
+      state._dirty = true;
+      if (++nav.index >= nav.steps.length) return stopRoute(state, "母舰已抵达「" + node.name + "」");
+      nav.nextAt += HOP_MS;
+    }
+  }
+
+  function moveBase(state, toNodeId, viaGate = false, automatic = false) {
     if (toNodeId === state.base.nodeId) return { ok: false, err: "已在目标节点" };
     const adj = Data.StarMap.adjacency(state.starMap);
     const edge = (adj[state.base.nodeId] || []).find(e => e.to === toNodeId);
@@ -665,18 +739,13 @@
         ? "完成「拓荒许可」评估后开放低安星域" : region && Number(region.stage) === 3
           ? "完成「0.0 开拓许可」后开放该星域" : "该星域尚未开放" };
     }
-    const E = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine : null;
-    const T = E ? E.Tech : null;
-    const fuelMult = (T && T.fuelMult) ? T.fuelMult(state) : 1;
-    // 维修整备岗的制造等级降跃迁油耗（2026-12-07）；校验与扣减共用 need 一个值。
-    // 战斗 / 考古 / 死亡空间燃油不接这里：已归电容管理，避免双源。
-    const R = E ? E.Repair : null;
-    const save = (R && R.fuelSaveOf) ? R.fuelSaveOf(state) : 0;
-    const need = viaGate ? GATE_FUEL : edge.fuelCost * (1-Data.Ships.hullBonus(state,"warp")) * WARP_FUEL_MULT * fuelMult * (1 - save);
+    const need = warpCost(state, edge, viaGate);
+    if (!Number.isFinite(need)) return {ok:false, err:"航线油耗异常"};
     if (state.base.fuel < need) return { ok: false, err: "燃料不足" };
     _setFuel(state, state.base.fuel - need);
+    if (!automatic && state.base.navigation) stopRoute(state);
     state.base.nodeId = toNodeId;
-    E?.Achievements?.mark(state,"K10");
+    globalThis.window?.NSK?.Engine?.Achievements?.mark(state,"K10");
     if (node && !node.discovered) { node.discovered = true; state.starMap.discovered.push(toNodeId); }
     // 新手任务·星际跃迁：只在一次跃迁真实成功、燃料已扣除后记进度。
     const Tm = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Tutorial : null;
@@ -1077,13 +1146,23 @@
     } : null;
     const produced = [];
     const events = [];
+    // 先结算每段航行期间的作业，再跃迁。子段终点恰好是下一跳，不再细分。
+    advanceRoute(state, state.lastSeen);
+    while (state.base.navigation?.nextAt < wallNow && state.base.navigation.nextAt < state.lastSeen + dt / speed * 1000) {
+      const until = state.base.navigation.nextAt;
+      const part = settleCore(state, until, output);
+      produced.push(...part.produced);
+      events.push(...part.events);
+      dt -= part.dt;
+      if (state.lastSeen < until) break;
+    }
     // 离线跨越租期时，先结算到期前的工作；外层保留整段报告和原离线上限。
     const rental = globalThis.window?.NSK?.Engine?.Rental;
     if (rental && state.rental && state.rental.day !== rental.dayKey(wallNow) && !state.rentedNpc)
       rental.ensure(state, wallNow);
     const end = state.rentedNpc?.expiresAt;
     if (rental && end < wallNow) {
-      if (end > state.lastSeen && end - state.lastSeen < realDt * 1000) {
+      if (end > state.lastSeen && end - state.lastSeen < dt / speed * 1000) {
         const first = settleCore(state, end, output);
         produced.push(...first.produced);
         events.push(...first.events);
@@ -1205,12 +1284,14 @@
             const dkn = (dr.kills.normal || 0) + (dr.kills.elite || 0) + (dr.kills.boss || 0);
             const dkb = Number(dr.band || (dsSite && dsSite.band) || 0);
             // 12-04：传敌方阵营，联邦海军「指定势力+船级」单只认对应来源。
+            if (dkb > 0) window.NSK.Engine.DailyContracts?.kills(state,dr.kills,dsSite?.faction || dr.faction);
             if (dkn > 0 && dkb > 0) FnKill.recordKillProgress(state, dkb, dkn, (dsSite && dsSite.faction) || dr.faction);
           }
           // 第七轮战略合约第三阶段：只按 deathspace site.band===3 + 完整通关 dsClears 计数；副本击杀不重复计入据点目标。
           {
             const SgcDs = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.StrategicContract : null;
             if (SgcDs && typeof SgcDs.recordDsClears === "function" && dr.dsClears > 0) {
+              window.NSK.Engine.DailyContracts?.record(state,"clear",dr.dsClears);
               SgcDs.recordDsClears(state, dr.siteId || (dsSite && dsSite.id), dr.dsClears);
             }
           }
@@ -1253,6 +1334,7 @@
         if (Fn0 && Fn0.recordKillProgress && r.kills) {
           const kn = (r.kills.normal || 0) + (r.kills.elite || 0) + (r.kills.boss || 0);
           // 12-04：传敌方阵营，联邦海军「指定势力+船级」单只认对应来源。
+          window.NSK.Engine.DailyContracts?.kills(state,r.kills,r.faction);
           if (kn > 0) Fn0.recordKillProgress(state, r.band || 1, kn, r.faction);
         }
         // 第七轮战略合约第三阶段：普通据点（非死亡空间）击坠；低安按据点所属星域 stage===2 判定。
@@ -1570,6 +1652,7 @@
         {
           const MGC = (typeof window !== "undefined" && window.NSK && window.NSK.Engine)
             ? window.NSK.Engine.MiningGuildContract : null;
+          if (Object.hasOwn(window.NSK.Data.Resources.ORE,ore)) window.NSK.Engine.DailyContracts?.record(state,"ore",y);
           if (MGC && typeof MGC.recordMining === "function") MGC.recordMining(state, ore, y);
         }
         achievements?.mine(state,ore,y,isGas);
@@ -1671,7 +1754,8 @@
         // 残骸场考古周期：统一走 archaeologyPeriod()（浮层预览同一公式，避免两处漂移）。
         const Arch = (window.NSK && window.NSK.Engine && window.NSK.Engine.Archaeology) || null;
         const ebody = Dispatch.bodyById ? Dispatch.bodyById(state.starMap, a.nodeId, a.bodyId) : null;
-        const period = archaeologyPeriod(state, m, a.nodeId, ebody && ebody.band);
+        let probe = ebody?.kind === "derelict" ? Arch?.selectedProbeOf?.(state) : null;
+        let period = archaeologyPeriod(state, m, a.nodeId, ebody && ebody.band, probe);
         a.exploreProgress += dt / period;
         if (ebody && ebody.kind === "derelict") {
           // —— 残骸场考古（焦点自选）：每个遗址周期按焦点算成功率/掉落/反噬（含船体损伤）——
@@ -1715,6 +1799,7 @@
               if (res.success) {
                 const band = ebody.band || 1;
                 // 记录 Band 3 成功解析次数，接取许可前的成功也计入。
+                window.NSK.Engine.DailyContracts?.record(state,"scan",1,a.nodeId+"/"+a.bodyId);
                 if (Number(band) === 3) state.archBand3Success = (Number(state.archBand3Success) || 0) + 1;
                 // ★ S4 dataarch 科技（1 代 archExp 组）：考古经验 ×(1+Σ archExp)
                 m.skills.archaeology = (m.skills.archaeology || 0)
@@ -1750,6 +1835,14 @@
                 if (state.archaeology) state.archaeology.interferenceUntil = now + sec * 1000;
               }
               if (m.destroyed) { a.exploreProgress = 0; break; }
+              // 换探针时按剩余秒数（含失败干扰）换算进度，避免整段离线时间沿用首支加成。
+              const nextProbe = Arch.selectedProbeOf(state);
+              if (nextProbe?.cycleReduction !== probe?.cycleReduction) {
+                const nextPeriod = archaeologyPeriod(state, m, a.nodeId, ebody.band, nextProbe);
+                a.exploreProgress *= period / nextPeriod;
+                period = nextPeriod;
+              }
+              probe = nextProbe;
             }
           }
         } else {
@@ -1914,6 +2007,7 @@
 
     if (GT && GT.checkpoint) GT.checkpoint(state, wallNow, now);
     else state.lastSeen = wallNow;
+    advanceRoute(state, wallNow);
     if (end === wallNow) rental?.expire(state, wallNow);
     if (achievements) {
       if (away && raw > 28800) achievements.mark(state,"H15");
@@ -2067,7 +2161,7 @@
   }
 
   return {
-    GATE_FUEL, isGate,
+    GATE_FUEL, isGate, planRoute, startRoute, stopRoute, HOP_MS,
     settle, moveBase, levelOf, skillBonus, skillLvOf, skillBonusOf, skillBuffLv, xpForLevel, XP_RATE, COLLECT_SEC, collectSecOf, LV_THRESHOLD, MAX_OFFLINE_SECONDS,
     defenseCapBonus, DEFENSE_CAP_PER_LEVEL, nextGoalCut,
     // ★ 12-06 导出：三防写回成员的唯一咽喉（探针要能对账「舰队合计 === 引擎 hpAfter」）

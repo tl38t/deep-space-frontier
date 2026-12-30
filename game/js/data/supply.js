@@ -304,7 +304,7 @@
       },
       {
         "key": "mx_alloy",
-        "name": "晶格聚合物",
+        "name": "同位复材",
         "kind": "res",
         "qty": 40,
         "credits": 12000,
@@ -320,7 +320,7 @@
       },
       {
         "key": "bo_alloy",
-        "name": "同位复材",
+        "name": "晶格聚合物",
         "kind": "res",
         "qty": 30,
         "credits": 15000,

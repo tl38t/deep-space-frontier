@@ -691,6 +691,7 @@
         const cur = Math.max(0, Number(q.progress) || 0);
         if (cur >= qty) continue;
         q.progress = Math.min(qty, cur + n);
+        if(f.id==="bounty_league") globalThis.window?.NSK?.Engine?.DailyContracts?.record(state,"match",1,q.id);
         touched++;
       }
     }
@@ -734,7 +735,7 @@
   function commanderMods(state) {return globalThis.window?.NSK?.Engine?.State?.Traits?.commander(state)?.mods || {};}
   // firstRepMult：贸易·长期合作首单（激活时 1.5，否则 1）；精通普通同类加成先并入自身乘区，
   //   再与人物亲和/外交科技/长期合作等既有独立乘区相乘。
-  function quoteReward(state,quest,repMult,creditMult,firstRepMult) {
+  function quoteReward(state,quest,repMult,creditMult,firstRepMult,factionId) {
     const mods=commanderMods(state);
     // 外交线（2026-12-04）：声望 / 星币两条真实乘区，和成员亲和（repMult/creditMult）连乘。
     //   两个访问器缺省 1，旧调用点行为不变。
@@ -745,11 +746,13 @@
     const mgRep = (Mg && Mg.tradeRepMult) ? Mg.tradeRepMult(state) : 1;
     const mgCred = (Mg && Mg.tradeCreditMult) ? Mg.tradeCreditMult(state) : 1;
     const fm = (firstRepMult > 0) ? firstRepMult : 1;
+    const bonus = globalThis.window?.NSK?.Engine?.DailyContracts?.bonus(state,factionId);
     const rawRep = quest.reward.rep * (repMult+(mods.rep||0)) * dipRep * mgRep * fm;
     // 连乘可能把 172.5 算成 172.49999999999997，仅补偿浮点舍入误差。
-    const rep = Math.max(1, Math.round(rawRep + Number.EPSILON * rawRep));
-    const credits = Math.max(0, Math.round(quest.reward.credits * (creditMult+(mods.credits||0)+(globalThis.window?.NSK?.Data?.Ships?.hullBonus?.(state,"questCredits") || 0)) * dipCred * mgCred));
-    const lp = Math.round(rep * (globalThis.window?.NSK?.Data?.Ships?.hullBonus?.(state,"questLp") || 0));
+    const baseRep = Math.max(1, Math.round(rawRep + Number.EPSILON * rawRep));
+    const rep = bonus?.rep ? Math.max(1,Math.round(rawRep * 1.05 + Number.EPSILON * rawRep)) : baseRep;
+    const credits = Math.max(0, Math.round(quest.reward.credits * (creditMult+(mods.credits||0)+(globalThis.window?.NSK?.Data?.Ships?.hullBonus?.(state,"questCredits") || 0)) * dipCred * mgCred * (bonus?.credits ? 1.05 : 1)));
+    const lp = Math.round(baseRep * (globalThis.window?.NSK?.Data?.Ships?.hullBonus?.(state,"questLp") || 0));
     return {rep,credits,lp};
   }
   function previewReward(state,factionId,q,m) {
@@ -764,7 +767,7 @@
         if (pending) firstMul = pm;
       }
     }
-    return quoteReward(state,q,a?.repMult||1,a?.creditMult||1,firstMul);
+    return quoteReward(state,q,a?.repMult||1,a?.creditMult||1,firstMul,factionId);
   }
   function grantAndRefresh(state,f,quest,repMult,creditMult) {
     const Mg = masteryApi();
@@ -774,7 +777,7 @@
       const cl = Mg.claimFirstOrder(state, f.id, Date.now());
       if (cl && cl.bonus && Mg.tradePartnerMult) firstMul = Mg.tradePartnerMult(state);
     }
-    const {rep,credits,lp}=quoteReward(state,quest,repMult,creditMult,firstMul);
+    const {rep,credits,lp}=quoteReward(state,quest,repMult,creditMult,firstMul,f.id);
     if(lp) state.res.lp=(state.res.lp||0)+lp;
     f.rep = factionRep(f) + rep;
     state.res.credits += credits;
@@ -807,6 +810,7 @@
       const mk = memberId ? state.members.find(x => x.id === memberId) : bestAffinityMember(state, factionId);
       const am = (mk && mk.factionAffinity === factionId && mk.affinity) ? mk.affinity : { repMult: 1, creditMult: 1 };
       const got = grantAndRefresh(state, f, q, am.repMult, am.creditMult);
+      if(factionId==="bounty_league") globalThis.window?.NSK?.Engine?.DailyContracts?.record(state,"cash",1,q.id);
       return { ok: true, reward: got, affinity: !!(mk && mk.factionAffinity === factionId), kill: true };
     }
     if (questStockOf(state, q) < (Number(q.qty) || 1)) return { ok: false, err: "库存不足，无法交付" };
@@ -839,6 +843,7 @@
     if (success) {
       const am = (m.factionAffinity === factionId && m.affinity) ? m.affinity : { repMult: 1, creditMult: 1 };
       const got = grantAndRefresh(state, f, q, am.repMult, am.creditMult);
+      globalThis.window?.NSK?.Engine?.DailyContracts?.record(state,"dispatch",1,factionId);
       result = { ok: true, success: true, chance: chance, reward: got, affinity: !!(m.factionAffinity === factionId) };
       pushMissionReport(state, m.name + " 完成「" + q.title + "」", ["成功率 " + Math.round(chance * 100) + "%，掷骰 " + Math.round(roll * 100) + "% 通过，获得 💠" + got.credits + " · 声望 +" + got.rep + (am.repMult > 1 ? "（出身加成）" : "")]);
     } else {

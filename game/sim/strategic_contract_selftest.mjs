@@ -12,7 +12,7 @@ const files = [...fs.readFileSync(path.join(ROOT, "index.html"), "utf8")
 
 const storage = {};
 const sandbox = {
-  console, Date, Math, JSON, Object, Array, String, Number, isNaN, parseInt, parseFloat, isFinite,
+  URLSearchParams, console, Math, JSON, Object, Array, String, Number, isNaN, parseInt, parseFloat, isFinite,
   Set, Map, RegExp, Promise, Error, Symbol, setTimeout, clearTimeout, Uint8Array, ArrayBuffer,
   TextEncoder, TextDecoder, btoa, atob,
 };
@@ -89,7 +89,7 @@ function addEq(st, uid, itemId, o = {}) {
 function prepareStage2(st) {
   st.equipment = {};
   st.equipInstances = {};
-  for (const mm of st.members) mm.fitted = { high: [], mid: [], low: [], rig: [] };
+  for (const mm of st.members) if(mm.fitted) Object.assign(mm.fitted,{ high: [], mid: [], low: [], rig: [] });
   const m0 = st.members[0];
   st.ships = st.ships.filter(s => !s || (s.shipId !== "raylight"));
   const safeShips = [];
@@ -161,7 +161,7 @@ function armFighters(st, n) {
       st.ships.push(ship);
       m.shipUid = ship.id; m.shipId = "raylight"; m.pendingHull = false;
     }
-    m.fitted = { high: [], mid: [], low: [], rig: [] };
+    Engine.Fleet.ensure(st); Object.assign(m.fitted,{ high: [], mid: [], low: [], rig: [] });
     if (w) {
       for (let i = 0; i < 3; i++) m.fitted.high.push(Core.EquipInstances.create(st, w, [], 0));
     }
@@ -519,7 +519,7 @@ try {
       const asg = assignRaid(st, node.id, fighters);
       st.res[site.ticket] = (st.res[site.ticket] || 0) + 50;
       st.dsTicketReserve = 0;
-      const en = DS.enter(st, node.id);
+      const en = DS.enter(st, node.id, fighters.map(m=>m.id));
       ok("真实作战:死亡空间真实进入", en.ok && asg.every(x => x.ok), { en: { ok: en.ok, reason: en.reason }, asg: asg.map(x => ({ ok: x.ok, err: x.err })) });
       if (en.ok) {
         let now = T + 1000, ticks = 0;
@@ -589,7 +589,7 @@ try {
     stage3Fill(st, 500, 5);
     const creditsBefore = st.res.credits, lpBefore = st.res.lp, repBefore = fed().rep;
     const got3 = tx(st, "claim", nextWeek, { instanceId: st.strategicContract.active.id });
-    ok("重复完成:常规合约奖励照发、纪念物不重复", got3.ok && got3.memento === false && st.res.credits === creditsBefore + 1200000
+    ok("重复完成:常规合约奖励照发、纪念物不重复", got3.ok && got3.memento === false && st.res.credits === creditsBefore + 1260000
       && st.res.lp === lpBefore + 150 && fed().rep === repBefore + 1200
       && st.strategicContract.history.length === 2 && Object.keys(st.strategicContract.mementos).length === 1, got3);
   }

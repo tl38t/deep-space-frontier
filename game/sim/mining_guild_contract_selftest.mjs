@@ -13,7 +13,7 @@ const files = [...fs.readFileSync(path.join(ROOT, "index.html"), "utf8")
 
 const storage = {};
 const sandbox = {
-  console, Date, Math, JSON, Object, Array, String, Number, isNaN, parseInt, parseFloat, isFinite,
+  URLSearchParams, console, Math, JSON, Object, Array, String, Number, isNaN, parseInt, parseFloat, isFinite,
   Set, Map, RegExp, Promise, Error, Symbol, setTimeout, clearTimeout, Uint8Array, ArrayBuffer,
   TextEncoder, TextDecoder, btoa, atob,
 };

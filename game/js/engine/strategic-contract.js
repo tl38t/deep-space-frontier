@@ -266,7 +266,7 @@
       canAccept: !active && qi.available && elig.ok,
       canAcceptId: id,
       canAcceptPeriod: qi.period,
-      reward: cfg.reward,
+      reward: E().DailyContracts?.reward(state, cfg) ?? cfg.reward,
       stages: cfg.stages,
       chapters: unlockedChapterIds(c),
       seen: c.seen,
@@ -362,7 +362,7 @@
     if (!args || args.instanceId !== a.id) return { ok: false, err: "委托已更新，请重新查看" };
     if (!a.ready) return { ok: false, err: "第三阶段尚未达标，无法领取最终奖励" };
     if (!Qm.finish(state, kindOf(), a.id)) return { ok: false, err: "委托已更新，请重新查看" };
-    var rw = cfg.reward;
+    var rw = E().DailyContracts?.reward(state, cfg) ?? cfg.reward;
     if (!state.res) state.res = {};
     state.res.credits = (Number(state.res.credits) || 0) + Number(rw.credits || 0);
     state.res.lp = (Number(state.res.lp) || 0) + Number(rw.lp || 0);

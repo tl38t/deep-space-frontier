@@ -155,7 +155,7 @@
       story: story ? { id: story.id, title: story.title, brief: story.brief } : null,
       progress: prog, progressText: Math.floor(prog), target: cfgTop.target,
       ratio: Math.min(1, prog / cfgTop.target),
-      reward: cfgTop.reward,
+      reward: E().DailyContracts?.reward(state, cfgTop) ?? cfgTop.reward,
       active: c.active, history: history,
       mementos: Object.keys(c.mementos).filter(function (k) { return !!c.mementos[k]; }),
       lastAbandonDay: c.lastAbandonDay
@@ -233,7 +233,7 @@
     if (!factionOf(state) || a.id !== expected || !E().ContractQuota.finish(state,"special",expected))
       return {ok:false,err:"委托已更新，请重新查看"};
     var story = cfg.storyById(a.storyId);
-    var rw = cfg.CONFIG.reward;
+    var rw = E().DailyContracts?.reward(state, cfg.CONFIG) ?? cfg.CONFIG.reward;
     if (!state.res) state.res = {};
     state.res.credits = (Number(state.res.credits) || 0) + rw.credits;
     state.res.lp = (Number(state.res.lp) || 0) + rw.lp;

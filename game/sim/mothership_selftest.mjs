@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 const ROOT = fileURLToPath(new URL("../",import.meta.url));
 const files = [...fs.readFileSync(path.join(ROOT,"index.html"),"utf8").matchAll(/<script src="(js\/[^"?]+)\?[^"]*"/g)].map(m=>m[1]).filter(x=>!x.includes("/ui/"));
-const sandbox = { console, Date, Math, JSON, Object, Array, String, Number, isNaN, parseInt, parseFloat };
+const sandbox = { URLSearchParams, console, Date, Math, JSON, Object, Array, String, Number, isNaN, parseInt, parseFloat };
 sandbox.window = sandbox; sandbox.self = sandbox; sandbox.module = undefined; sandbox.globalThis = sandbox;
 const ctx = vm.createContext(sandbox);
 for (const f of files) vm.runInContext(fs.readFileSync(path.join(ROOT, f), "utf8"), ctx, { filename: f });
@@ -79,3 +79,50 @@ const restored=JSON.parse(JSON.stringify(s)); B.normalize(restored);
 assert.ok(B.switchHull(restored,"hull_navy").ok);
 assert.equal(restored.base.modules.installed.length,3);
 console.log("PASS hull traits and saved layout after reload");
+
+// 固定同一套舱段与驻员，单独比较舰体乘区。剔除工业特化格，避免混入格位加成。
+const P=Engine.Production;
+const near=(a,b)=>assert.ok(Math.abs(a-b)<1e-8,a+" != "+b);
+function batch(hull,pump) {
+  const st=create(),r=Data.Recipes.SMELT[0];
+  st.base.hullId=hull;
+  const slot=P.unitStats(st,"smelt").slotId;
+  assert.equal(B.boost(st,"smelt",slot),1);
+  if(pump)st.members[0].fitted.mid=[sandbox.NSK.Core.EquipInstances.create(st,"refinery_pump",[],0)];
+  for(const k in r.in)st.res[k]=10000;
+  assert.ok(P.enqueue(st,"smelt",r.id,1,slot).ok);
+  const it=st.base.industry.smeltQueue[0],d=P.liveDurOf(st,"smelt",it,undefined,slot);
+  const end=it.startedAt+d*1000;
+  P.processQueue(st,"smelt",end-1,B.powerMult(st));assert.equal(it.done,0);
+  P.processQueue(st,"smelt",end+1,B.powerMult(st));assert.equal(it.done,1);
+  return d;
+}
+const basic=batch("hull_frontier",false);
+near(batch("hull_expedition",false),basic/1.2);
+near(batch("hull_expedition",true),basic/1.2/1.1);
+const yard=create(),yardSlot=P.unitStats(yard,"manufacture").slotId;
+const normal=P.shipBuildMultiplier(yard,yardSlot);
+yard.base.hullId="hull_navy";
+near(P.shipBuildMultiplier(yard,yardSlot),normal/1.25);
+console.log("PASS smelting duration, refinery pump stacking and ship assembly");
+const mining=create();
+const miner=mining.members[0];
+assert.ok(Engine.Dispatch.assign(mining,miner.id,"mine",{nodeId:mining.base.nodeId}).ok);
+const snapshot=sandbox.NSK.Core.encodeLocalSave(mining);
+function collected(hull,ore){
+  const st=sandbox.NSK.Core.normalize(sandbox.NSK.Core.decodeLocalSave(snapshot));
+  st.base.hullId=hull;
+  const a=st.members[0].assignment;
+  a.oreId=ore;delete a.bodyId;
+  Data.StarMap.nodeById(st.starMap,a.nodeId).abundance[ore]=1;
+  const before=st.res[ore]||0;
+  Engine.Settle.settle(st,st.lastSeen+10000);
+  return st.res[ore]-before;
+}
+for(const ore of ["fe_ore","he_gas"]){
+  const amount=collected("hull_frontier",ore);
+  assert.ok(amount>0);
+  near(collected("hull_mining_ark",ore),amount*1.12);
+  near(collected("hull_expedition",ore),amount*1.2);
+}
+console.log("PASS mining and gas yield");

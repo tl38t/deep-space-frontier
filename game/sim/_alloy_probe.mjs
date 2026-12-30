@@ -67,7 +67,7 @@ if (ev) {
 
 // ============================================================
 // 二、分布（走真实 resolveOption 路径，20000 次）
-// 2~4 档池：ni_alloy 银镍合金 / bo_alloy 同位复材 / mx_alloy 晶格聚合物，等概率
+// 2~4 档池：ni_alloy 银镍合金 / bo_alloy 晶格聚合物 / mx_alloy 同位复材，等概率
 // ============================================================
 const N_ROLL = 20000;
 const POOL = ["ni_alloy", "bo_alloy", "mx_alloy"];
@@ -103,7 +103,7 @@ for (const k of POOL) {
 // 三、文案固化：日报里不能再出现「随机」
 // ============================================================
 let randLeft = 0, nameSeen = {}, sampleLine = "";
-const NAME_RX = { ni_alloy: "银镍合金", bo_alloy: "同位复材", mx_alloy: "晶格聚合物" };
+const NAME_RX = { ni_alloy: "银镍合金", bo_alloy: "晶格聚合物", mx_alloy: "同位复材" };
 for (let i = 0; i < 300; i++) {
   const st = mkState();
   const r = N.resolveOption(st, ev, 0, "m1", () => 0.5, null);

@@ -65,16 +65,16 @@
   }
 
   // 强化概率使用总装船坞当前驻舱成员；无人驻舱按基础 Lv1 计算。
-  function enhancementWorker(state, fallbackMember) {
+  function enhancementWorker(state, fallbackMember, slotId) {
     const Base = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Base : null;
     if (state && Base && Base.stationWorker) {
-      const w = Base.stationWorker(state, "build");
+      const w = Base.stationWorker(state, "build", slotId);
       return { member: w ? w.member : null, name: w && w.member ? w.member.name : null };
     }
     return { member: fallbackMember || null, name: fallbackMember ? fallbackMember.name : null };
   }
-  function skillInfo(state, fallbackMember) {
-    const w = enhancementWorker(state, fallbackMember);
+  function skillInfo(state, fallbackMember, slotId) {
+    const w = enhancementWorker(state, fallbackMember, slotId);
     return { eng: memberSkillLevel(w.member, "manufacture"), workerName: w.name };
   }
 
@@ -112,14 +112,14 @@
   }
 
   // 强化预览：成本 + 成功率 + 升后加成（供 UI 展示，不落库）
-  function getPreview(state, member, shipId, L) {
+  function getPreview(state, member, shipId, L, slotId) {
     const cost = getCost(state, member, shipId, L);
     if (!cost) return null;
     const Ships = (typeof window !== "undefined" && window.NSK && window.NSK.Data) ? window.NSK.Data.Ships : null;
     const ship = Ships ? Ships.shipById(shipId) : null;
     if (!ship) return null;
     const req = reqOf(shipId);
-    const info = skillInfo(state, member);
+    const info = skillInfo(state, member, slotId);
     const eng = info.eng;
     const Ch = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.EnhancementChance : null;
     const chanceVal = Ch ? Ch.chance(eng, req, L) : 0;
@@ -128,8 +128,8 @@
   }
 
   // 强化队列每次结算都读取当前总装船坞驻舱成员。
-  function successChance(state, shipId, L, fallbackMember) {
-    const info = skillInfo(state, fallbackMember);
+  function successChance(state, shipId, L, fallbackMember, slotId) {
+    const info = skillInfo(state, fallbackMember, slotId);
     const Ch = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.EnhancementChance : null;
     return Ch ? Ch.chance(info.eng, reqOf(shipId), L) : 0;
   }

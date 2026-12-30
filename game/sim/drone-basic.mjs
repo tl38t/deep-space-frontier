@@ -52,6 +52,11 @@ for(const focus of [true,false]){
  assert.ok(r.damage>0&&!r.allDry);
 }
 const base=C.prepareNode(s,node);
+s.base.hullId='hull_navy';
+const navy=C.prepareNode(s,node);
+assert.ok(base.dpsByType.drone>0);
+assert.ok(Math.abs(navy.dpsByType.drone/base.dpsByType.drone-1.2)<1e-9);
+s.base.hullId='hull_mining_ark';
 for(let i=0;i<3;i++)put(i,'jammer',4);
 const jam=C.prepareNode(s,node);
 assert.equal(jam.jam,36);
