@@ -4363,6 +4363,7 @@
         body += '</tbody></table>';
       }
       body += '<div class="rdp-note">货柜基础掉率可被「打捞臂」放大，上限 50%。'
+        + (pv.rareDropMult > 1 ? '免广权益：稀有战斗掉落率 ×' + num(pv.rareDropMult, 2) + '，表内已含。' : '')
         + (pv.elite ? '精英难度：<b>全部掉落通道 + 星币 + 战术材料均 ×' + num(pv.dropMult, 2) + '</b>（1 代 getEliteDropMult 同口径），表内数值已含该倍率。' : '')
         + '安等 ' + (Data.StarMap && Data.StarMap.bandSecLabel ? Data.StarMap.bandSecLabel(pv.band) : ("band" + pv.band)) + (pv.enc ? '' : '：本安等不掉加密数据') + '。</div>';
     } else {
@@ -4393,6 +4394,7 @@
       }
       body += '<div class="rdp-dim">' + notes.join("<br>") + '</div>';
       body += '<div class="rdp-note">副本内不结算星币与货柜，产出集中在功勋、核心、协议' + (pv.titan ? '与泰坦材料' : '') + '。'
+        + (pv.rareDropMult > 1 ? '免广权益：稀有战斗掉落率 ×' + num(pv.rareDropMult, 2) + '，表内已含。' : '')
         + (pv.elite ? '精英难度已开：敌舰更强，<b>核心/协议掉落率 ×' + num(pv.dropMult, 2) + '</b>（表内已含）。' : '') + '</div>';
     }
     return '<details class="raid-drop-preview">' + head + body + '</details>';
@@ -6130,6 +6132,17 @@
     try { bytes = String((S ? S.getItem(storeKey) : localStorage.getItem(storeKey)) || "").length; } catch (e) { bytes = 0; }
     const kb = bytes ? (bytes / 1024).toFixed(1) + " KB" : "—";
     const err = st.lastError ? String(st.lastError.errMsg || st.lastError.message || st.lastError) : "";
+    const adFreeStatus = Engine.AdFree && Engine.AdFree.status
+      ? Engine.AdFree.status(state, Persistence && Persistence.deviceId)
+      : { active: false, tier: "none", expiresAt: 0, expired: false };
+    const adFreeUsage = Engine.AdFree && Engine.AdFree.usageOf ? Engine.AdFree.usageOf(state) : { used: 0, remaining: 100, limit: 100 };
+    const adFreeLabel = adFreeStatus.active
+      ? (adFreeStatus.source === "apk" ? "免广 APK · 永久" : adFreeStatus.tier === "monthly" ? "月卡 · 已生效" : "永久 · 已生效")
+      : (adFreeStatus.expired ? "月卡已到期" : "未开通");
+    const adFreeExpiry = adFreeStatus.active && adFreeStatus.expiresAt
+      ? " · 到期 " + new Date(adFreeStatus.expiresAt).toLocaleString("zh-CN", { hour12: false }) : "";
+    const adFreeUsageText = adFreeStatus.active
+      ? " · 今日免广 " + adFreeUsage.used + "/" + adFreeUsage.limit + "，剩 " + adFreeUsage.remaining + " 次" : "";
 
     let html = "";
 
@@ -6178,6 +6191,11 @@
         return "";
       })()
       + "</div>";
+
+    // —— 免广权益 ——
+    html += '<div class="panel nsk-adfree-panel"><div class="row"><b>免广权益</b>'
+      + '<span class="tag ' + (adFreeStatus.active ? "good" : adFreeStatus.expired ? "warn" : "") + '">' + adFreeLabel + '</span></div>'
+      + '<div class="dim">有效期间：广告奖励免看广告领取 · 每日最多 100 次免广 · 考古与战斗稀有掉落率 ×2 · 团员技能经验 ×2' + adFreeExpiry + adFreeUsageText + '</div></div>';
 
     // —— 礼包码兑换 ——
     html += '<div class="panel nsk-adfree-panel"><div class="row"><b>礼包码</b></div>'
@@ -6266,7 +6284,7 @@
     d.className = "save-picker";
     d.setAttribute("aria-labelledby", "adfree-request-title");
     d.innerHTML = '<header><h2 id="adfree-request-title">免广授权申请码</h2></header>'
-      + '<section><p>把这串申请码发给开发者，收到对应兑换码后，在设置的「礼包码」中输入。</p>'
+      + '<section><p>把申请码发给开发者，并注明要开通月卡还是永久授权。收到对应兑换码后，在设置的「礼包码」中输入；月卡从签发时起有效 30 天。</p>'
       + '<textarea id="adfree-request-code" readonly spellcheck="false" aria-label="免广授权申请码"></textarea>'
       + '<div class="save-status" id="adfree-request-status" role="status" aria-live="polite"></div>'
       + '<div class="save-menu"><button class="sm primary" id="adfree-request-copy" type="button">复制申请码</button>'
@@ -8412,6 +8430,8 @@
     if (!Engine.Recruit) return "";
     const apkBuild = !!(window.NSK && window.NSK.Build && window.NSK.Build.flavor === "android-apk");
     const adFree = !!(Engine.AdFree && Engine.AdFree.isActive(state, Persistence && Persistence.deviceId));
+    const adFreeUsage = adFree && Engine.AdFree.usageOf ? Engine.AdFree.usageOf(state) : null;
+    const adFreeAvailable = !!(adFree && !apkBuild && adFreeUsage && adFreeUsage.remaining > 0);
     const rs = Engine.Recruit.getState(state);
     const cards = rs.candidates.length
       ? rs.candidates.map((m, i) => recruitCardHtml(m, i)).join("")
@@ -8447,7 +8467,10 @@
         ? '<button type="button" class="recruit-ad" data-act="recruit_ad"' + (rs.apkFreeRerollsRemaining <= 0 || recruitAdBusy ? ' disabled' : '') + '>'
           + '<span class="ad-tag">免广告版</span><span class="ad-body">免费换一批 · 本周期剩 ' + rs.apkFreeRerollsRemaining + ' / ' + Engine.Recruit.APK_FREE_REROLLS_PER_CYCLE + ' 次</span></button>'
         : '<button type="button" class="recruit-ad" data-act="recruit_ad"' + (recruitAdBusy ? ' disabled' : '') + '>'
-          + '<span class="ad-tag">' + (adFree ? '免广授权' : '广告位 · AD') + '</span><span class="ad-body">' + (adFree ? '◆ 免广领取 · 免费换一批' : '▶ 观看广告 · 免费换一批') + '</span></button>')
+          + '<span class="ad-tag">' + (adFreeAvailable ? '免广授权' : '广告位 · AD') + '</span><span class="ad-body">' + (adFreeAvailable
+            ? '◆ 免广换一批 · 今日剩 ' + adFreeUsage.remaining + ' / ' + adFreeUsage.limit + ' 次'
+            : adFree ? '▶ 看广告换一批 · 今日免广次数已用完'
+            : '▶ 观看广告 · 免费换一批') + '</span></button>')
       + '<div class="recruit-countdown">免费刷新倒计时 <span id="recruit_cd">' + fmtCountdown(remainMs) + '</span></div>'
       + '</div>';
   }
@@ -8463,9 +8486,12 @@
       refreshRecruitHubBody();
       return;
     }
-    if (Engine.AdFree && Engine.AdFree.isActive(state, Persistence && Persistence.deviceId)) {
+    if (Engine.AdFree && Engine.AdFree.isActive(state, Persistence && Persistence.deviceId)
+        && (!Engine.AdFree.usageOf || Engine.AdFree.usageOf(state).remaining > 0)) {
+      const usage = Engine.AdFree.usageOf ? Engine.AdFree.usageOf(state) : { remaining: 100 };
       const r = Engine.Recruit.reroll(state, Data, Date.now(), { free: true });
       if (!r.ok) return toast("候选人刷新失败");
+      if (Engine.AdFree.consumeUse) Engine.AdFree.consumeUse(state, "recruit");
       toast("免广领取成功：已免费更换一批候选人");
       if (Persistence) Persistence.save(state); else Core.save(state);
       refreshRecruitHubBody();
@@ -10760,7 +10786,10 @@
     if (!result.ok) {
       const message = result.reason === "corps" ? "这串兑换码不适用于当前存档。"
         : result.reason === "already-corps" ? "奖励已生效，无需重复兑换。"
+        : result.reason === "already-permanent" ? "永久权益已生效，无需再兑换月卡。"
+        : result.reason === "existing-later" ? "当前月卡的到期时间更晚，本次兑换码没有替换现有权益。"
         : result.reason === "device" ? "这串兑换码不属于当前安装。"
+        : result.reason === "expired" ? "这张月卡兑换码已过期，请联系开发者重新签发。"
         : result.reason === "signature" ? "兑换码校验失败，请检查是否完整复制。"
           : result.reason === "crypto-unavailable" ? "当前运行环境暂不支持授权码验证。"
             : "兑换码格式无效，请检查后重试。";
@@ -10782,8 +10811,11 @@
       return;
     }
     $("nsk-settings-summary").innerHTML = settingsSummary();
-    hintSettings("兑换成功，奖励已生效。");
-    toast("兑换成功");
+    const successMessage = result.tier === "monthly"
+      ? "月卡兑换成功，30 天权益已生效：免广告、考古与战斗稀有掉落率 ×2、团员技能经验 ×2。"
+      : "永久权益已生效：免广告、考古与战斗稀有掉落率 ×2、团员技能经验 ×2。";
+    hintSettings(successMessage);
+    toast(result.tier === "monthly" ? "月卡兑换成功" : "永久权益兑换成功");
     refreshRecruitHubBody();
   }
 

@@ -38,9 +38,15 @@
   function _E() {
     return (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine : null;
   }
+  function _rareDropMult(state) {
+    const E = _E();
+    const A = E && E.AdFree;
+    const value = A && A.perkMultiplier ? Number(A.perkMultiplier(state, "rareDrop")) : 1;
+    return Number.isFinite(value) && value > 0 ? value : 1;
+  }
   // 植入体掉落（2026-11-29，1 代固定 5% / 仅 6/10 三处）。确定性种子：
   // rngSeed ^ siteId 哈希 ^ 已清本数 —— 在线逐本与离线折叠走同一序列，不出现「挂机回来白给/白不给」。
-  function _impDrop(state, siteId, books) {
+  function _impDrop(state, siteId, books, chanceMult) {
     const E = _E();
     const IM = E ? E.Implants : null;
     if (!IM) return null;
@@ -48,7 +54,8 @@
       ^ Math.imul((Number(state.dsClears && state.dsClears[siteId]) || 0) + 1, 0x9E3779B1)) >>> 0;
     const rng = (window.NSK && window.NSK.Core && window.NSK.Core.makeRng) ? window.NSK.Core.makeRng(seed) : null;
     if (!rng) return null;
-    return books > 1 ? IM.dropDeathspaceMany(state, siteId, books, rng) : IM.dropDeathspace(state, siteId, rng);
+    return books > 1 ? IM.dropDeathspaceMany(state, siteId, books, rng, chanceMult)
+      : IM.dropDeathspace(state, siteId, rng, chanceMult);
   }
   function _hashStr(s) {
     let h = 0x811c9dc5 >>> 0;
@@ -97,7 +104,7 @@
   //   在线逐本与离线折叠 k 本走同一序列，不会「挂机回来白给 / 白不给」。
   // ================================================================
   const SIG_DROP_CHANCE = 0.02;
-  function dropSignature(state, site, fromClear, count) {
+  function dropSignature(state, site, fromClear, count, chanceMult) {
     if (!site || site.dedTier !== 10) return null;
     const D = _D();
     const ids = (D && D.Equipment && D.Equipment.SIGNATURE_DROP_IDS) || null;
@@ -106,12 +113,13 @@
     if (!CORE || typeof CORE.makeRng !== "function") return null;
     const out = {};
     const pool = state.equipment || (state.equipment = {});
+    const chance = Math.min(1, SIG_DROP_CHANCE * Math.max(1, Number(chanceMult) || 1));
     for (let i = 0; i < count; i++) {
       const idx = Math.max(1, (Number(fromClear) || 1) + i);
       const seed = ((Number(state && state.rngSeed) || 0) ^ _hashStr(String(site.id))
         ^ Math.imul(idx, 0x9E3779B1)) >>> 0;
       const rng = CORE.makeRng(seed);
-      if (rng() >= SIG_DROP_CHANCE) continue;
+      if (rng() >= chance) continue;
       const id = ids[Math.floor(rng() * ids.length) % ids.length];
       pool[id] = (pool[id] || 0) + 1;
       out[id] = (out[id] || 0) + 1;
@@ -240,13 +248,14 @@
   // 据点精英/BOSS 掉落通行密钥（1 代 ticketChances 各 5%）。
   // kills: {normal, elite, boss}；faction/band 用于只掉「本 band 本势力」的那一种副本钥匙。
   // ⚠️ 掉率逐值照搬 1 代，不入 ALL 之外的键；掉落直接写 state.res。
-  function dropTickets(state, kills, faction, band, rng, dropMult) {
+  function dropTickets(state, kills, faction, band, rng, dropMult, rareMult) {
     ensure(state);
     const D = _D();
     if (!D || !D.DeathSpace || !D.DeathSpace.SITES || !kills) return 0;
     const roll = (typeof rng === "function") ? rng : Math.random;
     // ★ 12-04 精英难度：通行密钥同吃 drop ×1.2（1 代 combat.js:679 `value >= chance * getEliteDropMult`）。
     const em = (Number(dropMult) > 0) ? Number(dropMult) : 1;
+    const rm = Math.max(1, Number(rareMult) || 1);
     let got = 0;
     for (const site of D.DeathSpace.SITES) {
       if (site.band !== band || site.faction !== faction) continue;
@@ -255,8 +264,8 @@
       let n = 0;
       const ek = Math.max(0, Number(kills.elite) || 0);
       const bk = Math.max(0, Number(kills.boss) || 0);
-      for (let i = 0; i < ek; i++) if (roll() < Math.min(1, (ch.elite || 0) * em)) n++;
-      for (let i = 0; i < bk; i++) if (roll() < Math.min(1, (ch.boss || 0) * em)) n++;
+      for (let i = 0; i < ek; i++) if (roll() < Math.min(1, Math.min(1, (ch.elite || 0) * rm) * em)) n++;
+      for (let i = 0; i < bk; i++) if (roll() < Math.min(1, Math.min(1, (ch.boss || 0) * rm) * em)) n++;
       if (n > 0) {
         state.res[site.ticket] = ticketCount(state, site.ticket) + n;
         got += n;
@@ -278,12 +287,13 @@
   }
 
   // 两条路径共用逐层抽取。这里只记账，资源由 Settle 统一发放一次。
-  function rollLayerDrops(drops, site, index, eliteMult) {
+  function rollLayerDrops(drops, site, index, eliteMult, rareMult) {
     const wave = site.waves[index];
     if (!wave) return;
     const mult = eliteMult > 0 ? eliteMult : 1;
+    const rare = Math.max(1, Number(rareMult) || 1);
     function roll(kind, chance) {
-      if (!(chance > 0) || Math.random() >= Math.min(1, chance * mult)) return;
+      if (!(chance > 0) || Math.random() >= Math.min(1, Math.min(1, chance * rare) * mult)) return;
       const key = _dsMatKey(site, kind);
       if (key) drops[key] = (drops[key] || 0) + 1;
     }
@@ -296,7 +306,7 @@
   // 每只击杀独立掷骰，中则入 probe:<id> qty 支。本作探针存 state.archaeology.probes[id]
   // （不是 state.res，resources.js 的 probe: 只做显示名解析）。
   // kills: { normal, elite, boss }；site 决定掉哪种探针。返回 { probeId: 支数 } 供账本/战报。
-  function rollProbeDrops(state, site, kills, rng) {
+  function rollProbeDrops(state, site, kills, rng, chanceMult) {
     const roll = (typeof rng === "function") ? rng : Math.random;
     const got = {};
     if (!state || !site || !kills) return got;
@@ -309,6 +319,7 @@
     }
     if (!state.archaeology.probes || typeof state.archaeology.probes !== "object") state.archaeology.probes = {};
     const probes = state.archaeology.probes;
+    const rare = Math.max(1, Number(chanceMult) || 1);
     const bk = Math.max(0, Math.floor(Number(kills.boss) || 0));
     // 1 代普通小怪才是数量主体：非 boss 一律按 normalChance（含 elite，1 代此处无 elite 档）。
     const nk = Math.max(0, Math.floor(Number(kills.normal) || 0))
@@ -316,8 +327,8 @@
     for (const c of cfgs) {
       if (!c || !c.probe) continue;
       let n = 0;
-      for (let i = 0; i < bk; i++) if (roll() < (c.bossChance || 0)) n += (c.qty || 1);
-      for (let i = 0; i < nk; i++) if (roll() < (c.normalChance || 0)) n += (c.qty || 1);
+      for (let i = 0; i < bk; i++) if (roll() < Math.min(1, (c.bossChance || 0) * rare)) n += (c.qty || 1);
+      for (let i = 0; i < nk; i++) if (roll() < Math.min(1, (c.normalChance || 0) * rare)) n += (c.qty || 1);
       if (n > 0) {
         probes[c.probe] = (probes[c.probe] || 0) + n;
         got[c.probe] = (got[c.probe] || 0) + n;
@@ -329,7 +340,7 @@
   // 折叠路径探针掉落：整本击杀构成 = ΣescortNormal 小怪 + waves.length 个 boss，
   // k 本期望件数 → binomial 二项抽样，保真实分布且与 k（离线时长）线性、循环次数不随 dt 增长
   // （binomial 的 n = 期望/概率，副本最多 6 波、k 受 512 本硬顶，恒定有界）。
-  function foldProbeDrops(state, site, booksFolded, rng) {
+  function foldProbeDrops(state, site, booksFolded, rng, chanceMult) {
     const roll = (typeof rng === "function") ? rng : Math.random;
     const got = {};
     if (!state || !site || !(booksFolded > 0)) return got;
@@ -339,13 +350,16 @@
     if (!state.archaeology || typeof state.archaeology !== "object") state.archaeology = { probes: {} };
     if (!state.archaeology.probes || typeof state.archaeology.probes !== "object") state.archaeology.probes = {};
     const probes = state.archaeology.probes;
+    const rare = Math.max(1, Number(chanceMult) || 1);
     let mobsPerBook = 0;
     for (const w of site.waves) mobsPerBook += Math.max(0, Math.round(w.escortNormal || 0));
     const bossPerBook = Math.max(0, (site.waves || []).length);   // 每波 1 个 leader
     for (const c of cfgs) {
       if (!c || !c.probe) continue;
-      const nBoss = binomial(bossPerBook * booksFolded * (c.bossChance || 0), c.bossChance || 0, roll);
-      const nMob = binomial(mobsPerBook * booksFolded * (c.normalChance || 0), c.normalChance || 0, roll);
+      const bossChance = Math.min(1, (c.bossChance || 0) * rare);
+      const normalChance = Math.min(1, (c.normalChance || 0) * rare);
+      const nBoss = binomial(bossPerBook * booksFolded * bossChance, bossChance, roll);
+      const nMob = binomial(mobsPerBook * booksFolded * normalChance, normalChance, roll);
       const n = (nBoss + nMob) * (c.qty || 1);
       if (n > 0) {
         probes[c.probe] = (probes[c.probe] || 0) + n;
@@ -421,6 +435,7 @@
     const ovBase = { fleet: firstFleet, band: site.band, faction: site.faction, noLoot: true, stateKey: dk };
     const P = Combat.prepareNode(state, nodeId, "ds_wave_" + run.wave, ovBase);
     if (!P) return EMPTY;
+    const rareMult = _rareDropMult(state);
 
     const acc = {
       waves: 0, credits: 0, rep: 0, damage: 0, fightSec: 0, fuelUsed: 0,
@@ -465,14 +480,15 @@
           else acc.kills[k]++;
           segKills[k]++;
         }
-        const pd = rollProbeDrops(state, site, segKills, Math.random);
+        const pd = rollProbeDrops(state, site, segKills, Math.random, rareMult);
         for (const pid in pd) acc.probeDrops[pid] = (acc.probeDrops[pid] || 0) + pd[pid];
       }
     };
     const finishBook = function () {
       acc.dsClears++;
       run.clears = (run.clears || 0) + 1;
-      if ((globalThis.window?.NSK?.Data?.Ships?.hullBonus?.(state,"ds") || 0) > 0 && Math.random() < (globalThis.window?.NSK?.Data?.Ships?.hullBonus?.(state,"ds") || 0)) {
+      const hullCoreChance = Math.min(1, (globalThis.window?.NSK?.Data?.Ships?.hullBonus?.(state,"ds") || 0) * rareMult);
+      if (hullCoreChance > 0 && Math.random() < hullCoreChance) {
         const key=_dsMatKey(site,"core");
         if(key) acc.drops[key]=(acc.drops[key]||0)+1;
       }
@@ -483,13 +499,13 @@
         state.stats.deathspace.waves += site.waves.length;
       }
       // 植入体·舰构精通（1 代固定 5% / 仅 6/10 三处，清 1 本掷 1 次）
-      const got = _impDrop(state, site.id, 1);
+      const got = _impDrop(state, site.id, 1, rareMult);
       if (got) acc.implants = (acc.implants || []).concat([got]);
       // 泰坦原矿（8/10、10/10 清场固定产出，每本一份）
       const to = titanOreOf(site, 1);
       if (to) for (const k in to) acc.drops[k] = (acc.drops[k] || 0) + to[k];
       // 签名装（10/10 boss 每次击杀一次 2%，6 选 1）
-      const sig = dropSignature(state, site, state.dsClears[site.id], 1);
+      const sig = dropSignature(state, site, state.dsClears[site.id], 1, rareMult);
       if (sig) for (const sid in sig) acc.signatureDrops[sid] = (acc.signatureDrops[sid] || 0) + sig[sid];
     };
 
@@ -591,7 +607,7 @@
         remaining -= (r.fightSec || 0);
         // 当前波已清空才发奖。P 对应本次推进的首波，不能用它的血量判定后续波次。
         if (r.waves > 0) {
-          rollLayerDrops(acc.drops, site, run.wave - 1, P.elite?.drop);
+          rollLayerDrops(acc.drops, site, run.wave - 1, P.elite?.drop, rareMult);
           run.wave++;
           if (state.combatEnemies) delete state.combatEnemies[dk];
           if (run.wave > site.waves.length) finishBook();
@@ -760,10 +776,10 @@
     for (let i = 0; i < k; i++) {
       const start = i === 0 ? Math.max(0, run.wave - 1) : 0;
       for (let wi = start; wi < site.waves.length; wi++) {
-        rollLayerDrops(acc.drops, site, wi, P.elite?.drop);
+        rollLayerDrops(acc.drops, site, wi, P.elite?.drop, rareMult);
       }
     }
-    const chance=(globalThis.window?.NSK?.Data?.Ships?.hullBonus?.(state,"ds") || 0), key=_dsMatKey(site,"core");
+    const chance=Math.min(1, (globalThis.window?.NSK?.Data?.Ships?.hullBonus?.(state,"ds") || 0) * rareMult), key=_dsMatKey(site,"core");
     if(chance && key) acc.drops[key]=(acc.drops[key]||0)+binomial(k*chance,chance,Math.random);
     // 泰坦原矿：折叠 k 本 = 每本一份 × k（确定性，不掷骰 —— 与逐本路径逐值相等）
     {
@@ -773,15 +789,15 @@
     // 签名装：折叠 k 本 = k 次独立 2%（逐本同种子序列，不做 1-(1-p)^k 近似，
     // 因为 6 选 1 的具体 id 也是账本内容，必须逐次掷才能与在线逐本逐值相等）。
     {
-      const sigK = dropSignature(state, site, state.dsClears[site.id] - k + 1, k);
+      const sigK = dropSignature(state, site, state.dsClears[site.id] - k + 1, k, rareMult);
       if (sigK) for (const sid in sigK) acc.signatureDrops[sid] = (acc.signatureDrops[sid] || 0) + sigK[sid];
     }
     // 探针掉落：折叠整本一次算（写 state.archaeology.probes），账本单独记供 UI 显示。
-    const pdr = foldProbeDrops(state, site, k, Math.random);
+    const pdr = foldProbeDrops(state, site, k, Math.random, rareMult);
     for (const pid in pdr) acc.probeDrops[pid] = (acc.probeDrops[pid] || 0) + pdr[pid];
     // 植入体·舰构精通：折叠 k 本只掷 1 次，概率 1-(1-0.05)^k（与逐本独立同分布，O(1)）
     {
-      const gotImp = _impDrop(state, site.id, k);
+      const gotImp = _impDrop(state, site.id, k, rareMult);
       if (gotImp) acc.implants = (acc.implants || []).concat([gotImp]);
     }
     // 逐敌状态作废（折叠跨过 k 本，下一本按新编队满血重建）

@@ -182,16 +182,19 @@
   // ---- 死亡空间 6/10 三处清场（1 代 `IMPLANT_SHIP_MFG_DEATHSPACES`，固定 5%）----
   const DEATHSPACE_IDS = ["angel_ded_6_10", "blood_ded_6_10", "sansha_ded_6_10"];
   // 清 1 本 → 掷 1 次
-  function dropDeathspace(state, siteId, rng) {
+  function dropDeathspace(state, siteId, rng, chanceMult) {
     if (DEATHSPACE_IDS.indexOf(String(siteId)) === -1) return null;
-    return rollDrop(state, "deathspace", DROP_DEATHSPACE, rng);
+    const mult = Math.max(1, Number(chanceMult) || 1);
+    return rollDrop(state, "deathspace", Math.min(1, DROP_DEATHSPACE * mult), rng);
   }
   // 折叠清 k 本 → 只掷 1 次，概率取 1-(1-p)^k（与逐本独立掷同分布，O(1) 不随 k 变大）
-  function dropDeathspaceMany(state, siteId, k, rng) {
+  function dropDeathspaceMany(state, siteId, k, rng, chanceMult) {
     if (DEATHSPACE_IDS.indexOf(String(siteId)) === -1) return null;
     const n = Math.max(0, Math.floor(Number(k) || 0));
     if (n <= 0) return null;
-    const p = 1 - Math.pow(1 - DROP_DEATHSPACE, n);
+    const mult = Math.max(1, Number(chanceMult) || 1);
+    const perBook = Math.min(1, DROP_DEATHSPACE * mult);
+    const p = 1 - Math.pow(1 - perBook, n);
     return rollDrop(state, "deathspace", p, rng);
   }
 

@@ -407,7 +407,9 @@
     const techRareMult = 1 + Math.max(0, _techSum(state, "archRareChance"));
     const MgR = _Mastery();
     const mgRare = (MgR && MgR.exploreRareMult) ? MgR.exploreRareMult(state) : 1;   // 军团精通·文物鉴定（相对提高 ×）
-    const rate = Math.min(0.99, loc.rareRate * (1+(member?.mods?.rare||0)) * decoderMul * rareShift * impUnique * techRareMult * mgRare)
+    const AdFree = window.NSK && window.NSK.Engine && window.NSK.Engine.AdFree;
+    const premiumRare = AdFree && AdFree.perkMultiplier ? AdFree.perkMultiplier(state, "rareDrop") : 1;
+    const rate = Math.min(0.99, loc.rareRate * (1+(member?.mods?.rare||0)) * decoderMul * rareShift * impUnique * techRareMult * mgRare * premiumRare)
       * ((typeof dropFactor === "number") ? dropFactor : 1);   // ★ 12-07 欠薪：掉率概率 ×df
     if (!(rng() < rate)) return null;
     const rw = loc.rareWeights || {};

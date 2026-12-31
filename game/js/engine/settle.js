@@ -489,7 +489,9 @@
     // 军团管理：经验集中同一入口（training 仅演训/演训舱为真，集中演训只在 true 时生效）
     const Mg = _Mastery();
     const mgXp = (Mg && Mg.xpMult) ? Mg.xpMult(state, key, !!training) : 1;
-    return base * goal * bXp * rigXp * mgXp;
+    const AdFree = window.NSK && window.NSK.Engine && window.NSK.Engine.AdFree;
+    const premiumXp = AdFree && AdFree.perkMultiplier ? AdFree.perkMultiplier(state, "npcXp") : 1;
+    return base * goal * bXp * rigXp * mgXp * premiumXp;
   }
 
   // ============================================================
@@ -1411,8 +1413,10 @@
           // ★ 12-04 精英难度：通行密钥同吃 drop ×1.2（第六参）
           // ★ 12-07 欠薪：物品掉率概率 ×0.5（第六参叠乘）。
           const wageDropTk = Wg ? Wg.dropChanceMult(state) : 1;
+          const rareDropMult = Eng && Eng.AdFree && Eng.AdFree.perkMultiplier
+            ? Eng.AdFree.perkMultiplier(state, "rareDrop") : 1;
           const tk = DS.dropTickets(state, r.kills, r.faction, r.band, Math.random,
-            ((r.difficulty && r.difficulty.drop) ? r.difficulty.drop : 1) * wageDropTk);
+            ((r.difficulty && r.difficulty.drop) ? r.difficulty.drop : 1) * wageDropTk, rareDropMult);
           if (tk > 0) {
             const bt = state.battles[nid] || (state.battles[nid] = { waves: 0, credits: 0, rep: 0, lastTs: 0 });
             bt.dsTickets = (bt.dsTickets || 0) + tk;

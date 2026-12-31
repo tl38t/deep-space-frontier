@@ -90,6 +90,11 @@
   const MAX_WAVE = 20;
   // 仅对连续不推进时间的异常波次设限，不能用波数估计实际耗时。
   const WAVE_GUARD = 48;
+  function premiumRareDropMult(state) {
+    const A = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.AdFree : null;
+    const value = A && A.perkMultiplier ? Number(A.perkMultiplier(state, "rareDrop")) : 1;
+    return Number.isFinite(value) && value > 0 ? value : 1;
+  }
   // 燃料唯一写入口（2026-11-26）：与 settle / 剧情 / 燃料制造共用 Base.setFuel，保证 res.fuel 镜像同步。
   function setCombatFuel(state, v) {
     const B = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Base : null;
@@ -3235,7 +3240,7 @@
   //   本作闭式：按 kills 算期望 λ，整数部分直发、小数部分用「节点确定性种子」掷一次
   //   （在线/离线同序列，O(1) 不随离线时长变化）。
   //   ⚠️ 死亡空间走 advanceCore 不经本函数（1 代 deathspace ? null 明确禁用）。
-  function encryptedDataDropOf(st, nid, bnd, fac, kills, dropMult) {
+  function encryptedDataDropOf(st, nid, bnd, fac, kills, dropMult, rareMult) {
     let R = (typeof window !== "undefined" && window.NSK && window.NSK.Data) ? window.NSK.Data.Resources : null;
     if (!R && typeof require === "function") {
       try { R = require("../data/resources.js"); } catch (e) { R = null; }
@@ -3247,8 +3252,9 @@
     if (!tier && !deep) return null;             // band0/1：1 代 encryptedDataDisabled
     // ★ 12-04 精英难度：加密数据属「普通掉落」，λ 同吃 drop ×1.2（1 代 combat.js:803-810）。
     const em = (Number(dropMult) > 0) ? Number(dropMult) : 1;
-    const eliteChance = (deep ? 0.05 : 0.005) * em;
-    const bossChance = (deep ? 1.0 : 0.035) * em;
+    const rm = (Number(rareMult) > 0) ? Number(rareMult) : 1;
+    const eliteChance = Math.min(1, (deep ? 0.05 : 0.005) * rm) * em;
+    const bossChance = Math.min(1, (deep ? 1.0 : 0.035) * rm) * em;
     const lam = (kills.elite || 0) * eliteChance + (kills.boss || 0) * bossChance;
     if (!(lam > 0)) return null;
     const key = deep
@@ -3274,7 +3280,7 @@
   //     band6 / band7（深域、先驱源区）1 代**没有** gearDrops ⇒ 不掉。
   //   掉率：精英 1% / 首领 7%（前三档）、4%（后两档），精英难度 drop 倍率同乘。
   //   整数部分直发、小数用节点确定性种子掷一次（与加密数据同口径，O(1) 不随离线时长变化）。
-  function licenseDropOf(st, nid, band, faction, kills, dropMult) {
+  function licenseDropOf(st, nid, band, faction, kills, dropMult, rareMult) {
     if (!kills) return null;
     const TIER = { 1: "d", 2: "c", 3: "b", 4: "a", 5: "s" };
     const tier = TIER[Number(band) || 0];
@@ -3286,8 +3292,9 @@
     if (!R || !R.licKey) return null;
     const key = R.licKey(faction, tier);
     const em = (Number(dropMult) > 0) ? Number(dropMult) : 1;
-    const bossChance = ((Number(band) || 0) <= 3 ? 0.07 : 0.04) * em;
-    const lam = (kills.elite || 0) * 0.01 * em + (kills.boss || 0) * bossChance;
+    const rm = (Number(rareMult) > 0) ? Number(rareMult) : 1;
+    const bossChance = Math.min(1, ((Number(band) || 0) <= 3 ? 0.07 : 0.04) * rm) * em;
+    const lam = (kills.elite || 0) * Math.min(1, 0.01 * rm) * em + (kills.boss || 0) * bossChance;
     if (!(lam > 0)) return null;
     const whole = Math.floor(lam);
     const qty = whole + ((lam - whole) > nodeNoise(st, nid, 0x4C49434B) ? 1 : 0);   // "LICK"
@@ -3299,10 +3306,11 @@
   //   本作此前改成「极星矿精炼副产物」（recipes.smelt_morph_alloy），等于开了一条不用打的获取路，
   //   12-12 按 1 代**删掉精炼产出**、加回本掉落（货柜奖池不含暗质晶核）。
   //   ⚠️ 只 band5（外环）：1 代深域三区（band6）走的是「深层舰船数据」，不出莫尔石。
-  function morphAlloyDropOf(st, nid, band, kills, dropMult) {
+  function morphAlloyDropOf(st, nid, band, kills, dropMult, rareMult) {
     if (!kills || (Number(band) || 0) !== 5) return null;
     const em = (Number(dropMult) > 0) ? Number(dropMult) : 1;
-    const lam = (kills.elite || 0) * 0.05 * em + (kills.boss || 0) * 1.0 * em;
+    const rm = (Number(rareMult) > 0) ? Number(rareMult) : 1;
+    const lam = (kills.elite || 0) * Math.min(1, 0.05 * rm) * em + (kills.boss || 0) * Math.min(1, 1.0 * rm) * em;
     if (!(lam > 0)) return null;
     const whole = Math.floor(lam);
     const qty = whole + ((lam - whole) > nodeNoise(st, nid, 0x4D4F5250) ? 1 : 0);   // "MORP"
@@ -3318,13 +3326,14 @@
   //   ⚠️ 唯一性锁定：state.res[key] > 0 时直接不再出 —— 不靠低概率自然限制，
   //      否则玩家会刷出第二枚（1 代靠布尔 obtained + 库存>0 双判，这里单真源就是库存）。
   const COSMIC_CORE_BY_BAND = { 3: "cosmic_smelt", 4: "cosmic_ship_eng", 5: "cosmic_equip_eng", 6: "cosmic_booster", 7: "cosmic_precursor" };
-  function cosmicCoreDropOf(st, nid, band, kills, dropMult) {
+  function cosmicCoreDropOf(st, nid, band, kills, dropMult, rareMult) {
     if (!kills) return null;
     const key = COSMIC_CORE_BY_BAND[Number(band) || 0];
     if (!key) return null;
     if (st && st.res && (Number(st.res[key]) || 0) > 0) return null;   // 已持有 ⇒ 不再掉
     const em = (Number(dropMult) > 0) ? Number(dropMult) : 1;
-    const lam = (kills.elite || 0) * 0.002 * em + (kills.boss || 0) * 0.02 * em;
+    const rm = (Number(rareMult) > 0) ? Number(rareMult) : 1;
+    const lam = (kills.elite || 0) * Math.min(1, 0.002 * rm) * em + (kills.boss || 0) * Math.min(1, 0.02 * rm) * em;
     if (!(lam > 0)) return null;
     const whole = Math.floor(lam);
     const hit = whole + ((lam - whole) > nodeNoise(st, nid, 0x434F5245) ? 1 : 0);   // "CORE"
@@ -3346,12 +3355,13 @@
     2: ["cosmic_zerofield"],
     3: ["cosmic_spice"],
   };
-  function queueCoreDropOf(st, nid, band, kills, dropMult) {
+  function queueCoreDropOf(st, nid, band, kills, dropMult, rareMult) {
     if (!kills) return null;
     const keys = QUEUE_CORE_BY_BAND[Number(band) || 0];
     if (!keys || !keys.length) return null;
     const em = (Number(dropMult) > 0) ? Number(dropMult) : 1;
-    const lam = (kills.elite || 0) * 0.002 * em + (kills.boss || 0) * 0.02 * em;
+    const rm = (Number(rareMult) > 0) ? Number(rareMult) : 1;
+    const lam = (kills.elite || 0) * Math.min(1, 0.002 * rm) * em + (kills.boss || 0) * Math.min(1, 0.02 * rm) * em;
     if (!(lam > 0)) return null;
     const whole = Math.floor(lam);
     const out = [];
@@ -3387,7 +3397,7 @@
       && (Number(e.level) || 0) > lo - (band === 1 ? 1 : 0) && (Number(e.level) || 0) <= hi);
   }
 
-  function sanshaBlueprintDrops(st, nid, bnd, fac, kills, dropMult) {
+  function sanshaBlueprintDrops(st, nid, bnd, fac, kills, dropMult, rareMult) {
     if (String(fac || "") !== "sansha" || !kills) return null;
     const Eq = _Eq();
     if (!Eq || !Eq.all || !Eq.bpKey) return null;
@@ -3397,8 +3407,9 @@
     if (!pool.length) return null;
     // ★ 12-04 精英难度：区域特殊装备料属「普通掉落」，λ 同吃 drop ×1.2（1 代 combat.js:708/725/756）。
     const em = (Number(dropMult) > 0) ? Number(dropMult) : 1;
-    const bossChance = (band <= 3 ? 0.07 : 0.04) * em;
-    const lam = (kills.elite || 0) * 0.01 * em + (kills.boss || 0) * bossChance;
+    const rm = (Number(rareMult) > 0) ? Number(rareMult) : 1;
+    const bossChance = Math.min(1, (band <= 3 ? 0.07 : 0.04) * rm) * em;
+    const lam = (kills.elite || 0) * Math.min(1, 0.01 * rm) * em + (kills.boss || 0) * bossChance;
     if (!(lam > 0)) return null;
     let h = 0;
     const k = String(nid || "");
@@ -3525,6 +3536,8 @@
     // ★ 12-04：drop 倍率现在作用于**全部**掉落通道（星币/战术材料/加密数据/静默蓝图/货柜/密钥/核心/协议），
     //   与结算层逐项同源；预览的每一项都必须乘同一个 em，否则玩家看到的概率与实收对不上。
     const dropMult = (dm && Number(dm.drop) > 0) ? Number(dm.drop) : 1;
+    const rareDropMult = premiumRareDropMult(state);
+    const rareChanceOf = function (chance) { return Math.min(1, Math.max(0, Number(chance) || 0) * rareDropMult) * dropMult; };
     const Eng = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine : {};
     const R = (Data && Data.Resources) ? Data.Resources : null;
     const DSd = (Data && Data.DeathSpace) ? Data.DeathSpace : null;
@@ -3536,17 +3549,22 @@
       if (!site) { out.reason = "no-site"; return out; }
       const DSe = Eng.DeathSpace || null;
       const titan = (DSe && DSe.TITAN_ORE_DROP) ? (DSe.TITAN_ORE_DROP[site.dedTier] || null) : null;
-      const probes = (DSd.probeDropsFor ? DSd.probeDropsFor(site) : []) || [];
+      const probes = ((DSd.probeDropsFor ? DSd.probeDropsFor(site) : []) || []).map(function (p) {
+        return Object.assign({}, p, {
+          bossChance: Math.min(1, (Number(p.bossChance) || 0) * rareDropMult),
+          normalChance: Math.min(1, (Number(p.normalChance) || 0) * rareDropMult),
+        });
+      });
       const matKey = function (kind) { return (R && R.dsMatKey) ? R.dsMatKey(site.faction, site.dedTier, kind) : null; };
       // ★ 12-04：核心/协议同吃 drop ×1.2（与 foldSiteDrops 第五参同源）
       const waves = (site.waves || []).map(function (w) {
-        return { name: w.name, coreChance: (Number(w.coreChance) || 0) * dropMult };
+        return { name: w.name, coreChance: rareChanceOf(w.coreChance) };
       });
       let coreSum = 0;
       for (const w of waves) coreSum += w.coreChance;
-      const protoChance = (Number(site.protocolChance) || 0) * dropMult;
+      const protoChance = rareChanceOf(site.protocolChance);
       return {
-        mode: "ds", valid: true, band: band, faction: faction, elite: elite, dropMult: dropMult,
+        mode: "ds", valid: true, band: band, faction: faction, elite: elite, dropMult: dropMult, rareDropMult: rareDropMult,
         site: {
           id: site.id, name: site.name, dedTier: site.dedTier, maxWave: site.maxWave,
           waveLp: site.waveLp, clearLpBonus: site.clearLpBonus,
@@ -3571,8 +3589,8 @@
         ticket: site.ticket ? {
           key: site.ticket, name: site.ticketName || null,
           have: Math.max(0, Number(state.res && state.res[site.ticket]) || 0),
-          elite: ((site.ticketChances && site.ticketChances.elite) || 0) * dropMult,
-          boss: ((site.ticketChances && site.ticketChances.boss) || 0) * dropMult,
+          elite: rareChanceOf((site.ticketChances && site.ticketChances.elite) || 0),
+          boss: rareChanceOf((site.ticketChances && site.ticketChances.boss) || 0),
         } : null,
       };
     }
@@ -3618,25 +3636,25 @@
     if (R && (encTier || deep)) {
       enc = {
         key: deep ? (R.deepDataKey ? R.deepDataKey(faction) : null) : (R.encKey ? R.encKey(faction, encTier) : null),
-        elite: (deep ? 0.05 : 0.005) * dropMult,
-        boss: (deep ? 1.0 : 0.035) * dropMult,
+        elite: rareChanceOf(deep ? 0.05 : 0.005),
+        boss: rareChanceOf(deep ? 1.0 : 0.035),
       };
     }
     // 静默蓝图：只有 sansha，按 band 门禁与 boss 档差（1 代 gearDrops 原值）
     const bp = (String(faction) === "sansha" && band >= 1 && band <= 5)
-      ? { elite: 0.01 * dropMult, boss: (band <= 3 ? 0.07 : 0.04) * dropMult } : null;
+      ? { elite: rareChanceOf(0.01), boss: rareChanceOf(band <= 3 ? 0.07 : 0.04) } : null;
     // ★ 12-12 势力装备生产许可（band1→D … band5→S；band6/7 无）与暗质晶核（仅外环 band5）。
     //   与 licenseDropOf / morphAlloyDropOf 同常量，面板改这里必须同改那两个。
     let lic = null;
     if (R && R.licKey && band >= 1 && band <= 5) {
       lic = {
         key: R.licKey(faction, ["", "d", "c", "b", "a", "s"][band]),
-        elite: 0.01 * dropMult,
-        boss: (band <= 3 ? 0.07 : 0.04) * dropMult,
+        elite: rareChanceOf(0.01),
+        boss: rareChanceOf(band <= 3 ? 0.07 : 0.04),
       };
     }
     const morph = (band === 5)
-      ? { key: "morph_alloy", elite: 0.05 * dropMult, boss: 1.0 * dropMult } : null;
+      ? { key: "morph_alloy", elite: rareChanceOf(0.05), boss: rareChanceOf(1.0) } : null;
     // ★ 12-13 空间站核心（宇宙奇珍）：与 cosmicCoreDropOf 同常量（0.002 精英 / 0.02 首领）。
     //   已持有时 owned=true，面板改显示「已持有」——否则玩家会以为还能再出一枚。
     let cosmic = null;
@@ -3644,7 +3662,7 @@
       // ⚠️ 与掉落同用 COSMIC_CORE_BY_BAND（唯一表），不另写一份 band→键映射。
       const ck = COSMIC_CORE_BY_BAND[band];
       if (ck) cosmic = {
-        key: ck, elite: 0.002 * dropMult, boss: 0.02 * dropMult,
+        key: ck, elite: rareChanceOf(0.002), boss: rareChanceOf(0.02),
         owned: (Number(state.res && state.res[ck]) || 0) > 0,
       };
     }
@@ -3655,7 +3673,7 @@
       if (ks && ks.length) {
         qcore = ks.map(function (k) {
           return {
-            key: k, elite: 0.002 * dropMult, boss: 0.02 * dropMult,
+            key: k, elite: rareChanceOf(0.002), boss: rareChanceOf(0.02),
             owned: (Number(state.res && state.res[k]) || 0) > 0,
           };
         });
@@ -3663,8 +3681,8 @@
     }
     // 潜能芯片（1 代精英 3% / 首领 20%）
     const Chips = Eng.Chips || null;
-    const chipElite = (Chips && Chips.CHIP_DROP_ELITE != null) ? Chips.CHIP_DROP_ELITE : null;
-    const chipBoss = (Chips && Chips.CHIP_DROP_BOSS != null) ? Chips.CHIP_DROP_BOSS : null;
+    const chipElite = (Chips && Chips.CHIP_DROP_ELITE != null) ? rareChanceOf(Chips.CHIP_DROP_ELITE) : null;
+    const chipBoss = (Chips && Chips.CHIP_DROP_BOSS != null) ? rareChanceOf(Chips.CHIP_DROP_BOSS) : null;
     // 货柜基础掉率（打捞臂可把它放大到 50% 上限，属队伍装配，不在据点预览里体现）
     // ★ 12-04：与 drawKills 同序 —— 先乘 em 再封 50%（预览不含打捞臂那一段）
     const Cargo = Eng.Cargo || null;
@@ -3681,8 +3699,8 @@
       if (site) {
         tk = {
           key: site.ticket, name: site.ticketName || null,
-          elite: ((site.ticketChances && site.ticketChances.elite) || 0) * dropMult,
-          boss: ((site.ticketChances && site.ticketChances.boss) || 0) * dropMult,
+          elite: rareChanceOf((site.ticketChances && site.ticketChances.elite) || 0),
+          boss: rareChanceOf((site.ticketChances && site.ticketChances.boss) || 0),
         };
       }
     }
@@ -3717,7 +3735,7 @@
     };
     const chNormal = iskOf("normal"), chElite = iskOf("elite"), chBoss = iskOf("boss");
     return {
-      mode: "belt", valid: true, band: band, faction: faction, iskMult: iskMult,
+      mode: "belt", valid: true, band: band, faction: faction, iskMult: iskMult, rareDropMult: rareDropMult,
       bountyMult: bountyMult, tacticalDropMult: tacticalDropMult, elite: elite, dropMult: dropMult,
       tacticKey: "tactic:t" + Math.min(5, band),
       // 每轮 20 波期望（19 普通波 + 首领波）：面板的主口径。拿不到编队池时给 null，UI 显示「—」。
@@ -3784,6 +3802,7 @@
     const P0 = prepareNode(state, nodeId, compId);
     // ★ 12-04：从 prepareNode 带出的难度倍率（普通档 null），供返回值透传 xp/drop 结算。
     const dm = (P0 && P0.elite) ? P0.elite : null;
+    const rareDropMult = premiumRareDropMult(state);
     const EMPTY = {
       waves: 0, credits: 0, rep: 0, waveHp: Math.max(0, waveHp || 0), damage: 0, fightSec: 0,
       wiped: false, allDry: false, ammoUsed: null, simmed: false, hits: 0, misses: 0,
@@ -3830,10 +3849,13 @@
     // 潜能芯片（1 代 combat.js:1179-1187）：每只精英 3% / 首领 20%。
     // 2 代战斗是闭式（折叠段给出浮点期望、逐波段给出整数），故直接按 acc.kills 取期望，
     // 小数部分用「节点确定性种子」掷一次（在线/离线同种子同结果，O(1) 不随离线时长变化）。
-    function chipDropOf(st, nid, kills, dropMult) {
+    function chipDropOf(st, nid, kills, dropMult, rareMult) {
       const C = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Chips : null;
       if (!C || !kills) return 0;
-      const lam = C.chipsFromKills(kills.elite, kills.boss) * (dropMult || 1);
+      const rm = (Number(rareMult) > 0) ? Number(rareMult) : 1;
+      const em = (Number(dropMult) > 0) ? Number(dropMult) : 1;
+      const lam = ((Number(kills.elite) || 0) * Math.min(1, C.CHIP_DROP_ELITE * rm)
+        + (Number(kills.boss) || 0) * Math.min(1, C.CHIP_DROP_BOSS * rm)) * em;
       if (!(lam > 0)) return 0;
       let h = 0;
       const key = String(nid || "");
@@ -4235,22 +4257,23 @@
 
     // ★ A4：势力加密数据 / 深层数据掉落（按本轮累计击坠期望，节点种子定点）。
     //   与 chipDrop 同位置、同口径；死亡空间不走本函数（advanceCore 直调）故天然禁用。
-    const encDrop = encryptedDataDropOf(state, nodeId, band, P0.faction, acc.kills, dm ? dm.drop : 1);
+    const combatRareMult = rareDropMult;
+    const encDrop = encryptedDataDropOf(state, nodeId, band, P0.faction, acc.kills, dm ? dm.drop : 1, combatRareMult);
     if (encDrop) dropsTotal[encDrop.key] = (dropsTotal[encDrop.key] || 0) + encDrop.qty;
     // ★ 2026-12-01 静默集群蓝图掉落（静默无声望，图纸只从它的船身上捞）
-    const bpDrops = sanshaBlueprintDrops(state, nodeId, band, P0.faction, acc.kills, dm ? dm.drop : 1);
+    const bpDrops = sanshaBlueprintDrops(state, nodeId, band, P0.faction, acc.kills, dm ? dm.drop : 1, combatRareMult);
     // ★ 12-12 回填两条 1 代通道（此前缺失）：势力装备生产许可 / 暗质晶核（1 代莫尔石）。
     //   都在 drops 账本里入账 ⇒ settle 的 wageOut 折减、战报、探针全部自动跟上，无需改 settle。
-    const licDrop = licenseDropOf(state, nodeId, band, P0.faction, acc.kills, dm ? dm.drop : 1);
+    const licDrop = licenseDropOf(state, nodeId, band, P0.faction, acc.kills, dm ? dm.drop : 1, combatRareMult);
     if (licDrop) dropsTotal[licDrop.key] = (dropsTotal[licDrop.key] || 0) + licDrop.qty;
-    const morphDrop = morphAlloyDropOf(state, nodeId, band, acc.kills, dm ? dm.drop : 1);
+    const morphDrop = morphAlloyDropOf(state, nodeId, band, acc.kills, dm ? dm.drop : 1, combatRareMult);
     if (morphDrop) dropsTotal[morphDrop.key] = (dropsTotal[morphDrop.key] || 0) + morphDrop.qty;
     // ★ 12-13 空间站核心（宇宙奇珍）：全游戏唯一。同一 tick 内即使多次推进也只记 1 枚
     //   （state.res 要到 settle 才写入，函数内的「已持有」判定挡不住同 tick 的重复）。
-    const coreDrop = cosmicCoreDropOf(state, nodeId, band, acc.kills, dm ? dm.drop : 1);
+    const coreDrop = cosmicCoreDropOf(state, nodeId, band, acc.kills, dm ? dm.drop : 1, combatRareMult);
     if (coreDrop && !dropsTotal[coreDrop.key]) dropsTotal[coreDrop.key] = coreDrop.qty;
     // ★ 12-13 B 组排队深度奇珍：band1-3，同 tick 每键最多 1 枚（dropsTotal 去重）。
-    const qCoreDrops = queueCoreDropOf(state, nodeId, band, acc.kills, dm ? dm.drop : 1);
+    const qCoreDrops = queueCoreDropOf(state, nodeId, band, acc.kills, dm ? dm.drop : 1, combatRareMult);
     if (qCoreDrops) {
       for (const d of qCoreDrops) {
         if (d && d.key && !dropsTotal[d.key]) dropsTotal[d.key] = d.qty;
@@ -4338,7 +4361,7 @@
       })(),
       faction: P0.faction,
       blueprintDrops: bpDrops,   // ★ 2026-12-01 静默集群图纸（settle 写入 ownedBlueprints）
-      chipDrop: chipDropOf(state, nodeId, acc.kills, dm ? dm.drop : 1),   // 潜能芯片掉落（1 代 精英 3% / 首领 20%，按期望 O(1)；精英难度 ×1.2）
+      chipDrop: chipDropOf(state, nodeId, acc.kills, dm ? dm.drop : 1, combatRareMult),   // 潜能芯片掉率受稀有掉落加成（按期望 O(1)）
       enemiesLeft: enemiesAliveCount(ensF.list),
     };
   }
