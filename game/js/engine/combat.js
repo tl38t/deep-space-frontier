@@ -768,6 +768,7 @@
       // 战斗经验归属（按舰归驾驶成员）：记录该成员装配了哪些武器技能键（去重）
       const keys = [];
       for (const w of f.weapons) { const k = SKILL_OF_WEAPON[w.type]; if (k && keys.indexOf(k) < 0) keys.push(k); }
+      if (f.wing?.parts.length) keys.push("droneControl");
       combatants.push({ id:m.id, keys, scavengers:f.wing?.parts.filter(p=>p.loot) });
       // ★ 12-06 逐单位血池（1 代 legion-combat-squad.js 编队口径）：
       //   每个参战成员一份独立的 hp/caps/减伤/维修，承伤与修理都**不再求和**。
@@ -2306,7 +2307,8 @@
       //   再取「最早有单位被打穿」的时刻作为本段上限（1 代目标池：打穿即退出，剩余继续）。
       const boundary=warBoundary(led.war,target,ships[ti],d);
       if(t+boundary<tEnd-1e-9){tEnd=t+boundary;why="war"}
-      const maxSec=Math.max(0,tEnd-t);
+      // 无弹药消耗时 tEnd 可能为 Infinity，承伤最多推到当前敌方层被打穿。
+      const maxSec=Math.min(tLayer,Math.max(0,tEnd-t));
       const tick = squadTick(led, next);
       const cap = squadCap(led, tick, maxSec);
       const step = Math.min(cap.sec, maxSec);
@@ -2631,13 +2633,13 @@
   // focus = 该节点是否正被玩家注视（真仿真），返回 O(1)。
   // ★ 2026-11-27 P0：本函数被降级为「只负责推进当前这一波」的原语，由外层 advance() 做
   //   波次循环 / 整轮折叠 / 抽签。新增 compId 参数指定本轮编队（省略则走默认编队）。
-  function advanceCore(state, nodeId, dtSec, waveHp, focus, compId, resOverride, hpBudget, siteOverride) {
+  function advanceCore(state, nodeId, dtSec, waveHp, focus, compId, resOverride, hpBudget, siteOverride, prepared) {
     const dt = Math.max(0, dtSec || 0);
     let wHp = Math.max(0, waveHp || 0);
     // ★ 2026-11-27 P0：多波循环时外层要传「已扣过前几段弹药」的虚拟资源视图，
     //   否则第二段会读到未扣的存量而白打（本函数只读 res 的弹药，不写回）。
     const resView = resOverride || state.res;
-    const P = prepareNode(state, nodeId, compId, siteOverride);
+    const P = prepared || prepareNode(state, nodeId, compId, siteOverride);
     if (!P) {
       return {
         waves: 0, credits: 0, rep: 0, waveHp: wHp, damage: 0, fightSec: 0,
@@ -2980,7 +2982,7 @@
   //   「一次打穿的净伤」不再等于 速率 × 总时长，必须顺着同一个分段闭式走一遍。
   //   成本 = ≤6 舰 × 3 层 = 常数段（GUARD ≈200 是防呆上界，真实段数远小于它），与 dt 无关。
   //   dt 传 Infinity：走的分支与「打穿为止」完全一致；回血 boss 打不穿时由存活判定返回 null。
-  function waveOutcomeOfFleet(Pc, f, dryMask, mode) {
+  function waveOutcomeOfFleet(Pc, f, dryMask, mode, carryUnits) {
     const list = enemiesFromFleet(f);
     if (!list) return null;
     // ★ 12-06：折叠段的承伤改成分层 —— 取「起手三层」与「打完三层」的差，而不是单池净伤。
@@ -2992,11 +2994,11 @@
       before.armor += Math.max(0, h.armor || 0);
       before.structure += Math.max(0, h.structure || 0);
     }
-    const rr = drainEnemies(Pc, list, Infinity, INF_AMMO_RES, dryMask, normalizeTargetMode(mode), { hpPool: Infinity });
+    const rr = drainEnemies(Pc, list, Infinity, INF_AMMO_RES, dryMask, normalizeTargetMode(mode), { hpPool: Infinity, units: carryUnits });
     if (enemiesAliveCount(rr.next) > 0) return null;    // 打不穿（无火力 / 某层打不动 / 回血抵过输出）
     if (!isFinite(rr.fireSec)) return null;
     // 维修无人机会按护盾比例换目标。仅当每种编队战后每艘船的三层耐久均不变，才可复用整轮。
-    if (Pc.units.some(u => u.wing?.repair||u.wing?.parts.some(p=>p.drain)) && (!rr.ledger?.units?.length ||
+    if (!carryUnits && Pc.units.some(u => u.wing?.repair||u.wing?.parts.some(p=>p.drain)) && (!rr.ledger?.units?.length ||
         rr.ledger.units.some(u => u.withdrew || LAYER_ORDER.some(k => u.hp0[k] !== u.hp[k])))) return null;
     const after = (rr.ledger && rr.ledger.hp) || before;
     const loss = {
@@ -3005,6 +3007,8 @@
       structure: Math.max(0, before.structure - (after.structure || 0)),
     };
     return {
+      // 死亡空间逐层传递实际剩余耐久，普通据点仍只复用状态不变的维修编队。
+      unitsAfter: carryUnits ? rr.ledger.units.map(u=>({id:u.id,hp:{...u.hp},withdrew:u.withdrew})) : null,
       sec: rr.fireSec, net: loss.shield + loss.armor + loss.structure, loss: loss,
       // ★ 12-06 逐单位失血：折叠段要按**每艘船各自**的可撑轮数约束 k，并逐成员扣血，
       //   否则「一艘快死的船」会被聚合均值盖住，折叠会把它算成活着的。
@@ -3935,7 +3939,22 @@
       const save0 = (R0 && R0.fuelSaveOf) ? R0.fuelSaveOf(state) : 0;
       const perSecFuel = fuelPerVolley * (1 / (1 + capLv0 * 0.02)) * (1 - save0) / ROUND_SEC;
       let stalled = 0, priorRemaining = Infinity;
-      const dryMask = null;   // 逐段由 fireSegments 自行处理；折叠时按全弹种有弹算
+      const dryMask = null; // 整轮折叠仍要求弹药足够。
+      // 只在本次据点结算内复用装配与科技计算。成员阵亡后必须重算编队加成。
+      const formations = new Map();
+      function currentFormation(id) {
+        const cached = formations.get(id);
+        if (cached && cached.members.every(m => !m.hp || m.hp.structure > 1e-9)) {
+          for (const u of cached.units) {
+            const hp = cached.members.find(m => m.id === u.id)?.hp;
+            if (hp) u.hp = { ...hp };
+          }
+          return cached;
+        }
+        const fresh = prepareNode(state, nodeId, id);
+        if (fresh) formations.set(id, fresh);
+        return fresh;
+      }
       while (remaining > 1e-9) {
         // 高火力编队单波可远短于一秒。正常推进的波次不消耗防空转额度。
         if (priorRemaining - remaining > 1e-9) stalled = 0;
@@ -3951,7 +3970,7 @@
           if (remaining <= 1e-9) break;
         }
         const curComp = plan.compId;
-        const P = prepareNode(state, nodeId, curComp);
+        const P = currentFormation(curComp);
         if (!P) break;
 
         // ---- 整轮折叠：只允许在「轮首 + 满血 + 大 dt」发生 ----
@@ -4059,7 +4078,11 @@
         // ---- 逐波：只打到本波结束，绝不跨波（跨波编队不同，会算错）----
         // ★ P1a：本波还剩多久要按「逐敌血」算（与聚合版 remainingWaveSec 数学等价，见文件头推导）
         const ensW = ensureEnemies(state, nodeId, P.fleet, wHp);
-        const need = enemiesRemainSec(P, ensW.list, dryMask, targetModeOf(state, nodeId, P.targetUnlocked));
+        // 按本段剩余弹药估时，避免某弹种耗尽后仍按满火力预测，反复切出微秒级尾段。
+        const spent = {};
+        for (const ty of AMMO_TYPES) spent[ty] = P.ammoRate[ty] > 0 && !(resView[AMMO_OF[ty]] > 0);
+        const active = P.dpsByType.drone > 0 || AMMO_TYPES.some(ty => !spent[ty] && P.dpsByType[ty] > 0);
+        const need = enemiesRemainSec(P, ensW.list, active && !focus ? spent : null, targetModeOf(state, nodeId, P.targetUnlocked));
         if (!isFinite(need)) break; // 无有效输出
         // 旧档可能在最后一击后因断油/撤离中断，敌舰已空血但波次尚未推进。
         // 只恢复指针，不重发已入账的击杀和掉落。
@@ -4077,7 +4100,7 @@
         const segSec = Math.min(Math.max(need, 1e-6), remaining);
         if (segSec <= 1e-9) break;
 
-        const r = advanceCore(state, nodeId, segSec, wHp, focus, curComp, resView, { units: unitHp });
+        const r = advanceCore(state, nodeId, segSec, wHp, focus, curComp, resView, { units: unitHp }, null, P);
         absorb(r, P.ammoTier2Share);
         globalThis.window?.NSK?.Engine?.Achievements?.raid(state,nodeId,P,wHp,(r.waves ? P.fleetHp : r.waveHp)-wHp,r.damage,r.ammoUsed,false);
         wHp = r.waveHp || 0;

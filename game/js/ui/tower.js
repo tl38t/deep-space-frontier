@@ -18,11 +18,23 @@
       return Array.isArray(data)?data.filter(x=>x&&Number.isInteger(x.f)&&x.f>=1&&x.f<=30&&Number.isFinite(x.sec)&&Number.isFinite(x.life)):[];
     }catch(e){return []}
   }
+  // 与据点派遣同一口径：输出武装 = 装配武器 或 已部署攻击无人机；
+  // 纯辅助无人机（维修/干扰/打捞）不输出但真实生效，允许在 2/3 艘编队中随队出战；
+  // 只隐藏「既无武器也无任何无人机」的空船，避免名单冗长。
+  function towerWing(s,m){return NSK.Engine.Drones?.active?.(s,m)}
+  function towerOffense(s,m){
+    if(!m||m.destroyed||m.pendingHull)return false;
+    if(NSK.Engine.Combat.weaponSkillOf(m,s))return true;
+    const wing=towerWing(s,m);
+    return !!(wing?.parts?.some(p=>p.damage>0&&p.count>0));
+  }
+  function towerSupport(s,m){return !!(towerWing(s,m)?.parts?.length)}
+  function towerRoleLabel(s,m){return towerOffense(s,m)?'输出武装':(towerSupport(s,m)?'辅助无人机':'无输出')}
   function trialInfo(s){
-    const members=s.members.filter(m=>!m.destroyed&&!m.pendingHull&&m.shipUid&&NSK.Data.Ships.shipClassOf(m.shipId)===zone);
+    const members=s.members.filter(m=>!m.destroyed&&!m.pendingHull&&m.shipUid&&NSK.Data.Ships.shipClassOf(m.shipId)===zone&&(towerOffense(s,m)||towerSupport(s,m)));
     const cap=Math.min(3,NSK.Engine.Tech.squadCapacity({...s,tech:JSON.parse(JSON.stringify(s.tech||{}))}));
     pilots=pilots.filter(id=>members.some(x=>x.id===id)).slice(0,cap);
-    if(!pilots.length&&members.length)pilots=[members[0].id];
+    if(!pilots.length&&members.length)pilots=[(members.find(x=>towerOffense(s,x))||members[0]).id];
     const team=members.filter(x=>pilots.includes(x.id));
     const id=JSON.stringify([...pilots].sort());
     const rows=trialRows(team.length),best=rows.find(x=>x.id===id);
@@ -255,8 +267,8 @@
     }
     h+='</div></div><div class="tw-pane tw-orders"><div class="tw-flex"><h3>出战小队</h3><small>'+team.length+' / '+cap+' 艘</small></div>';
     if(members.length)h+='<p>点击成员调整编队。进度按小队保存，挑战不消耗物资。</p>';
-    h+='<div class="tw-crew">'+members.map(x=>btn('pilot:'+x.id,(pilots.includes(x.id)?'✓　':'＋　')+x.name+' · '+NSK.Data.Ships.shipById(x.shipId).name,pilots.includes(x.id))).join('')+'</div>';
-    if(!members.length)h+='<div class="tw-empty">还没有可出战的'+(zone===2?'驱逐舰':'巡洋舰')+'。<button data-act="tab:fleet" class="tw-fit">前往舰队配船</button></div>';
+    h+='<div class="tw-crew">'+members.map(x=>btn('pilot:'+x.id,(pilots.includes(x.id)?'✓　':'＋　')+x.name+' · '+NSK.Data.Ships.shipById(x.shipId).name+'（'+towerRoleLabel(s,x)+'）',pilots.includes(x.id))).join('')+'</div>';
+    if(!members.length)h+='<div class="tw-empty">还没有装配武器或部署无人机的'+(zone===2?'驱逐舰':'巡洋舰')+'。<button data-act="tab:fleet" class="tw-fit">前往舰队配船</button></div>';
     const modes=C.TARGET_MODES.filter(x=>C.targetModeUnlockedFor(s,'tower-trial',x.id)),forms=C.formationUnlockedModes(s);
     if(!forms.some(x=>x.id===formation))formation='standard';
     if(!modes.some(x=>x.id===tactic))tactic='formation';
@@ -585,7 +597,10 @@
       const {team,id,rows,f:floor}=trialInfo(s);
       preview=0;
       if(!team.length)return true;
-      try{
+      if(!team.some(x=>towerOffense(s,x))){
+        report='编队没有输出武装，无法开火';
+        NSK.UI.showNoOffenseBox?.();
+      }else try{
         const frames=[],previousRank=rows.findIndex(x=>x.id===id)+1;
         const r=NSK.Engine.Tower.run(s,zone,floor,pilots,tactic,undefined,undefined,undefined,undefined,formation,undefined,frames);
         report=r.ship+' · 第 '+floor+' 层 · '+(r.win?'胜利':'未通过，残敌 '+r.left+' 艘')+' · '+r.sec+' 秒 · 存活 '+r.alive+' 艘 · 剩余耐久 '+Math.round(r.life*100)+'%';

@@ -204,7 +204,9 @@
     const P=C.prepareNode(s,node,null,{fleet,band:Math.ceil(f/5),faction:fleet.faction,noLoot:true});
     // 终战深域力场放大现有减伤，仍受战斗内核 50% 上限约束。
     if(f===30)for(const u of P.units)u.red=Math.min(C.DMG_RED_CAP,u.red*2.8);
-    if(team.some(m=>!P?.weapons.some(w=>w.mid===m.id)))throw Error('请先装配战斗武器');
+    // 与据点派遣、战斗内核一致：全队合计至少一件输出武装（装配武器或攻击无人机），
+    // 不逐船要求输出 —— 辅助无人机船可以在 2/3 艘编队里提供维修、干扰与增益。
+    if(!P?.weapons.length)throw Error('编队没有输出武装，无法开火');
     if(!C.targetModeUnlockedFor(s,node,mode))mode='formation';
     const stock=Object.fromEntries(C.AMMO_TYPES.map(t=>[C.AMMO_OF[t],1e7]));
     const events=[];

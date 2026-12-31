@@ -934,7 +934,7 @@ function mount(stage, band, battle){
     const bgCanvas=layer("canvas"),glCanvas=layer("canvas"),fxCanvas=layer("canvas"),poster=layer("img");
     const bgCtx=bgCanvas.getContext("2d"),fxCtx=battle ? battle.ctx : fxCanvas.getContext("2d");
     const gl=glCanvas.getContext("webgl",{alpha:true,premultipliedAlpha:false,antialias:true});
-    poster.src=ship.base+"poster.webp";poster.alt=ship.name;
+    poster.src=ship.base+"poster.webp?v=2";poster.alt=ship.name;
     const state = {
       shipIdx: 0,
       mode: 0,

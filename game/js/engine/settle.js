@@ -115,7 +115,7 @@
   // 故此处移除 mining/gas/archaeology 三项，避免双源；其余 10 项仍用于批量经验白名单与训练。
   // ⚠️ 2026-11-08：本表**不是当前产率表** —— 战斗按齐射、工业按逐配方 xp、采集按富裕度查表。
   //    这里的值只作 grantBatchXp 的技能白名单 + 异形队列项兜底，改它不会改变正常经验速率。
-  const XP_RATE = { refine: 0.9, manufacture: 0.7, research: 0.6, combatLaser: 0.8, combatTurret: 0.8, missile: 0.8, defense: 0.6, capacitor: 0.5, piloting: 0.7, train: 1.4 };
+  const XP_RATE = { refine: 0.9, manufacture: 0.7, research: 0.6, combatLaser: 0.8, combatTurret: 0.8, missile: 0.8, droneControl: 0.8, defense: 0.6, capacitor: 0.5, piloting: 0.7, train: 1.4 };
 
   // 采集经验对回 1 代（2026-11-03）：1 代每秒 = area.baseXP / area.baseTime（eff=1）。
   // 用户定调：baseTime 砍到 1/3 → 每秒 ×3，即下方数值已含 ×3。
@@ -229,7 +229,7 @@
       repairSec = ledger.repSec;
     }
     const repairRounds = repairSec / Combat.ROUND_SEC;
-    // 每支实际作战的小队按战斗时长计一次，六项各获单项武器基础经验的 10%。
+    // 每支实际作战的小队按战斗时长计一次，各项获得单项武器基础经验的 10%。
     if(commander && ledger.combatants.length) for(const key of traits.combatKeys)
       giveXp(commander,key,COMBAT_VOLLEY_XP*.1*volleys*inten*xpAd*xpTech*eliteXp*xpME);
     for (const c of ledger.combatants) {
@@ -1244,7 +1244,6 @@
             state.res.lp = (state.res.lp || 0) + dr.rep * wageOut * _lm;
           }
           writeAmmoUsage(state, dr.ammoUsed, dr.ammoTier2);
-          if (dr.drops) for (const k in dr.drops) if (dr.drops[k] > 0) state.res[k] = (state.res[k] || 0) + dr.drops[k] * wageOut;
           let dsLayers = null;
           // ★ 12-06：优先用引擎的三层终值；死亡空间折叠路径可能只有标量 → 退回旧口径
           // ★ 12-06：优先逐成员口径（每艘船各自血池）；死亡空间折叠路径可能只有聚合三层 → 退回旧口径
@@ -1258,16 +1257,29 @@
           b.waves += dr.waves || 0;
           b.rep += dr.rep || 0;
           if (dr.dsClears) b.dsClears = (b.dsClears || 0) + dr.dsClears;
-          // 12-19 副本失败收口：普通战斗在 allDry 分支写撤离原因+快照，DS 路径在这里补同款。
-          if (dr.dsExitReason) {
-            noteCombatEndReason(state, nid, dr.dsExitReason);
-            saveBattleSnapshot(state, nid, now);
-            if (dr.dsExitReason === "ammo") withdrawSquad(state, nid, "弹药耗尽，死亡空间小队已撤离返港（战利品保留）。");
+          for (const [key, count] of Object.entries(dr.drops || {})) {
+            const amount = count * wageOut;
+            if (!(amount > 0)) continue;
+            state.res[key] = (state.res[key] || 0) + amount;
+            b.dsDrops ||= {};
+            b.dsDrops[key] = (b.dsDrops[key] || 0) + amount;
+          }
+          // 探针已由副本直接入库，战报只累加显示数量。
+          for (const [id, count] of Object.entries(dr.probeDrops || {})) {
+            if (!(count > 0)) continue;
+            b.probeDrops ||= {};
+            b.probeDrops[id] = (b.probeDrops[id] || 0) + count;
           }
           // 签名装掉落实物由 DS.advance 直接写 state.equipment；这里只留战报计数。
           if (dr.signatureDrops) for (const sid in dr.signatureDrops) {
             b.signatureDrops = b.signatureDrops || {};
             b.signatureDrops[sid] = (b.signatureDrops[sid] || 0) + dr.signatureDrops[sid];
+          }
+          // 12-19 副本失败收口：普通战斗在 allDry 分支写撤离原因+快照，DS 路径在这里补同款。
+          if (dr.dsExitReason) {
+            noteCombatEndReason(state, nid, dr.dsExitReason);
+            saveBattleSnapshot(state, nid, now);
+            if (dr.dsExitReason === "ammo") withdrawSquad(state, nid, "弹药耗尽，死亡空间小队已撤离返港（战利品保留）。");
           }
           if (dr.waves > 0) b.lastTs = now;
           b.simmed = !!dr.simmed;
@@ -1913,8 +1925,9 @@
         const mb = state.eventMemberBudget[m.id] || (state.eventMemberBudget[m.id] = { day: __dayIdx, used: 0 });
         if (mb.day !== __dayIdx) { mb.day = __dayIdx; mb.used = 0; }
         memberBudgetUsed = mb.used;
-        a.eventRoll = a.eventRoll || 0; // 防御：assignment 未初始化时避免 NaN
-        a.eventRoll += dt;
+        // 存档只应保留不足一轮的秒数。避免字符串拼接或异常累计值让 rolls-- 无法前进。
+        const carry = Number(a.eventRoll);
+        a.eventRoll = (Number.isFinite(carry) && carry > 0 ? carry % EVENT_INTERVAL : 0) + dt;
         let rolls = Math.floor(a.eventRoll / EVENT_INTERVAL);
         if (rolls > 0) {
           a.eventRoll -= rolls * EVENT_INTERVAL;

@@ -277,48 +277,18 @@
     return k;
   }
 
-  // 结算一次掉落（校准核心按 wave.coreChance、协议按 site.protocolChance）。
-  // 真抽路径传 wavesDone（整数波序号数组）逐波掷；折叠路径传期望。
-  // mult  = 件数乘区（增援/多倍活动），普通档 1
-  // em    = 精英难度掉率倍率（★ 12-04），在**概率**上乘，与 1 代 combat.js:862/868 同口径
-  function rollSiteDrops(state, site, waveIdxList, rng, mult, em) {
-    const roll = (typeof rng === "function") ? rng : Math.random;
-    const m = Math.max(1, Number(mult) || 1);
-    const d = (Number(em) > 0) ? Number(em) : 1;
-    let core = 0, proto = 0;
-    for (const wi of waveIdxList) {
-      const w = site.waves[wi];
-      if (!w) continue;
-      if (roll() < Math.min(1, (w.coreChance || 0) * d)) core++;
-      if (roll() < Math.min(1, (site.protocolChance || 0) * d)) proto++;
+  // 两条路径共用逐层抽取。这里只记账，资源由 Settle 统一发放一次。
+  function rollLayerDrops(drops, site, index, eliteMult) {
+    const wave = site.waves[index];
+    if (!wave) return;
+    const mult = eliteMult > 0 ? eliteMult : 1;
+    function roll(kind, chance) {
+      if (!(chance > 0) || Math.random() >= Math.min(1, chance * mult)) return;
+      const key = _dsMatKey(site, kind);
+      if (key) drops[key] = (drops[key] || 0) + 1;
     }
-    core = Math.round(core * m);
-    proto = Math.round(proto * m);
-    const ck = core > 0 ? _dsMatKey(site, "core") : null;
-    const pk = proto > 0 ? _dsMatKey(site, "proto") : null;
-    if (ck) state.res[ck] = (state.res[ck] || 0) + core;
-    if (pk) state.res[pk] = (state.res[pk] || 0) + proto;
-    return { core: core, proto: proto, coreKey: ck, protoKey: pk };
-  }
-
-  // 折叠路径掉落：期望件数 × 二项抽样，保真实分布。
-  // em = 精英难度掉率倍率（★ 12-04），乘在期望上（等价于概率乘，且不引入额外的 round 抖动）。
-  function foldSiteDrops(state, site, booksFolded, rng, em) {
-    const E = _E();
-    const roll = (typeof rng === "function") ? rng : Math.random;
-    const d = (Number(em) > 0) ? Number(em) : 1;
-    let coreExp = 0, protoExp = 0;
-    for (const w of site.waves) coreExp += (w.coreChance || 0);
-    protoExp = (site.protocolChance || 0) * site.waves.length;
-    coreExp *= booksFolded * d;
-    protoExp *= booksFolded * d;
-    const core = binomial(coreExp, 0.25, roll);
-    const proto = binomial(protoExp, site.protocolChance || 0.02, roll);
-    const ck = core > 0 ? _dsMatKey(site, "core") : null;
-    const pk = proto > 0 ? _dsMatKey(site, "proto") : null;
-    if (ck) state.res[ck] = (state.res[ck] || 0) + core;
-    if (pk) state.res[pk] = (state.res[pk] || 0) + proto;
-    return { core: core, proto: proto, coreKey: ck, protoKey: pk };
+    roll("core", wave.coreChance);
+    roll("proto", site.protocolChance);
   }
 
   // ===== 探针掉落（2026-11-27 P6）=====
@@ -386,70 +356,40 @@
   }
 
   // 一本的闭式期望：Σ每波 waveOutcomeOfFleet + 弹药/承伤/耗时。
-  // ⚠️ P 只 prepare 一次（成员装配不变），每波只换 fleet（1 代 buildDeathspaceWave）。
-  function expectedBook(P, site, mode) {
-    const E = _E();
-    const Combat = E && E.Combat;
-    const Pirates = _D() && _D().Pirates;
-    if (!Combat || !Pirates || !Combat.waveOutcomeOfFleet) return null;
-    let sec = 0, net = 0, ammo = { laser: 0, missile: 0, cannon: 0 };
-    // 2026-12-15 人生志向（海盗克星/舰队统帅）：折叠段补期望击坠账本（与逐波 mergeKill 同形，
-    //   在线逐波与离线折叠的 kills 口径一致；byType 供货柜/赏金按模板取值）。
-    const kills = { normal: 0, elite: 0, boss: 0, byType: {} };
-    // ★ 12-06：三层失血（分层修理后 net 是三层之和，但写回成员要按层，故单独累计）
-    const loss = { shield: 0, armor: 0, structure: 0 };
-    // ★ 12-06：一本的维修燃料 / 维修秒数（三层合计）。两者都只在「真的在修」时累加。
-    let repFuel = 0, repSec = 0;
-    // ★ 12-06 逐成员一本失血（id → 三层）：折叠前用它判「一本会不会打穿某艘船」。
-    const unitLoss = {};
-    // ★ 12-04：闭式折叠的 fleet 不经过 prepareNode，需在此显式按难度缩放，
-    //   与在线逐波（prepareNode 内已缩放）同口径，避免离线按普通难度算。
-    //   P.elite 是 prepareNode 按 nodeId 读出的同一倍率对象（普通档 null），直接复用。
-    const dm = P.elite || null;
-    const sf = function (f) { return (dm && Pirates.scaleFleet) ? Pirates.scaleFleet(f, dm) : f; };
-    for (let i = 0; i < site.waves.length; i++) {
-      const fleet = sf(Pirates.fleetForSite(site, i + 1));
-      if (!fleet || !(fleet.totalHp > 0)) return null;
-      const o = Combat.waveOutcomeOfFleet(P, fleet, null, mode);
-      if (!o || !(o.sec > 0)) return null;
-      sec += o.sec;
-      net += o.net;
-      // 打穿该波 ⇒ 本波编队全灭：按敌舰模板 key 记入期望击坠（唯一出口 Combat.mergeKill）
-      for (const s of (fleet.ships || [])) {
-        if (!s) continue;
-        const kd = s.kind === "boss" ? "boss" : (s.kind === "elite" ? "elite" : "normal");
-        if (Combat.mergeKill) Combat.mergeKill(kills, s.type || null, kd, 1);
-      }
-      if (o.loss) { loss.shield += o.loss.shield; loss.armor += o.loss.armor; loss.structure += o.loss.structure; }
-      for (const pu of (o.perUnit || [])) {
-        if (!pu || pu.id == null) continue;
-        const key = String(pu.id);
-        const acc2 = unitLoss[key] || (unitLoss[key] = { shield: 0, armor: 0, structure: 0 });
-        acc2.shield += (pu.loss && pu.loss.shield) || 0;
-        acc2.armor += (pu.loss && pu.loss.armor) || 0;
-        acc2.structure += (pu.loss && pu.loss.structure) || 0;
-      }
-      repFuel += o.repFuel || 0;
-      repSec += o.repSec || 0;
-      for (const ty of Combat.AMMO_TYPES) {
-        ammo[ty] += (P.ammoRate[ty] || 0) * o.sec;
+  // 每层按实际敌方编队重新计算命中和承伤。
+  // 一本内逐层继承每艘船的血量。只复用整本结果，不要求维修机在每层结束时修满。
+  function expectedBook(state, nodeId, P, site, mode) {
+    const Combat = _E().Combat, Pirates = _D().Pirates;
+    let units = P.units.map(u => ({id:u.id, hp:{...u.hp}}));
+    const book = {sec:0, net:0, ammo:{laser:0,missile:0,cannon:0}, waves:site.waves.length,
+      repFuel:0, repSec:0, kills:{normal:0,elite:0,boss:0,byType:{}}};
+    for (let i=0; i<site.waves.length; i++) {
+      const fleet = Pirates.fleetForSite(site, i+1);
+      if (!fleet) return null;
+      const wave = Combat.prepareNode(state,nodeId,"ds_wave_"+(i+1),{
+        fleet, band:site.band, faction:site.faction, noLoot:true, stateKey:"ds@"+nodeId
+      });
+      if (!wave) return null;
+      const result = Combat.waveOutcomeOfFleet(wave,wave.fleet,null,mode,units);
+      if (!result || !(result.sec>0) || result.unitsAfter.some(u=>u.withdrew)) return null;
+      units = result.unitsAfter;
+      book.sec += result.sec;
+      book.repFuel += result.repFuel;
+      book.repSec += result.repSec;
+      for (const ty of Combat.AMMO_TYPES) book.ammo[ty] += (wave.ammoRate[ty]||0)*result.sec;
+      for (const enemy of fleet.ships||[]) {
+        const kind = enemy.kind==="boss" ? "boss" : enemy.kind==="elite" ? "elite" : "normal";
+        Combat.mergeKill(book.kills,enemy.type||null,kind,1);
       }
     }
-    return { sec: sec, net: net, ammo: ammo, waves: site.waves.length, loss: loss, repFuel: repFuel, repSec: repSec, unitLoss: unitLoss, kills: kills };
-  }
-
-  // 我方满血池（每本之间回血 → 每本独立预算，不受上一本承伤影响）
-  function poolOf(P) {
-    let pool = 0;
-    for (const m of (P && P.members) || []) {
-      const h = m.hp || {};
-      pool += Math.max(0, h.shield || 0) + Math.max(0, h.armor || 0) + Math.max(0, h.structure || 0);
+    book.unitsAfter = units;
+    for (const u of P.units) {
+      const end = units.find(x=>x.id===u.id);
+      for (const layer of ["shield","armor","structure"]) book.net += Math.max(0,u.hp[layer]-end.hp[layer]);
     }
-    return pool;
+    return book;
   }
 
-  // 主入口：推进某节点的死亡空间。返回与 Combat.advance 同风格的账本，供 settle 统一入账。
-  // focus = 玩家注视该节点（逐波真仿真）；非焦点走 A3 整本闭式折叠。
   function advance(state, nodeId, dtSec, focus) {
     const E = _E();
     const Combat = E && E.Combat;
@@ -649,15 +589,17 @@
         }
         spendRepairFuel(r.repFuelUsed || 0);
         remaining -= (r.fightSec || 0);
+        // 当前波已清空才发奖。P 对应本次推进的首波，不能用它的血量判定后续波次。
+        if (r.waves > 0) {
+          rollLayerDrops(acc.drops, site, run.wave - 1, P.elite?.drop);
+          run.wave++;
+          if (state.combatEnemies) delete state.combatEnemies[dk];
+          if (run.wave > site.waves.length) finishBook();
+        }
         if (r.wiped || r.allDry) { exitReason = r.wiped ? "hull" : "ammo"; break; }
         if (r.fuelStarved) {
           state.dsStalled = { nodeId: nodeId, reason: "fuel", at: gameNow(state) };
           break;     // 燃料烧光 → 本场停火（1 代同口径：不出本，有油后自动继续）
-        }
-        if ((r.waves || 0) >= 1 || (P.fleetHp > 0 && (r.waveHp || 0) >= P.fleetHp - 1e-6)) {
-          run.wave++;
-          if (state.combatEnemies) delete state.combatEnemies[dk];
-          if (run.wave > site.waves.length) finishBook();
         }
       }
       // ★ 12-19 失败出本（照 1 代口径）：团灭/弹尽结束本次 run、密钥不返还。
@@ -710,7 +652,7 @@
     }
 
     // ---- A3 整本闭式折叠：非焦点（含离线大 dt）----
-    const book = expectedBook(P, site, mode);
+    const book = expectedBook(state, nodeId, P, site, mode);
     if (!book || !(book.sec > 0)) {
         state.dsStalled = { nodeId: nodeId, reason: "combat", at: gameNow(state) };
       return acc;
@@ -723,20 +665,7 @@
     const completedByTime = Math.floor(elapsed / book.sec);
     run.foldSec = elapsed % book.sec;
     let k = Math.min(kTickets, MAX_RESUME);
-    if (book.net > 0) k = Math.min(k, Math.floor(poolOf(P) / book.net));   // 每本回血 → 单本承伤不能打死本队
-    // ★ 12-06 逐成员安全阀：一本就会把**某一艘船**打穿 → 不折叠（1 代「打不穿就停」）。
-    //   聚合池会被厚船的平均值掩盖，折叠会把薄船算成活着的。
-    if (book.unitLoss) {
-      for (const u of (P.units || [])) {
-        const l = book.unitLoss[String(u.id)];
-        if (!l) continue;
-        for (const lk of ["shield", "armor", "structure"]) {
-          const per = l[lk] || 0;
-          if (per > 1e-9 && (u.hp[lk] || 0) / per <= 1) { k = 0; break; }
-        }
-        if (k <= 0) break;
-      }
-    }
+    // 已验证全员可撑过一本，副本间回满，不再按同一管血限制整段离线通关数。
     let ammoShort = false;
     for (const ty of Combat.AMMO_TYPES) {
       const rate = book.ammo[ty] || 0;
@@ -798,53 +727,18 @@
 
     // 一次算完 k 本：纯乘除，与 dt 大小无关（O(1)）
     acc.waves += k * book.waves;
-    // ⚠️ 承伤只记**一本**的净伤，不是 ×k：1 代每本之间回满血（见 poolOf 注释），
-    //   所以打完 k 本后成员的剩余血量 = 血池 − 最后一本的承伤。曾经写成 book.net×k，
-    //   会让离线折叠把整队当场打穿（k 本伤害累加），与「副本内每本回血」直接矛盾。
     acc.damage += book.net;
-    // ★ 12-06：三层失血单独报给 settle（按层写回成员，血条才会「各修各层」）
-    if (book.loss) {
-      const hp0 = { shield: 0, armor: 0, structure: 0 };
-      for (const m of (P.members || [])) {
-        const h = m.hp || {};
-        hp0.shield += Math.max(0, h.shield || 0);
-        hp0.armor += Math.max(0, h.armor || 0);
-        hp0.structure += Math.max(0, h.structure || 0);
-      }
-      acc.hp = {
-        shield: Math.max(0, hp0.shield - (book.loss.shield || 0)),
-        armor: Math.max(0, hp0.armor - (book.loss.armor || 0)),
-        structure: Math.max(0, hp0.structure - (book.loss.structure || 0)),
-      };
+    acc.unitsBefore = Object.fromEntries(P.units.map(u=>[u.id,{...u.hp}]));
+    acc.unitsAfter = book.unitsAfter;
+    // 已有续本密钥时，与前台一样回满，避免短步反复结算累积上一本的伤害。
+    if (k < kTickets) {
+      for (const u of acc.unitsAfter) u.hp = {...P.units.find(x=>x.id===u.id).caps};
     }
-    // ★ 12-06 逐成员写回（1 代编队：每艘船各自血池）：用一本的**逐成员失血**扣，
-    //   薄船会被单独打穿（settle 据此撤离），不再按队均比例摊平。没有逐成员数据时退回聚合 hp。
-    if (book.unitLoss && Array.isArray(P.units) && P.units.length) {
-      const ua = [], ub = {};
-      for (const u of P.units) {
-        const h = u.hp || {};
-        const b0 = {
-          shield: Math.max(0, h.shield || 0),
-          armor: Math.max(0, h.armor || 0),
-          structure: Math.max(0, h.structure || 0),
-        };
-        ub[String(u.id)] = b0;
-        const l = book.unitLoss[String(u.id)] || { shield: 0, armor: 0, structure: 0 };
-        ua.push({
-          id: u.id,
-          hp: {
-            shield: Math.max(0, b0.shield - (l.shield || 0)),
-            armor: Math.max(0, b0.armor - (l.armor || 0)),
-            structure: Math.max(0, b0.structure - (l.structure || 0)),
-          },
-        });
-      }
-      acc.unitsAfter = ua;
-      acc.unitsBefore = ub;
-    }
+    acc.hp = {shield:0,armor:0,structure:0};
+    for (const u of acc.unitsAfter) for (const layer of Object.keys(acc.hp)) acc.hp[layer]+=u.hp[layer];
     acc.fightSec += book.sec * k;
     // ★ 12-06：维修秒数（三层合计）× k —— 折叠路径的防御经验锚（与逐波逐层累加同口径，
-    //   一本内每波各自满血起手，故一本的维修秒数 × k 即 k 本的合计）。
+    //   一本内每波继承耐久，故一本的维修秒数 × k 即 k 本的合计）。
     acc.repSec = (acc.repSec || 0) + Math.max(0, book.repSec || 0) * k;
     for (const ty of Combat.AMMO_TYPES) {
       if (book.ammo[ty] > 0) acc.ammoUsed[Combat.AMMO_OF[ty]] = book.ammo[ty] * k;
@@ -862,12 +756,15 @@
       state.stats.deathspace.clears += k;
       state.stats.deathspace.waves += k * site.waves.length;
     }
-    // 二项抽样掉落（保真实分布）★ 12-04：核心/协议同吃精英 drop ×1.2
-    const dr = foldSiteDrops(state, site, k, Math.random, (P.elite && P.elite.drop) ? P.elite.drop : 1);
-    if (dr.coreKey) acc.drops[dr.coreKey] = dr.core;
+    // 首本可能从观战切到后台，已经完成的层不能重复发放。
+    for (let i = 0; i < k; i++) {
+      const start = i === 0 ? Math.max(0, run.wave - 1) : 0;
+      for (let wi = start; wi < site.waves.length; wi++) {
+        rollLayerDrops(acc.drops, site, wi, P.elite?.drop);
+      }
+    }
     const chance=(globalThis.window?.NSK?.Data?.Ships?.hullBonus?.(state,"ds") || 0), key=_dsMatKey(site,"core");
     if(chance && key) acc.drops[key]=(acc.drops[key]||0)+binomial(k*chance,chance,Math.random);
-    if (dr.protoKey) acc.drops[dr.protoKey] = dr.proto;
     // 泰坦原矿：折叠 k 本 = 每本一份 × k（确定性，不掷骰 —— 与逐本路径逐值相等）
     {
       const toK = titanOreOf(site, k);

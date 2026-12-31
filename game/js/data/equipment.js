@@ -553,7 +553,7 @@
     const add=(role,names,stats,description)=>{
       const item=drone(role+"_"+i,names[i],ref.cat,{...ref.cost},{role,...stats});
       item.description=description;
-      item.img="assets/icons/combat-drones/"+role+"-"+i+".svg";
+      item.img="assets/icons/combat-drones/"+role+"-"+i+".webp";
       EQUIPMENT[item.id]=item;
     };
     for (const [layer,names,amount,label] of [
@@ -595,7 +595,7 @@
       if(group==="control") lines.push("最多增加基础带宽的 50%，向下取整至 5，强化只节油");
       if(group==="amp") lines.push("同类按强度递减至 100/70/40/20%");
       EQUIPMENT[id]={id,name:label+" "+tier,slot,cat:"drone_gear",level:ref.level,time:ref.time,xp:ref.xp,cost,
-        droneGear,group,maxFit,description:lines.join(" · "),img:"assets/icons/combat-drones/"+group+".svg",
+        droneGear,group,maxFit,description:lines.join(" · "),img:"assets/icons/combat-drones/"+group+".webp",
         ...(slot==="rig"?{stackGroup,rigTier:tier,rigCategory:"combat"}:{})};
     }
   }

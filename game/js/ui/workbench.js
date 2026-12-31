@@ -958,7 +958,7 @@
       if (assets.style === "industrial" && hud) hud.textContent = "加载舰体…";
       shipFx = SF.mount(stage, Object.assign({}, assets.fxOptions, {
         onCommandMode(title) {
-          if (hud) hud.textContent = title + " · 点击切换";
+          if (hud) hud.textContent = title + (assets.style === "carrier" ? " · 点击受击" : " · 点击切换");
         },
         onIndustrialMode(mode) {
           if (hud) hud.textContent = mode === "cruise" ? "点击预览" + assets.label : "点击返回巡航";

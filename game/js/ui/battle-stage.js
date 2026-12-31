@@ -224,7 +224,7 @@
         if(!victim)continue;
         u.target=victim;u.pending=true;
         const fired=u.fx?.fire?.();
-        if(!u.fx?.fire||fired===false||u.el.querySelector("img:not([hidden])")||location.protocol==="file:"){
+        if(!u.fx?.fire||fired===false||u.el.querySelector("img:not([hidden])")||(location.protocol==="file:"&&u.weaponStyle!=="carrier")){
           trace(u,victim,520/speed);
         }
         if(!u.slot)sound(u.weaponStyle==="missile"?"missile":u.weaponStyle==="cannon"?"cannon":"laser");

@@ -70,6 +70,11 @@
     if(!ship||ship.shipId!==m.shipId||ship.memberId!==m.id||!ship.droneWing)return null;
     const ws=wings(ship),g=gear(state,ship);
     if(!ws.length||ws.length>models(ship)||used(ws)>capacity(ship,state,g)||ws.some(w=>w.minClass>Data.Ships.shipClassOf(ship.shipId)))return null;
+    // Lv1 保留原值，混编按驾驶员计算一次，避免多型号重复叠加。
+    const steps=Math.max(0,(Engine.Settle?.skillLvOf(state,m,"droneControl")||1)-1);
+    g.damage+=steps*2+100*(m.mods?.wingStrike||0);
+    g.repair+=steps*2+100*(m.mods?.wingRepair||0);
+    g.ew+=steps+100*(m.mods?.wingEW||0);
     return {ws,g,b:def(ship).bonuses||{}};
   }
   function role(w){return w.role||(w.damage?"attack":w.jam?"jam":"shield");}

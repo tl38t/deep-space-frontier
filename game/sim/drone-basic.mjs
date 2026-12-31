@@ -6,6 +6,12 @@ sandbox.Math=Object.assign(Object.create(Math),{random:Core.makeRng(11)});
 for(const ship of Object.values(Data.Ships.SHIPS))if(!ship.wingLimit)assert.equal(ship.linkMbps,[0,5,10,20,50,75,100,150][Data.Ships.shipClassOf(ship.id)]);
 console.log('ships',Object.keys(Data.Ships.SHIPS).length);
 const s=E.State.defaultState(T,Data);
+// 固定无专精的 Lv1 基准，避免随机招募改变基础数值断言。
+for (const m of s.members) {
+  m.skills.droneControl=0;
+  m.profile.main=m.profile.main.map(id=>id.startsWith("drone_")?"laser":id);
+  E.State.Traits.applyProfile(m,m.profile);
+}
 s.base.hullId='hull_mining_ark';s.base.modules.installed=[{slotId:'4,4',moduleId:'module_equip_01'}];s.base.bodyLevel=3;E.Base.setFuel(s,100000);
 Object.assign(s.res,{fe_alloy:1000,ni_alloy:1000,mx_alloy:1000});
 const types=Data.Equipment.bySlot('drone');

@@ -3501,7 +3501,7 @@ function mount(container,opt){
     return el;
   }
   const bg=cfg.gas?layer('canvas'):null, hull=layer('canvas'), fx=layer('canvas'), poster=layer('img');
-  poster.src=cfg.base+'poster.webp';poster.alt=cfg.name;
+  poster.src=cfg.base+'poster.webp?v=2';poster.alt=cfg.name;
   const zoom=[.81,.89,.93,.99][Number(cfg.id[1])-1];
   for(const el of [hull,fx,poster])el.style.transform='scale('+zoom+')';
   if(zoom>.9)hull.style.filter='contrast(1.09) brightness(1.06)';

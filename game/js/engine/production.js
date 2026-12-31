@@ -1899,6 +1899,7 @@
       while (guard < MAX_BATCHES) {
         const elapsed = (now - it.startedAt) / 1000;
         if (elapsed < effDur(it)) break;
+        guard++;
         const m = (state.members || []).find(x => x.id === it.memberId);
         // 强化对象是船实例（2026-12-02）：优先按队列项的 shipUid 定位；
         //   旧档在途队列项没有 shipUid 时，退化为「执行者当前驾驶的船」。

@@ -265,16 +265,16 @@
     return st;
   }
 
-  // 技能 = 轻量化复用 1 代技能树（采集 / 战斗 / 工业 / 科研 / 后勤），共 12 项。
+  // 技能 = 轻量化复用 1 代技能树（采集 / 战斗 / 工业 / 科研 / 后勤），共 13 项。
   // 2026-11-01 用户定案（见 深空星疆·技能体系_13项设计稿.md）：
   //   战斗攻击三系独立 → combatLaser / combatTurret / missile（原 command 已删，导弹不再借用指挥）；
   //   gas 承担气体采集（原 scanning 并入）、research 取代 invent（科研 = 科技研究 / 增强剂 / 蓝图）；
   //   capacitor 为 combat 系技能（对回 1 代：战斗涨经验、效果降战斗/考古燃料消耗）；piloting 为 combat 系技能（对回 1 代驾驶：战斗涨经验、每级 +1 闪避，并统管物流效率）。
   // ⚠️ drones（无人机）用户定「以后再说」，**不进本表** —— 有 key 但无人读就是死技能，本轮的
-  //    全部目的就是消灭死技能（12 项每项都必须既「能涨」又「有用」，见 sim/skill_matrix.mjs）。
-  const SKILL_KEYS = ["mining", "gas", "archaeology", "combatLaser", "combatTurret", "missile", "defense", "refine", "manufacture", "research", "capacitor", "piloting"];
+  //    全部目的就是消灭死技能（13 项每项都必须既「能涨」又「有用」，见 sim/skill_matrix.mjs）。
+  const SKILL_KEYS = ["mining", "gas", "archaeology", "combatLaser", "combatTurret", "missile", "droneControl", "defense", "refine", "manufacture", "research", "capacitor", "piloting"];
   function freshSkills() {
-    return { mining: 0, gas: 0, archaeology: 0, combatLaser: 0, combatTurret: 0, missile: 0, defense: 0, refine: 0, manufacture: 0, research: 0, capacitor: 0, piloting: 0 };
+    return { mining: 0, gas: 0, archaeology: 0, combatLaser: 0, combatTurret: 0, missile: 0, droneControl: 0, defense: 0, refine: 0, manufacture: 0, research: 0, capacitor: 0, piloting: 0 };
   }
 
   // 招募来源池：9 星域 + 3 势力 + 人才市场
@@ -392,7 +392,8 @@
   ];
 
   // 词条按编号保存，数值在读档时重建。职业先确定，首个兴趣与职业匹配。
-  const combatKeys=["combatLaser","combatTurret","missile","defense","piloting","capacitor"];
+  const commandKeys=["combatLaser","combatTurret","missile","defense","piloting","capacitor"];
+  const combatKeys=[...commandKeys,"droneControl"];
   const careers={
     mine:["采集专家",["mining","gas"]],industry:["工业工程师",["refine","manufacture"]],
     science:["遗迹研究员",["archaeology","research"]],combat:["舰队战斗员",combatKeys],
@@ -429,6 +430,9 @@
     ["laser","激光专精","自身作战时，激光伤害 +12%",{laser:.12}],
     ["vet_gunner","炮台专精","自身作战时，炮台伤害 +12%",{cannon:.12}],
     ["missile","导弹专精","自身作战时，导弹伤害 +12%",{missile:.12}],
+    ["drone_strike","蜂群突击","自身无人机伤害 +12%",{wingStrike:.12}],
+    ["drone_repair","机群维护","自身无人机维修量 +12%",{wingRepair:.12}],
+    ["drone_ew","电子压制","自身无人机干扰和目标标记效果 +12%",{wingEW:.12}],
     ["iron_wall","铁壁","自身舰船护盾、装甲、结构上限各 +10%",{hp:.1}],
     ["ace","王牌驾驶员","自身作战时，闪避值 +5",{dodge:5}],
     ["ammo","弹药专家","自身作战时，弹药消耗 -15%",{ammo:.15}],
@@ -534,7 +538,7 @@
   function commandStats(state) {
     const m=commander(state), E=globalThis.window?.NSK?.Engine;
     if(!m) return {level:0,hitAdd:0,dmgMult:1,hp:0,ammo:0,xp:0};
-    const level=combatKeys.reduce((n,k)=>n+(E?.Settle?.skillLvOf(state,m,k)??skillLevel(m.skills[k])),0)/6;
+    const level=commandKeys.reduce((n,k)=>n+(E?.Settle?.skillLvOf(state,m,k)??skillLevel(m.skills[k])),0)/6;
     const e=m.mods||{}, grid=E?.Base?.boost?.(state,"command",m.assignment.slotId)||1;
     const power=level*(1+(e.lead||0));
     return {level,hitAdd:(power*.2+(e.hit||0))*grid,dmgMult:1+(power*.002+(e.teamDmg||0))*grid,
@@ -557,6 +561,7 @@
     const production=["smelt","manufacture","equip","booster"].includes(station);
     const repair=station==="dock" && Engine.Base.dockDutyOf(state,"maintain")===m;
     const assigned=commander(state)===m;
+    const wing=combat?Engine.Drones?.active(state,m):null;
     const fit=combat?["high","mid","low","rig"].flatMap(k=>m.fitted?.[k]||[]).map(ref=>{
       const id=Core.EquipInstances?.itemIdOf(state,ref)||ref;
       return Data.Equipment.byId(id)?.combat;
@@ -572,6 +577,7 @@
         logistics:station==="dock"&&Engine.Base.dockDutyOf(state,"logistics")===m,
         coach:station==="habitat"&&!!a.trainSkill,technician:repair,
         laser:fit.some(c=>c.weaponType==="laser"),vet_gunner:fit.some(c=>c.weaponType==="cannon"),missile:fit.some(c=>c.weaponType==="missile"),
+        drone_strike:!!wing?.damage,drone_repair:!!wing?.repair,drone_ew:!!(wing?.jam||wing?.mark),
         medic:fit.some(c=>c.kind==="repair"),ammo:armed,iron_wall:true,ace:combat,black_broker:combat,
         perfect:production,rough:production
       }};

@@ -250,6 +250,7 @@
   }
 
   function mount(container, options, battle) {
+    if (options?.carrierId) return root.UI.CarrierFx.mount(container, options, battle);
     if (options && options.industrialId) return root.UI.IndustrialFx.mount(container, options);
     if (!container || !container.appendChild) throw new Error("ShipFx.mount 需要一个容器元素");
     if (!options || !options.color || !options.maps) throw new Error("ShipFx.mount 需要 color 与 maps 贴图地址");
@@ -1883,11 +1884,16 @@
     return "";
   }
   function assetsFor(shipId) {
+    if (Object.hasOwn(root.UI.CarrierFx?.fleet || {}, shipId)) {
+      const base = "assets/ships/fx/" + shipId + "/";
+      return { style: "carrier", source: "ship", base, poster: base + "poster.webp",
+        fxOptions: { carrierId: shipId, fireDir: { x: -1, y: .42 } } };
+    }
     const industry = root.UI.IndustrialFx?.fleet[shipId];
     if (industry?.base) return {
       style: "industrial", base: industry.base, source: "ship",
       label: industry.archaeology ? "考古" : industry.command ? "工业指挥" : industry.gas ? "采气" : "采矿",
-      poster: industry.base + "poster.webp",
+      poster: industry.base + "poster.webp?v=2",
       fxOptions: { industrialId: shipId }
     };
     // 系是第一道门：未列入 SHIP_LINE_ASSETS 的系（装甲导弹/结构火炮/工业/考古/特殊）一律留空
@@ -1896,7 +1902,7 @@
     var base = normBase(assetDef);
     if (base && MISSILE_CFG[base]) line = "armor_missile";
     if (base && CANNON_CFG[base]) line = "structure_cannon";
-    // 母舰复用同级护盾舰的分层舰体与护盾动画。
+    // 未加载母舰模块时保留同级护盾舰兜底。
     if(line==="drone_carrier")line="shield_laser";
     var lineTable = SHIP_LINE_ASSETS[line];
     if (!lineTable) return null;

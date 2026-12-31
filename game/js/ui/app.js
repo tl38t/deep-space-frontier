@@ -89,8 +89,8 @@
     { name: "档案", tabs: ["quest", "report", "achievements", "leaderboard"] },
   ];
 
-  // 12 项（2026-11-01 定案）。无人机暂缓，不进表；顺序即名册里的显示顺序。
-  const SKILL_CN = { mining: "采矿", gas: "采气", archaeology: "考古", combatLaser: "激光", combatTurret: "炮台", missile: "导弹", defense: "防御", refine: "冶炼", manufacture: "制造", research: "科研", capacitor: "电容管理", piloting: "驾驶" };
+  // 13 项技能，含无人机操控；顺序即名册里的显示顺序。
+  const SKILL_CN = { mining: "采矿", gas: "采气", archaeology: "考古", combatLaser: "激光", combatTurret: "炮台", missile: "导弹", droneControl: "无人机操控", defense: "防御", refine: "冶炼", manufacture: "制造", research: "科研", capacitor: "电容管理", piloting: "驾驶" };
   const SKILL_KEYS = Object.keys(SKILL_CN);
 
   // （增强剂旧「逐舱段激活」经济参数已废弃；新系统见 engine/booster.js，瓶身由反应实验室制造。）
@@ -1712,7 +1712,7 @@
   // 战斗观测重构（2026-12-06）：默认只渲染一行入口按钮，点开才生成 1 代式战场 DOM。
   // 关闭 = 销毁 DOM；日志弹窗的技能经验直接读 settle 写入的 state.battles[node].skillXp。
   // ============================================================================
-  const BO_SKILL_ICON = { combatLaser: "🔫", combatTurret: "🔫", missile: "🚀", defense: "🛡", capacitor: "⚡", piloting: "🧭" };
+  const BO_SKILL_ICON = { combatLaser: "🔫", combatTurret: "🔫", missile: "🚀", droneControl: "🛸", defense: "🛡", capacitor: "⚡", piloting: "🧭" };
   let boNodeId = null;          // 当前打开的战场节点（null = 未打开）
   let boLogOpen = false;
 
@@ -2137,8 +2137,10 @@
       + (bt.cargo ? loot('🎁', '货柜', fmt(bt.cargo)) : '')
       + (bt.parts ? loot('⚙', '舰船组件', fmt(bt.parts)) : '')
       + (bt.rep ? loot('🎖', '功勋', fmt(Math.round(bt.rep))) : '')
+      + Object.entries(bt.dsDrops || {}).map(([id, n]) => loot('🧩', esc(resName(id)), fmt(n))).join('')
+      + Object.entries(bt.probeDrops || {}).map(([id, n]) => loot('📡', esc(Data.ArchaeologyContent?.probeById?.(id)?.name || id), fmt(n))).join('')
       + (bt.signatureDrops ? Object.keys(bt.signatureDrops).map(function (sid) { return loot('🔩', esc(sid), fmt(bt.signatureDrops[sid])); }).join('') : '')
-      + (!bt.cargo && !bt.parts && !bt.rep && !bt.signatureDrops ? '<div class="bo-empty">本场暂无产物</div>' : '')
+      + (!bt.cargo && !bt.parts && !bt.rep && !bt.dsDrops && !bt.probeDrops && !bt.signatureDrops ? '<div class="bo-empty">本场暂无产物</div>' : '')
       + '</div></div></div>';
     return html;
   }
@@ -2235,8 +2237,8 @@
     html += '<div class="squad-roster">';
     if (fighting.length) {
       for (const m of fighting) {
-        const ws = Engine.Combat.weaponSkillOf(m, state);
-        const cl = ws ? (SKILL_CN[ws.key] || ws.key) + " L" + ws.level : "无武器";
+        // 与派遣名单同一口径：输出武装 / 辅助无人机 / 无输出。
+        const cl = raidRoleLabel(m);
         html += '<div class="row"><span>' + esc(m.name) + ' <span class="dim">' + cl + "</span></span>" +
           '<button class="sm ghost" data-act="raidOut:' + m.id + '">召回</button></div>';
       }
@@ -3805,7 +3807,9 @@
     const mixed=api.models(ship)>1;
     const hint = mixed ? "可混编 "+api.models(ship)+" 种型号，单独调节数量，共用带宽。" : "每舰限一种型号，换装自动回收原编队。仅显示本舰可用的规格。";
     find("#bayShip").textContent = Engine.Fleet.displayNameOf(ship);
-    find("p").textContent = hint;
+    const pilot=state.members.find(m=>m.id===ship.memberId);
+    const level=pilot?Engine.Settle.skillLvOf(state,pilot,"droneControl"):1;
+    find("p").textContent = hint + (pilot ? " 无人机操控 Lv."+level+"：伤害、维修量 +"+(level-1)*2+"%，干扰与标记 +"+(level-1)+"%。" : "")+" 携带无人机参战或在演训舱训练可升级。";
     function draw() {
       const current = getShip();
       if (!current) { dialog.close(); return; }
@@ -4394,23 +4398,51 @@
     return '<details class="raid-drop-preview">' + head + body + '</details>';
   }
 
-  // 与战斗结算一致，纯攻击无人机编队也能独立输出。
-  function raidArmament(m) {
+  // 与战斗结算一致：输出武装 = 装配武器 或 已部署带伤害的攻击无人机。
+  // 非攻击无人机（维修/干扰/打捞）不提供输出，但在小队作战中真实生效，允许随队出战。
+  // 门禁在「全队至少一件输出武装」，不逐船拦截：combat.js:1167 的 hasWeapon 也是全队合计。
+  function raidOffense(m) {
     if (!m || m.destroyed || m.pendingHull) return null;
     const ws = Engine.Combat.weaponSkillOf(m, state);
     if (ws) return (SKILL_CN[ws.key] || ws.key) + " L" + ws.level;
     const wing = Engine.Drones?.active?.(state, m);
     return wing?.parts?.some(p => p.damage > 0 && p.count > 0) ? "战斗无人机" : null;
   }
-  function armedRaidMember(id) {
-    return !!raidArmament(state.members.find(m => m.id === id));
+  function raidSupportLabel(m) {
+    const wing = Engine.Drones?.active?.(state, m);
+    const roles = [];
+    for (const p of wing?.parts || []) {
+      if (p.damage > 0) roles.push("攻击无人机");
+      if (p.repair > 0) roles.push("维修无人机");
+      if (p.jam > 0 || p.mark > 0) roles.push("干扰无人机");
+      if (p.loot > 0) roles.push("打捞无人机");
+    }
+    return [...new Set(roles)].join(" / ") || null;
+  }
+  function raidRoleLabel(m) {
+    return raidOffense(m) || raidSupportLabel(m) || "无输出";
+  }
+  function raidSelectable(m) {
+    return !!(m && !m.destroyed && !m.pendingHull && !(m.assignment && m.assignment.mode));
+  }
+  function showNoOffenseBox() {
+    infoBox({
+      kicker: "NO OFFENSE / 编队无输出",
+      title: "编队没有输出武装，无法开火",
+      lines: [
+        "战斗伤害 100% 来自装配武器或已部署的攻击无人机；维修、干扰、打捞无人机只提供辅助，不会造成伤害。",
+        "方式一：到「舰队」给至少一名成员装配武器（并确认弹药充足）。",
+        "方式二：到「制造车间 → 无人机」制造攻击无人机（如黄蜂），再到「舰队 → 无人机舱」部署。"
+      ],
+      okText: "返回调整"
+    });
   }
   function raidRosterHtml(sel, here, hereLabel) {
     let html = '<div class="squad-roster">';
     let count = 0;
     for (const m of state.members) {
-      const cl = raidArmament(m);
-      if (!cl) continue;
+      if (!raidSelectable(m)) continue;
+      const cl = raidRoleLabel(m);
       count++;
       const picked = sel.indexOf(m.id) >= 0;
       // 当前状态标签：本据点/本副本 / 别处任务 / 待命
@@ -4422,7 +4454,7 @@
         '<span>' + (picked ? "◉ " : "○ ") + esc(m.name) + " · " + esc(memberShipDispName(m) || "未知舰船") + ' <span class="dim">' + cl + "</span>" + "</span>" +
         "<span>" + stTag + "</span></div>";
     }
-    if (!count) html += '<div class="dim">暂无可参战舰船。请到「舰队」装配武器或配置战斗无人机。</div>';
+    if (!count) html += '<div class="dim">暂无可派遣成员。请到「舰队」装配武器，或在「制造车间 → 无人机」制造无人机（黄蜂=攻击，萤火虫=维修，干扰蜂=干扰）后，到「舰队 → 无人机舱」部署。</div>';
     return html + "</div>";
   }
 
@@ -4514,12 +4546,14 @@
     const raid = (Data.Raids && Data.Raids.raidAt) ? Data.Raids.raidAt(state.starMap, nodeId) : null;
     if (!raid) { toast("目标星系不存在"); return; }
     // 默认选中本据点现有参战者；若从成员卡点进来，把那个人也预选上
-    const ids = raidFighting(nodeId).filter(raidArmament).map(m => m.id);
+    const ids = raidFighting(nodeId).filter(raidSelectable).map(m => m.id);
     if (preId && state.members.find(m => m.id === preId)?.pendingHull) {
       toast("未绑定舰船，无法参战。请先到「舰队」绑定舰船。");
       preId = null;
     }
-    if (preId && !armedRaidMember(preId)) { toast("该舰未配置战斗武器或攻击无人机"); preId = null; }
+    if (preId && !raidSelectable(state.members.find(m => m.id === preId))) {
+      toast("该成员正在执行其它副本任务，无法加入当前编队"); preId = null;
+    }
     if (preId && ids.indexOf(preId) < 0) {
       const cap = Engine.Combat.squadCapacity(state);
       if (ids.length < cap) ids.push(preId);
@@ -4566,13 +4600,12 @@
       const enterBtn = ev.target.closest("[data-dsenter]");
       if (enterBtn) {
         const dsNodeId = enterBtn.getAttribute("data-dsenter");
-        if (raidSel && !raidSel.ids.every(armedRaidMember)) {
-          raidSel.ids = raidSel.ids.filter(armedRaidMember);
-          refreshRaidDlg();
-          toast("舰船装配已变化，请重新确认编队");
+        const dsIds = raidSel?.ids || [];
+        if (!dsIds.some(id => raidOffense(state.members.find(m => m.id === id)))) {
+          showNoOffenseBox();
           return;
         }
-        if (!checkRaidAmmo(raidSel?.ids || [])) return;
+        if (!checkRaidAmmo(dsIds)) return;
         const r = Engine.DeathSpace.enter(state, dsNodeId, raidSel ? raidSel.ids : []);
         toast(r.ok ? "已进入 " + r.site.name : (r.reason || "无法进入"));
         // 12-20 进副本后自动切到该星系页：combatFocus 才会指向该节点、走逐波真仿真并显示交火。
@@ -7728,13 +7761,13 @@
     industry_hours: { post: "工业舱（精炼 / 制造 / 装备 / 增强剂生产工位）", place: "舰基工业舱", act: "本人驻守工业舱生产工位实际结算的工作时长" },
     skill_archaeology: { post: "任意岗位", place: "任意星系", act: "技能「考古」的真实成长等级（不含临时加成）" },
     skill_research: { post: "任意岗位", place: "任意星系", act: "技能「科研」的真实成长等级（不含临时加成）" },
-    combat_two40: { post: "任意岗位", place: "任意星系", act: "六项战斗技能中真实成长等级达到 40 级的项数（不含临时加成）" },
+    combat_two40: { post: "任意岗位", place: "任意星系", act: "七项战斗技能中真实成长等级达到 40 级的项数（不含临时加成）" },
     kills_total: { post: "战斗岗（参战）或指挥塔（指挥官单列）", place: "任意作战星系", act: "本人参与（或作为指挥官指挥）实际结算击毁的海盗舰船艘数" },
     ds_clear_band2: { post: "战斗岗（死亡空间小队）", place: "边境（0.7～0.5）及以上星域", regionBand: 2, act: "本人参与通关边境（0.7～0.5）及以上死亡空间的次数；失败 / 撤退不计" },
     ds_clear_band4: { post: "战斗岗（死亡空间小队）", place: "0.0 及以上星域", regionBand: 4, act: "本人参与通关 0.0 及以上死亡空间的次数；失败 / 撤退不计" },
     battleship_combat: { post: "战斗岗（参战）", place: "任意作战星系", act: "本人驾驶战列舰（舰级 ≥4）及以上参与实际战斗结算" },
     supercapital_combat: { post: "战斗岗（参战）", place: "任意作战星系", act: "本人驾驶超级旗舰（舰级 ≥6）及以上参与实际战斗结算" },
-    combat_avg_level: { post: "任意岗位", place: "任意星系", act: "六项战斗技能真实成长等级的平均值（不含临时加成）" },
+    combat_avg_level: { post: "任意岗位", place: "任意星系", act: "七项战斗技能真实成长等级的平均值（不含临时加成）" },
     cmd_kills: { post: "指挥塔（驻守指挥岗）", place: "任意作战星系", act: "本人驻守指挥塔期间舰队实际结算击毁的海盗艘数（仅指挥官计入，不混入参战者）" },
     cmd_quests: { post: "指挥塔（驻守指挥岗）", place: "任意星系", act: "本人驻守指挥塔期间势力委托实际结算完成的次数" },
     cmd_combat_hours: { post: "指挥塔（驻守指挥岗）", place: "任意星系（舰队作战中）", act: "本人驻守指挥塔且舰队在作战时的实际结算时长" },
@@ -8312,6 +8345,7 @@
     window.NSK = window.NSK || {};
     window.NSK.UI = window.NSK.UI || {};
     window.NSK.UI.toast = toast;
+    window.NSK.UI.showNoOffenseBox = showNoOffenseBox;
   }
 
   // 单张候选卡：复用 NPC 档案的视觉语言（肖像 / 人格语录 / 出身经历词条 / 技能矩阵 / 势力亲和）
@@ -9410,8 +9444,7 @@
     else if (cmd === "raidPick") {
       if (!raidSel) return;
       const candidate = state.members.find(m => m.id === a);
-      if (!raidArmament(candidate)
-        || (candidate.assignment && candidate.assignment.mode)) {
+      if (!raidSelectable(candidate)) {
         raidSel.ids = raidSel.ids.filter(id => id !== a);
         refreshRaidDlg();
         return;
@@ -9430,12 +9463,16 @@
         toast("据点已失效，原编队已保留");
         return;
       }
-      const available = ids.filter(armedRaidMember);
+      const available = ids.filter(id => raidSelectable(state.members.find(m => m.id === id)));
       const cap = Engine.Dispatch.squadCapOf(state);
       if (!ids.length || available.length !== ids.length || new Set(ids).size !== ids.length || ids.length > cap) {
         raidSel.ids = [...new Set(available)].slice(0, cap);
         refreshRaidDlg();
         toast("编队已变化，请重新确认。原编队已保留。");
+        return;
+      }
+      if (!ids.some(id => raidOffense(state.members.find(m => m.id === id)))) {
+        showNoOffenseBox();
         return;
       }
       if (!checkRaidAmmo(ids)) return;
@@ -11065,8 +11102,30 @@
       const stamp=time?new Date(time).toLocaleString("zh-CN",{hour12:false}):"时间未知";
       b.innerHTML='<strong>'+esc(label)+'</strong><time>'+esc(stamp)+'</time><span>母舰核心 Lv.'+(Number(s.base.bodyLevel||0)+1)+'　团员 '+s.members.length+' 人</span><b>'+Number(s.res.credits).toLocaleString("zh-CN")+' 星币</b>';
     }
+    function showBackup(raw,label){
+      const code=Persistence.recoveryCode(raw);
+      const input=document.createElement("textarea");
+      input.readOnly=true;input.value=code;input.setAttribute("aria-label",label);
+      const row=document.createElement("div");row.className="save-menu";
+      controls.replaceChildren(input,row);
+      status.textContent="请完整复制到自己的备忘录，勿公开分享。";
+      button(row,"返回",cancel);
+      button(row,"复制存档码",async()=>{
+        input.focus();input.select();
+        try {
+          if(typeof window.tap?.setClipboardData==="function"){
+            await new Promise((success,fail)=>window.tap.setClipboardData({data:code,success,fail}));
+          } else await navigator.clipboard.writeText(code);
+          status.textContent="已复制，请粘贴到自己的备忘录保存。";
+        } catch(_) {status.textContent="请长按文本框，全选后复制。";}
+      },"primary");
+    }
     button(menu,"存档诊断",showSaveScan);
-    if(conflict){
+    if(result.startupFailure){
+      // 不依赖主界面事件委托，也不提供覆盖或清档操作。
+      button(menu,"重新启动",()=>location.reload(),"primary");
+      if(result.localRaw) button(menu,"备份本机存档",()=>showBackup(result.localRaw,"本机存档码"));
+    }else if(conflict){
       add("本机存档",result.state,()=>Persistence.resolveConflict("local"),result.conflict.localSavedAt);
       add("云端存档",Persistence._pending.payload,()=>Persistence.resolveConflict("cloud"),result.conflict.cloudSavedAt);
     }else{
@@ -11095,24 +11154,7 @@
         if(!s){status.textContent="云档解析失败，请改用「备份云档码」或「导入存档」。";return;}
         panel.close?.();panel.remove();resolve(s);
       },"primary");
-      if(result.cloudRaw) button(menu,"备份云档码",()=>{
-        const code=Persistence.recoveryCode(result.cloudRaw);
-        const input=document.createElement("textarea");
-        input.readOnly=true;input.value=code;input.setAttribute("aria-label","云存档码");
-        const row=document.createElement("div");row.className="save-menu";
-        controls.replaceChildren(input,row);
-        status.textContent="请完整复制到自己的备忘录，勿公开分享。";
-        button(row,"返回",cancel);
-        button(row,"复制存档码",async()=>{
-          input.focus();input.select();
-          try {
-            if(typeof window.tap?.setClipboardData==="function"){
-              await new Promise((success,fail)=>window.tap.setClipboardData({data:code,success,fail}));
-            } else await navigator.clipboard.writeText(code);
-            status.textContent="已复制，请粘贴到自己的备忘录保存。";
-          } catch(_) {status.textContent="请长按文本框，全选后复制。";}
-        },"primary");
-      });
+      if(result.cloudRaw) button(menu,"备份云档码",()=>showBackup(result.cloudRaw,"云存档码"));
       button(menu,"导入存档",()=>{
         const input=document.createElement("textarea");
         input.placeholder="粘贴存档码或存档文件内容";input.setAttribute("aria-label",input.placeholder);
@@ -11133,6 +11175,23 @@
     if(panel.showModal)panel.showModal();else panel.open=true;
     return done;
   }
+  let bootStage = "读取存档";
+  function bootFailed(err) {
+    console.error("[boot]", bootStage, err);
+    if (new URLSearchParams(location.search).get("bot") === "1") throw err;
+    if (Persistence) {
+      Persistence.tempReadOnly = true;
+      Persistence.uploadBlocked = true;
+    }
+    let localRaw = null;
+    try { localRaw = Core.Storage.getItem(Core.SAVE_KEY); } catch (_) {}
+    // 只显示脚本位置，不将异常中的玩家数据、存档内容或 URL 参数带进截图。
+    const at = String(err?.stack || "").match(/([\w-]+\.js)(?:\?[^:\s)]*)?:(\d+):(\d+)/);
+    const where = at ? " · " + at.slice(1).join(":") : "";
+    selectSave({startupFailure:true, localRaw,
+      reason:"启动中断（" + bootStage + where + "）。请截图反馈，保留本机数据，勿卸载或清理缓存"});
+  }
+
   async function boot() {
     // Bot preview uses a fresh in-memory state and must never touch local/cloud saves.
     const botMode = new URLSearchParams(location.search || "").get("bot") === "1";
@@ -11165,7 +11224,12 @@
     } else {
       state = Core.load();
     }
-    await portraitsReady;
+    bootStage = "载入角色";
+    // 头像资源请求可能一直不返回，不能阻塞主界面。
+    let portraitTimer;
+    try {
+      await Promise.race([portraitsReady, new Promise(resolve => { portraitTimer=setTimeout(resolve,3000); })]);
+    } finally { clearTimeout(portraitTimer); }
     if (!botMode && state && Engine.AdFree) {
       try { await Engine.AdFree.restore(state, Persistence && Persistence.deviceId); }
       catch (_) { /* 验证服务不可用时保持未授权，不影响正常启动 */ }
@@ -11303,7 +11367,9 @@
       if (MGVI && MGVI.setSection) MGVI.setSection("strategic");
     }
     else if (storyAuto && storyAuto.started) { tab = "quest"; questSub = "story"; }   // 开局无指定页时推到「任务 · 剧情回放」
+    bootStage = "绘制首页";
     renderTabs(); renderHUD(); renderView();
+    bootStage = "初始化操作";
     bind();
     bindSettings();
     let awardTotal = Object.keys(state.tech?.hourAwards || {}).length;
@@ -11427,6 +11493,7 @@
     }
   }
 
-  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);
-  else boot();
+  const start = () => boot().catch(bootFailed);
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start);
+  else start();
 })();

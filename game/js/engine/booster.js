@@ -467,7 +467,7 @@
     // 故广播到这五个本作键，保证「战斗增强剂」经验茶作用于本作实际战斗经验结算。
     const combatMult = Number(eff.skillXpMultBySkill.combat) || 1;
     if (combatMult !== 1) {
-      const COMBAT_KEYS = ["combatLaser", "combatTurret", "missile", "defense", "capacitor"];
+      const COMBAT_KEYS = ["combatLaser", "combatTurret", "missile", "droneControl", "defense", "capacitor"];
       for (const ck of COMBAT_KEYS) {
         const cur = Number(eff.skillXpMultBySkill[ck]) || 1;
         eff.skillXpMultBySkill[ck] = cur * combatMult;

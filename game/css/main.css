@@ -4882,3 +4882,5 @@ input.wb-count:focus { outline: 2px solid var(--acc); outline-offset: 1px; }
 .bo-formation-help button { width:40px; height:40px; font-size:20px; }
 .bo-formation-help p,.bo-formation-help small { color:#aac1ce; font-size:13px; }
 .bo-formation-help section { padding:9px 0; border-top:1px solid #284253; }
+/* Industrial posters already fill the 16:9 frame. */
+.fleet-card .fc-thumb .fx-poster:is([src*="/miner_"],[src*="/gas_"]){object-fit:contain;transform:translate(-50%,-50%)}

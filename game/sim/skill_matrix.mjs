@@ -1,4 +1,4 @@
-// 技能矩阵探针（2026-11-01 技能体系 12 项）
+// 技能矩阵探针（2026-11-01 技能体系 13 项）
 // 目的：**防止死技能复发**。对每项技能断言两条：
 //   ① 能涨 —— 走真实路径后 xp 确实增长；
 //   ② 有用 —— 改等级后，可观测输出（产出/耗时/火力/补偿）确实变化。
@@ -104,8 +104,8 @@ function tick(st, from, sec) {
 }
 
 // ── 0. 键表一致性 ───────────────────────────────────────────────
-const EXPECT = ["mining", "gas", "archaeology", "combatLaser", "combatTurret", "missile", "defense", "refine", "manufacture", "research", "capacitor", "piloting"];
-ok("键表:12 项且与设计稿一致", JSON.stringify(St.SKILL_KEYS) === JSON.stringify(EXPECT), St.SKILL_KEYS.join(","));
+const EXPECT = ["mining", "gas", "archaeology", "combatLaser", "combatTurret", "missile", "droneControl", "defense", "refine", "manufacture", "research", "capacitor", "piloting"];
+ok("键表:13 项且与设计稿一致", JSON.stringify(St.SKILL_KEYS) === JSON.stringify(EXPECT), St.SKILL_KEYS.join(","));
 ok("键表:无人机不进表（避免死技能）", St.SKILL_KEYS.indexOf("drones") < 0);
 ok("键表:旧键已除名", ["scanning", "command", "invent"].every(k => St.SKILL_KEYS.indexOf(k) < 0));
 
@@ -441,7 +441,7 @@ function smeltRun({ occupy, lv, sec }) {
 //   且 app.js 的 STATION_SKILL 也没有 booster 条目 → 面板连「研究 Lv.x」都不显示。
 // 本段同时锁「键表无死键」，防止同类问题在 equip/build 等新队列上复发。
 {
-  // ① 全部工业队列的驻舱技能键必须是真实存在的 12 项之一（死键会导致静默零经验）
+  // ① 全部工业队列的驻舱技能键必须是真实存在的 13 项之一（死键会导致静默零经验）
   const dead = Object.keys(Base.QUEUE_SKILL).filter(q => !Settle.XP_RATE[Base.QUEUE_SKILL[q]]);
   ok("队列技能:所用键全在 XP_RATE 白名单（无死键）", dead.length === 0,
     "队列=" + Object.keys(Base.QUEUE_SKILL).map(q => q + "→" + Base.QUEUE_SKILL[q]).join(" "));

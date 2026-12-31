@@ -989,6 +989,7 @@
     let enhance = 0;
     if ((tpl.kind === "equipment" || tpl.kind === "ship") && tierHint >= 3 && rng() < 0.10) {
       enhance = ENHANCE_TIERS[Math.floor(rng() * ENHANCE_TIERS.length)];
+      if (tpl.kind === "equipment" && isDroneItem(item)) enhance = 0;
     }
     const reward = {
       // 舰船强化单：按「强化沉没成本 × 难度系数」定价（见 shipEnhanceRewardOf 注释），
@@ -1034,6 +1035,17 @@
   }
 
   // 装备/舰船显示名（node 探针里 NSK.Data 无对应表时降级为 id）
+  function isDroneItem(id) {
+    return !!globalThis.window?.NSK?.Data?.Equipment?.byId(id)?.drone || /^drone_/.test(id);
+  }
+  function normalizeDroneQuest(q) {
+    if (q?.kind !== "equipment" || !(q.enhance > 0) || !isDroneItem(q.item)) return false;
+    q.enhance = 0;
+    q.desc = (q.desc || "").replace(/（强化 *[+]\d+ *以上）/g, "");
+    q.reward = {...q.reward, credits: Math.max(1, Math.round(creditsOf(q.difficulty, q.kind, q.item, q.qty, 0))),
+      rep: questRepOf(q.kind, q.item, q.difficulty, 0, q.qty)};
+    return true;
+  }
   function assetName(kind, id) {
     const N = (typeof window !== "undefined" && window.NSK && window.NSK.Data) ? window.NSK.Data : null;
     if (!N) return id;
@@ -1049,7 +1061,7 @@
     return id;
   }
 
-  return { FACTIONS, factionById, generateQuest, TEMPLATES, ENHANCE_TIERS,
+  return { FACTIONS, factionById, normalizeDroneQuest, generateQuest, TEMPLATES, ENHANCE_TIERS,
     REP_MULT_BY_KIND, SHIP_REP_MULT, questRepOf,
     // 难度档 → 数量/船级/装备等级 → 档位（2026-12-03）
     QTY_MULT_BY_TIER, SHIP_TIER_BY_CLASS, EQUIP_TIER_BY_LEVEL, equipCatalog,

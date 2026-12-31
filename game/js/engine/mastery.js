@@ -48,7 +48,7 @@
     no_ore: "zr_ore", zr_ore: "no_ore",
     px_ore: "px_ore",
   };
-  const COMBAT_KEYS = ["combatLaser", "combatTurret", "missile", "defense", "piloting", "capacitor"];
+  const COMBAT_KEYS = ["combatLaser", "combatTurret", "missile", "droneControl", "defense", "piloting", "capacitor"];
   const MINING_KEYS = ["mining", "gas"];
   const TITLE_NAMES = {};
 

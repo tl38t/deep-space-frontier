@@ -52,8 +52,8 @@
   function _Data() { return (typeof window !== "undefined" && window.NSK && window.NSK.Data) ? window.NSK.Data : Data; }
 
   // ---- 技能 / 职业常量（与 State 同一口径）----
-  const ALL_SKILLS = ["mining", "gas", "archaeology", "combatLaser", "combatTurret", "missile", "defense", "refine", "manufacture", "research", "capacitor", "piloting"];
-  const COMBAT_SKILLS = ["combatLaser", "combatTurret", "missile", "defense", "piloting", "capacitor"];
+  const ALL_SKILLS = ["mining", "gas", "archaeology", "combatLaser", "combatTurret", "missile", "droneControl", "defense", "refine", "manufacture", "research", "capacitor", "piloting"];
+  const COMBAT_SKILLS = ["combatLaser", "combatTurret", "missile", "droneControl", "defense", "piloting", "capacitor"];
   const CAREER_KEYS = ["mine", "industry", "science", "combat", "command", "support"];
   const CAREER_NAMES = { mine: "采集专家", industry: "工业工程师", science: "遗迹研究员", combat: "舰队战斗员", command: "舰队参谋", support: "后勤教官" };
   const CAREER_SKILLS = {
@@ -405,7 +405,7 @@
     { id: "ideal_ds5", cat: "ideal", career: "combat", name: "死亡空间探索者", desc: "参与通关 Band 2 及以上死亡空间 5 次", target: 5, behavior: "ds_clear_band2", progress: m => ensureStats(m).dsClearsBand2, text: (m, c, t) => "通关 Band≥2 死亡空间 " + c + "/" + t + " 次" },
     { id: "ideal_battleship", cat: "ideal", career: "combat", name: "战列舰长", desc: "驾驶战列舰及以上参战", target: 1, behavior: "battleship_combat", progress: m => (ensureStats(m).battleshipCombat ? 1 : 0), text: (m, c, t) => "驾驶战列舰及以上参战 " + c + "/" + t + " 次" },
     // 舰队参谋
-    { id: "ideal_cmd_avg30", cat: "ideal", career: "command", name: "战术指挥官", desc: "六项战斗技能均值 30", target: 30, behavior: "combat_avg_level", progress: m => combatAvg(m), text: (m, c, t) => "六项战斗技能均值 " + fmt1(c) + "/" + t },
+    { id: "ideal_cmd_avg30", cat: "ideal", career: "command", name: "战术指挥官", desc: "七项战斗技能均值 30", target: 30, behavior: "combat_avg_level", progress: m => combatAvg(m), text: (m, c, t) => "七项战斗技能均值 " + fmt1(c) + "/" + t },
     { id: "ideal_cmd_kills1000", cat: "ideal", career: "command", name: "舰队统帅", desc: "指挥期间舰队击毁海盗 1,000 艘", target: 1000, behavior: "cmd_kills", progress: m => ensureStats(m).cmdKills, text: (m, c, t) => "指挥期间击毁海盗 " + Math.floor(c || 0) + "/" + t.toLocaleString("en-US") + " 艘" },
     { id: "ideal_cmd_quests30", cat: "ideal", career: "command", name: "外交使节", desc: "指挥期间完成势力委托 30 次", target: 30, behavior: "cmd_quests", progress: m => ensureStats(m).cmdQuests, text: (m, c, t) => countTxt("指挥期间完成势力委托", c, t, " 次") },
     { id: "ideal_cmd_combat12h", cat: "ideal", career: "command", name: "运筹帷幄", desc: "指挥舰队作战 12 小时", target: 12 * HOUR, behavior: "cmd_combat_hours", progress: m => ensureStats(m).cmdCombatSec, text: (m, c, t) => "指挥舰队作战 " + fmt1(c / HOUR) + "/12 小时" },
@@ -918,7 +918,7 @@
     { id: "ms_lv5", title: "熟练工", icon: "◆", desc: "任一技能达到 Lv5", test: m => maxSkillLevel(m) >= 5 },
     { id: "ms_lv10", title: "行家", icon: "◆◆", desc: "任一技能达到 Lv10", test: m => maxSkillLevel(m) >= 10 },
     { id: "ms_multi5", title: "多面手", icon: "✦", desc: "3 项技能达到 Lv5", test: m => countAtLeast(m, 5) >= 3 },
-    { id: "ms_combat8", title: "百战老兵", icon: "⚔", desc: "战斗三技（激光/炮台/导弹）任一达到 Lv8", test: m => Math.max(lv(m, "combatLaser"), lv(m, "combatTurret"), lv(m, "missile")) >= 8 },
+    { id: "ms_combat8", title: "百战老兵", icon: "⚔", desc: "战斗技能（激光/炮台/导弹/无人机操控）任一达到 Lv8", test: m => Math.max(lv(m, "combatLaser"), lv(m, "combatTurret"), lv(m, "missile"), lv(m, "droneControl")) >= 8 },
     { id: "ms_industry8", title: "工业骨干", icon: "⚙", desc: "冶炼/制造/科研任一达到 Lv8", test: m => Math.max(lv(m, "refine"), lv(m, "manufacture"), lv(m, "research")) >= 8 },
     { id: "ms_explorer6", title: "深空测绘师", icon: "🛰", desc: "采气/考古任一达到 Lv6", test: m => Math.max(lv(m, "gas"), lv(m, "archaeology")) >= 6 },
   ];

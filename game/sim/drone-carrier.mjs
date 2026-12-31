@@ -5,6 +5,12 @@ const T=Date.UTC(2026,11,29), D=E.Drones,C=E.Combat;
 sandbox.Date=class extends Date{static now(){return T}};
 sandbox.Math=Object.assign(Object.create(Math),{random:Core.makeRng(11)});
 const s=E.State.defaultState(T,Data);
+// 固定无专精的 Lv1 基准，避免随机招募改变基础数值断言。
+for (const m of s.members) {
+  m.skills.droneControl=0;
+  m.profile.main=m.profile.main.map(id=>id.startsWith("drone_")?"laser":id);
+  E.State.Traits.applyProfile(m,m.profile);
+}
 s.base.hullId='hull_mining_ark';s.base.modules.installed=[{slotId:'4,4',moduleId:'module_equip_01'}];s.base.bodyLevel=3;E.Base.setFuel(s,100000);
 s.base.modules.installed.push({slotId:"4,3",moduleId:"module_manufacture_01"});
 for(const id of ["hummingbird","hive","weaver","minerva"]){
@@ -64,6 +70,22 @@ P=C.prepareNode(s,node);
 assert.equal(P.swarm,8);
 assert.equal(P.mark,45);
 assert.equal(P.jam,24.8);
+{
+ const m=team[1], saved=m.profile, original=D.active(s,m);
+ m.skills.droneControl=E.State.xpAtLevel(6);
+ const trained=D.active(s,m);
+ assert.ok(trained.damage>original.damage && trained.repair>original.repair && trained.jam>original.jam);
+ E.State.Traits.applyProfile(m,{...saved,main:['drone_strike','drone_repair','drone_ew']});
+ const expert=D.active(s,m);
+ assert.ok(expert.damage>trained.damage && expert.repair>trained.repair && expert.jam>trained.jam);
+ E.State.Traits.applyProfile(m,saved);
+ m.skills.droneControl=0;
+ const support=team[2];
+ assert.equal(P.combatants.find(x=>x.id===support.id).keys.filter(k=>k==='droneControl').length,1);
+ E.Settle.grantCombatSkillXp(s,{fightSec:6,combatants:P.combatants},{[support.id]:support},1,null,1,1,node);
+ assert.ok(support.skills.droneControl>0);
+ support.skills.droneControl=0;
+}
 assert.equal(D.wings(Core.normalize(Core.decodeLocalSave(Core.encodeLocalSave(s))).ships.find(x=>x.id===a.id)).length,4);
 for(const focus of [true,false]){
  const copy=Core.normalize(Core.decodeLocalSave(Core.encodeLocalSave(s)));
