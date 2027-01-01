@@ -6,7 +6,7 @@
       return ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c];
     });
   }
-  // 试炼按舰级、成员独立记进度。
+  // 通关进度按战域共享，榜单按舰数和实际参战成员独立记录。
   let zone=2, pilots=[],board=1,formation="standard",tactic='formation', report='', preview=0;
   const trialKey=(n,z=zone)=>'nsk_tower_v2_'+z+'_'+n;
   const cycle=()=>NSK.TowerBoards.period();
@@ -14,7 +14,7 @@
   function trialRows(n,monthly=false,previous=false,z=zone){
     try{
       const raw=localStorage.getItem(previous?monthlyKey(n,cycle().previous):monthly?monthlyKey(n):trialKey(n,z));
-      const data=JSON.parse(raw??(monthly&&!previous&&cycle().first?localStorage.getItem(trialKey(n))||'[]':'[]'));
+      const data=JSON.parse(raw??(monthly&&!previous&&cycle().start===Date.UTC(2026,11,1)-28800000?localStorage.getItem(trialKey(n))||'[]':'[]'));
       return Array.isArray(data)?data.filter(x=>x&&Number.isInteger(x.f)&&x.f>=1&&x.f<=30&&Number.isFinite(x.sec)&&Number.isFinite(x.life)):[];
     }catch(e){return []}
   }
@@ -37,8 +37,8 @@
     if(!pilots.length&&members.length)pilots=[(members.find(x=>towerOffense(s,x))||members[0]).id];
     const team=members.filter(x=>pilots.includes(x.id));
     const id=JSON.stringify([...pilots].sort());
-    const rows=trialRows(team.length),best=rows.find(x=>x.id===id);
-    return {members,team,cap,id,rows,f:Math.min(30,(best?.f||0)+1),best};
+    const rows=trialRows(team.length),cleared=clearedFloor(s);
+    return {members,team,cap,id,rows,f:Math.min(30,cleared+1),cleared};
   }
   let page='fight',showMap=false;
   const pad=n=>String(n).padStart(2,'0');
@@ -59,36 +59,44 @@
     const offline=v.blocked||(page==='rank'&&!globalBoard);
     const prior=offline&&!cycle().first&&team.length===board?trialRows(board,true,true).findIndex(x=>x.id===id):-1;
     const value=offline?(team.length!==board?'—':local<0?'未上榜':'第 '+(local+1)+' 名'):
-      v.error?'读取失败':v.loading?'查询中…':v.mine||'暂不可查';
-    const tier=!offline&&!v.loading&&!v.error&&Number.isSafeInteger(v.place)&&v.place>0&&api.rewards.find(t=>v.place<=t.max);
+      v.mine||(v.loading?'查询中…':'暂不可查');
+    const tier=!offline&&Number.isSafeInteger(v.place)&&v.place>0&&api.rewards.find(t=>v.place<=t.max);
     const reward=tier?'本榜预计 '+tier.medals+' 勋章':offline?'全服上榜奖励 300–3000 勋章 · 本机榜不结算':
-      !v.loading&&!v.error&&v.place===0?'未上榜 · 暂无奖励':'全服上榜奖励 300–3000 勋章';
+      v.place===0?'未上榜 · 暂无奖励':'全服上榜奖励 300–3000 勋章';
     return '<div class="tw-season"><span>'+['','单舰','双舰','三舰'][board]+(offline?' · 本机小队排名':' · 我的全服排名')+
       ' <b>'+esc(value)+'</b></span><strong class="tw-estimate">'+reward+'</strong><small>下次结算 '+cycle().label+'（北京时间）</small>'+
+      (!offline&&(v.mineError||v.error)?[v.mineError,v.error].filter(Boolean).map(msg=>'<small role="status" style="overflow-wrap:anywhere;color:#ffbf86">'+esc(msg)+'</small>').join('')+(v.loading?'':btn('refresh','重新查询')):'')+
       (prior>=0?'<small>上月本机排名 第 '+(prior+1)+' 名</small>':'')+
       (!offline&&v.last?'<small>上月全服排名 '+esc(v.last)+'</small>':'')+'</div>';
   }
+  function submissionRows(n){
+    return cycle().first?trialRows(n):trialRows(n,true);
+  }
   function standings(){
     const api=NSK.TowerBoards,remote=api?.view(api.key(zone,board));
-    const online=globalBoard&&remote&&!remote.blocked,local=trialRows(board,true);
+    const online=globalBoard&&remote&&!remote.blocked,local=submissionRows(board);
     let html='<div class="tw-pane tw-board"><h3>'+(zone===2?'驱逐':'巡洋')+'战域排行</h3><div class="tw-flex"><div class="tw-options">'+[1,2,3].map(n=>btn('board:'+n,['','单舰','双舰','三舰'][n],n===board)).join('')+'</div><div class="tw-options">'+btn('global','TapTap 全服榜',online)+btn('local','本机小队榜',!online)+'</div></div>';
     if(remote?.blocked)html+='<p>'+esc(remote.blocked)+'</p>';
     if(online){
       html+='<p>全服前 50 名 · 正式通关自动提交。</p><div class="tw-options">'+btn('refresh',remote.loading?'读取中…':'刷新全服榜')+(local.length?btn('sync','补交本机最佳'):'')+'</div>';
       if(confirmSync===api.key(zone,board)&&local.length)html+='<p>将第 '+local[0].f+' 层成绩提交到当前 TapTap 账号？</p>'+btn('confirm','确认提交')+btn('cancel','取消');
-      if(remote.error)html+='<p>'+esc(remote.error)+'</p>';
+      if(remote.fleetError)html+='<p>'+esc(remote.fleetError)+'</p>';
+      if(remote.error&&remote.rows.length)html+='<p>以下为上次成功读取的榜单。</p>';
     }
     const rows=online?remote.rows:local.slice(0,10);
     html+='<div class="tw-rank"><span>排名</span><span>'+(online?'指挥官':'小队')+'</span><span>最高层</span><span>用时</span><span>耐久</span></div>';
-    html+=rows.map((x,i)=>'<div class="tw-rank"><b>'+esc(online?x.rank:i+1)+'</b><strong>'+esc(x.name)+(online?'':'<small>'+esc(x.ship)+'</small>')+'</strong><span>'+x.f+'</span><span>'+x.sec+' s</span><span>'+(x.life*100).toFixed(2)+'%</span></div>').join('');
-    return html+(rows.length?'':'<div class="tw-empty">'+(online?(remote.loading?'正在读取…':'暂无全服成绩'):'暂无本机成绩，正式挑战胜利后自动记录。')+'</div>')+'</div>';
+    html+=rows.map((x,i)=>'<div class="tw-rank"><b>'+esc(online?x.rank:i+1)+'</b><strong>'+esc(x.name)+(x.ship?'<small>'+esc(x.ship)+'</small>':'')+'</strong><span>'+x.f+'</span><span>'+x.sec+' s</span><span>'+(x.life*100).toFixed(2)+'%</span></div>').join('');
+    return html+(rows.length?'':'<div class="tw-empty">'+(online?(remote.loading?'正在读取…':remote.error?'全服列表暂不可用':'暂无全服成绩'):'暂无本机成绩，正式挑战胜利后自动记录。')+'</div>')+'</div>';
   }
   let chosen=0,paintNotice='';
-  function clearedFloor(s){
+  function clearedFloor(s,z=zone){
     const w=wallet(s);
-    if(w.clears?.[zone]||w.skins?.[zone])return 30;
-    let best=w.progress?.[zone]||0;
-    for(const n of [1,2,3])for(const row of trialRows(n)){
+    if(w.clears?.[z]||w.skins?.[z])return 30;
+    const saved=Number(w.progress?.[z]);
+    let best=Number.isInteger(saved)&&saved>=1&&saved<=30?saved:0;
+    // 旧存档可能只有首通领取记录。不能用跨战域的 highest 推断任意一座塔。
+    for(let f=29;f>best;f--)if(w.first?.[z]?.[f]>0){best=f;break}
+    for(const n of [1,2,3])for(const row of trialRows(n,false,false,z)){
       if(row.f<=best)continue;
       try{
         const ids=JSON.parse(row.id);
@@ -96,6 +104,20 @@
       }catch{}
     }
     return best;
+  }
+  function openTower(){
+    const s=ctx.getState(),w=wallet(s),progress={...w.progress};
+    let changed=false;
+    for(const z of [2,3]){
+      const f=clearedFloor(s,z);
+      if(f>(progress[z]||0)){progress[z]=f;changed=true}
+    }
+    if(changed){
+      try{commit(s,{...w,progress,highest:Math.max(w.highest||0,progress[2]||0,progress[3]||0)})}
+      catch{report='旧进度暂未写入存档，请检查存储空间后重新进入战域。'}
+    }
+    preview=0;
+    refreshBoard();
   }
   const finishes=s=>clearedFloor(s)===30;
   let lootMessage='',pickLoot='';
@@ -231,10 +253,10 @@
   }
   function trialHtml(s){
     const T=NSK.Engine.Tower,C=NSK.Engine.Combat;
-    const {members,team,cap,f,best,id}=trialInfo(s);
+    const {members,team,cap,f,cleared,id}=trialInfo(s);
     if(page==='fight')board=team.length||1;
-    if(displayMonth!==cycle().start){
-      displayMonth=cycle().start;
+    if(displayMonth!==cycle().phase){
+      displayMonth=cycle().phase;
       confirmSync=null;
       refreshBoard();
     }
@@ -250,8 +272,8 @@
     const art='assets/ships/fx/'+(zone===2?'angel':'blood')+'-t'+Math.ceil(shown/5)+'/color.webp';
     h+=prize(s,shown);
     h+='<div class="tw-grid"><div class="tw-intel"><div class="tw-hero '+(zone===3?'tw-red':'')+' "><img alt="" src="'+art+'"><div><small>第 '+pad(shown)+' 层　/　30　 ·　'+(shown===f?'当前进度':'敌情预览')+'</small><h2>'+esc(fleet.side)+'</h2><span>'+fleet.ships.length+' 艘敌舰　·　'+(fleet.bossRule?'首领战':'歼灭战')+'</span></div></div>';
-    h+='<div class="tw-pane">'+btn('map',showMap?'收起航线':'选择楼层　·　第 '+shown+' 层　⌄',showMap,'map-toggle')+'<div class="tw-map'+(showMap?' expanded':'')+'"><div class="tw-flex"><h3>战域航线</h3><small>已通过 '+(best?.f||0)+' / 30　<em>◆</em> 首领</small></div><div class="tw-floors">';
-    for(let i=1;i<=30;i++)h+=btn('peek:'+i,pad(i),i===shown,'floor'+(i%5?'':' boss')+(i<=best?.f?' cleared':'')+(i===f?' current':''));
+    h+='<div class="tw-pane">'+btn('map',showMap?'收起航线':'选择楼层　·　第 '+shown+' 层　⌄',showMap,'map-toggle')+'<div class="tw-map'+(showMap?' expanded':'')+'"><div class="tw-flex"><h3>战域航线</h3><small>已通过 '+cleared+' / 30　<em>◆</em> 首领</small></div><div class="tw-floors">';
+    for(let i=1;i<=30;i++)h+=btn('peek:'+i,pad(i),i===shown,'floor'+(i%5?'':' boss')+(i<=cleared?' cleared':'')+(i===f?' current':''));
     h+='</div></div>'+floorReward(s,shown)+'<div class="tw-effect"><strong>'+esc(buff.name)+'</strong><small>第 '+buff.from+'–'+buff.to+' 层'+(shown===30?' · 终战修正':'')+'</small><div>'+esc(buff.desc)+'</div></div>';
     if(fleet.bossRule)h+='<div class="tw-effect danger"><strong>'+esc(fleet.bossRule[0])+'</strong><small>首领技能</small><div>'+esc(fleet.bossRule[1])+' 首领被击沉后下一轮解除。</div></div>';
     const groups=new Map();
@@ -266,9 +288,9 @@
       h+='<div class="tw-enemy"><div><strong>'+esc(x.name.replace(fleet.side,''))+' × '+count+'</strong><small>'+(lead?'领舰 · ':'')+esc(x.kindCn)+'　Lv.'+x.level+'</small></div><div class="tw-stat">'+['护盾','装甲','结构','伤害','命中','闪避'].map((k,i)=>'<span>'+k+'<b>'+[hp.shield,hp.armor,hp.structure,x.baseDamage,x.hit,x.dodge][i]+'</b></span>').join('')+'</div></div>';
     }
     h+='</div></div><div class="tw-pane tw-orders"><div class="tw-flex"><h3>出战小队</h3><small>'+team.length+' / '+cap+' 艘</small></div>';
-    if(members.length)h+='<p>点击成员调整编队。进度按小队保存，挑战不消耗物资。</p>';
+    if(members.length)h+='<p>点击成员调整编队。同一战域共享通关进度，单舰、双舰、三舰分别排名，挑战不消耗物资。</p>';
     h+='<div class="tw-crew">'+members.map(x=>btn('pilot:'+x.id,(pilots.includes(x.id)?'✓　':'＋　')+x.name+' · '+NSK.Data.Ships.shipById(x.shipId).name+'（'+towerRoleLabel(s,x)+'）',pilots.includes(x.id))).join('')+'</div>';
-    if(!members.length)h+='<div class="tw-empty">还没有装配武器或部署无人机的'+(zone===2?'驱逐舰':'巡洋舰')+'。<button data-act="tab:fleet" class="tw-fit">前往舰队配船</button></div>';
+    if(!members.length)h+='<div class="tw-empty">请为'+(zone===2?'驱逐舰':'巡洋舰')+'配属驾驶员，并装配武器或部署无人机。<button data-act="tab:fleet" class="tw-fit">前往舰队配船</button></div>';
     const modes=C.TARGET_MODES.filter(x=>C.targetModeUnlockedFor(s,'tower-trial',x.id)),forms=C.formationUnlockedModes(s);
     if(!forms.some(x=>x.id===formation))formation='standard';
     if(!modes.some(x=>x.id===tactic))tactic='formation';
@@ -283,7 +305,7 @@
     }
     if(report)h+='<div role="status" class="tw-report">'+esc(report)+'</div>';
     if(shown!==f)h+=btn('peek:0','返回当前第 '+f+' 层',false,'launch');
-    else if(team.length)h+=btn('fight',(best?.f===30?'刷新纪录 · ':'挑战第 ')+f+' 层',false,'launch');
+    else if(team.length)h+=btn('fight',(cleared===30?'刷新纪录 · ':'挑战第 ')+f+' 层',false,'launch');
     return h+'</div></div></section>';
   }
   let displayMonth=null,globalBoard=true,confirmSync=null;
@@ -301,7 +323,7 @@
     const out=[];
     let c=cycle();
     while(!c.first&&out.length<3){
-      out.push({token:c.previousToken,label:new Date(c.start-1).toISOString().slice(0,7)});
+      out.push({token:c.previousToken,label:c.previousToken===NSK.TowerBoards.firstToken?'2026-12 · 首期':new Date(c.start-1).toISOString().slice(0,7)});
       c=NSK.TowerBoards.period(c.start-1);
     }
     return out;
@@ -358,19 +380,7 @@
   let shelf=0;
   const shelves=['能源','基础','武器','防御','传奇'];
   function highest(s){
-    const w=wallet(s);
-    if(w.clears?.[2]||w.clears?.[3]||w.skins?.[2]||w.skins?.[3])return 30;
-    let f=w.highest||0;
-    for(const z of [2,3])for(const n of [1,2,3]){
-      for(const row of trialRows(n,false,false,z)){
-        if(row.f<=f)continue;
-        try{
-          const ids=JSON.parse(row.id);
-          if(Array.isArray(ids)&&ids.length===n&&ids.every(id=>s.members.some(m=>m.id===id)))f=row.f;
-        }catch(e){}
-      }
-    }
-    return f;
+    return Math.max(wallet(s).highest||0,clearedFloor(s,2),clearedFloor(s,3));
   }
   function active(s){
     return [...new Set(wallet(s).active||[])].filter(id=>s.res[id]>0&&NSK.Data.Resources.COSMIC[id]?.legend).slice(0,2);
@@ -400,20 +410,21 @@
   function settlement(s){
     const w=wallet(s),history=months(),api=NSK.TowerBoards;
     let h='<section class="tw-pane tw-awards tw-month"><h3>'+(zone===2?'驱逐':'巡洋')+'战域 · 月度结算</h3>';
-    h+='<p>每月 1 日 00:00（北京时间）结算，保留爬塔进度。</p>';
+    h+='<p>首期 2027 年 1 月 7 日 00:00 开放领奖，之后每月 1 日 00:00 结算（北京时间）。爬塔进度保留。</p>';
 
+    h+='<p>首期如无历史榜，按领取时三张全服榜中的最佳名次发奖。名次会变动，请先确认成绩已上榜。</p>';
     h+='<p>驱逐、巡洋分别领奖。每座战域取单舰、双舰、三舰中最好的 TapTap 全服名次，只发一档。本机榜不参与。</p>';
     h+='<div class="tw-payout"><div><span>全服名次</span><span>战域勋章</span></div>';
     for(const {min,max,medals} of api.rewards){
       const label=max===Infinity?'第 '+min+' 名及以后':min===max?'第 '+min+' 名':'第 '+min+'–'+max+' 名';
       h+='<div><span>'+label+'</span><b>'+medals+'</b></div>';
     }
-    h+='</div><p>结算后可在此领取最近 3 个月的奖励。未上榜无奖励。</p>';
+    h+='</div><p>结算后可在此领取最近 3 个月的奖励，未上榜无奖励。</p>';
     if(page==='rank'&&notice)h+='<div class="tw-report" role="status">'+esc(notice)+'</div>';
     const blocked=[1,2,3].some(n=>api.view(api.key(zone,n)).blocked);
     for(const m of history){
       const record=w.claims[zone+':'+m.token];
-      h+='<div class="tw-flex"><strong>'+m.label+'</strong>'+(record?'第 '+record.place+' 名 · 已领取 '+record.medals+' 勋章':blocked?'仅限全服榜':claiming?'查询中…':btn('claim:'+m.token,'查询并领取'))+'</div>';
+      h+='<div class="tw-flex"><strong>'+m.label+'</strong>'+(record?(record.live?'领取时':'')+'第 '+record.place+' 名 · 已领取 '+record.medals+' 勋章':blocked?'仅限全服榜':claiming?'查询中…':btn('claim:'+m.token,'查询并领取'))+'</div>';
     }
     return h+'</section>';
   }
@@ -435,7 +446,7 @@
       if(ctx.getState()!==s||wallet(s).claims[id])return;
       const w=wallet(s);
       commit(s,{...w,balance:w.balance+r.medals,claims:{...w.claims,[id]:r}});
-      notice=(z===2?'驱逐':'巡洋')+'战域第 '+r.place+' 名，获得 '+r.medals+' 勋章。';
+      notice=(z===2?'驱逐':'巡洋')+(r.live?'战域领取时第 ':'战域第 ')+r.place+' 名，获得 '+r.medals+' 勋章。';
     }catch(e){notice=e.message}
     finally{claiming=false;ctx.renderView()}
   }
@@ -559,14 +570,14 @@
     if(page==='shop'&&/^(toggle:|select:|buy:|cancelBuy$)/.test(key)){shopAction(s,key);return true}
     notice='';pendingBuy='';
     const api=NSK.TowerBoards,current=api?.key(zone,board);
-    const approved=confirmSync===current&&displayMonth===cycle().start;
+    const approved=confirmSync===current&&displayMonth===cycle().phase;
     confirmSync=null;
     if(['global','local','refresh','sync','confirm','cancel'].includes(key)){
       if(key==='local')globalBoard=false;
       if(key==='refresh'||key==='global'){globalBoard=true;refreshBoard()}
       if(key==='sync')confirmSync=current;
       if(key==='confirm'&&approved&&api){
-        const best=trialRows(board,true)[0];
+        const best=submissionRows(board)[0];
         if(best)api.submit(current,best,()=>ctx.renderView());
       }
       ctx.renderView();return true;
@@ -615,7 +626,7 @@
             catch(e){report+=' · 首通存档失败，请重试保存'}
           }
           board=team.length;
-          const entry={...r,f:floor,id,name:team.map(m=>m.name).join(' / ')};
+          const entry={...r,f:floor,id,hulls:team.map(m=>m.shipId),name:team.map(m=>m.name).join(' / ')};
           api?.submit(api.key(zone,board),entry,()=>ctx.renderView());
           try{
             const monthly=trialRows(board,true);
@@ -624,7 +635,7 @@
             const rank=rows.findIndex(x=>x.id===id)+1;
             if(rank)report+=' · 本机排名 '+(previousRank&&previousRank!==rank?'第 '+previousRank+' → ':'')+'第 '+rank+' 名';
           }
-          catch(e){report+=' · 本机存储不可用，进度未保存'}
+          catch(e){report+=' · 本机榜记录写入失败'}
         }
         playBattle(s,team,floor,frames,r,report);
       }catch(e){report=e.message}
@@ -635,7 +646,7 @@
     return true;
   }
 
-  NSK.UI.Tower={energyIcon,init(c){ctx=c},open:refreshBoard,html:trialHtml,handleAction(act){
+  NSK.UI.Tower={energyIcon,init(c){ctx=c},open:openTower,html:trialHtml,handleAction(act){
     return typeof act==='string' && act.startsWith('tower:') && trialAction(act.slice(6));
   }};
 })(window.NSK);

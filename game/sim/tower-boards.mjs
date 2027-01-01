@@ -12,7 +12,7 @@ let now=Date.parse('2026-12-31T23:59:59+08:00');
 w.Date=class extends Date {static now(){return now}};
 const manager={
  loadCurrentPlayerLeaderboardScore({periodToken,callback}){
-   callback.onSuccess({currentUserScore:{rank:periodToken?88:127},leaderboard:{periodToken}});
+   callback.onSuccess({currentUserScore:{rank:periodToken?88:127},leaderboard:{period:{periodToken:periodToken||'current'},availablePeriods:[]}});
  },
  submitScores({scores,callback}){
    assert.equal(scores.length,1);sent.push(scores[0]);
@@ -56,7 +56,7 @@ const click=k=>ui.handleAction('tower:'+k);
 ui.html(s);await new Promise(r=>setTimeout(r,10));
 const challenge=ui.html(s);
 assert.match(challenge,/第 127 名/);
-assert.match(challenge,/2027-01-01 00:00/);
+assert.match(challenge,/2027-01-07 00:00/);
 assert.doesNotMatch(challenge,/演练|tower:demo/);
 click('page:demo');click('demo:10');
 assert.equal(ui.html(s),challenge);
@@ -69,6 +69,12 @@ click('page:rank');fail=false;click('sync');assert.equal(sent.length,7);click('c
 await new Promise(r=>setTimeout(r,10));
 assert.equal(sent.length,8);assert.equal(sent[6].score,sent[7].score);
 assert.equal(api.decode(sent[7].score).f,1);
+now+=1000;
+assert.match(ui.html(s),/2027-01-07 00:00/);
+assert.match(ui.html(s),/补交本机最佳/);
+assert.doesNotMatch(ui.html(s),/查询并领取/);
+now=Date.parse('2027-01-06T23:59:59+08:00');
+await assert.rejects(api.monthlyReward(2,api.firstToken),/已结算/);
 now+=1000;
 const next=ui.html(s);
 assert.match(next,/2027-02-01 00:00/);
@@ -92,6 +98,76 @@ assert.equal(s.towerRewards.balance,2000);
 click('page:shop');assert.doesNotMatch(ui.html(s),/月度结算|查询并领取/);click('select:cosmic_stellar');click('buy:cosmic_stellar');
 assert.equal(s.towerRewards.balance,0);assert.equal(s.res.cosmic_stellar,1);
 click('page:rank');
+// 独立回调、重试和跨月隔离。
+const boardId=api.key(2,1), originalList=manager.loadLeaderboardScores;
+manager.loadLeaderboardScores=({callback})=>callback.onFailure(500001,'not found');
+await api.fetchBoard(boardId,refresh);
+assert.equal(api.view(boardId).place,127);
+assert.match(api.view(boardId).error,/500001/);
+assert.match(api.view(boardId).error,/not found/);
+const originalMine=manager.loadCurrentPlayerLeaderboardScore;
+manager.loadLeaderboardScores=({callback})=>callback.onSuccess({scores:[null]});
+manager.loadCurrentPlayerLeaderboardScore=({callback})=>callback.onFailure(500002,'mismatch <tag> token=private');
+await api.fetchBoard(boardId,refresh);
+assert.match(api.view(boardId).error,/榜单格式异常/);
+assert.match(api.view(boardId).mineError,/500002.*mismatch/);
+assert.doesNotMatch(api.view(boardId).mineError,/private/);
+click('2');click('page:rank');click('board:1');
+await api.fetchBoard(boardId,refresh);
+assert.match(ui.html(s),/个人排名 · .*500002.*mismatch &lt;tag&gt;/);
+assert.match(ui.html(s),/全服列表 · .*榜单格式异常/);
+assert.match(ui.html(s),/重新查询/);
+assert.doesNotMatch(ui.html(s),/private|<tag>/);
+delete manager.loadLeaderboardScores;
+await api.fetchBoard(boardId,refresh);
+assert.match(api.view(boardId).error,/不支持全服列表/);
+manager.loadCurrentPlayerLeaderboardScore=originalMine;
+let attempts=0;
+manager.loadLeaderboardScores=args=>++attempts===1?args.callback.onFailure(500199,'network'):originalList(args);
+await api.fetchBoard(boardId,refresh);
+assert.equal(attempts,2);
+assert.equal(api.view(boardId).error,'');
+const full=api.period().previousToken;
+const partial=String(Date.parse('2026-12-25T00:00:00+08:00')/1000)+'-'+full.split('-')[1];
+manager.loadCurrentPlayerLeaderboardScore=({periodToken,callback})=>callback.onSuccess({
+  leaderboard:{period:{periodToken:periodToken===partial?partial:''},availablePeriods:[{periodToken:partial}]},
+  currentUserScore:{rank:periodToken===partial?8:1}
+});
+assert.equal((await api.monthlyReward(2,full)).medals,2000);
+manager.loadCurrentPlayerLeaderboardScore=({callback})=>callback.onSuccess({leaderboard:{period:{periodToken:''}},currentUserScore:{rank:1}});
+const fallback=await api.monthlyReward(2,full);
+assert.equal(fallback.live,true);
+assert.equal(fallback.medals,3000);
+manager.loadCurrentPlayerLeaderboardScore=({leaderboardId,periodToken,callback})=>{
+  if(periodToken)return callback.onFailure(500002,'unsupported');
+  const rank=[0,702,4,81][Number(leaderboardId.slice(-1))];
+  callback.onSuccess({leaderboard:{period:{periodToken:''}},currentUserScore:{rank}});
+};
+const liveReward=await api.monthlyReward(2,full);
+assert.equal(liveReward.place,4);
+assert.equal(liveReward.medals,2000);
+manager.loadCurrentPlayerLeaderboardScore=({leaderboardId,periodToken,callback})=>{
+  if(periodToken)return callback.onFailure(500000,'expired');
+  if(leaderboardId.endsWith(':3'))return callback.onFailure(104,'blocked');
+  callback.onSuccess({leaderboard:{period:{periodToken:''}},currentUserScore:{rank:7}});
+};
+await assert.rejects(api.monthlyReward(2,full),/三舰榜.*104/);
+await assert.rejects(api.monthlyReward(2,'invalid'),/已结算/);
+manager.loadCurrentPlayerLeaderboardScore=({callback})=>callback.onFailure(104,'privacy');
+await api.fetchBoard(boardId,refresh);
+assert.match(api.view(boardId).mineError,/104/);
+assert.equal(api.view(boardId).rows.length,1);
+let finish;
+manager.loadCurrentPlayerLeaderboardScore=({callback})=>{finish=callback.onSuccess};
+const stale=api.fetchBoard(boardId,refresh);
+now=Date.parse('2027-05-01T00:00:00+08:00');
+finish({currentUserScore:{rank:1},leaderboard:{period:{periodToken:'old'}}});
+await stale;
+assert.equal(api.view(boardId).place,null);
+manager.loadCurrentPlayerLeaderboardScore=({callback})=>callback.onSuccess({currentUserScore:{rank:2},leaderboard:{period:{periodToken:''}}});
+assert.doesNotMatch(ui.html(s),/2026-12 · 首期/);
+await assert.rejects(api.monthlyReward(2,full),/已结算/);
+await assert.rejects(api.monthlyReward(2,api.period().previousToken),/历史榜/);
 delete w.tap;click('fight');assert.equal(sent.length,8);
 assert.ok(ui.html(s).includes('本机小队榜'));
 console.log('PASS six TapTap boards, ranking, SDK callbacks, player-only challenges, retry and offline');

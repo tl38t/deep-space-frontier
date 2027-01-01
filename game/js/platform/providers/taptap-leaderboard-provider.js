@@ -191,9 +191,10 @@
           mgr.submitScores({
             scores: [{ leaderboardId: lbId, score: score }],
             callback: {
-              onSuccess: function () {
+              onSuccess: function (response) {
                 anySuccess = true;
-                results.push({ boardId: entry.boardId, ok: true });
+                const result = Array.isArray(response?.results) && response.results.find(x=>x?.leaderboardId===lbId);
+                results.push({ boardId: entry.boardId, ok: true, rawScore: result?.scoreResult?.rawScore });
                 pending--;
                 settle();
               },
@@ -260,7 +261,7 @@
 
     return new Promise(function (resolve) {
       let settled = false;
-      function fail(reason, code) {
+      function fail(reason, code, sdkMessage) {
         if (settled) return;
         settled = true;
         self._lastError = reason;
@@ -273,11 +274,12 @@
           mode: "local-only",
           connected: false,
           reason: reason,
-          code: code,
+          code: code, sdkMessage: sdkMessage,
           message: "TapTap 读取失败，已回退本地预览",
         });
       }
       try {
+        if (typeof mgr.loadLeaderboardScores !== "function") return fail("list-missing");
         mgr.loadLeaderboardScores({
           leaderboardId: lbId,
           maxSize: (typeof options.limit === "number" && options.limit > 0) ? options.limit : 50,
@@ -287,10 +289,12 @@
           callback: {
             onSuccess: function (res) {
               if (settled) return;
+              if (!Array.isArray(res?.scores) || res.scores.some(item => !item || typeof item !== "object")) return fail("invalid-list");
               settled = true;
-              const list = (res && Array.isArray(res.scores)) ? res.scores : [];
+              const list = res.scores;
               const rows = list.map(function (item, idx) {
                 return {
+                  ...(options.includeOwner && typeof item.user?.openid==="string" ? {owner:item.user.openid} : {}),
                   rank: Number(item.rank) > 0 ? Number(item.rank) : idx + 1,
                   name: (item.user && (item.user.name || item.user.nickname || item.user.nickName || item.user.displayName)) || item.name || item.nickname || item.nickName || item.displayName || ("玩家" + (idx + 1)),
                   level: item.level != null ? item.level : null,
@@ -315,13 +319,13 @@
               });
             },
             onFailure: function (code, message) {
-              if (code === 500001) return fail("config-missing", code);
-              return fail("unavailable", code);
+              if (code === 500001) return fail("config-missing", code, message);
+              return fail("unavailable", code, message);
             },
           },
         });
       } catch (e) {
-        return fail("taptap-fetch-error", String(e && e.message ? e.message : e));
+        return fail("taptap-fetch-error", e?.code, String(e && e.message ? e.message : e));
       }
     });
   };
