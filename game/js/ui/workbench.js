@@ -32,7 +32,7 @@
   }
   let shipFx = null;         // 详情弹窗内唯一的 ShipFx 实例（按需挂载；重渲染/关闭弹窗即 destroy，释放 WebGL 上下文）
   const RD_PREFIX = "workbench:rd";
-  const MAX_CONTINUOUS = 9999;
+  const MAX_CONTINUOUS = 1000000; // #81（2027-01-01）：9999 对后期玩家一轮冶炼就见顶，提到 1e6；引擎 repeat 无上限、单 tick MAX_BATCHES=2000 兜底，超大值安全
   // 工业舱段（点击弹出工作台）：精炼环 / 总装船坞 / 科研舱 / 反应实验室（增强剂制造）
   const INDUSTRIAL = { smelt: 1, manufacture: 1, invent: 1, booster: 1, equip: 1 };
 
@@ -917,7 +917,7 @@
       + '<span class="wb-chip" data-act="workbench:chip:1">×1</span>'
       + '<span class="wb-chip" data-act="workbench:chip:10">×10</span>'
       + '<span class="wb-chip" data-act="workbench:chip:100">×100</span>'
-      + '<span class="wb-chip cont" data-act="workbench:chip:9999">连续</span>'
+      + '<span class="wb-chip cont" data-act="workbench:chip:cont">连续</span>'
       + '</span></div>'
       + '<div class="wb-cap">' + capText() + '</div>'
       + (cur.type === "equip" ? '<div class="wb-rep" role="status">' + hint + '</div>' : '')
@@ -2527,7 +2527,7 @@
       + '<span class="wb-chip" data-act="workbench:chip:1">×1</span>'
       + '<span class="wb-chip" data-act="workbench:chip:10">×10</span>'
       + '<span class="wb-chip" data-act="workbench:chip:100">×100</span>'
-      + '<span class="wb-chip cont" data-act="workbench:chip:9999">连续</span>'
+      + '<span class="wb-chip cont" data-act="workbench:chip:cont">连续</span>'
       + '</span></div>'
       + '<div class="wb-cap">' + capText() + '</div>'
       + '<button class="wb-add' + (canAdd ? "" : " off") + '" data-act="workbench:add"' + (canAdd ? "" : " disabled") + '>'
@@ -3062,6 +3062,14 @@
     }
     else if (sub === "sdir") { cur.studyDir = p[2] === "te" ? "te" : "me"; light = "sdir"; }
     else if (sub === "count") { cur.count = clampN(cur.count + (parseInt(p[2], 10) || 0)); light = "count"; }
+    // #81（2027-01-01）：「连续」chip = 按当前材料填入最多可产批数；材料不足（mx≤0）时退回 MAX_CONTINUOUS，
+    // 保持「排到料尽、引擎逐批 canAfford+spend 自动停队」的原语义。maxBatches 与 capText 同源，数字不会打架。
+    else if (sub === "chip" && p[2] === "cont") {
+      const plan = costPlan(cur.recipeId);
+      const mx = (cur.recipeId && plan) ? maxBatches(plan.first, plan) : 0;
+      cur.count = mx > 0 ? clampN(mx) : MAX_CONTINUOUS;
+      light = "count";
+    }
     else if (sub === "chip") { cur.count = clampN(parseInt(p[2], 10) || 1); light = "count"; }
     else if (sub === "tab") { cur.tab = p[2]; cur.recipeId = null; cur.studyQuery = ""; cur.studyTier = 0; structuralScope = "right"; }
     // 芯片解码页：解码 / 全部解码 / 使用技能芯片 / 使用行星·索敌芯片

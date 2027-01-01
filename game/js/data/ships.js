@@ -131,6 +131,34 @@
     if (keys.indexOf("integrated_hull") >= 0) return 1;
     return 0;
   }
+  // ================================================================
+  // 舰种 type（照 1 代 ship.type 语义，2026-12-31 装配舰种门禁用）
+  //   与舰级 shipClassOf(1~7) 是两套口径：舰级管建造/制造门禁，舰种管装备 shipTypes 白名单。
+  //   49 艘逐船显式（考古 5 / 工业 11 / 无人机母舰 4 按对应舰级归普通护卫~战列）；
+  //   未登记的舰回退 s.type（兼容后续新增显式 type 的舰）。
+  // ================================================================
+  const SHIP_TYPE_BY_ID = Object.freeze({
+    rookie_corvette: "frigate", rifter: "frigate", kestrel: "frigate", atron: "frigate", hummingbird: "frigate",
+    raylight: "destroyer", spearfalcon: "destroyer", swiftblade: "destroyer", gale: "destroyer", bloodthorn: "destroyer", umbra: "destroyer", hive: "destroyer",
+    dawnlight: "cruiser", warfalcon: "cruiser", stormblade: "cruiser", thunder: "cruiser", crimson: "cruiser", nether: "cruiser", weaver: "cruiser",
+    sunlance: "battleship", fortfalcon: "battleship", thunderblade: "battleship", dawnbreaker: "battleship", crimson_bastion: "battleship", spectre_frame: "battleship", minerva: "battleship",
+    firmament: "capital", heavy_bastion: "capital", riftbreaker: "capital",
+    starcrown: "supercapital", eternal_fortress: "supercapital", arbiter: "supercapital",
+    titan: "titan",
+    heron: "archaeology_frigate", tracer: "archaeology_destroyer", starmap: "archaeology_cruiser", farscope: "archaeology_battleship", illuminator: "archaeology_capital",
+    miner_frigate: "industrial_frigate", gas_frigate: "industrial_frigate",
+    miner_destroyer: "industrial_destroyer", gas_destroyer: "industrial_destroyer",
+    miner_cruiser: "industrial_cruiser", gas_cruiser: "industrial_cruiser",
+    dolphin: "industrial_support", yunjin: "industrial_support",
+    miner_battleship: "industrial_battleship", gas_battleship: "industrial_battleship",
+    orca: "industrial_capital",
+  });
+  function shipTypeOf(shipId) {
+    const id = (typeof shipId === "string") ? shipId : (shipId && shipId.id);
+    const s = SHIPS[id];
+    if (!s) return "";
+    return SHIP_TYPE_BY_ID[id] || s.type || "";
+  }
   // 舰船制造所需技能等级：沿用旧版舰船工程技能档位 1/15/35/55/80/90，
   // 按造船材料所代表的物理舰级写入每艘船。泰坦与超级旗舰同属最高技能档 Lv90；
   // bodyLevelReq 仍是独立的舰基核心门槛，不作为成员技能等级使用。
@@ -776,11 +804,16 @@
   //   三个技能各管一层容量（selectors.js:2532/2544/2555，均 ×(1+lv×0.03)），本作三合一为 defense，
   //   故同一系数作用于三层。此前 defense 被接进 combat 的 dmgRedRaw（减伤），1 代技能从不产生减伤，已废除。
   // impCap：植入体三围乘区（1 代 `getImplantBonuses().hpCap[layer]`，priority 55 独立乘区，连乘）
-  function maxHp(shipId, enhLvl, capBonus, rigCap, impCap, researchCap) {
+  // flatCap：装备平值三围（1 代 selectors.js:2513 priority 30 `add`，只来自装配装备 bonuses 的
+  //   shieldCapacity/armorCapacity/structureCapacity，不含百分比）。与舰船本体 bonuses 同名键
+  //   （那里是 %，priority 10）是两回事：平值在船体%/技能% 之后、强化/rig/科研/脑插之前相加。
+  function maxHp(shipId, enhLvl, capBonus, rigCap, impCap, researchCap, flatCap) {
     const s = SHIPS[shipId];
     if (!s) return { shield: 100, armor: 100, structure: 100 };
     // 舰船级 HP 容量加成（1 代 shield/armor/structureCapacity，全局生效 = 舰船本体属性，与 1 代一致）
     const b = s.bonuses || {};
+    const fc = flatCap || {};
+    const f = (v) => (typeof v === "number" && isFinite(v)) ? v : 0;
     const c = (typeof capBonus === "number" && isFinite(capBonus)) ? capBonus : 0;
     const rc = rigCap || {};
     const ic = impCap || {};
@@ -793,10 +826,11 @@
       : 1;
     return {
       // 三乘区连乘：1 代 selectors.js:2532/2544/2555 + combat-modifiers.js:31
-      //   （priority 10 船体、20 技能、50 rig），逐条 `value *= amount`，不复利合并。
-      shield: s.hp.shield * (1 + (b.shieldCapacity || 0)) * (1 + c) * (1 + (rc.shieldCapacityPercent || 0)) * sp("shield") * ip("shield") * enh,
-      armor: s.hp.armor * (1 + (b.armorCapacity || 0)) * (1 + c) * (1 + (rc.armorCapacityPercent || 0)) * sp("armor") * ip("armor") * enh,
-      structure: s.hp.structure * (1 + (b.structureCapacity || 0)) * (1 + c) * (1 + (rc.structureCapacityPercent || 0)) * sp("structure") * ip("structure") * enh,
+      //   （priority 10 船体、20 技能、50 rig），逐条 `value *= amount`，不复利合并；
+      //   priority 30 的装备平值 `add` 夹在技能之后、强化/rig/科研/脑插之前（1 代原序）。
+      shield: (s.hp.shield * (1 + (b.shieldCapacity || 0)) * (1 + c) + f(fc.shield)) * (1 + (rc.shieldCapacityPercent || 0)) * sp("shield") * ip("shield") * enh,
+      armor: (s.hp.armor * (1 + (b.armorCapacity || 0)) * (1 + c) + f(fc.armor)) * (1 + (rc.armorCapacityPercent || 0)) * sp("armor") * ip("armor") * enh,
+      structure: (s.hp.structure * (1 + (b.structureCapacity || 0)) * (1 + c) + f(fc.structure)) * (1 + (rc.structureCapacityPercent || 0)) * sp("structure") * ip("structure") * enh,
     };
   }
   // ---- 成员的舰船实例 / 强化等级（2026-12-02 单一真源改为船实例）----
@@ -848,6 +882,23 @@
     return best;
   }
 
+  // 装配装备的平值三围：1 代 selectors.js:2513 逐件 `flat.shield += bonuses.shieldCapacity * resolved.multiplier`。
+  //   bonusesOf 已把强化倍率乘在基础值上（EquipInstances），故这里直接取聚合值即可。
+  //   只认三槽（high/mid/low）装备的平值键；rig 走 *CapacityPercent 乘区，不进平值。
+  //   无 state / 无 fitted / 引擎未加载时退化为 0，行为与改造前一致。
+  function equipmentFlatCap(m, state) {
+    const out = { shield: 0, armor: 0, structure: 0 };
+    if (!m || !m.fitted) return out;
+    const eng = (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine : null;
+    const Arch = eng ? eng.Archaeology : null;
+    if (!Arch || typeof Arch.fittedBonuses !== "function") return out;
+    const b = Arch.fittedBonuses(m, state) || {};
+    out.shield = Number(b.shieldCapacity) || 0;
+    out.armor = Number(b.armorCapacity) || 0;
+    out.structure = Number(b.structureCapacity) || 0;
+    return out;
+  }
+
   // 成员级三围上限：maxHp + 防御技能容量 + rig 谐振容量。
   //   可选 state：有则读装配 rig 的 *CapacityPercent（1 代 rig 容量走 priority50 独立乘区）；
   //   无 state（招募期临时对象、UI 快照）时退化为零加成，行为与改造前完全一致。
@@ -878,7 +929,7 @@
       const I = (eng && eng.Implants) ? eng.Implants : null;
       if (!I || !state) return null;
       return { shield: I.hpCapMult(state, "shield"), armor: I.hpCapMult(state, "armor"), structure: I.hpCapMult(state, "structure") };
-    })(), researchCap);
+    })(), researchCap, equipmentFlatCap(m, state));
     const Mg = (state && eng && eng.Mastery) ? eng.Mastery : null;
     const mDef = (Mg && Mg.combatDefenseMult) ? Mg.combatDefenseMult(state) : 1;   // 军团精通·防御矩阵：三防上限 +3%/级
     const hpBonus=(1+hullBonus(state,"hp"))*(1+(m.mods?.hp||0))*(1+(globalThis.window?.NSK?.Engine?.State?.Traits?.commandStats(state).hp||0))-1;
@@ -1041,7 +1092,7 @@
     return out;
   }
 
-  return { SHIPS, recordHpCap, captureHpChange, SHIP_CLASS_CN, shipClassOf, shipManufactureLevelOf, SHIP_MANUFACTURE_LEVEL_BY_CLASS, shipClassName, BODY_LEVELS, bodyLevelPlan, canBuildAt, shipsAtLevel, shipById, shipDisplayStatsOf, maxHp, maxHpOf,
+  return { SHIPS, recordHpCap, captureHpChange, SHIP_CLASS_CN, shipClassOf, SHIP_TYPE_BY_ID, shipTypeOf, shipManufactureLevelOf, SHIP_MANUFACTURE_LEVEL_BY_CLASS, shipClassName, BODY_LEVELS, bodyLevelPlan, canBuildAt, shipsAtLevel, shipById, shipDisplayStatsOf, maxHp, maxHpOf,
     SHIP_LINES, shipLineOf, shipLineName, shipRoleOf, SHIP_BONUS_LABELS, shipBonusLinesOf,
     shipInstanceOf, enhLevelOf, starMiningAuraOf, upgradeCost, ENERGY_OUTPUT,
     SHIP_MATERIAL_COST, shipMaterialCost, shipBuildCost,

@@ -14,7 +14,7 @@
   function bonus(s,id){
     return {
       rep:id==="mining_guild"?!!s.miningGuildContract?.mementos?.gordon_whiskey:!!s.dailyContracts?.tokens?.[id],
-      credits:id==="fed_navy" && !!s.strategicContract?.mementos?.navy_patrol_letter
+      credits:id==="fed_navy" ? !!s.strategicContract?.mementos?.navy_patrol_letter : !!s.weeklyContracts?.tokens?.[id]
     };
   }
   function reward(s,{factionId,reward:r=base}){
@@ -30,7 +30,8 @@
     }
     return [token(mine.factionId,mine.mementoKey,mine.mementoName,mine.mementoDesc,"一场不太公平的赌局"),
       ...Object.entries(groups).map(([id,g])=>token(id,"daily_"+id,g.name,g.desc,g.stories.find(x=>x.id===giftStory[id]).title)),
-      token(navy.factionId,navy.mementoKey,navy.mementoName,navy.mementoDesc,"黎明之前",true)];
+      token(navy.factionId,navy.mementoKey,navy.mementoName,navy.mementoDesc,"黎明之前",true),
+      ...Object.entries(D.WeeklyContracts||{}).map(([id,g])=>token(id,g.token,g.gift,g.desc,g.title,true))];
   }
   function eligible(s,f,id){
     const nodes=(s.starMap?.nodes||[]).filter(n=>n.trialOpen!==false && n.discovered);
@@ -73,6 +74,7 @@
   }
   function ready(a){return progress(a).every(([,n,m])=>n>=m);}
   function record(s,type,n,key){
+    if(s.weeklyContracts?.active) E.WeeklyContracts.record(s,type,n,key);
     const a=s.dailyContracts?.active;
     if(!a || !(n>0)) return;
     const t=targets[a.story], c=a.count;
@@ -92,9 +94,10 @@
     }
   }
   function kills(s,k,fid){
-    if(!s.dailyContracts?.active) return;
+    const tow=s.weeklyContracts?.active?.route==="tow";
+    if(!s.dailyContracts?.active && !tow) return;
     record(s,"kill",(k.normal||0)+(k.elite||0)+(k.boss||0));
-    if(s.dailyContracts.active.story==="frigates")
+    if(tow || s.dailyContracts?.active?.story==="frigates")
       for(const [type,n] of Object.entries(k.byType||{}))
         if(E.Cargo.ENEMY_CARGO_CLASS[fid]?.[type]==="frigate") record(s,"frigate",n);
   }

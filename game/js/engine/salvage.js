@@ -24,6 +24,9 @@
   const COMPONENT_CHANCE_CAP = 0.5;
   const COMPONENT_CHANCE_BY_KIND = Object.freeze({ normal: 0.006, elite: 0.010, boss: 0.015 });
   const COMPONENT_CHANCE = COMPONENT_CHANCE_BY_KIND.normal;   // 兼容旧读取（普通档基础值）
+  // #85（2027-01-01 用户拍板）：打捞触发率按**敌舰船级**衰减——高级船更难被捞，组件保持稀有。
+  // 键 = tierOfLevel 的档位名（与 SALVAGE_COMPONENT_IDS 同键：""=护卫级）；乘在 50% 帽之前。
+  const CLASS_MULT = Object.freeze({ "": 1.0, destroyer: 0.8, cruiser: 0.6, battleship: 0.45, capital: 0.25, supercapital: 0.1 });
   function chanceOf(eff, kind) {
     const base = COMPONENT_CHANCE_BY_KIND[kind] || COMPONENT_CHANCE_BY_KIND.normal;
     return Math.min(COMPONENT_CHANCE_CAP, base * (1 + Math.max(0, Number(eff) || 0)));
@@ -182,7 +185,9 @@
     let isoSpent = 0, attempts = 0, hits = 0;
     for (const kind of ["normal", "elite", "boss"]) {
       const qty = qtyOfKind(kind);
-      const chance = chanceOf(eff, kind);
+      // #85：档位按 band+kind 确定（与下方组件档位同一条 tierOfLevel 路径），船级衰减乘区乘在帽前
+      const tier = tierOfLevel(enemyLevelOf(faction, band, kind));
+      const chance = chanceOf(eff, kind) * (CLASS_MULT[tier] || 1);
       let left = n[kind];
       while (left-- > 0) {
         if (iso < qty) break;              // 1 代：同位素不足则该次不触发
@@ -191,7 +196,6 @@
         attempts++;
         if (fn() < chance) {
           hits++;
-          const tier = tierOfLevel(enemyLevelOf(faction, band, kind));
           const ids = IDS[tier] || IDS[""];
           const id = ids[Math.floor(fn() * ids.length)] || ids[0];
           const partQty = roundUnbiased(qty * yieldMult, fn);

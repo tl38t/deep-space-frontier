@@ -4427,6 +4427,15 @@
   function raidSelectable(m) {
     return !!(m && !m.destroyed && !m.pendingHull && !(m.assignment && m.assignment.mode));
   }
+  // #83（2027-01-01）：据点/副本派遣选船列表排除非战斗船——工业 11 型（industrial_*，含拓岩/捕云两型护卫）
+  // 与考古 5 型（archaeology_*）。舰种口径走 Data.Ships.shipTypeOf（与装备舰种门禁同一出口）。
+  // 只筛船型不筛装配：战斗舰没装武器仍显示（带「无输出」），工业船装了武器也不出现在战斗派遣里。
+  function raidCombatHull(m) {
+    const inst = (Data.Ships.shipInstanceOf) ? Data.Ships.shipInstanceOf(state, m) : null;
+    const shipId = (inst && inst.shipId) || m.shipId;
+    const t = (Data.Ships.shipTypeOf) ? Data.Ships.shipTypeOf(shipId) : "";
+    return t.indexOf("industrial_") !== 0 && t.indexOf("archaeology_") !== 0;
+  }
   function showNoOffenseBox() {
     infoBox({
       kicker: "NO OFFENSE / 编队无输出",
@@ -4440,23 +4449,37 @@
     });
   }
   function raidRosterHtml(sel, here, hereLabel) {
-    let html = '<div class="squad-roster">';
-    let count = 0;
-    for (const m of state.members) {
-      if (!raidSelectable(m)) continue;
-      const cl = raidRoleLabel(m);
-      count++;
-      const picked = sel.indexOf(m.id) >= 0;
+    // 行渲染抽成局部函数：主列表与底部「无输出折叠区」共用同一套行样式与选中态。
+    const rowHtml = function (m, cl, picked) {
       // 当前状态标签：本据点/本副本 / 别处任务 / 待命
       let stTag = "";
       if (here.indexOf(m.id) >= 0) stTag = '<span class="tag good">' + (hereLabel || "本据点") + "</span>";
       else if (m.assignment) stTag = '<span class="tag warn">' + jobName(m.assignment.type, m.assignment) + "·" +
         esc((Data.StarMap.nodeById(state.starMap, m.assignment.nodeId) || {}).name || "") + "</span>";
-      html += '<div class="row raid-pick' + (picked ? " on" : "") + '" data-act="raidPick:' + m.id + '">' +
+      return '<div class="row raid-pick' + (picked ? " on" : "") + '" data-act="raidPick:' + m.id + '">' +
         '<span>' + (picked ? "◉ " : "○ ") + esc(m.name) + " · " + esc(memberShipDispName(m) || "未知舰船") + ' <span class="dim">' + cl + "</span>" + "</span>" +
         "<span>" + stTag + "</span></div>";
+    };
+    let html = '<div class="squad-roster">';
+    let count = 0;
+    const noOffense = [];
+    for (const m of state.members) {
+      if (!raidSelectable(m)) continue;
+      if (!raidCombatHull(m)) continue;
+      const cl = raidRoleLabel(m);
+      // #84（2027-01-01）：主列表恢复 0.9.1 及以前的「有输出武装才显示」口径（670b3bf 改版选船列表时丢失）。
+      // 无输出船（纯辅助航母 / 未装武器战斗舰）收进底部折叠区仍可选中随队——上阵能力（#66 修复）不回退，
+      // 门禁只在「全队合计至少一件输出武装」（combat.js:1167 hasWeapon），无输出船随队合法。
+      if (!raidOffense(m)) { noOffense.push(rowHtml(m, cl, sel.indexOf(m.id) >= 0)); continue; }
+      count++;
+      html += rowHtml(m, cl, sel.indexOf(m.id) >= 0);
     }
-    if (!count) html += '<div class="dim">暂无可派遣成员。请到「舰队」装配武器，或在「制造车间 → 无人机」制造无人机（黄蜂=攻击，萤火虫=维修，干扰蜂=干扰）后，到「舰队 → 无人机舱」部署。</div>';
+    if (noOffense.length) {
+      html += '<details class="raid-drop-preview raid-support-row"><summary>无输出舰船 · ' + noOffense.length
+        + '（默认收起，可随队：维修 / 干扰 / 打捞无人机照常生效）</summary>'
+        + noOffense.join("") + '</details>';
+    }
+    if (!count && !noOffense.length) html += '<div class="dim">暂无可派遣成员（工业船与考古船不出现在战斗派遣列表）。请到「舰队」装配武器，或在「制造车间 → 无人机」制造无人机（黄蜂=攻击，萤火虫=维修，干扰蜂=干扰）后，到「舰队 → 无人机舱」部署。</div>';
     return html + "</div>";
   }
 
@@ -7286,8 +7309,11 @@
       d.catName = "装备实例";
       d.cat = "equip";
       d.equipUid = ref.equipUid;
-      d.desc = "强化过或带词条的独立实例：卸下后不会退回普通库存，也不会被销毁，"
-        + "等级与词条原样保留。可在「舰队 · 装配」重新装上，或在「舰基 · 强化」里继续强化。";
+      // #65（2026-12-31）：把底子 itemId 带出来，统一物品卡底部的「拆解」区对实例同样生效
+      //（引擎 production.js:1711 dismantleEquipment 的 uid 通路早已支持，只缺 UI）。
+      d.equipId = inst.itemId;
+      d.desc = "强化过或带词条的独立实例：卸下后不会退回普通库存，等级与词条原样保留。"
+        + "可在「舰队 · 装配」重新装上，或在「舰基 · 强化」里继续强化；不再需要时可在本卡按冶炼回收率拆解（只返还底子制造材料，强化消耗与词条不返还）。";
       d.src = WI_SOURCE.component;
       d.qty = "×1";
       d.quantity = 1;
@@ -7540,15 +7566,22 @@
           }).join("")
         + "</div></div>";
     }
-    // 组件拆解：引擎接口齐全（recoverRate / dismantlePreview / dismantleEquipment），只缺 UI
+    // 组件拆解：引擎接口齐全（recoverRate / dismantlePreview / dismantleEquipment），只缺 UI。
+    // #65（2026-12-31）：装备实例（强化/词条）同样进这里——d.equipId 已由 A2 分支带出，
+    // 带 uid 走 production.js dismantleEquipment 的实例通路；只返底子材料，强化/词条消耗不返还。
     let dismantleHtml = "";
     if (d.equipId && d.quantity > 0 && Engine.Production && Engine.Production.dismantlePreview) {
       const pv = Engine.Production.dismantlePreview(state, d.equipId, 1);
       const back = Object.keys(pv.back || {}).map(function (k) { return resName(k) + " ×" + fmt(pv.back[k]); }).join("、") || "无返还";
+      const isInst = !!d.equipUid;
       dismantleHtml = '<div class="wi-sec"><div class="wi-sec-t">拆解</div>'
-        + '<div class="wi-desc">按冶炼回收率（' + (pv.rate * 100).toFixed(1) + '%）归还制造该组件所消耗的材料。拆解后组件消失，不可恢复。</div>'
+        + '<div class="wi-desc">按冶炼回收率（' + (pv.rate * 100).toFixed(1) + '%）归还制造该组件所消耗的材料'
+        + (isInst ? "（按底子装备计算，强化消耗与词条不返还；已装配的实例需先在舰队装配页卸下）" : "")
+        + '。拆解后组件消失，不可恢复。</div>'
         + '<div class="wi-back">可回收：' + esc(back) + "</div>"
-        + '<button class="wi-act danger" data-widismantle="' + esc(d.equipId) + '">🗑 拆解此组件 ×1</button></div>';
+        + '<button class="wi-act danger" data-widismantle="' + esc(d.equipId) + '"'
+        + (isInst ? ' data-widismantleuid="' + esc(d.equipUid) + '"' : "")
+        + '>🗑 拆解' + (isInst ? "此实例" : "此组件") + ' ×1</button></div>';
     }
     // 货柜卡内开箱：数量输入 + 揭晓 / 全部打开，与仓库页开箱按钮共用 doCargoOpen
     let openHtml = "";
@@ -7567,7 +7600,8 @@
     // 装备属性（2026-12-07）：介绍之后展示「这件装备具体强在哪」。
     // 与配方明细共用 Data.Equipment.statLinesOf（含 archFuelCost），不另写一份字段清单。
     let attrHtml = "";
-    if (d.equipId) {
+    // 实例卡已用 productHtml 展示「实例属性（含强化等级与词条）」，再叠底子属性会重复 → 跳过
+    if (d.equipId && !d.equipUid) {
       const EqD = Data.Equipment;
       const eq = EqD && EqD.byId ? EqD.byId(d.equipId) : null;
       const lines = eq && EqD.statLinesOf ? EqD.statLinesOf(eq) : [];
@@ -7628,7 +7662,9 @@
       if (dis) {
         const P = Engine.Production;
         if (!P || !P.dismantleEquipment) { toast("生产模块未加载"); return; }
-        const r = P.dismantleEquipment(state, dis.getAttribute("data-widismantle"), 1);
+        // #65：实例卡带 data-widismantleuid → 走 dismantleEquipment 第 4 参 uid 通路（count 必须为 1）
+        const disUid = dis.getAttribute("data-widismantleuid");
+        const r = P.dismantleEquipment(state, dis.getAttribute("data-widismantle"), 1, disUid || undefined);
         if (!r.ok) { toast(r.err || "拆解失败"); return; }
         const back = Object.keys(r.back || {}).map(function (k) { return resName(k) + " ×" + fmt(r.back[k]); }).join("、") || "无返还";
         closeItemCard();
@@ -8388,7 +8424,8 @@
       ? esc(affinityFaction.name) + ' · 声望 ×' + Number(affinity.repMult || 1).toFixed(2) + ' · 收入 ×' + Number(affinity.creditMult || 1).toFixed(2)
       : "未登记势力亲和";
     const portraitUrl = npcPortraitUrl(m);
-    const full = state.members.length >= 20;
+    // #82（2027-01-01）：借入团员（rented）不占名册上限，招募按钮满员判定与 Recruit.rosterOccupancy 同口径
+    const full = state.members.filter(m => !m || !m.rented).length >= 20;
     // 招募费（2026-12-08 定稿）：按名册序号双轨递增 —— 星币第 4 位起 ×1.5、功勋第 6 位起 ×1.3。
     const price = Engine.Recruit.priceOf(state, m);
     const affordable = (state.res.credits || 0) >= price.credits && (state.res.lp || 0) >= price.lp;

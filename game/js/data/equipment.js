@@ -5,7 +5,11 @@
 // 为通用语义键，本文件沿用，运行时只认键不认名。
 // 资源键映射到深空星疆合金/气体/组件体系（fe_alloy=标准钛材, ni_alloy=银镍, bo_alloy=晶格聚合物,
 //   mx_alloy=同位复材, no_alloy=重, px_alloy=奇点, morph_alloy=磁场聚合物, he/hy/poly_gas=气体）。
-// 装备装配不限制舰种（深空星疆成员以单舰执行全部活动），故去掉 1 代 ARCHAEOLOGY_SHIP_TYPES 限制。
+// 装配舰种门禁（2026-12-31 照 1 代 canFitEquipmentOnShip 全量接入）：
+//   1 代装备的 shipTypes 白名单逐件落库——旗舰级武器/维修/损伤控制限 capital+supercapital（泰坦沿用）、
+//   旗舰采矿/气采/无人机核心/采矿提升/采气提升限 industrial_capital、
+//   旗舰打捞臂限 capital+supercapital+archaeology_capital、考古仪器 22 件限 ARCHAEOLOGY_SHIP_TYPES。
+//   小/中/大档常规装备在 1 代本来就不设 shipTypes（1 代全表仅 40 件带白名单），不自行加严。
 // Phase 1 仅含考古线装备；Phase 2（2026-10-31）接入 1 代 98 条非考古装备：
 //   采矿/气采/打捞/冶炼/战斗/维修/损伤控制，共 113 条。
 // 资源键已全部映射到本作 40 键体系（零新增资源）；1 代「势力装备生产许可」
@@ -141,7 +145,16 @@
     alliance_drone_link: { id: "alliance_drone_link", name: "联邦拓殖公社无人机指挥链路", slot: "mid", level: 45, time: 75, xp: 55, cost: {fe_alloy: 420, ni_alloy: 144, bo_alloy: 24}, bonuses: {miningEfficiency: 0.13, gasEfficiency: 0.13}, faction: "federation", requiresRel: {federation: 3800}, requiresBlueprint: true, cat: "mining" },
     t4_drone_link: { id: "t4_drone_link", name: "深空无人机指挥链路", slot: "mid", level: 55, time: 100, xp: 75, cost: {fe_alloy: 600, planet_plasma: 15, pm_moon: 5, no_alloy: 25}, bonuses: {miningEfficiency: 0.16, gasEfficiency: 0.16}, cat: "mining" },
     t5_drone_core: { id: "t5_drone_core", name: "旗舰无人机指挥核心", slot: "mid", level: 80, time: 180, xp: 130, cost: {fe_alloy: 1400, rb_moon: 8, ultra_pure_poly_gas: 2, planet_mag: 30, px_alloy: 20}, bonuses: {miningEfficiency: 0.25, gasEfficiency: 0.25}, cat: "mining" },
+    // 护盾扩展：平值护盾（引擎 ships.js maxHp 的 priority30 `add`，不是百分比）。
+    // 1 代只有 shield_ext_small(+50，cost fe50/ni20 按其原值)；中型/大型/旗舰级为 2026-12-31 按同族防御件档位
+    // （1/35/55/80，与损伤控制、护盾回充同档）补全：
+    //   · 制造材料/造时/xp 逐键对齐同档「护盾回充器」（t1_medium/large_shield_booster、t1_capital_shield_array）；
+    //   · 加成值按各档舰船护盾池定标（+250/+600/+1500）；
+    //   · 舰种门禁：旗舰级按 1 代旗舰级防御件限 capital+supercapital；中/大档按 1 代（同族中/大回充器无 shipTypes）不限。
     shield_ext_small: { id: "shield_ext_small", name: "小型护盾扩展", slot: "mid", level: 1, time: 15, xp: 6, cost: {fe_alloy: 50, ni_alloy: 20}, bonuses: {shieldCapacity: 50}, cat: "shield" },
+    shield_ext_medium: { id: "shield_ext_medium", name: "中型护盾扩展", slot: "mid", level: 35, time: 42, xp: 30, cost: {fe_alloy: 120, ni_alloy: 40, planet_ice: 8}, bonuses: {shieldCapacity: 250}, cat: "shield" },
+    shield_ext_large: { id: "shield_ext_large", name: "大型护盾扩展", slot: "mid", level: 55, time: 65, xp: 50, cost: {fe_alloy: 240, ni_alloy: 80, no_alloy: 10, planet_ice: 12}, bonuses: {shieldCapacity: 600}, cat: "shield" },
+    shield_ext_capital: { id: "shield_ext_capital", name: "旗舰级护盾扩展", slot: "mid", level: 80, time: 160, xp: 110, cost: {fe_alloy: 400, rb_moon: 1, planet_mag: 8, zr_alloy: 8, px_alloy: 6, planet_ice: 8}, bonuses: {shieldCapacity: 1500}, cat: "shield", shipTypes: ["capital", "supercapital"] },
     t1_shield_booster: { id: "t1_shield_booster", name: "小型护盾回充器 I", slot: "mid", level: 1, time: 18, xp: 10, cost: {fe_alloy: 35, ni_alloy: 15}, combat: {kind:"repair", target:"shield", amount:30, fuelCost:1}, cat: "repair" },
     t1_medium_shield_booster: { id: "t1_medium_shield_booster", name: "中型护盾回充器 I", slot: "mid", level: 35, time: 42, xp: 30, cost: {fe_alloy: 120, ni_alloy: 40, planet_ice: 8}, combat: {kind:"repair", target:"shield", amount:60, fuelCost:2}, cat: "repair" },
     t1_large_shield_booster: { id: "t1_large_shield_booster", name: "大型护盾回充器 I", slot: "mid", level: 55, time: 65, xp: 50, cost: {fe_alloy: 240, ni_alloy: 80, no_alloy: 10, planet_ice: 12}, combat: {kind:"repair", target:"shield", amount:120, fuelCost:4}, cat: "repair" },
@@ -210,11 +223,94 @@
   };
 
   // ================================================================
+  // 装配舰种门禁（2026-12-31）：1 代 js/data/equipment.js `canFitEquipmentOnShip` 逐件搬运
+  //   1 代口径：装备带 shipTypes 白名单 → 船的 type 必须在表内；无白名单 = 任意舰可装；
+  //   泰坦（type === "titan"）沿用 capital/supercapital 白名单（1 代同函数第 7-9 行）。
+  //   1 代全表仅 40 件带白名单（下面一张表逐条对齐），小/中/大档常规装备 1 代不限 → 这里也不加。
+  //   死亡空间派生装备在生成循环里继承 base.shipTypes（见下方 `if (base.shipTypes)`）。
+  //   2 代 id 对照：1 代 archaeo_analyzer_i..v / stabilizer_i..v / decoder_i..v → analyzer_t1..5 等 15 件改名，
+  //   其余 7 件考古稀有池与 18 件原 id 一致。
+  // ================================================================
+  const ARCHAEOLOGY_SHIP_TYPES = ["archaeology_frigate", "archaeology_destroyer", "archaeology_cruiser", "archaeology_battleship", "archaeology_capital"];
+  const CAPITAL_SHIP_TYPES = ["capital", "supercapital"];
+  const INDUSTRIAL_CAPITAL_SHIP_TYPES = ["industrial_capital"];
+  const SALVAGE_CAPITAL_SHIP_TYPES = ["capital", "supercapital", "archaeology_capital"];
+  const SHIP_TYPES_BY_EQUIP = {
+    // 旗舰级武器 / 维修 / 损伤控制（1 代 7 件）
+    t1_capital_laser: CAPITAL_SHIP_TYPES,
+    t1_capital_missile_array: CAPITAL_SHIP_TYPES,
+    t1_capital_cannon: CAPITAL_SHIP_TYPES,
+    t1_capital_shield_array: CAPITAL_SHIP_TYPES,
+    t1_capital_armor_array: CAPITAL_SHIP_TYPES,
+    t1_capital_structure_array: CAPITAL_SHIP_TYPES,
+    t1_capital_damage_control: CAPITAL_SHIP_TYPES,
+    // 工业旗舰装备（1 代 9 件：旗舰采矿/气采/无人机核心/采矿提升/采气提升 + 4 件势力终焉型）
+    t5_mining_laser: INDUSTRIAL_CAPITAL_SHIP_TYPES,
+    t5_gas_harvester: INDUSTRIAL_CAPITAL_SHIP_TYPES,
+    t5_drone_core: INDUSTRIAL_CAPITAL_SHIP_TYPES,
+    t5_mining_booster: INDUSTRIAL_CAPITAL_SHIP_TYPES,
+    t5_gas_booster: INDUSTRIAL_CAPITAL_SHIP_TYPES,
+    angel_mining_gas_apoc: INDUSTRIAL_CAPITAL_SHIP_TYPES,
+    angel_drone_link_apoc: INDUSTRIAL_CAPITAL_SHIP_TYPES,
+    blood_mineral_assimilation_apoc: INDUSTRIAL_CAPITAL_SHIP_TYPES,
+    sansha_gas_assimilation_apoc: INDUSTRIAL_CAPITAL_SHIP_TYPES,
+    // 旗舰打捞（1 代 2 件：旗舰打捞核心 + 赤誓终焉型）
+    t5_salvage_arm: SALVAGE_CAPITAL_SHIP_TYPES,
+    blood_salvage_injector_apoc: SALVAGE_CAPITAL_SHIP_TYPES,
+    // 考古仪器（1 代 22 件：I~V 共 15 件 + 稀有池 7 件）
+    analyzer_t1: ARCHAEOLOGY_SHIP_TYPES, analyzer_t2: ARCHAEOLOGY_SHIP_TYPES, analyzer_t3: ARCHAEOLOGY_SHIP_TYPES,
+    analyzer_t4: ARCHAEOLOGY_SHIP_TYPES, analyzer_t5: ARCHAEOLOGY_SHIP_TYPES,
+    stabilizer_t1: ARCHAEOLOGY_SHIP_TYPES, stabilizer_t2: ARCHAEOLOGY_SHIP_TYPES, stabilizer_t3: ARCHAEOLOGY_SHIP_TYPES,
+    stabilizer_t4: ARCHAEOLOGY_SHIP_TYPES, stabilizer_t5: ARCHAEOLOGY_SHIP_TYPES,
+    decoder_t1: ARCHAEOLOGY_SHIP_TYPES, decoder_t2: ARCHAEOLOGY_SHIP_TYPES, decoder_t3: ARCHAEOLOGY_SHIP_TYPES,
+    decoder_t4: ARCHAEOLOGY_SHIP_TYPES, decoder_t5: ARCHAEOLOGY_SHIP_TYPES,
+    archaeo_analyzer_frontier_i: ARCHAEOLOGY_SHIP_TYPES,
+    archaeo_stabilizer_station_ii: ARCHAEOLOGY_SHIP_TYPES,
+    archaeo_decoder_fleet_iii: ARCHAEOLOGY_SHIP_TYPES,
+    archaeo_analyzer_forbidden_iv: ARCHAEOLOGY_SHIP_TYPES,
+    archaeo_analyzer_pioneer_v: ARCHAEOLOGY_SHIP_TYPES,
+    archaeo_stabilizer_pioneer_v: ARCHAEOLOGY_SHIP_TYPES,
+    archaeo_decoder_pioneer_v: ARCHAEOLOGY_SHIP_TYPES,
+  };
+  for (const _id in SHIP_TYPES_BY_EQUIP) {
+    if (EQUIPMENT[_id]) EQUIPMENT[_id].shipTypes = SHIP_TYPES_BY_EQUIP[_id].slice();
+  }
+
+  // 舰种中文（含泰坦放宽：capital/supercapital 白名单对泰坦生效），UI 文案统一走这两个函数
+  const SHIP_TYPE_CN = {
+    frigate: "护卫舰", destroyer: "驱逐舰", cruiser: "巡洋舰", battleship: "战列舰",
+    capital: "旗舰", supercapital: "超级旗舰", titan: "泰坦",
+    industrial_frigate: "工业护卫舰", industrial_destroyer: "工业驱逐舰", industrial_cruiser: "工业巡洋舰",
+    industrial_battleship: "工业战列舰", industrial_capital: "工业旗舰", industrial_support: "工业支援舰",
+    archaeology_frigate: "考古护卫舰", archaeology_destroyer: "考古驱逐舰", archaeology_cruiser: "考古巡洋舰",
+    archaeology_battleship: "考古战列舰", archaeology_capital: "考古旗舰",
+  };
+  function shipTypeLabelOf(type) { return SHIP_TYPE_CN[type] || type || "舰船"; }
+  function shipTypesLabelOf(list) {
+    const arr = Array.isArray(list) ? list : [];
+    if (!arr.length) return "任意舰船";
+    const capped = arr.indexOf("capital") >= 0 || arr.indexOf("supercapital") >= 0;
+    return arr.map(shipTypeLabelOf).join(" / ") + (capped && arr.indexOf("titan") < 0 ? "（泰坦可用）" : "");
+  }
+  // 唯一判定出口：引擎 fitEquipment/fitInstance 与装配界面候选过滤都调这里
+  function canEquipOnShipType(eqOrId, shipType) {
+    const eq = (typeof eqOrId === "string") ? byId(eqOrId) : eqOrId;
+    if (!eq) return false;
+    const allowed = eq.shipTypes;
+    if (!Array.isArray(allowed) || !allowed.length) return true;
+    if (!shipType) return false;
+    if (allowed.indexOf(shipType) >= 0) return true;
+    if (shipType === "titan" && (allowed.indexOf("capital") >= 0 || allowed.indexOf("supercapital") >= 0)) return true;
+    return false;
+  }
+
+  // ================================================================
   // 死亡空间 10/10 先驱签名装 —— 1 代 equipment.js:283-459 逐值派生
   //   标准 6 件：10/10 boss 每次击杀掷 1 次 2%，中了从这 6 件里取 1 件（1 代生效口径；
   //     `rollDeathspaceSignatureDrops` 那个"逐件 2%"版本在 1 代零调用，是死代码）。
   //   Θ 型 6 件：1 件标准装 + 资源制造，只造不掉（1 代 inputEquipment）。
-  //   ⚠ 1 代 capacitorRecharge/shipTypes 在本作无消费方，按「禁死字段」不落库。
+  //   ⚠ 1 代 capacitorRecharge 在本作无消费方，按「禁死字段」不落库；
+  //     shipTypes 2026-12-31 起有消费方（装配舰种门禁），派生件一律继承 base.shipTypes。
   //   ⚠ 1 代 special:锻星合金/熔虚晶体 → 本作 titan_struct_alloy/titan_phase_alloy（同位置产物）。
   // ================================================================
   const DS_T10_SIG = Object.freeze({
@@ -272,6 +368,8 @@
       signature: true, droppableOnly: true,
       sourceDeathspaceId: "precursor_ded_10_10", deathspaceVariant: "standard",
     };
+    // 舰种门禁沿用底子装（2026-12-31）：底子是旗舰级武器/维修 → capital/supercapital
+    if (Array.isArray(base.shipTypes)) EQUIPMENT[stdId].shipTypes = base.shipTypes.slice();
     SIGNATURE_DROP_IDS.push(stdId);
 
     const supId = stdId + "_supervisor";
@@ -291,6 +389,7 @@
       signature: true, inputEquipment: { itemId: stdId, quantity: 1 },
       sourceDeathspaceId: "precursor_ded_10_10", deathspaceVariant: "supervisor",
     };
+    if (Array.isArray(base.shipTypes)) EQUIPMENT[supId].shipTypes = base.shipTypes.slice();
     // 1 代 T10 主战斗值统一再 ×1.2（两阶段各自 Math.round）
     const fin = EQUIPMENT[stdId].combat;
     if (fin.kind === "weapon") fin.baseDamage = Math.round(fin.baseDamage * DS_T10_SIG.damageMult);
@@ -392,6 +491,7 @@
       deathspaceTier: 8, deathspaceVariant: "standard",
       sourceDeathspaceId: r.faction + "_ded_8_10",
     };
+    if (Array.isArray(base.shipTypes)) EQUIPMENT[stdId].shipTypes = base.shipTypes.slice();
 
     const supId = stdId + "_supervisor";
     const supCombat = Object.assign({}, base.combat);
@@ -410,6 +510,7 @@
       inputEquipment: { itemId: stdId, quantity: 1 },
       sourceDeathspaceId: r.faction + "_ded_8_10",
     };
+    if (Array.isArray(base.shipTypes)) EQUIPMENT[supId].shipTypes = base.shipTypes.slice();
   }
 
   // ================================================================
@@ -568,6 +669,25 @@
     add("drain",["水蛭","蚀骨者","噬魂者"],{damage,hit,drain:drain/100,fuel:[1,2.3,6][i]},"伤害 "+damage+"，命中 "+hit+"，实际伤害的 "+drain+"% 转为母舰护盾");
     add("over",["脉冲","共振者","超新星"],{over:over/100,fuel:[.6,1.4,4][i]},"本舰攻击、寄生、维修机额外行动率 +"+over+"%，上限 60%，额外行动等比耗油");
   }
+  // 势力型沿用同规格带宽和舰级，蓝图只解锁新配方。
+  for(const [faction,prefix,names,keys,stat] of [
+    ["angel","苍穹",["红隼","雀鹰","金雕"],["wasp","hawk","hornet"],"damage"],
+    ["blood","赤誓",["血蠓","钩蝠","噬髓兽"],["drain_0","drain_1","drain_2"],"drain"],
+    ["federation","联邦",["缝叶莺","白鹮","丹顶鹤"],["firefly","watch","aegis"],"repair"]
+  ]) keys.forEach((key,i)=>{
+    const base=EQUIPMENT["drone_"+key], id="drone_"+faction+"_"+key;
+    const d={...base.drone};
+    if(stat==="drain") d.drain=Math.round(d.drain*100+10)/100;
+    else d[stat]=Math.round(d[stat]*1.2);
+    const description=d.repair?"每轮修复护盾 "+d.repair+"，自修效果 70%，按实际维修耗油":
+      "每轮伤害 "+d.damage+"，命中 "+d.hit+(d.drain?"，实际伤害的 "+Math.round(d.drain*100)+"% 转为母舰护盾":"，不耗弹药");
+    EQUIPMENT[id]={...base,id,name:prefix+"·"+names[i],blueprintLP:[300,700,1500][i],drone:d,description,faction,requiresBlueprint:true,
+      // 声望表晚于装备表加载，读取配方时再解析档位。
+      get requiresRel(){return {[faction]:globalThis.window?.NSK?.Data?.Reputation?.thresholdOf(i+1)??[600,3800,12600][i]};},
+      time:Math.ceil(base.time*1.5),
+      cost:Object.fromEntries(Object.entries(base.cost).map(([k,v])=>[k,Math.ceil(v*1.5)]))};
+  });
+
   const droneGearLabels={link:"带宽",damage:"伤害",repair:"维修",hit:"命中",ew:"电子战",self:"自修效率",save:"节油",drain:"吸能转化率"};
   for (const [group,label,slot,values,maxFit] of [
     ["control","无人机控制单元","high",{link:[5,10,15,20,25]},2],
@@ -656,6 +776,7 @@
     return 5;
   }
   function shopPrice(eq) {
+    if (eq?.blueprintLP) return eq.blueprintLP;
     if (!eq) return 60;
     if (eq.sourceDeathspaceId && eq.deathspaceTier <= 6) {
       const site = typeof window !== "undefined" && window.NSK?.Data?.DeathSpace?.byId(eq.sourceDeathspaceId);
@@ -707,7 +828,11 @@
     salvageEfficiency: "打捞效率",
     smeltingSpeed: "冶炼速度",
     // —— 战斗线（Phase 2 接入，真实时战斗生效）——
+    // ⚠️ 装备侧 shieldCapacity/armorCapacity/structureCapacity 是「平值」（1 代 selectors.js:2513 flat add），
+    //   与舰船本体 bonuses 里同名键的「百分比」不是一回事（舰船走 SHIP_BONUS_LABELS，不经本表）。
     shieldCapacity: "护盾容量",
+    armorCapacity: "装甲容量",
+    structureCapacity: "结构容量",
     globalDamageReduction: "全局减伤",
     shieldRepair: "护盾回充量",
     armorRepair: "装甲维修量",
@@ -728,7 +853,10 @@
   // （装配页 fit-orbit.js、势力商店 faction-shop.js、配方明细 workbench.js、物品卡 app.js）。
   // 来源：ABS_BONUS_KEYS 从 fit-orbit.js:54 收编；原注释「只列加成名不列数值」的铁律
   // 因无共用口径而立，现口径统一到此处，故四处均可显示数值。新增加成键只改 ABS_BONUS_KEYS。
-  const ABS_BONUS_KEYS = { archaeologyScan: 1 };
+  // 绝对值型加成键：直接 +N（其余键一律 ×100 写 +N%）。
+  //   shieldCapacity/armorCapacity/structureCapacity：装备侧是平值三围（2026-12-31 修正：此前误按 %
+  //   显示成 +5000%，与 1 代 percentKeys 同款键名撞车；引擎侧 ships.js maxHp 已接平值）。
+  const ABS_BONUS_KEYS = { archaeologyScan: 1, shieldCapacity: 1, armorCapacity: 1, structureCapacity: 1 };
   const SLOT_CN = { drone:"无人机", high: "高槽", mid: "中槽", low: "低槽", rig: "改装件" };
   const CAT_CN = { drone_gear:"无人机装备", drone:"轻型无人机", drone_medium:"中型无人机", drone_heavy:"重型无人机",
     combat: "战斗", repair: "维修", shield: "防护", archaeology: "考古",
@@ -753,6 +881,7 @@
     if (eq.drone) out.push({label:"最低舰级",value:({1:"护卫舰",3:"巡洋舰",4:"战列舰"})[eq.drone.minClass]}, {label:"通信链路带宽",value:eq.drone.mbps+" Mbit/s"}, {label:"效果",value:eq.description}, {label:eq.drone.loot?"燃料/次":"燃料/轮",value:String(eq.drone.fuel)});
     if (eq.level) out.push({ label: "制造门禁", value: "Lv" + eq.level });
     if (eq.cat) out.push({ label: "类别", value: CAT_CN[eq.cat] || eq.cat });
+    if (Array.isArray(eq.shipTypes) && eq.shipTypes.length) out.push({ label: "适用舰种", value: shipTypesLabelOf(eq.shipTypes) });
     const c = eq.combat;
     if (c && c.kind === "weapon") {
       out.push({ label: "武器类型", value: WEAPON_CN[c.weaponType] || c.weaponType || "—" });
@@ -777,6 +906,8 @@
   // 标签名只能取这里的 label（1 代 RIG_ENGINEERING_SERIES 同源），UI 禁再写一遍中文。
   return { JAM_CAP, EQUIPMENT, byId, all, bySlot, byCategory, BONUS_LABELS, RIG_SERIES, ARCH_FUEL_BY_SLOT,
            ABS_BONUS_KEYS, bonusTextOf, bonusLineOf, statLinesOf,
+           ARCHAEOLOGY_SHIP_TYPES, SHIP_TYPES_BY_EQUIP, SHIP_TYPE_CN,
+           shipTypeLabelOf, shipTypesLabelOf, canEquipOnShipType,
            SIGNATURE_DROP_IDS, getDeathspaceXWeaponEffect,
            bpKey, hasBlueprint, BP_GRANT_ALL, grantAllBlueprints,
            FREE_BLUEPRINT_KEYS, BLUEPRINT_PRICE_BY_BAND, blueprintBandOfLevel, shopPrice };

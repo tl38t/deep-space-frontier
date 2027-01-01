@@ -94,6 +94,7 @@
   // 装备加成 → 一行中文。2026-12-07：改用 Data.Equipment 的共用口径，
   // 不再自己猜「|v|<1 才算百分比」（1.2 其实是 +120%，旧写法会显示成 +1.2）。
   function eqDesc(eq) {
+    if(eq.drone)return eq.description+" · "+eq.drone.mbps+" Mbit/s";
     const Eq = EqData();
     const labels = (Eq && Eq.BONUS_LABELS) || {};
     if (eq.deathspaceTier && eq.combat) {
@@ -165,13 +166,13 @@
         if (SUSPENDED[eq.faction]) continue;          // sansha：挂起
         if (!known[eq.faction]) continue;
         out.push({
-          kind: "equip", id: eq.id, key: Eq.bpKey(eq.id), name: eq.name,
+          kind: "equip", id: eq.id, key: Eq.bpKey(eq.id), name: eq.name, img: eq.img,
           factionId: eq.faction,
           price: (Eq.shopPrice ? Eq.shopPrice(eq) : 40), currency: "lp",
           relFaction: eq.faction,
           relMin: (eq.requiresRel && eq.requiresRel[eq.faction]) || 0,
           bodyLevel: 0,
-          tag: "装备 · Lv" + (eq.level || 1) + " · " + (EQ_CAT_NAME[eq.cat] || "通用"),
+          tag: "装备 · Lv" + (eq.level || 1) + " · " + (eq.drone ? eq.drone.size+"无人机" : EQ_CAT_NAME[eq.cat] || "通用"),
           desc: eqDesc(eq),
           // ★ 12-12：1 代这 6 张蓝图另收加密数据（见 BP_DATA_COST）
           reqMat: BP_DATA_COST[eq.id] || null,

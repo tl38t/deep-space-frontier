@@ -2161,6 +2161,19 @@
     fit[slot] = next;
     return old ? releaseFitted(state, slot, old) : null;
   }
+  // 装配舰种门禁（2026-12-31，照 1 代 canFitEquipmentOnShip）：
+  //   受限装备（shipTypes 白名单）装到白名单外的舰直接拒；唯一判定出口 Data.Equipment.canEquipOnShipType
+  //   （含「泰坦沿用 capital/supercapital」放宽）。无 shipTypes 的装备一律放行。
+  function shipTypeGateErr(Eq, shipId) {
+    const E = Data.Equipment || {};
+    const S = Data.Ships || {};
+    if (!Eq || !Array.isArray(Eq.shipTypes) || !Eq.shipTypes.length) return null;
+    const st = S.shipTypeOf ? S.shipTypeOf(shipId) : "";
+    if (!E.canEquipOnShipType || E.canEquipOnShipType(Eq, st)) return null;
+    const allow = E.shipTypesLabelOf ? E.shipTypesLabelOf(Eq.shipTypes) : Eq.shipTypes.join("/");
+    const cur = E.shipTypeLabelOf ? E.shipTypeLabelOf(st) : (st || "未知舰种");
+    return "该装备仅限「" + allow + "」装配（当前：" + cur + "）";
+  }
   function fitEquipment(state, memberId, slot, equipId, target) {
     if (slot === "drone") return {ok:false,err:"请使用无人机编队装配"};
     if (FIT_SLOTS.indexOf(slot) < 0) return { ok: false, err: "槽位类型非法" };
@@ -2169,6 +2182,7 @@
     if (Eq.slot !== slot) return { ok: false, err: "装备槽位不匹配（需 " + (SLOT_CN[Eq.slot] || Eq.slot) + "）" };
     const o = fitOwner(state, memberId);
     if (!o) return { ok: false, err: "成员或舰船不存在" };
+    { const gateErr = shipTypeGateErr(Eq, o.shipId); if (gateErr) return { ok: false, err: gateErr }; }
     if (o.repairing) return { ok: false, err: "舰船正在维修，完成后才能装配装备" };
     const layout = (Data.Ships && Data.Ships.slotLayout) ? Data.Ships.slotLayout(o.shipId, state) : {};
     const cap = layout[slot] || 0;
@@ -2203,6 +2217,7 @@
     if (Eq.slot !== slot) return { ok: false, err: "装备槽位不匹配（需 " + (SLOT_CN[Eq.slot] || Eq.slot) + "）" };
     const o = fitOwner(state, memberId);
     if (!o) return { ok: false, err: "成员或舰船不存在" };
+    { const gateErr = shipTypeGateErr(Eq, o.shipId); if (gateErr) return { ok: false, err: gateErr }; }
     if (o.repairing) return { ok: false, err: "舰船正在维修，完成后才能装配装备" };
     const layout = (Data.Ships && Data.Ships.slotLayout) ? Data.Ships.slotLayout(o.shipId, state) : {};
     const cap = layout[slot] || 0;

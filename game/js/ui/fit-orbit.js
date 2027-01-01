@@ -348,16 +348,22 @@
   // 游离实例来自 EquipInstances，不在计数库存里，所以必须单独并入，否则强化完的件看不见。
   // 2026-12-22：改走 Core.EquipInstances.looseInstances（带 level），原先走 RigEnhance.looseInstances
   //   拿不到等级，候选卡只能写死「强化」二字，看不出强到几级。
-  function candidates(type) {
+  // 2026-12-31：舰种门禁过滤（照 1 代 shipTypes 白名单，唯一判定 Data.Equipment.canEquipOnShipType）。
+  //   白名单外的库存/实例不列进候选，改为在面板下方一条提示说明「另有 N 种装备受舰种限制」。
+  function candidates(type, shipId) {
     const Data = D();
     const st = state();
     const inv = (st && st.equipment) || {};
     const out = [];
+    const blocked = [];
+    const shipType = (Data.Ships && Data.Ships.shipTypeOf) ? Data.Ships.shipTypeOf(shipId) : "";
+    const allowed = (eq) => (!Data.Equipment.canEquipOnShipType || Data.Equipment.canEquipOnShipType(eq, shipType));
     for (const k of Object.keys(inv)) {
       const count = Number(inv[k]) || 0;
       if (count <= 0) continue;
       const eq = Data.Equipment.byId(k);
       if (!eq || eq.slot !== type) continue;
+      if (!allowed(eq)) { blocked.push({ itemId: k, eq: eq, name: eq.name, count: count }); continue; }
       out.push({ itemId: k, eq: eq, count: count, name: eq.name, level: 0, affixes: [] });
     }
     const ei = EI();
@@ -365,6 +371,7 @@
       for (const it of ei.looseInstances(st)) {
         const baseEq = ei.defOf ? ei.defOf(it.itemId) : Data.Equipment.byId(it.itemId);
         if (!baseEq || baseEq.slot !== type) continue;
+        if (!allowed(baseEq)) { blocked.push({ itemId: it.itemId, uid: it.uid, eq: baseEq, name: baseEq.name, count: 1 }); continue; }
         out.push({
           itemId: it.itemId, uid: it.uid, eq: effectiveEq(st, it.uid, baseEq), count: 1,
           name: baseEq.name, affixes: it.affixes || [], level: it.level || 0,
@@ -379,7 +386,7 @@
       if (na != null && nb == null) return -1;
       return String(a.name).localeCompare(String(b.name));
     });
-    return out;
+    return { list: out, blocked: blocked };
   }
 
   function currentBarHtml(slot) {
@@ -440,7 +447,9 @@
   }
 
   function panelHtml(display, slot) {
-    const list = candidates(slot.type);
+    const shipId = display && display.def ? display.def.id : (display && display.ship ? display.ship.shipId : null);
+    const cand = candidates(slot.type, shipId);
+    const list = cand.list, blocked = cand.blocked;
     let html = currentBarHtml(slot);
     // ★ 2026-12-25：改装件一次性消耗事前说明（与 Engine.Production.unfitEquipment 同口径）
     if (slot.type === "rig") {
@@ -448,10 +457,19 @@
         + '仅强化过 / 带词条的改装件会转为游离实例保留等级。同系列多件装配会触发谐振递减，详见候选卡片。</div>';
     }
     if (!list.length) {
-      html += '<div class="fo-hint empty">库存里没有「' + SLOT_CN[slot.type]
-        + '」装备。前往「舰基」页制造车间制造。</div>';
+      html += '<div class="fo-hint empty">' + (blocked.length
+        ? "当前舰种没有可用的「" + SLOT_CN[slot.type] + "」装备（仓库里的都受舰种限制，见下方）"
+        : "库存里没有「" + SLOT_CN[slot.type] + "」装备。前往「舰基」页制造车间制造。") + "</div>";
     } else {
       html += window.NSK.UI.GearSections.sections(list, item=>item.eq, item=>optionCardHtml(item, slot, display), "fit-"+slot.type);
+    }
+    // 舰种门禁提示（2026-12-31）：白名单外的库存/实例不列候选，但要让玩家知道它们为什么消失
+    if (blocked.length) {
+      const E = D().Equipment || {};
+      const parts = blocked.slice(0, 4).map(b => esc(b.name) + (b.count > 1 ? "×" + b.count : "")
+        + "（" + esc(E.shipTypesLabelOf ? E.shipTypesLabelOf(b.eq.shipTypes) : "") + "）");
+      html += '<div class="fo-hint fo-type-gate">⚠ 另有 ' + blocked.length + ' 种装备受舰种限制、不适用于当前舰种：'
+        + parts.join("、") + (blocked.length > 4 ? " 等" : "") + "</div>";
     }
     if (slot.equipmentId) {
       html += '<button class="fo-opt fo-unequip" data-unfit="1"><span class="fo-ic">○</span>'

@@ -28,4 +28,4 @@ assert.equal(q.reward.credits,ordinary.reward.credits);
 assert.equal(q.reward.rep,ordinary.reward.rep);
 assert.equal(loaded.members[0].skills.droneControl,0);
 assert.equal(loaded.members[0].passion.droneControl,'none');
-console.log('PASS 27 drone types, ordinary weapon enhancement, old quest and member migration');
+console.log('PASS',types.length,'drone types, ordinary weapon enhancement, old quest and member migration');

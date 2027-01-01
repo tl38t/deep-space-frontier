@@ -63,6 +63,62 @@
   }
   function resultTone(ok, low) { return ok ? '<b class="sgc-ok">' + esc(low) + '</b>' : '<b class="sgc-low">' + esc(low) + '</b>'; }
 
+  function weeklyCard(st,id) {
+    const v=E().WeeklyContracts.view(st,id);
+    if(!v) return "";
+    const {cfg,key,a,plans,rows,reward:r}=v, meta=D().Factions.factionById(id);
+    const chapter=(k,open=false)=>{
+      const [title,...lines]=cfg.chapters[k];
+      return `<details class="sgc-story" ${open?"open":""}><summary style="cursor:pointer;color:#bed9ee">${esc(title)}</summary>${lines.map(t=>`<p style="white-space:pre-line;margin:6px 0;line-height:1.65">${esc(t)}</p>`).join("")}</details>`;
+    };
+    const btn=(cmd,label,disabled=false)=>`<button class="sm ${cmd==="abandon"?"danger":""}" data-act="sgcWeekly:${key}:${cmd}" ${disabled?"disabled":""}>${label}</button>`;
+    const focus=!a?[]:a.stage===1?["first"]:a.stage===2?["report","second"]:a.route==="station"?["delivery","station"]:[a.route];
+    const archived=Object.keys(cfg.chapters).filter(k=>v.log.includes(k)&&!focus.includes(k));
+    const last=st.weeklyContracts?.history?.find(h=>h.key.startsWith(id+"."));
+    const status=a?"第 "+a.stage+" 阶段":!v.open?"额度已占用":v.permit&&v.rep>=3800?"可接取":"可预览";
+    const names={report:"提交记录",repair:"A · 就地复航",tow:"B · 外站拖运",station:"交付物资",repairEnd:"交付并领奖",stationEnd:"交付并领奖",towEnd:"领取奖励"};
+    return `<article class="sgc-card" data-weekly="${id}" style="margin:10px 0;border-color:${esc(meta.color)}">
+      <header class="sgc-head"><div class="mgc-portrait"><img src="${esc(meta.contact.img)}" alt=""></div>
+      <div class="sgc-head-main"><small>${esc(meta.name)}</small><h4>战略合约 · ${cfg.title}</h4><span>${esc(meta.contact.name)} · ${esc(meta.contact.title)}</span></div>
+      <span class="sgc-status">${status}</span></header>
+      ${chapter("intro")}
+      <div class="sgc-cond"><div class="sgc-cond-row">尊敬 · ${Math.floor(v.rep)} / 3,800　拓荒许可${v.permit?"已取得":"未取得"}</div></div>
+      <div class="sgc-allreq"><b>合约全程</b><ul>${cfg.preview.map((t,i)=>`<li><span>0${i+1}</span><i>${t}</i></li>`).join("")}</ul>
+      <small>星币 ${r.credits.toLocaleString()} · 声望 +${r.rep} · LP +${r.lp}<br>首通 · ${cfg.gift} · 本势力委托星币 +5%</small></div>
+      ${focus.map(k=>chapter(k,true)).join("")}
+      ${rows.map(([name,n,m])=>`<div class="sgc-cond-row"><span>${esc(name)}</span>${resultTone(n>=m,Math.floor(n)+" / "+m)}</div>`).join("")}
+      ${plans.map(p=>`<div class="sgc-ops">${p.items.map(i=>resultTone(i.have>=i.n,i.name+" "+Math.floor(i.have)+" / "+i.n)).join("")}${btn(p.action,names[p.action],!p.ok)}</div>`).join("")}
+      <div class="sgc-ops">${a?btn("abandon","放弃合约"):btn("accept","接取合约",!v.open||!v.permit||v.rep<3800)}</div>
+      ${last?`<div class="sgc-allreq"><b>上次结算 · 星币 ${last.reward.credits} · 声望 +${last.reward.rep} · LP +${last.reward.lp}</b>${!a?chapter(last.action,true):""}</div>`:""}
+      ${archived.length?`<details class="sgc-story"><summary>通讯回看</summary>${archived.map(k=>chapter(k)).join("")}</details>`:""}
+      </article>`;
+  }
+  function weeklyAction(st,key,action){
+    const api=E().WeeklyContracts;
+    const v=api.view(st,key.split(".")[0]);
+    if(!v || v.key!==key){toast("请重新查看合约");refresh();return true;}
+    function run(){
+      if(S()!==st || !settleToClick()){toast("结算未完成，请重试");return;}
+      const result=api.transact(st,key,action,Date.now(),saveNow);
+      refresh();toast(result.ok?result.msg:result.err);
+      if(result.ok) {
+        const card=document.querySelector('[data-weekly="'+v.fid+'"]');
+        const target=card?.querySelector(action.endsWith("End")?".sgc-allreq details[open]":"details[open]")||card;
+        target?.scrollIntoView({block:"center"});
+      }
+    }
+    const plan=v.plans.find(p=>p.action===action);
+    const abandoning=action==="abandon";
+    const spent={repair:"动力控制核心 ×6、舰船功能组件 ×6",tow:"燃料 ×600",station:"动力控制核心 ×8、舰船功能组件 ×16、燃料 ×400"};
+    const lines=abandoning?["放弃会清空本单进度，不返还接取周额度。",v.a?.route?"已交付且不退还："+spent[v.a.route]:"尚未扣除物资。"]:
+      (plan?.items||[]).map(i=>i.name+" ×"+i.n+"　预计剩余 "+Math.floor(i.have-i.n));
+    if(plan?.items.length && v.plans.length>1) lines.push("确认后锁定本周路线，已交物资不返还。");
+    if(action==="accept") lines.push("三份战略合约每周共接一份。跨周保留，放弃不返还接取周额度。");
+    if(lines.length) ctx.confirmBox({kicker:"战略合约",titleHtml:(abandoning?"放弃":action==="accept"?"接取":"确认交付")+"《"+v.cfg.title+"》",lines,okText:abandoning?"确认放弃":"确认",danger:abandoning,onOk:run});
+    else run();
+    return true;
+  }
+
   function renderSection() {
     var st = S(), m = M();
     if (!st || !m) return '<div class="sgc-card">战略合约模块未加载。</div>';
@@ -156,7 +212,7 @@
       ? '<div class="sgc-memento"><b>势力信物</b><span title="' + esc(v.config.mementoDesc) + '">' + esc(v.config.mementoName) + '</span><small>' + esc(v.config.mementoDesc) + ' · 联邦海军委托星币 +5% / 不占仓储 / 不可交易</small></div>'
       : "";
 
-    return '<article class="sgc-card" style="--fac-color:' + esc(meta.color || "#3f7fd0") + '">'
+    const navy = '<article class="sgc-card" style="--fac-color:' + esc(meta.color || "#3f7fd0") + '">'
       + '<header class="sgc-head"><div class="sgc-portrait" aria-hidden="true">⚓</div>'
       + '<div class="sgc-head-main"><small>' + esc(v.config.sourceCode) + ' · W' + fmt(v.period) + '</small>'
       + '<h4>' + esc(v.config.sourceTitle) + '</h4>'
@@ -175,6 +231,12 @@
       + '<div class="sgc-ops">' + ops + '</div>'
       + archive + hist + mem
       + '</article>';
+    if(!E().WeeklyContracts) return navy;
+    const ids=Object.keys(D().WeeklyContracts);
+    const current=st.weeklyContracts?.active?.fid;
+    const cards=ids.filter(id=>id!==current).map(id=>weeklyCard(st,id)).join("");
+    return '<p class="dim">每周共接一份战略合约 · 北京时间周一零点换周 · 跨周保留进度</p>'
+      +(current?weeklyCard(st,current):"")+navy+cards;
   }
 
   // ---------- 通讯窗 ----------
@@ -263,6 +325,7 @@
     var st = S(), m = M();
     if (!st || !m) return true;
     var parts = String(act).split(":");
+    if(parts[0]==="sgcWeekly") return weeklyAction(st,parts[1],parts[2]);
     var cmd = parts[0];
     if (cmd === "sgcOpen") { openChapter(parts[1]); return true; }
     if (cmd === "sgcClose" || cmd === "sgcSkip") { closeModal(); return true; }

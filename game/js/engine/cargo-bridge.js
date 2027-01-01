@@ -261,6 +261,9 @@
   // ================================================================
   function sizes() { return (typeof CARGO_SIZES !== "undefined") ? CARGO_SIZES.slice() : ["S", "M", "L", "XL"]; }
   function dropChance() { return (typeof CARGO_DROP_CHANCE !== "undefined") ? CARGO_DROP_CHANCE : { normal: 0.006, elite: 0.010, boss: 0.015 }; }
+  // #85（2027-01-01 用户拍板）：货柜/打捞触发率按**敌舰船级**衰减——高级船更难被捞。
+  // 与 salvage.js CLASS_MULT 同一套数值（护卫1.0/驱逐0.8/巡洋0.6/战列0.45/旗舰0.25/超旗0.1），乘在 50% 帽之前。
+  const CLASS_MULT = Object.freeze({ frigate: 1.0, destroyer: 0.8, cruiser: 0.6, battleship: 0.45, capital: 0.25, supercapital: 0.1 });
   function itemIdOf(size) { return mapId("special:货柜" + size); }
 
   function containerCount(state, size) {
@@ -470,12 +473,13 @@
           "[cargo] 模板 key 未登记 kind，本组不发：faction=" + faction + " 模板key=" + type);
         continue;
       }
-      const chance = Math.min(((base[kind] || 0) * (1 + se) + flat) * em, 0.5);
+      // 船级来自模板 key（1 代 getEnemyCargoClass(zone.faction, enemy.type)）；
+      // #85：船级衰减乘区先算船级再乘掉率，公式变为 chance = min((base×(1+se)+flat)×em×classMult, 0.5)
+      const cls = cargoClassOf(faction, type);
+      const chance = Math.min((((base[kind] || 0) * (1 + se) + flat) * em) * (CLASS_MULT[cls] || 1), 0.5);
       let n = drawCount(tries, chance, fn);
       if (n <= 0) continue;
       if (n > MAX_DRAW_PER_GROUP) { out.clipped += n - MAX_DRAW_PER_GROUP; n = MAX_DRAW_PER_GROUP; }
-      // 船级来自模板 key（1 代 getEnemyCargoClass(zone.faction, enemy.type)）
-      const cls = cargoClassOf(faction, type);
       const spec = (specAll && specAll[cls]) || { sizes: ["S"], weights: [1] };
       const items = spec.sizes.map(function (s, i) { return { id: s, weight: spec.weights[i] }; });
       for (let i = 0; i < n; i++) {

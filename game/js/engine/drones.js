@@ -3,6 +3,10 @@
   const {Data,Engine,Core}=root.NSK;
   const def=s=>Data.Ships.shipById(s?.shipId);
   const models=s=>def(s)?.wingLimit || 1;
+  function research(state,key){
+    const id="drone_"+key;
+    return state ? Engine.Tech?.bonusOfNode?.(state,id,id)||0 : 0;
+  }
   function gear(state,ship){
     const g={link:0,damage:0,repair:0,ew:0,hit:0,save:0,self:0,drain:0}, amps=[];
     const EI=Core?.EquipInstances;
@@ -22,7 +26,7 @@
   }
   function capacity(ship,state,g){
     const base=def(ship)?.linkMbps||0;
-    return base+Math.min(Math.floor(base/10)*5,(g||gear(state,ship)).link);
+    return base+(def(ship)?.wingLimit?research(state,"link"):0)+Math.min(Math.floor(base/10)*5,(g||gear(state,ship)).link);
   }
   // 兼容旧版单编队。带宽装备被拆时保留库存归属，超限编队停飞，可一键回收。
   function wings(ship){
@@ -72,6 +76,12 @@
     if(!ws.length||ws.length>models(ship)||used(ws)>capacity(ship,state,g)||ws.some(w=>w.minClass>Data.Ships.shipClassOf(ship.shipId)))return null;
     // Lv1 保留原值，混编按驾驶员计算一次，避免多型号重复叠加。
     const steps=Math.max(0,(Engine.Settle?.skillLvOf(state,m,"droneControl")||1)-1);
+    const mixed=ws.length>1?research(state,"swarm"):0;
+    g.damage+=research(state,"control")+mixed;
+    g.repair+=research(state,"repair")+mixed;
+    g.ew+=research(state,"ew");
+    g.save+=research(state,"energy");
+    g.extra=research(state,"auto")/100;
     g.damage+=steps*2+100*(m.mods?.wingStrike||0);
     g.repair+=steps*2+100*(m.mods?.wingRepair||0);
     g.ew+=steps+100*(m.mods?.wingEW||0);
@@ -81,7 +91,7 @@
   function profile(raw,n=0,extra){
     if(!raw)return null;
     const {ws,g,b}=raw;
-    const over=Math.min(.6,ws.reduce((v,w)=>v+(w.over||0)*w.count,0));
+    const over=Math.min(.6,(g.extra||0)+ws.reduce((v,w)=>v+(w.over||0)*w.count,0));
     const out={...ws[0],raw,parts:[],count:1,damage:0,repair:0,jam:0,mark:0,fuel:0,loot:0,over};
     for(const w of ws){
       // 连续时间战斗按额外行动的期望倍率计入伤害、维修和耗油，不递归触发。

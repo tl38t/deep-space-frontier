@@ -175,14 +175,14 @@ ok("10 家可交易势力", Supply.stores.length === 10 && FS.supplyStores().len
 }
 
 // ============================================================
-// A2. 永久品：117 蓝图 / 10 母舰；14 项门槛变更；其余与快照逐项一致
+// A2. 永久品：126 蓝图 / 10 母舰；14 项门槛变更；其余与快照逐项一致
 // ============================================================
 section("A2 永久品目录与门槛");
 {
   const all = FS.items();
   const cnt = k => all.filter(x => x.kind === k).length;
-  ok("75 装备 / 14 舰船 / 28 舱段蓝图", cnt("equip") === 75 && cnt("ship") === 14 && cnt("modulebp") === 28, { equip: cnt("equip"), ship: cnt("ship"), modulebp: cnt("modulebp") });
-  ok("共 117 张永久蓝图", all.length === 117, all.length);
+  ok("84 装备 / 14 舰船 / 28 舱段蓝图", cnt("equip") === 84 && cnt("ship") === 14 && cnt("modulebp") === 28, { equip: cnt("equip"), ship: cnt("ship"), modulebp: cnt("modulebp") });
+  ok("共 126 张永久蓝图", all.length === 126, all.length);
   const cat = FS.catalog();
   const hulls = cat.list.reduce((n, r) => n + r.hull.length, 0);
   ok("10 艘势力母舰", hulls === 10, hulls);
@@ -227,7 +227,14 @@ section("A2 永久品目录与门槛");
   // 公社六张装备门槛
   const proxy = all.filter(x => x.id.startsWith("ded_sansha_"));
   ok("静默死亡空间蓝图由公社代售", proxy.length === 16 && proxy.every(x => x.factionId === "federation" && x.relMin === 0));
-  const fedEq = all.filter(x => x.kind === "equip" && x.factionId === "federation" && !proxy.includes(x));
+  const wings = all.filter(x=>x.kind==="equip" && x.id.startsWith("drone_"));
+  for(const fid of ["angel","blood","federation"]){
+    const prices=wings.filter(x=>x.factionId===fid).map(x=>x.price).sort((a,b)=>a-b);
+    ok(fid+" 三档无人机蓝图功勋",prices.join(",")==="300,700,1500",prices);
+    const gates=wings.filter(x=>x.factionId===fid).map(x=>x.relMin).sort((a,b)=>a-b);
+    ok(fid+" 三档无人机蓝图",gates.join(",")==="600,3800,12600",gates);
+  }
+  const fedEq = all.filter(x => !wings.includes(x) && x.kind === "equip" && x.factionId === "federation" && !proxy.includes(x));
   ok("公社装备蓝图 2 张友善 600 + 4 张尊敬 3800", fedEq.length === 6
     && fedEq.filter(x => x.relMin === 600).map(x => x.id).sort().join() === "raider_gas_harvester,raider_mining_laser"
     && fedEq.filter(x => x.relMin === 3800).length === 4, fedEq.map(x => x.id + ":" + x.relMin));

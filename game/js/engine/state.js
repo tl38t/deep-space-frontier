@@ -698,8 +698,10 @@
   }
 
   // 招募一名新成员（名册 < 20）。cost 暂为 0（经济平衡待架构跑通后标定）
+  // #82（2027-01-01）：借入团员（rented）不占名册上限；此处内联过滤避免与 Recruit 循环依赖。
   function recruitMember(state, Data, rng) {
-    if (state.members.length >= 20) return { ok: false, err: "名册已满（20）" };
+    const occ = state.members.filter(m => !m || !m.rented).length;
+    if (occ >= 20) return { ok: false, err: "名册已满（20）" };
     const m = makeMember(Data, rng, state.base.nodeId, state.members.map(x => x.name), state);
     state.members.push(m);
     state.counters.recruited = (state.counters.recruited || 0) + 1;

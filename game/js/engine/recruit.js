@@ -46,6 +46,11 @@
   const REROLL_GROWTH = 2;                // 两轨共用倍率，无上限
   const REROLL_MAX_MULT = Infinity;       // 兼容旧引用：无封顶（保留导出名，值改 Infinity）
   const ROSTER_CAP = 20;                  // 名册上限（与 §13/§14 一致）
+  // #82（2027-01-01）：借入团员（m.rented，租借 1 小时）不占名册上限、不计签约费序号——
+  // 与工资模块口径一致（wage.js 对 rented 全程 !m.rented 豁免）。唯一出口，禁止再手写 members.length。
+  function rosterOccupancy(state) {
+    return ((state && Array.isArray(state.members)) ? state.members.filter(m => !m || !m.rented).length : 0);
+  }
   // 招募签约费（用户 2026-12-08 定稿）：按「招募后在名册的序号」递增，与技能无关，双轨计价。
   //   · 星币：序号 ≤ 3 免费（与工资 FREE_SLOTS 同口径，开局 3 人零成本）；
   //           第 4 位起 5,000，每多 1 位 ×1.5；
@@ -61,9 +66,9 @@
   const RECRUIT_LP_BASE = 500;            // 第 6 位的功勋签约费
   const RECRUIT_LP_GROWTH = 1.3;          // 功勋每多 1 位翻 1.3 倍
   const RECRUIT_LP_START_SEQ = 6;         // 功勋从第 6 位开始收
-  // 招募后名册序号（1-based）= 现有在册人数 + 1。
+  // 招募后名册序号（1-based）= 现有在册人数（借入团员不计）+ 1。
   function recruitSeqOf(state) {
-    return ((state && state.members ? state.members.length : 0) + 1);
+    return (rosterOccupancy(state) + 1);
   }
   function _Mastery() {
     return (typeof window !== "undefined" && window.NSK && window.NSK.Engine) ? window.NSK.Engine.Mastery : null;
@@ -296,7 +301,7 @@
   function recruit(state, candidateId) {
     const R = state.recruit;
     if (!R || !Array.isArray(R.candidates)) return { ok: false, reason: "no-recruit-state" };
-    if (state.members.length >= ROSTER_CAP) return { ok: false, reason: "roster-full" };
+    if (rosterOccupancy(state) >= ROSTER_CAP) return { ok: false, reason: "roster-full" };
     const idx = R.candidates.findIndex(c => c && c.id === candidateId);
     if (idx < 0) return { ok: false, reason: "candidate-not-found" };
     const m = R.candidates[idx];
@@ -354,7 +359,7 @@
       cost: costCredits,
       mult: Math.pow(REROLL_GROWTH, c1),
       canAfford: haveC >= costCredits,
-      rosterFull: state.members.length >= ROSTER_CAP,
+      rosterFull: rosterOccupancy(state) >= ROSTER_CAP,
       rosterCount: state.members.length,
       rosterCap: ROSTER_CAP,
       prices: (R.candidates || []).map(c => priceOf(state, c)),  // 与 candidates 同序，供 UI 显示招募价
@@ -362,7 +367,7 @@
   }
 
   return {
-    REFRESH_MS, BATCH, ROSTER_CAP,
+    REFRESH_MS, BATCH, ROSTER_CAP, rosterOccupancy,
     REROLL_BASE_CREDITS, REROLL_BASE_LP, REROLL_GROWTH, REROLL_MAX_MULT,
     RECRUIT_BASE_CREDITS, RECRUIT_GROWTH, RECRUIT_FREE_SLOTS,
     RECRUIT_LP_BASE, RECRUIT_LP_GROWTH, RECRUIT_LP_START_SEQ,

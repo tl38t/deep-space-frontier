@@ -21,7 +21,7 @@
       s.ships.push(ship);
       msg=ship.name+"已进入舰队库存";
     } else {
-      if (s.members.length>=E.Recruit.ROSTER_CAP) throw Error("名册已满，空出位置后可继续领取");
+      if (E.Recruit.rosterOccupancy(s)>=E.Recruit.ROSTER_CAP) throw Error("名册已满，空出位置后可继续领取");
       const list=s.members.concat(s.recruit?.candidates || []);
       const m=E.State.makeMember(D,Math.random,s.base.nodeId,list.map(x=>x.name),s,null,
         list.map(x=>x.lineId).filter(Boolean),{rank:entry.kind==="rare"?2:3});
@@ -59,7 +59,7 @@
       case "rare": case "epic": case "ship":
         c.pending.push({kind:r.kind,day:r.day,cycle:c.cycle});
         if (r.kind==="ship") return "签到成功，请选择驱逐舰";
-        if (s.members.length>=E.Recruit.ROSTER_CAP) return "名册已满，团员已暂存";
+        if (E.Recruit.rosterOccupancy(s)>=E.Recruit.ROSTER_CAP) return "名册已满，团员已暂存";
         return receive(s,c.pending.length-1);
       default: {
         if (!r.kind.startsWith("art_")) throw Error("未知奖励");

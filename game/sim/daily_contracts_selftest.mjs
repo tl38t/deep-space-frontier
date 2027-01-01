@@ -42,7 +42,7 @@ for(const f of state.factions){
  f.quests=[{id:"z",mode:"kill",qty:2,progress:0},{mode:"dispatch"}];
 }
 for(const n of state.starMap.nodes)n.discovered=true;
-assert.equal(dc.tokens(state).length,7);
+assert.equal(dc.tokens(state).length,9);
 let t=now;
 for(const [id,g] of Object.entries(Data.DailyContracts)){
  const seen=new Set();

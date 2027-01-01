@@ -104,13 +104,35 @@
   };
   // 战斗只有一个顶层分类，内部按三棵子树浏览。收益/掉落节点留在攻击树，
   // 作为独立支线从作战理论与战利品协议展开，不另增第四棵树。
+  // 数值以百分点计，带宽以 Mbit/s 计。
+  const droneResearch = [
+    ["control","无人机控制理论","无人机伤害",2,2,0,"combat_theory",1],
+    ["repair","远程维修技术","无人机维修量",3,3,0,"control",2],
+    ["ew","电子战算法","干扰和标记强度",2,3,1,"control",2],
+    ["energy","无人机能源学","无人机节油率",2,3,2,"control",2],
+    ["swarm","蜂群协同技术","混编伤害和维修量",2,4,0,"repair",3],
+    ["link","通信链路优化","无人机母舰控制带宽",5,4,2,"energy",3],
+    ["auto","自主作战智能","攻击和维修额外行动概率",1,5,1,"swarm",3],
+  ].map(([key,name,label,value,treeLayer,treeRow,parent,level])=>{
+    const requires=[{id:parent==="combat_theory"?parent:"drone_"+parent,level}];
+    if(key==="auto") requires.push({id:"drone_ew",level:3},{id:"drone_link",level:3});
+    const unit=key==="link"?" Mbit/s":"%";
+    const notes={swarm:"同舰部署至少两种型号时生效。",link:"带宽决定能同时部署多少架无人机。轻、中、重型每架占 5、10、25 Mbit/s。满级可多带 5 架轻型或 1 架重型，仍受舰级和型号数限制，不占装备加成上限。",
+      energy:"与装备及集群节油合计最高 50%。",auto:"与过载合计最高 60%，额外行动照常耗油。"};
+    return {id:"drone_"+key,name,cat:"combat",maxLevel:5,treeLayer,treeRow,requires,
+      cost:{credits:6000*treeLayer},xp:15*treeLayer,bonus:{["drone_"+key]:value},
+      desc:label+"每级 +"+value+unit+"。"+(notes[key]||""),
+      effects:Array.from({length:5},(_,i)=>label+" +"+value*(i+1)+unit)};
+  });
   const COMBAT_TREES = [
     { key: "attack", label: "攻击", color: "#8a4654", desc: "火控 · 命中 · 武器专精 · 弹药配给 · 收益支线" },
     { key: "defense", label: "防御", color: "#477080", desc: "舰体容量 · 护盾装甲结构 · 战场维修 · 补给效率" },
+    { key: "drone", label: "无人机工程", color: "#396e85", desc: "操控 · 维修 · 电子战 · 集群协同" },
     { key: "squad", label: "小队编制", color: "#4d8067", desc: "扩编 · 索敌 · 阵型" },
   ];
   const COMBAT_TREE_BY_ID = {
-    combat_theory: ["attack", "defense", "squad"], firectrl: "attack", combat_aim: "attack",
+    ...Object.fromEntries(droneResearch.map(n=>[n.id,"drone"])),
+    combat_theory: ["attack", "defense", "squad", "drone"], firectrl: "attack", combat_aim: "attack",
     laser_spec: "attack", missile_spec: "attack", proj_spec: "attack",
     ammo_supply_laser: "attack", ammo_supply_missile: "attack", ammo_supply_cannon: "attack",
     advanced_ammo_supply_laser: "attack", advanced_ammo_supply_missile: "attack", advanced_ammo_supply_cannon: "attack",
@@ -290,6 +312,7 @@
   }
 
   const NODES = [
+    ...droneResearch,
     {
       id: "combat_squad_1",
       name: "战斗编制 I",

@@ -15,10 +15,11 @@ for (const m of s.members) {
 s.base.hullId='hull_mining_ark';s.base.modules.installed=[{slotId:'4,4',moduleId:'module_equip_01'}];s.base.bodyLevel=3;E.Base.setFuel(s,100000);
 Object.assign(s.res,{fe_alloy:1000,ni_alloy:1000,mx_alloy:1000});
 const types=Data.Equipment.bySlot('drone');
-assert.equal(types.length,27);
+assert.equal(types.filter(e=>!e.requiresBlueprint).length,27);
+assert.equal(types.length,36);
 for(const eq of types) {
  assert.ok(!eq.inputEquipment);
- for(const key of Object.keys(eq.cost))s.res[key]=10000;
+ for(const key of Object.keys(eq.cost))s.res[key]=50000;
 }
 for(const ship of Object.values(Data.Ships.SHIPS)){
  const cls=Data.Ships.shipClassOf(ship.id);
@@ -28,6 +29,17 @@ for(const ship of Object.values(Data.Ships.SHIPS)){
  }
 }
 for(const eq of types){
+ if(eq.requiresBlueprint){
+   s.res.lp=100000;
+   const f=s.factions.find(x=>x.id===eq.faction);
+   f.rep=eq.requiresRel[eq.faction]-1;
+   assert.ok(!E.FactionShop.buy(s,"equip",eq.id).ok);
+   f.rep++;
+   assert.ok(!E.Production.buildEquipment(s,eq.id,1).ok);
+   const bought=E.FactionShop.buy(s,"equip",eq.id);
+   assert.ok(bought.ok,bought.err);
+   assert.ok(!E.FactionShop.buy(s,"equip",eq.id).ok);
+ }
  const build=E.Production.buildEquipment(s,eq.id,1);
  assert.ok(build.ok,build.err);E.Production.processAll(s,T+600000);
 }
@@ -47,6 +59,31 @@ for(const m of s.members.slice(0,3)){
 }
 assert.equal(fleet.length,3);
 const put=(i,id,n)=>assert.ok(D.deploy(s,fleet[i].id,'drone_'+id,n).ok);
+{
+ const copy=structuredClone(s),m=copy.members[0],h=copy.ships.find(x=>x.id===m.shipUid);
+ h.shipId=m.shipId='minerva';
+ h.droneWing=['wasp','firefly','jammer'].map(key=>({id:'drone_'+key,count:1}));
+ const before=D.active(copy,m);
+ const nodes=Data.Tech.all().filter(n=>Data.Tech.combatTreeOf(n)==='drone');
+ assert.equal(nodes.length,7);
+ copy.tech.levels.combat_theory=1;
+ for(const n of nodes){
+   const ready=id=>copy.tech.levels[id]||0;
+   assert.ok(Data.Tech.prereqOk(n,ready),n.id);
+   for(const req of n.requires){
+     assert.ok(!Data.Tech.prereqOk(n,id=>id===req.id?req.level-1:ready(id)),n.id);
+   }
+   copy.tech.levels[n.id]=5;
+ }
+ const after=D.active(copy,m);
+ assert.equal(D.capacity(h,copy),175);
+ assert.equal(D.capacity({shipId:'dawnlight'},copy),20);
+ assert.equal(after.over,.05);
+ assert.ok(Math.abs(after.damage-(before.damage+24*.2)*1.05)<1e-8);
+ assert.ok(Math.abs(after.repair-(before.repair+6*.25)*1.05)<1e-8);
+ assert.ok(Math.abs(after.jam-before.jam-.3)<1e-8);
+ assert.ok(after.parts[0].fuel<before.parts[0].fuel);
+}
 put(0,'wasp',4);
 assert.equal(s.equipment.drone_wasp,8);
 assert.ok(!D.deploy(s,fleet[0].id,'drone_jammer',5).ok);
@@ -145,4 +182,4 @@ assert.ok(D.deploy(heavy,h0.id,'drone_nightmare',0).ok);
 assert.equal(heavy.equipment.drone_nightmare,8);
 const destroyer={ships:[{id:'x',shipId:'gale'}],equipment:{drone_hawk:1}};
 assert.ok(!D.deploy(destroyer,'x','drone_hawk',1).ok);
-console.log('PASS all 27, size restrictions, replacement, jam cap and proportional fuel');
+console.log('PASS all 36, size restrictions, replacement, jam cap and proportional fuel');
