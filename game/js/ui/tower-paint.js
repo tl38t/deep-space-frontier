@@ -1,11 +1,28 @@
 (function(NSK){
 'use strict';
 const names=['原厂','极夜','赤焰','暗星君临'];
+const shop=NSK.Engine.FactionShop;
+const designs=shop.liveries;
+for(const x of designs)names[x.id]=x.name;
+function special(s,shipId){return designs.find(x=>x.ships.includes(shipId)&&s.towerRewards?.liveries?.[x.id]===true)?.id||0}
+function preview(x,which=0){
+  const shipId=x.ships[which];
+  if(shipId)NSK.UI.FleetFx.open({shipId,name:NSK.Data.Ships.shipById(shipId).name,paint:x.id,preview:true});
+}
+function offer(s,x,pending){
+  const reason=shop.liveryQuote(s,x.id,x.store),price=x.price+(x.store?' 功勋':' 勋章');
+  const prefix=x.store?'shopRwPaint:':'tower:design:';
+  const button=(key,label)=>'<button type="button" data-act="'+prefix+key+':'+x.id+'">'+label+'</button>';
+  return '<section class="paint-offer" style="--accent:'+x.color+'"><img loading="lazy" src="assets/ships/paint-preview/series-'+x.id+'.jpg" alt="">'+
+    '<div><b>'+x.name+'</b><small>'+x.desc+'</small><div class="paint-fit">'+x.ships.map((k,i)=>button('try'+i,'试穿 · '+NSK.Data.Ships.shipById(k).name)).join('')+'</div>'+
+    '<footer><strong>'+price+'</strong>'+(reason?'<span>'+reason+'</span>':pending?button('ok','确认兑换')+button('cancel','取消'):button('buy','兑换'))+'</footer></div></section>';
+}
 function unlocked(s,shipId){
   const D=NSK.Data.Ships,z=D.shipClassOf(shipId);
+  if(z===4)return special(s,shipId);
   if(![2,3].includes(z)||!['shield_laser','armor_missile','structure_cannon'].includes(D.shipLineOf(shipId)))return 0;
   const n=s.towerRewards?.skins?.[z];
-  return [1,2,3].includes(n)?n:(collection(s,z)[0]||0);
+  return [1,2,3].includes(n)?n:(collection(s,z)[0]||special(s,shipId));
 }
 function collection(s,z){
   const first=s.towerRewards?.skins?.[z];
@@ -13,16 +30,52 @@ function collection(s,z){
   return [1,2,3].filter(n=>n===first||s.towerRewards?.paints?.[z]?.[n]===true);
 }
 function available(s,shipId){
-  return unlocked(s,shipId)?collection(s,NSK.Data.Ships.shipClassOf(shipId)):[];
+  if(!unlocked(s,shipId))return [];
+  const z=NSK.Data.Ships.shipClassOf(shipId),extra=special(s,shipId);
+  return [...(z===4?[]:collection(s,z)),...(extra?[extra]:[])];
 }
 function current(s,ship){
   if(!ship||ship.factoryPaint)return 0;
   if(ship.paintId&&available(s,ship.shipId).includes(ship.paintId))return ship.paintId;
-  return unlocked(s,ship.shipId);
+  const base=unlocked(s,ship.shipId);
+  return base<=3?base:0;
+}
+// Hull-local masks stay registered while the model rolls and recoils.
+function seriesMaterial({id,color}){
+  const base=['132e65','fff1d2','ba5323','195675','10142a','241a23','efecff','271c16','31191b'][id-4];
+  const rgb=hex=>'vec3('+hex.match(/../g).map(v=>(parseInt(v,16)/255).toFixed(3)).join(',')+')';
+  const mask={
+    4:'smoothstep(.77,.81,cos(a*51.))',
+    5:'max(step(.95,cos(a*43.)),step(.97,cos(b*29.)))',
+    6:'step(.5,fract(a*17.))*step(.25,cos(b*38.))',
+    7:'pow(.5+.5*cos(uv.y*240.-uTime*5.),6.)',
+    8:'step(.78,fract(sin(floor(a*64.)*41.)*827.+b*3.-uTime*.52))',
+    9:'1.-smoothstep(.012,.017,abs(abs(b)-.065))',
+    10:'pow(.5+.5*cos(a*30.+b*12.),3.)',
+    11:'max(step(.76,cos(a*35.)),step(.985,cos(b*54.)))',
+    12:'1.-smoothstep(.025,.14,abs(sin(a*41.+sin(b*69.))+.56*sin(b*36.+sin(a*92.))))'
+  }[id];
+  return `
+vec3 plume=${rgb(color.slice(1))};
+{
+  vec2 pos=uv-vec2(.5);
+  float a=dot(pos,vec2(.79,-.61)), b=dot(pos,vec2(.61,.79));
+  float y=dot(col,vec3(.299,.587,.114));
+  float pulse=.72+.28*cos(a*21.-uTime*3.);
+  vec3 plate=${rgb(base)};
+  vec3 accent=plume;
+  ${id===10?'accent=.62+.38*cos(a*13.+uTime+vec3(0.,2.1,4.2));plate=mix(plate,accent,.52);':''}
+  ${id===4?'if(abs(b)<.024)plate=vec3(.91,.96,1.);':''}
+  ${id===6?'if(cos(b*38.)>.25)plate=vec3(.09);':''}
+  float mark=${mask};
+  float light=max(smoothstep(.18,.49,max(col.b-col.r,col.r-col.b)),mark);
+  col=plate*(.08+1.32*y)+vec3(.35*y*y)+accent*light*(.16+y)*pulse;
+}`;
 }
 function fragment(src,id,laser){
-  if(![1,2,3].includes(id))return src;
-  const paint=`
+  const design=designs.find(x=>x.id===id);
+  if(!design&&![1,2,3].includes(id))return src;
+  const paint=design?seriesMaterial(design):`
 vec3 plume=vec3(.20,.68,1.);
 if(uPaint>.5){
   float y=dot(col,vec3(.299,.587,.114));
@@ -351,6 +404,47 @@ function flight(c,id,t,age,center,h,roll,ports,combat,goal){
 
 function effects(c,id,t,anchor,h,roll,hitAge,ports,combat,preview,goal){
   const reduced=window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  if(id>=4){
+    const d=designs.find(x=>x.id===id);
+    if(!d||reduced)return;
+    const age=preview&&hitAge>1.8?t%3.4:hitAge;
+    const k=h/550;
+    c.save();c.translate(anchor.x,anchor.y);c.rotate(-.676-roll);c.scale(k,k);
+    c.strokeStyle=c.fillStyle=d.color;c.lineWidth=2;
+    for(let i=0;i<10;i++){
+      const u=(t*.82+i*.31)%1;c.globalAlpha=(1-u)*.72;
+      c.fillRect(-146-u*149,(i-5)*6,5+u*14,1.8);
+    }
+    if(age>=0&&age<1.8){
+      const n=[3,12,8,5,6,4,9,6,15][id-4];
+      c.scale(1,.56);
+      for(let i=0;i<n;i++){
+        c.save();c.rotate(i*2*Math.PI/n+t*(id===9?.12:.36));
+        c.globalAlpha=Math.min(1,(1.8-age)*1.5)*.86;
+        if(id===10)c.strokeStyle=`hsl(${i*40+t*90},95%,75%)`;
+        const r=276+12*Math.sin(t*3+i),q=Math.PI/n*.86;
+        c.beginPath();
+        if(id===12){c.moveTo(r,-14);c.lineTo(r+19,4);c.lineTo(r-8,18);c.lineTo(r-15,-3)}
+        else if([6,7,8,10,11].includes(id)){
+          for(const [radius,angle] of [[r,-q],[r+14,0],[r,q],[r-19,q*.83],[r-27,0],[r-19,-q*.83]])c.lineTo(radius*Math.cos(angle),radius*Math.sin(angle));
+        }else{c.arc(0,0,r,-q,q);c.arc(0,0,r-9,q,-q,true)}
+        c.closePath();c.stroke();c.globalAlpha*=.23;c.fill();c.globalAlpha*=3;
+        if(id===5||id===9){c.beginPath();c.moveTo(243,0);c.lineTo(299,0);c.moveTo(269,-13);c.lineTo(269,13);c.stroke()}
+        if(id===7){c.rotate(-t*.93);c.beginPath();c.moveTo(193,-140);c.lineTo(193,140);c.stroke()}
+        c.restore();
+      }
+    }
+    c.restore();
+    ports.forEach((p,i)=>{
+      if(!p||!([combat.fireLeft,combat.fireRight,combat.fireCore][i]>0))return;
+      c.save();c.translate(p.x,p.y);c.rotate(goal?Math.atan2(goal.y-p.y,goal.x-p.x):2.47-roll);
+      const len=goal?Math.hypot(goal.x-p.x,goal.y-p.y):680*k;
+      for(let j=-1;j<=1;j++){
+        c.strokeStyle=id===10?['#ff95ce','#fff','#84edff'][j+1]:d.color;c.lineWidth=1.6*k;
+        c.beginPath();c.moveTo(0,0);c.quadraticCurveTo(len*.5,j*k*(id===7?32:12),len,0);c.stroke();
+      }c.restore();
+    });return;
+  }
   if(!reduced){
     flight(c,id,t,preview?t:10,anchor,h,roll,ports,combat,goal);
     if(preview)signature(c,id,t-1.6,anchor,h,roll);
@@ -369,5 +463,5 @@ function load(img,src){
   });
   bundled.then(textures=>{img.src=textures[src.split('?')[0]]||src});
 }
-NSK.UI.TowerPaint={load,names,current,unlocked,available,collection,fragment,effects};
+NSK.UI.TowerPaint={designs,offer,preview,load,names,current,unlocked,available,collection,fragment,effects};
 })(window.NSK);

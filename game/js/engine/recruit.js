@@ -45,7 +45,7 @@
   const REROLL_BASE_LP = 100;             // 功勋轨基础费
   const REROLL_GROWTH = 2;                // 两轨共用倍率，无上限
   const REROLL_MAX_MULT = Infinity;       // 兼容旧引用：无封顶（保留导出名，值改 Infinity）
-  const ROSTER_CAP = 20;                  // 名册上限（与 §13/§14 一致）
+  const ROSTER_CAP = 25;                  // 名册上限（2027-01-01 用户拍板：20→25）
   // #82（2027-01-01）：借入团员（m.rented，租借 1 小时）不占名册上限、不计签约费序号——
   // 与工资模块口径一致（wage.js 对 rented 全程 !m.rented 豁免）。唯一出口，禁止再手写 members.length。
   function rosterOccupancy(state) {

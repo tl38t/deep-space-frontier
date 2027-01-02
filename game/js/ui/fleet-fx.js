@@ -173,7 +173,7 @@
       }
       add("试射",()=>session.fx?.fire?.());
       add("护盾受击",()=>session.fx?.hit?.());
-      if(info.setPaint&&info.unlocked){
+      if(info.setPaint&&info.paints?.length){
         for(const n of [0,...info.paints]){
           if(n!==info.paint)add(n?root.UI.TowerPaint.names[n]:"恢复原厂",()=>info.setPaint(n));
         }

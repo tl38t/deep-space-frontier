@@ -451,6 +451,14 @@
     const cand = candidates(slot.type, shipId);
     const list = cand.list, blocked = cand.blocked;
     let html = currentBarHtml(slot);
+    // #88（2027-01-01）：装配面板顶部显示当前舰体的自带加成（与舰队名册/总装船坞共用 shipBonusLinesOf 唯一出口）
+    const shipBonusLines = (shipId && D().Ships && D().Ships.shipBonusLinesOf)
+      ? D().Ships.shipBonusLinesOf(shipId) : [];
+    if (shipBonusLines.length) {
+      html += '<div class="fo-ship-bonus"><span>舰船加成</span><div class="fo-ship-bonus-chips">'
+        + shipBonusLines.map(line => '<span>' + esc(line) + "</span>").join("")
+        + "</div></div>";
+    }
     // ★ 2026-12-25：改装件一次性消耗事前说明（与 Engine.Production.unfitEquipment 同口径）
     if (slot.type === "rig") {
       html += '<div class="fo-hint fo-rig-note">⚠ 改装件为一次性消耗：卸下或被替换即销毁、不返还；'

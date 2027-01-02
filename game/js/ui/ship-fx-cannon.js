@@ -128,6 +128,7 @@
     glCanvas.setAttribute("aria-hidden", "true");
     glCanvas.style.cssText = "position:absolute;inset:0;width:100%;height:100%;display:block;z-index:1;";
     var fxCanvas = document.createElement("canvas");
+    const paintHue={6:6,9:-35,12:-16}[paint];
     fxCanvas.className = "shipfx-fx";
     fxCanvas.setAttribute("aria-hidden", "true");
     fxCanvas.style.cssText = "position:absolute;inset:0;width:100%;height:100%;display:block;z-index:2;pointer-events:none;";
@@ -713,7 +714,9 @@
         gl.uniform1f(uniforms.uRepairGlow, repairJobs.length ? 1 : 0.25);
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       }
+      if(paintHue){fxCtx.save();fxCtx.filter="hue-rotate("+paintHue+"deg)"}
       drawFxLayer(dt, w, h, scaleRef, combatOn, recoilEase);
+      if(paintHue)fxCtx.restore();
       if(paint)skins.effects(fxCtx,paint,S.time,{x:w/2+bobX,y:h/2+bobY},h,roll,S.time-paintHit,[],{charge:0},!battle);
       if (opt.onStats) opt.onStats({ shells: shells.length, repairs: repairJobs.length, drones: repairDrones.length });
     }

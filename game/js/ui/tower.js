@@ -335,11 +335,23 @@
   function paintPoster(n){
     return '<img class="tw-poster" width="640" height="380" decoding="async" alt="" src="assets/ships/paint-preview/'+zone+'-'+n+'.jpg">';
   }
+  let designZone=0;
+  function designAction(s,key){
+    const [,op,num]=key.split(':'),id=Number(num),P=NSK.UI.TowerPaint;
+    if(op==='tab'&&[2,3,4].includes(id)){designZone=id;pendingBuy='';notice='';ctx.renderView();return}
+    const x=P.designs.find(a=>!a.store&&a.zone===(designZone||zone)&&a.id===id);
+    if(!x)return;
+    if(op==='try0'||op==='try1')return P.preview(x,Number(op.at(-1)));
+    notice='';
+    if(op==='ok'&&pendingBuy==='design'+id)notice=NSK.Engine.FactionShop.buyLivery(s,id,null,()=>ctx.save())||'已兑换「'+x.name+'」，点击舰队中的舰船缩略图换装。';
+    pendingBuy=op==='buy'?'design'+id:'';ctx.renderView();
+  }
   function paintShop(s){
     const P=NSK.UI.TowerPaint;
     if(!P)return '';
-    const w=wallet(s),owned=P.collection(s,zone);
-    let html='<div class="tw-pane tw-awards"><h3>'+(zone===2?'驱逐舰':'巡洋舰')+' · 战域涂装</h3>';
+    const w=wallet(s),owned=P.collection(s,zone),z=designZone||zone;
+    let html='<div class="tw-pane tw-awards"><h3>舰系专属涂装</h3><div class="tw-shelves">'+[2,3,4].map(i=>btn('design:tab:'+i,['','','驱逐舰','巡洋舰','战列舰'][i],i===z)).join('')+'</div><p>永久解锁卡片内两艘舰船的涂装 · 无属性加成</p><div class="paint-grid">'+P.designs.filter(x=>x.zone===z&&!x.store).map(x=>P.offer(s,x,pendingBuy==='design'+x.id)).join('')+'</div></div>';
+    html+='<div class="tw-pane tw-awards"><h3>'+(zone===2?'驱逐舰':'巡洋舰')+' · 战域涂装</h3>';
     html+='<p>可直接兑换。首通第 30 层可选一款未拥有的涂装，已集齐则领取等值勋章。</p>';
     html+='<p>每款 '+paintPrice+' 勋章 · 同级战斗舰永久共用。兑换后在舰队点击舰船缩略图换装。</p><div class="tw-picks">';
     for(const n of [1,2,3]){
@@ -389,9 +401,9 @@
     const w=wallet(s);
     let h='<div class="tw-season"><span>战域勋章　<b>'+w.balance+'</b></span><small>两座战域通用 · 永久保留</small></div>';
     const equipped=active(s),best=highest(s);
+    if(notice)h+='<div class="tw-report" role="status">'+esc(notice)+'</div>';
     h+=paintShop(s);
     h+='<div class="tw-pane tw-awards"><h3>战域奇珍</h3><p>最高通关 '+best+' 层 · 任选战域推进。非传奇奇珍兑换后永久生效。</p><div class="tw-shelves">'+shelves.map((v,i)=>btn('shelf:'+i,v,shelf===i)).join('')+'</div><p>传奇已启用 '+equipped.length+'/2　'+equipped.map(id=>NSK.Data.Resources.COSMIC[id].name).join('、')+'</p>';
-    if(notice)h+='<div class="tw-report" role="status">'+esc(notice)+'</div>';
     h+='<div class="tw-goods">';
     for(const x of wares()){
       if((x.gate||0)!==shelf*5)continue;
@@ -562,6 +574,7 @@
     pickLoot='';
     if(/^(compensate$|wear:|pick:|redeem:|unpick$)/.test(key)){prizeAction(s,key);return true}
     chosen=0;paintNotice='';
+    if(page==='shop'&&key.startsWith('design:')){designAction(s,key);return true}
     if(page==='shop'&&/^(previewPaint|choosePaint|buyPaint):[23]-[123]$/.test(key)){paintAction(s,key);return true}
     if(page==='shop'&&/^shelf:[0-4]$/.test(key)){
       shelf=Number(key.slice(6));pendingBuy='';notice='';ctx.renderView();return true;

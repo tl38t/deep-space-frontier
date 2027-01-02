@@ -151,7 +151,8 @@
         if (!t.progress.combatDestroyer && physicalClass === 2 && !ship.industrialClass && !(ship.archaeologyScanStrength > 0)) t.progress.combatDestroyer = true;
         if (!t.progress.archDestroyer && physicalClass === 2 && ship.archaeologyScanStrength > 0) t.progress.archDestroyer = true;
         if (!t.progress.industryDestroyer && ship.id === "miner_destroyer") t.progress.industryDestroyer = true;
-        if (!t.progress.combatCruiser && physicalClass === 3 && !ship.industrialClass && Ships.shipNeedsBlueprint && Ships.shipNeedsBlueprint(ship.id)) t.progress.combatCruiser = true;
+        // #90：与生产引擎同口径，不再限定蓝图舰（任意非工业/非考古战斗巡洋舰）
+        if (!t.progress.combatCruiser && physicalClass === 3 && !ship.industrialClass && !(ship.archaeologyScanStrength > 0)) t.progress.combatCruiser = true;
         if (!t.progress.industrialCommandCruiser && ship.id === "dolphin") t.progress.industrialCommandCruiser = true;
       }
     }

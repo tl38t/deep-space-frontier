@@ -156,6 +156,7 @@
     glCanvas.style.cssText = "position:absolute;inset:0;width:100%;height:100%;display:block;z-index:1;";
 
     var fxCanvas = document.createElement("canvas");
+    const paintHue={5:-36,8:118,11:19}[paint];
     fxCanvas.className = "shipfx-fx";
     fxCanvas.setAttribute("aria-hidden", "true");
     fxCanvas.style.cssText = "position:absolute;inset:0;width:100%;height:100%;display:block;z-index:2;pointer-events:none;";
@@ -755,7 +756,9 @@
         gl.uniform1f(uniforms.uArmorHeat, (combatOn ? 1.0 : 0.35) + S.hitShake * 0.8);
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       }
+      if(paintHue){fxCtx.save();fxCtx.filter="hue-rotate("+paintHue+"deg)"}
       drawFxLayer(dt, w, h, scaleRef, combatOn);
+      if(paintHue)fxCtx.restore();
       if(paint)skins.effects(fxCtx,paint,S.time,{x:w/2+bobX,y:h/2+bobY},h,roll,S.time-paintHit,[],{charge:0},!battle);
       if (opt.onStats) opt.onStats({ missiles: missiles.length, smokes: smokes.length, era: eraBlasts.length });
     }

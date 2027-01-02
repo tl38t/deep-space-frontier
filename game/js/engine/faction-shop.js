@@ -1016,7 +1016,40 @@
     return { tier: tierNameOf(nextTh), threshold: nextTh, count: count, full: false, gap: Math.max(0, nextTh - rep) };
   }
 
+  // 专属涂装使用固定编号，独立于战域首通收藏。价格按整套舰系计。
+  const liveries = [
+    [4,2,'皇家禁卫','raylight','gale','fed_navy',3000,'#65baff','蓝白脉冲 · 三重扇盾'],
+    [5,2,'鲜血圣约','spearfalcon','bloodthorn',null,2500,'#ff5774','猩红尾焰 · 血色法阵'],
+    [6,2,'废土狂徒','swiftblade','umbra',null,2500,'#ffb645','工业警纹 · 铆接护板'],
+    [7,3,'量子幽灵','dawnlight','thunder',null,3000,'#8ceeff','相位扫描 · 双层晶格'],
+    [8,3,'虚空侵蚀','warfalcon','crimson',null,3000,'#48ffa3','数据流光 · 蜂巢碎盾'],
+    [9,3,'死神追猎','stormblade','nether','bounty_league',5000,'#ff404d','哑黑装甲 · 猎杀准星'],
+    [10,4,'星海琉璃','sunlance','dawnbreaker',null,4000,'#efabff','虹彩光谱 · 棱镜星盾'],
+    [11,4,'黄金掠夺者','fortfalcon','crimson_bastion','angel',8000,'#ffcd54','黑金重甲 · 六面浮盾'],
+    [12,4,'熔岩之心','thunderblade','spectre_frame',null,4000,'#ff692d','熔岩裂纹 · 陨石环带']
+  ].map(([id,zone,name,a,b,store,price,color,desc])=>({id,zone,name,ships:[a,b],store,price,color,desc}));
+  function liveryQuote(s,id,store){
+    const item=liveries.find(x=>x.id===id&&x.store===store);
+    if(!item)return '商品不可用';
+    if(s.towerRewards?.liveries?.[id]===true)return '已拥有';
+    if(store&&!relationGate(s,store,0).ok)return '需中立或以上';
+    const funds=store?s.res.lp:s.towerRewards?.balance;
+    if(!Number.isFinite(funds)||funds<item.price)return '还差 '+Math.ceil(item.price-(Number.isFinite(funds)?funds:0))+(store?' 功勋':' 勋章');
+    return '';
+  }
+  function buyLivery(s,id,store,save){
+    const reason=liveryQuote(s,id,store);
+    if(reason)return reason;
+    const item=liveries.find(x=>x.id===id),prev=s.towerRewards,lp=s.res.lp;
+    const next={balance:0,claims:{},...prev,liveries:{...prev?.liveries,[id]:true}};
+    if(store)s.res.lp-=item.price;else next.balance-=item.price;
+    s.towerRewards=next;
+    try{if(save())return ''}catch(e){}
+    s.towerRewards=prev;if(store)s.res.lp=lp;
+    return '存档失败，兑换已撤销';
+  }
   return {
+    liveries,liveryQuote,buyLivery,
     SUSPENDED, NEUTRAL_HOME, BP_DATA_COST,
     items, catalog, check, buy, migrate, relationOf, curMeta, relText, balanceOf, priceOf, matNameOf,
     relationGate, relationSign, tierNameOf, thresholdOfSign,

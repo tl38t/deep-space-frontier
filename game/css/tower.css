@@ -187,3 +187,21 @@
   .tw-picks section b,.tw-picks section small{grid-column:2;overflow-wrap:anywhere}
   .tw-picks section button{grid-column:3;min-width:52px;min-height:40px}
 }
+.paint-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:12px}
+.paint-offer{min-width:0;max-width:640px;overflow:hidden;border:1px solid #32485b;border-radius:10px;background:#0c1925;color:#dbeaf3}
+.paint-offer>img{display:block;width:100%;aspect-ratio:16/9;object-fit:cover}
+.paint-offer>div{padding:12px;border-top:2px solid var(--accent)}
+.paint-offer b{color:var(--accent);font-size:1.12em}
+.paint-offer small{display:block;margin:4px 0 10px;color:#b1c7d6}
+.paint-fit,.paint-offer footer,.tw-shelves{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.paint-offer footer{margin-top:10px;color:#abc0cd}
+.paint-offer footer strong{margin-right:auto;color:#ffda97}
+.paint-offer button,.tw .paint-offer button{min-height:42px;padding:6px 10px;background:#182c3b;color:#e1f2fa;border:1px solid #415e71;border-radius:6px;cursor:pointer;white-space:normal}
+.paint-fit button{flex:1 1 120px}
+.paint-offer footer button:first-of-type,.tw .paint-offer footer button:first-of-type{background:var(--accent);color:#08131d;font-weight:bold}
+.paint-offer button:hover{border-color:var(--accent)}
+.fx-poster:is(.paint-4,.paint-7){filter:sepia(.85) hue-rotate(155deg) saturate(2)}
+.fx-poster:is(.paint-5,.paint-9,.paint-12){filter:sepia(1) hue-rotate(310deg) saturate(4) brightness(.8)}
+.fx-poster:is(.paint-6,.paint-11){filter:sepia(1) saturate(2.5)}
+.fx-poster.paint-8{filter:sepia(1) hue-rotate(94deg) saturate(3) brightness(.7)}
+.fx-poster.paint-10{filter:sepia(.7) hue-rotate(240deg) saturate(1.7)}

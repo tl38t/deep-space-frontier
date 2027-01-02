@@ -1864,6 +1864,12 @@ div.fc-thumb.is-lost { cursor: default; border-color: rgba(150,86,86,.36); }
 .fc-slots span { padding: 2px 6px; border: 1px solid rgba(80,145,162,.24); border-radius: 2px; background: rgba(6,18,28,.5);
   color: #6f8ea0; font: 600 9px/1.4 var(--font-tech); letter-spacing: .04em; }
 .fc-slots span.on { color: #a9e2ea; border-color: rgba(88,190,206,.45); background: rgba(16,52,64,.6); }
+/* #88 舰船自带加成（舰队名册卡片；与装配面板、总装船坞共用 shipBonusLinesOf 真值） */
+.fc-bonus { margin-top: 6px; display: flex; flex-direction: column; gap: 3px; }
+.fc-bonus > span { color: #668694; font-size: 9px; letter-spacing: .05em; }
+.fc-bonus-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.fc-bonus-chips span { padding: 2px 6px; border: 1px solid rgba(88,190,206,.32); border-radius: 2px;
+  background: rgba(16,52,64,.45); color: #a9dbe4; font: 600 9.5px/1.4 var(--font-tech); }
 .fc-foot { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: auto; padding-top: 2px; }
 .fc-foot .fc-note { color: #b98f8c; font-size: 10px; }
 .fc-foot .fc-hint { color: #6d8b98; font-size: 10px; }
@@ -2628,6 +2634,13 @@ input.wb-count:focus { outline: 2px solid var(--acc); outline-offset: 1px; }
 .fo-sep { color: #5b7684; margin: 0 2px; }
 .fo-up { color: #7fe3a8; }
 .fo-down { color: #e8847a; }
+/* #88 装配面板顶部：当前舰体自带加成 */
+.fo-ship-bonus { margin-bottom: 8px; padding: 7px 9px; border-radius: 6px; font-size: 10.5px;
+  color: #a9c3cf; background: rgba(16,44,58,.55); border: 1px solid rgba(88,190,206,.3); }
+.fo-ship-bonus > span { display: block; margin-bottom: 4px; color: #668694; font-size: 9px; letter-spacing: .05em; }
+.fo-ship-bonus-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.fo-ship-bonus-chips span { padding: 1px 6px; border-radius: 2px; background: rgba(16,52,64,.6);
+  border: 1px solid rgba(88,190,206,.3); color: #a9dbe4; font: 600 10px/1.5 var(--font-tech); }
 .fo-hint { margin-bottom: 7px; padding: 7px 9px; border-radius: 6px; font-size: 10.5px; line-height: 1.5;
   color: #a9c3cf; background: rgba(20,44,58,.5); border: 1px solid rgba(60,110,130,.35); }
 .fo-hint.empty { color: #7d99a5; }

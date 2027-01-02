@@ -112,8 +112,9 @@
       if (key === "industrialCommandCruiser") return id === "dolphin";
       const ship = D.Ships.shipById(id);
       if (!ship || ship.industrialClass || ship.archaeologyScanStrength > 0) return false;
+      // #90：与生产引擎同口径，目标高亮不再限定蓝图舰（上方已排除工业/考古舰）
       return key === "combatDestroyer" ? D.Ships.shipClassOf(id) === 2 :
-        key === "combatCruiser" && D.Ships.shipClassOf(id) === 3 && D.Ships.shipNeedsBlueprint(id);
+        key === "combatCruiser" && D.Ships.shipClassOf(id) === 3;
     }
     const cards = [...root.querySelectorAll('[data-act^="workbench:sel:"]')].filter(el => matches(el.dataset.act.slice("workbench:sel:".length)));
     const chosen = cards.find(el => el.dataset.act === "workbench:sel:"+cur.recipeId);
@@ -2058,7 +2059,7 @@
     const sub = equipSub();
     const pool = equipCraftPool(cat);
     // 1 代 droppableOnly（10/10 签名装标准型）只掉不造，从制造卡池剔除（已由 equipCraftPool 处理）；
-    // Θ 改进型带 inputEquipment，照常可造。
+    // 改良型带 inputEquipment，照常可造。
     const R = (sub && sub !== "all")
       ? pool.filter(function (eq) { return cat==="drone_gear"?eq.slot===sub:cat === "rig" ? eq.stackGroup === sub : (eq.cat || "other") === sub; })
       : pool;
@@ -2075,8 +2076,9 @@
       const adjDur = timeLabel(eq.id, eq.time);
       const IM = (Data() && Data().IconMap) ? Data().IconMap : null;
       const improved=eq.deathspaceVariant==="supervisor";
-      const name=eq.name.replace(/·(监督者改良型|Θ)$/, "");
-      const badge=improved ? '<span class="gs-theta" title="监督者改良型" aria-label="监督者改良型">Θ</span>' : "";
+      const mark=eq.deathspaceTier===8 ? "X" : eq.signature && improved ? "Θ" : "";
+      const name=mark==="X" ? eq.name.replace("X型","") : mark==="Θ" ? eq.name.replace(/·Θ$/, "") : eq.name;
+      const badge=mark ? '<span class="gs-theta" title="'+mark+' 型" aria-label="'+mark+' 型">'+mark+'</span>' : "";
       if (eq.droneGear) return recipeCardHTML(eq.id,name,1,iconOf(eq.img),adjDur,eq.description);
       if (eq.drone) return recipeCardHTML(eq.id,name,1,iconOf(eq.img),adjDur+" · "+eq.drone.mbps+" Mbit/s",eq.description);
       return recipeCardHTML(eq.id, name + (eq.deathspaceTier || eq.signature ? "" : " T"+tier), 1, badge+iconOf(IM ? IM.forEquipment(eq) : null), adjDur+" / 批");

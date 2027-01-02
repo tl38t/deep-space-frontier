@@ -537,6 +537,11 @@
   };
   // 本作资源 tier1~4 → 1 代 level 1/20/55/85（tier2 取 20、tier3 取 55、tier4 取 85）。
   const TIER_LEVEL = [1, 20, 55, 85];
+  // #87（2027-01-01 用户拍板方案 A）：矿石交付委托按资源 tier 乘稀有度系数——
+  // 1 代 rewardPointsOf 的 time clamp(sec/900,0,1) 与 D 档区间 [2,4] 会把高阶矿压到顶格 4 点，
+  // 导致极星矿(tier4)与一阶基础矿仅差 33%。只作用于 ore 品类；其余品类与 1 代公式本体不动，
+  // 声望 questRepOf 也保持 1 代口径不变。
+  const ORE_RARITY_MULT = Object.freeze([1.0, 1.2, 1.8, 3.0]);
   // 1 代 production.js 同 level 行的 baseTime（秒）：
   //   矿石 MINING_AREAS:2-8 / 矿材 SMELTING_RECIPES:939-945 / 气体 GAS_AREAS:950-956
   const BASE_TIME_BY_KIND = {
@@ -601,7 +606,7 @@
   }
   function creditsOf(tier, tplKind, itemId, qty, enhance) {
     const q = Math.max(1, Number(qty) || 1);
-    let level, baseTime;
+    let level, baseTime, rarityMult = 1;
     if (tplKind === "component" || tplKind === "component_high") {
       const recipe = COMPONENT_RECIPE[itemId] || COMPONENT_RECIPE.power_core;
       level = recipe.level; baseTime = recipe.time;
@@ -638,6 +643,7 @@
       const t = clampNum(itemTier(itemId), 1, 4);
       level = TIER_LEVEL[t - 1];
       baseTime = (BASE_TIME_BY_KIND[tplKind] || BASE_TIME_BY_KIND.ore)[t - 1];
+      if (tplKind === "ore") rarityMult = ORE_RARITY_MULT[t - 1] || 1;
     }
     const material = valueByLevel(level);
     const timeSec = baseTime * q;
@@ -650,7 +656,7 @@
     const enhBonus = 1 + Math.max(0, Number(enhance) || 0) * 0.5;
     // 增强剂：1 代公式无类别倍率，用户 12-03 拍板补 ×1.5（装备 ×4、矿材 ×2 同属该类倍率）。
     const kindMult = tplKind === "booster" ? BOOSTER_CREDITS_MULT : 1;
-    return Math.max(1, Math.round(rewardPointsOf(tier, material, timeSec, category) * CREDITS_PER_POINT * enhBonus * kindMult));
+    return Math.max(1, Math.round(rewardPointsOf(tier, material, timeSec, category) * CREDITS_PER_POINT * enhBonus * kindMult * rarityMult));
   }
 
   // ================================================================

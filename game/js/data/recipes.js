@@ -135,9 +135,12 @@
     { id: "mk_ammo_missile", name: "导弹弹药",     in: { fe_alloy: 5, planet_lava: 1 }, out: "ammo_missile", qty: 50, dur: 10, xp: 8,  cat: "ammo" },
     { id: "mk_ammo_cannon",  name: "炮台弹药",     in: { fe_alloy: 4 },                 out: "ammo_cannon",  qty: 50, dur: 10, xp: 8,  cat: "ammo" },
     // T2 高级弹药（1 代 ammunition.js:10-12 逐值）：25s / 20xp / 30 发；料 = 三钛 8~10 + 镓/铂（本作 ga_moon / pt_moon）
+    // #86（2027-01-01）：T2 弹药名对齐 1 代实例栈/仓库显示名（ammo-stacks.js:38-42）——
+    // 原「高级导弹弹药/高级炮台弹药」在仓库里叫「高爆制导导弹/重型轨道弹药」，
+    // 玩家造完导弹弹药后在仓库找不到同名卡片。三型 T2 现全部与仓库一一对应。
     { id: "mk_ammo_laser_t2",   name: "聚焦相位激光弹", in: { fe_alloy: 8,  ga_moon: 2 }, out: "ammo_laser",   qty: 30, dur: 25, xp: 20, cat: "ammo", tier: "T2", weapon: "laser" },
-    { id: "mk_ammo_missile_t2", name: "高级导弹弹药",   in: { fe_alloy: 10, ga_moon: 2 }, out: "ammo_missile", qty: 30, dur: 25, xp: 20, cat: "ammo", tier: "T2", weapon: "missile" },
-    { id: "mk_ammo_cannon_t2",  name: "高级炮台弹药",   in: { fe_alloy: 8,  pt_moon: 2 }, out: "ammo_cannon",  qty: 30, dur: 25, xp: 20, cat: "ammo", tier: "T2", weapon: "cannon" },
+    { id: "mk_ammo_missile_t2", name: "高爆制导导弹",   in: { fe_alloy: 10, ga_moon: 2 }, out: "ammo_missile", qty: 30, dur: 25, xp: 20, cat: "ammo", tier: "T2", weapon: "missile" },
+    { id: "mk_ammo_cannon_t2",  name: "重型轨道弹药",   in: { fe_alloy: 8,  pt_moon: 2 }, out: "ammo_cannon",  qty: 30, dur: 25, xp: 20, cat: "ammo", tier: "T2", weapon: "cannon" },
   ];
 
   // 部件分类（2026-12-07）：照 1 代 SHIP_COMPONENT_CLASSES 按舰级分组。

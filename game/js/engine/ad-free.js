@@ -18,7 +18,7 @@ wwIDAQAB
   let activeBindingType = "";
   let activeExpiresAt = 0;
   const DAY_MS = 24 * 60 * 60 * 1000;
-  const DAILY_FREE_LIMIT = 100;
+  const DAILY_FREE_LIMIT = 130; // 免广授权每日免广次数上限
 
   function codec() {
     return (root.NSK && root.NSK.Core && root.NSK.Core.Codec) || null;

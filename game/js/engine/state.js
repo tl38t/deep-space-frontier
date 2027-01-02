@@ -179,7 +179,7 @@
       reports: [
         { ts: now, title: "序章 · 拓荒启航", lines: [
           "边疆拓荒协议已激活，唯一舰基核心「" + baseIdentity.coreId + "」上线运行。",
-          "成员名册已就绪（起始 3 人 · 名册上限 20）；演训舱完成部署，可驻舱按时间训练技能。",
+          "成员名册已就绪（起始 3 人 · 名册上限 25）；演训舱完成部署，可驻舱按时间训练技能。",
           "舰队已配属 2 艘「启程级」；第 3 名成员暂无舰船 —— 在总装船坞造出启程级后到「舰队」页交付。",
           "可派遣成员采矿 / 勘探，或在行星部署采集装置持续产出（回星系回收）；母舰精炼与总装已可运转。",
           "升级舰基核心可解锁更大电网、更多工业槽与更高级舰种。",
@@ -697,11 +697,12 @@
     return member;
   }
 
-  // 招募一名新成员（名册 < 20）。cost 暂为 0（经济平衡待架构跑通后标定）
+  // 招募一名新成员（名册 < 25）。cost 暂为 0（经济平衡待架构跑通后标定）
   // #82（2027-01-01）：借入团员（rented）不占名册上限；此处内联过滤避免与 Recruit 循环依赖。
+  const ROSTER_CAP = 25;  // 与 Engine.Recruit.ROSTER_CAP 同步（2027-01-01 20→25）
   function recruitMember(state, Data, rng) {
     const occ = state.members.filter(m => !m || !m.rented).length;
-    if (occ >= 20) return { ok: false, err: "名册已满（20）" };
+    if (occ >= ROSTER_CAP) return { ok: false, err: "名册已满（" + ROSTER_CAP + "）" };
     const m = makeMember(Data, rng, state.base.nodeId, state.members.map(x => x.name), state);
     state.members.push(m);
     state.counters.recruited = (state.counters.recruited || 0) + 1;

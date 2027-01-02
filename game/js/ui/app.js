@@ -247,6 +247,7 @@
     ammo_cannon:  "assets/icons/ammunition/重型轨道弹药-heavy-orbital-ammunition.webp",
   };
   const AMMO_T2_ORDER = { ammo_laser: 0, ammo_missile: 1, ammo_cannon: 2 };
+  function rosterCap() { return (Engine.Recruit && Engine.Recruit.ROSTER_CAP) || 25; }
   function ammoBaseOf(key) {
     const m = /^(ammo_(?:laser|missile|cannon))(?:@t2)?$/.exec(key || "");
     return m ? m[1] : null;
@@ -2197,19 +2198,31 @@
     // 日志弹窗是不透明整屏层，盖住舞台期间停掉领舰动效 rAF（关掉日志再恢复）
     boArt?.setActive(false);
     const bd = boContainer("bo-logbd", "bo-logbd");
-    bd.innerHTML = battleLogHtml(boNodeId);
+    const html = battleLogHtml(boNodeId);
+    bd.innerHTML = html;
+    bd.__boLogSig = html;
     bd.classList.add("show");
   }
   function closeBattleLog() {
     boLogOpen = false;
     const bd = document.getElementById("bo-logbd");
-    if (bd) { bd.classList.remove("show"); bd.innerHTML = ""; }
+    if (bd) { bd.classList.remove("show"); bd.innerHTML = ""; bd.__boLogSig = ""; }
     boArt?.setActive(true);
   }
+  // #89（2027-01-01）：日志弹窗每秒整块重写 innerHTML 会销毁 .bo-logmodal 滚动容器 → 拉到底瞬间弹回顶部。
+  // 与主战场弹窗同一口径：先比内容签名，无变化不碰 DOM；确有更新时保留 scrollTop。
   function refreshBattleLog() {
     if (!boLogOpen || !boNodeId) return;
     const bd = document.getElementById("bo-logbd");
-    if (bd) bd.innerHTML = battleLogHtml(boNodeId);
+    if (!bd) return;
+    const html = battleLogHtml(boNodeId);
+    if (bd.__boLogSig === html) return;
+    const sc = bd.querySelector(".bo-logmodal");
+    const top = sc ? sc.scrollTop : 0;
+    bd.__boLogSig = html;
+    bd.innerHTML = html;
+    const sc2 = bd.querySelector(".bo-logmodal");
+    if (sc2 && top > 0) sc2.scrollTop = top;
   }
   document.addEventListener("keydown", function (e) {
     if (e.key !== "Escape") return;
@@ -3172,12 +3185,12 @@
       html += '<button class="base-module base-core transfer' + (baseFocus === "core" ? " selected" : "") + '" style="grid-column:' + (coreSlot.x+1) + ';grid-row:' + (coreSlot.y+1) + '" data-act="baseHullPick:' + esc(vh.id) + '"><span class="base-module-icon">✦</span><b>转移核心</b><small>' + esc(hull.name) + '</small><span class="base-module-status">点此装载核心</span></button>';
       for (const slot of slots) if (!slot.core) html += baseModule(slot, plan, true, tutorialObjective);
       const installedCount = state.base.modules.installed.length;
-      html += '</div><div class="base-stage-foot"><span><b>预览</b><em>该母舰尚未装载核心</em></span><span>当前核心船模块 ' + installedCount + ' / ' + state.base.modules.owned.length + '</span><span>成员 ' + state.members.length + ' / 20</span></div></div>';
+      html += '</div><div class="base-stage-foot"><span><b>预览</b><em>该母舰尚未装载核心</em></span><span>当前核心船模块 ' + installedCount + ' / ' + state.base.modules.owned.length + '</span><span>成员 ' + state.members.length + ' / ' + rosterCap() + '</span></div></div>';
     } else {
       html += '<button class="base-module base-core' + (baseFocus === "core" ? " selected" : "") + '" style="grid-column:' + (coreSlot.x+1) + ';grid-row:' + (coreSlot.y+1) + '" data-act="baseinfo:core"><span class="base-module-icon">✦</span><b>唯一核心</b><small>' + esc(hull.name) + '</small><span class="base-module-status">核心 Lv.' + plan.lv + '</span></button>';
       for (const slot of slots) if (!slot.core) html += baseModule(slot, plan, false, tutorialObjective);
       const installedCount = state.base.modules.installed.length;
-      html += '</div>' + baseStockPanel() + '<div class="base-stage-foot"><span class="base-stage-foot-left"><b>核心在线</b><em>模块 ' + installedCount + ' / ' + state.base.modules.owned.length + '</em>' + powerChip + '</span><span>工业槽位 ' + sumUnits(productionUnits,"used") + " / " + sumUnits(productionUnits,"total") + '</span><span>成员 ' + state.members.length + ' / 20</span></div></div>';
+      html += '</div>' + baseStockPanel() + '<div class="base-stage-foot"><span class="base-stage-foot-left"><b>核心在线</b><em>模块 ' + installedCount + ' / ' + state.base.modules.owned.length + '</em>' + powerChip + '</span><span>工业槽位 ' + sumUnits(productionUnits,"used") + " / " + sumUnits(productionUnits,"total") + '</span><span>成员 ' + state.members.length + ' / ' + rosterCap() + '</span></div></div>';
     }
     html += '</div>';
     html += '<div class="base-queue-note"><span>排产总览</span>' + industryTypes.map(type => {
@@ -3636,6 +3649,15 @@
         + '<span' + (r.used.rig ? " class=\"on\"" : "") + '>R ' + r.used.rig + "/" + (r.layout.rig || 0) + "</span>"
         + "</div>";
 
+      // #88（2027-01-01）：显示舰体自带加成（唯一出口 Data.Ships.shipBonusLinesOf，与总装船坞逐字一致）
+      const shipBonusLines = (Data.Ships && Data.Ships.shipBonusLinesOf && r.def)
+        ? Data.Ships.shipBonusLinesOf(r.def.id) : [];
+      if (shipBonusLines.length) {
+        html += '<div class="fc-bonus"><span>舰船加成</span><div class="fc-bonus-chips">'
+          + shipBonusLines.map(function (line) { return '<span>' + esc(line) + "</span>"; }).join("")
+          + "</div></div>";
+      }
+
       // 底部只放操作。状态已在上面「状态」列说过一次，别重复占地方。
       html += '<div class="fc-foot">';
       if (lost) html += '<span class="fc-note">残骸已登记，不可再配属</span>';
@@ -4011,7 +4033,7 @@
       && tutorialObjective.step.target.action === "recruit");
     let html = '<div class="members-page-head"><div class="members-page-title">'
       + '<span class="members-kicker">CREW REGISTRY / 星疆人员档案</span>'
-      + '<h2>成员档案 <span class="members-count">' + state.members.length + ' / 20 在册</span></h2>'
+      + '<h2>成员档案 <span class="members-count">' + state.members.length + ' / ' + rosterCap() + ' 在册</span></h2>'
       + '<small>生物识别记录 · 服役状态 · 专业能力</small></div>'
       + '<button class="sm members-recruit' + (recruitTarget ? " quest-step-target" : "") + '" data-act="recruit_hub">＋ 招募成员</button></div>'
       + '<div class="seg-tabs" style="margin:10px 0"><button class="seg-tab' + (membersSubtab === "roster" ? " on" : "") + '" data-act="membersSub:roster">成员名册</button><button class="seg-tab' + (membersSubtab === "rental" ? " on" : "") + '" data-act="membersSub:rental">出租与借用</button></div>';
@@ -6706,7 +6728,7 @@
 
   // 排序后的条目 → 按 subLabel 分组输出（二级小分类标题 + 各自网格）；subLabel 为 null 时直接一个网格
   function whGroupedHtml(list, cat, showEmpty) {
-    const visible = list.filter(function (e) { return e.stock > 0 || showEmpty; });
+    const visible = list.filter(function (e) { return e.stock > 0 || showEmpty || e.showWithSibling; });
     if (cat === "equip") {
       const groups = new Map();
       for (const e of visible) {
@@ -6788,6 +6810,9 @@
         (catEntries[cat] = catEntries[cat] || []).push({
           kind: "res", key: k, name: t1m.name, rawCat: "ammo",
           tier: 1, stock: t1, meta: t1m, topCat: cat,
+          // #86：仅造了 T2 时 T1 为 0，此时也保留 T1 卡显示 0，与 T2 卡并列——
+          // 避免「造了导弹弹药但仓库看不到导弹弹药数量」的误判
+          showWithSibling: t2 > 0,
         });
         totalKinds++;
         if (t1 > 0) ownedKinds++;
@@ -6954,7 +6979,7 @@
       const map = new Map();
       for (const e of list) {
         // 已点开具体分类（forceShow）时正文会列出全部条目，小类筛选条也必须同步列出（含 0 库存子类）
-        if (!(e.stock > 0) && !whShowEmpty && !forceShow) continue;
+        if (!(e.stock > 0) && !whShowEmpty && !forceShow && !e.showWithSibling) continue;
         const sm = e._sort || (e._sort = whSortMeta(e));
         if (!sm.subLabel) continue;
         const cur = map.get(sm.subLabel);
@@ -8425,7 +8450,7 @@
       : "未登记势力亲和";
     const portraitUrl = npcPortraitUrl(m);
     // #82（2027-01-01）：借入团员（rented）不占名册上限，招募按钮满员判定与 Recruit.rosterOccupancy 同口径
-    const full = state.members.filter(m => !m || !m.rented).length >= 20;
+    const full = state.members.filter(m => !m || !m.rented).length >= rosterCap();
     // 招募费（2026-12-08 定稿）：按名册序号双轨递增 —— 星币第 4 位起 ×1.5、功勋第 6 位起 ×1.3。
     const price = Engine.Recruit.priceOf(state, m);
     const affordable = (state.res.credits || 0) >= price.credits && (state.res.lp || 0) >= price.lp;
@@ -8454,7 +8479,7 @@
       + '</div>'
       + '<div class="sk-grid">' + skCells + '</div>'
       + '<div class="rc-actions">' + (full
-        ? '<button class="sm" disabled>名册已满（20）</button>'
+        ? '<button class="sm" disabled>名册已满（' + rosterCap() + '）</button>'
         : '<button class="sm primary" data-act="recruit_pick:' + m.id + '"' + (affordable ? '' : ' disabled') + '>'
           + '签约招募 · ' + (price.free
             ? '免费'
@@ -9929,7 +9954,7 @@
           : "支付 ◆" + fmt(r.price.credits) + (r.price.lp > 0 ? " + " + fmt(r.price.lp) + " 功勋" : "")) + " · 未配舰船");
         refreshRecruitHubBody();
       }
-      else if (r.reason === "roster-full") toast("名册已满（20）");
+      else if (r.reason === "roster-full") toast("名册已满（" + rosterCap() + "）");
       else if (r.reason === "insufficient") {
         const lack = (r.lack && r.lack.lp) ? "功勋" : "星币";
         toast(lack + "不足：第 " + r.price.seq + " 位签约需 " + (r.price.lp > 0

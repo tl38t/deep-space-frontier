@@ -3,6 +3,16 @@ import {readFileSync} from 'node:fs';
 import {Data as D,Engine as E} from './economy_runtime.mjs';
 const gear=D.Equipment.all().filter(e=>e.deathspaceTier<=6);
 assert.equal(gear.length,48);
+const all=D.Equipment.all();
+const theta=all.filter(e=>e.name.includes('Θ'));
+assert.equal(theta.length,6);
+assert.ok(theta.every(e=>e.signature && e.sourceDeathspaceId==='precursor_ded_10_10' && e.deathspaceVariant==='supervisor'));
+const x8=all.filter(e=>e.deathspaceTier===8);
+assert.equal(x8.length,12);
+assert.ok(x8.every(e=>e.name.includes('X型')));
+for(const e of [...gear,...x8]){
+  assert.equal(e.name.endsWith('·监督者改良型'),e.deathspaceVariant==='supervisor');
+}
 const catalog=E.FactionShop.catalog().list.flatMap(row=>row.equip);
 for(const e of gear){
   const s=E.State.defaultState(Date.now(),D);
@@ -32,6 +42,14 @@ for(const e of gear){
   assert.equal(s.equipment[e.id],2,e.id);
   assert.equal(s.equipment[e.inputEquipment.itemId]||0,0);
   const m=s.members[0];
+  // 6/10 旗舰装备按正式舰种限制选用测试船。
+  if(e.shipTypes?.includes('capital')){
+    const ship=E.Fleet.newShip(s,'firmament',null);
+    s.ships.push(ship);
+    m.shipUid=ship.id;
+    m.shipId=ship.shipId;
+    ship.fitted=m.fitted;
+  }
   const fit=E.Production.fitEquipment(s,m.id,e.slot,e.id);
   assert.ok(fit.ok,e.id+fit.err);
   const stats=E.Combat.scanFit(m,0,1,null,s);

@@ -450,7 +450,7 @@
   }
 
   // 死亡空间 8/10 X 型装备 —— 1 代 tier8 逐值（equipment.js:287,446-459）
-  //   每势力 1 武器底子 + 1 维修底子，各出标准型 + Θ 型 = 12 件。
+  //   每势力 1 武器底子 + 1 维修底子，各出 X 型标准版 + 监督者改良型 = 12 件。
   //   xEffect 只挂武器；三种效果对应 1 代 getDeathspaceXWeaponEffect 的势力分支。
   //   ⚠ 1 代标准型 droppableOnly、改进型 requiresBlueprint:true，但本作没有
   //     「死亡空间掉装备蓝图」通道 → 两档都设 requiresBlueprint:false 且可造，
@@ -503,7 +503,7 @@
     supCost[coreKey] = Math.max(1, Math.ceil(DS_X8.core / 2));
     supCost[protoKey] = 1;
     EQUIPMENT[supId] = {
-      id: supId, name: r.name + "·Θ", slot: base.slot, level: DS_X8.level + 5,
+      id: supId, name: r.name + "·监督者改良型", slot: base.slot, level: DS_X8.level + 5,
       time: Math.round(DS_X8.time * 1.4), xp: Math.round(DS_X8.xp * 1.5), cost: supCost,
       combat: supCombat, faction: r.faction, cat: base.cat,
       deathspaceTier: 8, deathspaceVariant: "supervisor",

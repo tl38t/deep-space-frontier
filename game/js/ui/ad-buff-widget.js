@@ -132,7 +132,8 @@
 
     h += '<div style="font-size:12px;color:#9fb3be;line-height:1.7;margin-bottom:10px;">'
       + (adFree && !freeCapReached ? '免广授权可直接领取大型提取剂（30 分钟）；重复获得的宇宙奇珍自动转小型提取剂（5 分钟）。<br>'
-        : adFree ? '今日 100 次免广额度已用完；接入广告的平台仍可看广告领取。<br>'
+        : adFree ? '今日 ' + ((freeUsage && freeUsage.limit) || (Free && Free.DAILY_FREE_LIMIT) || 130)
+          + ' 次免广额度已用完；接入广告的平台仍可看广告领取。<br>'
         : '看完<b>联盟泛银河娱乐广播</b>可得大型提取剂（30 分钟）；重复获得的宇宙奇珍自动转小型提取剂（5 分钟）。<br>')
       + '注入后生效：<b>采矿 / 采气 / 冶炼效率、玩家战斗伤害、战斗技能经验、发明速度 ×' + A.MULTIPLIER + '</b>。'
       + "</div>";

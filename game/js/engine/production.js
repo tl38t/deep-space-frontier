@@ -1791,8 +1791,9 @@
         if (TmBuild && physicalClass === 2 && !ship.industrialClass && !(ship.archaeologyScanStrength > 0)) TmBuild.record(state, "combatDestroyer", 1);
         if (TmBuild && physicalClass === 2 && ship.archaeologyScanStrength > 0) TmBuild.record(state, "archDestroyer", 1);
         if (TmBuild && it.shipId === "miner_destroyer") TmBuild.record(state, "industryDestroyer", 1);
-        if (TmBuild && physicalClass === 3 && !ship.industrialClass
-            && Data.Ships.shipNeedsBlueprint && Data.Ships.shipNeedsBlueprint(it.shipId)) TmBuild.record(state, "combatCruiser", 1);
+        // #90（2027-01-01）：与「战斗驱逐舰」同口径——任意舰级3的非工业/非考古战斗巡洋舰均算，
+        // 不再额外要求 shipNeedsBlueprint（幽冥级等非蓝图巡洋舰此前造了不计任务，白耗加密数据）。
+        if (TmBuild && physicalClass === 3 && !ship.industrialClass && !(ship.archaeologyScanStrength > 0)) TmBuild.record(state, "combatCruiser", 1);
         if (TmBuild && it.shipId === "dolphin") TmBuild.record(state, "industrialCommandCruiser", 1);
         // 整船制造经验：发给总装船坞驻舱者，走 manufacture 技能，用 ship.xp（1 代移植真值）。
         // ⚠️ 此前 processBuildQueue 完全没调 grantBatchXp → 造整船一直给 0 制造经验，本次一并补上。

@@ -288,6 +288,7 @@
     glCanvas.style.cssText = "position:absolute;inset:0;width:100%;height:100%;display:block;z-index:1;";
 
     var fxCanvas = document.createElement("canvas");
+    const paintHue={2:184,3:209,4:10,7:-15,10:72}[paint];
     fxCanvas.className = "shipfx-fx";
     fxCanvas.setAttribute("aria-hidden", "true");
     fxCanvas.style.cssText = "position:absolute;inset:0;width:100%;height:100%;display:block;z-index:2;pointer-events:none;";
@@ -1078,9 +1079,9 @@
 
       // 1. 推进器辉光 + 离子火星
       var nozzlePos = transformShipUV(cfg.hardpoints.nozzle.x, cfg.hardpoints.nozzle.y, w, h, kin.bobX, kin.bobY, kin.roll, kin.pitch, S.smoothX, S.smoothY);
-      if(paint>=2){fxCtx.save();fxCtx.filter=paint===2?"hue-rotate(184deg)":"hue-rotate(209deg)"}
+      if(paintHue){fxCtx.save();fxCtx.filter="hue-rotate("+paintHue+"deg)"}
       drawThrusterPlume(fxCtx, nozzlePos, scaleRef, combat);
-      if(paint>=2)fxCtx.restore();
+      if(paintHue)fxCtx.restore();
 
       fxCtx.save();
       fxCtx.globalCompositeOperation = "lighter";

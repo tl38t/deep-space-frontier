@@ -27,7 +27,7 @@
   var savedScrollY = null;
   var lastDay = null;
   var CAT_ORDER = ["supply", "equip", "ship", "modulebp", "hull"];
-  var CAT_LABEL = { supply: "每日补给", equip: "装备蓝图", ship: "舰船蓝图", modulebp: "舱段蓝图", hull: "母舰" };
+  var CAT_LABEL = { paint: "专属涂装", supply: "每日补给", equip: "装备蓝图", ship: "舰船蓝图", modulebp: "舱段蓝图", hull: "母舰" };
   var GROUP_ORDER = ["buyable", "poor", "locked", "soldout"];
   var GROUP_LABEL = { buyable: "未锁可购", poor: "缺钱", locked: "锁定", soldout: "售罄" };
   var KIND_LABEL = { res: "原料", fuel: "燃料", ammo: "弹药", probe: "探针", booster: "增强剂" };
@@ -91,6 +91,7 @@
     var row = catalogRow();
     if (!row) return ["supply"];
     var out = ["supply"];
+    if(FS().liveries?.some(x=>x.store===curStore))out.push("paint");
     if (row.equip && row.equip.length) out.push("equip");
     if (row.ship && row.ship.length) out.push("ship");
     if (row.modulebp && row.modulebp.length) out.push("modulebp");
@@ -182,7 +183,7 @@
         var prods = (FS() && FS().supplyProducts) ? FS().supplyProducts().filter(function (p) { return p.factionIds.indexOf(curStore) >= 0; }) : [];
         n = prods.length;
       } else if (row) {
-        n = (row[k] || []).length;
+        n = k==="paint"?1:(row[k] || []).length;
       }
       html += '<button type="button" role="tab" aria-selected="' + (curCat === k) + '" class="sr-cat' + (curCat === k ? " on" : "")
         + '" data-act="shopRwCat:' + k + '">' + esc(CAT_LABEL[k] || k) + '<b>' + n + '</b></button>';
@@ -425,7 +426,10 @@
     html += topBar(state);
     html += '<div class="sr-layout">' + storeList(state);
     html += '<main class="sr-main">' + catTabs(state);
-    if (curCat === "supply") {
+    if(curCat==='paint'){
+      const x=F.liveries.find(x=>x.store===curStore);
+      html+='<div class="sr-content"><p>永久解锁下列两款舰船的涂装 · 固定功勋价 · 无属性加成</p>'+NSK.UI.TowerPaint.offer(state,x,false)+'</div>';
+    }else if (curCat === "supply") {
       html += renderSupplyToolbar();
       html += '<div class="sr-content">' + renderDaily(state) + '</div>';
     } else if (curCat === "hull") {
@@ -562,6 +566,17 @@
     var i = act.indexOf(":");
     var cmd = i < 0 ? act : act.slice(0, i);
     var rest = i < 0 ? "" : act.slice(i + 1);
+    if(cmd==='shopRwPaint'){
+      const [op,num]=rest.split(':'),x=F.liveries.find(a=>a.store===curStore&&a.id===Number(num));
+      if(!x||curCat!=='paint')return true;
+      if(op==='try0'||op==='try1')NSK.UI.TowerPaint.preview(x,Number(op.at(-1)));
+      if(op==='buy'&&!F.liveryQuote(state,x.id,curStore))ctx.confirmBox({kicker:'专属涂装',titleHtml:'兑换「'+x.name+'」？',
+        lines:['消耗 '+x.price+' 功勋，永久解锁两艘适配舰船的涂装。'],okText:'确认兑换',onOk:()=>{
+          if(S()!==state||curStore!==x.store)return;
+          toast(F.buyLivery(state,x.id,x.store,saveNow)||'已兑换「'+x.name+'」，点击舰队中的舰船缩略图换装。');refreshAll();
+        }});
+      return true;
+    }
     if (cmd === "shopRwStore") {
       curStore = rest; query = ""; onlyUnlocked = false; focusKey = null;
       syncStoreCat(); refreshAll(); return true;
